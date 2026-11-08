@@ -1,0 +1,55 @@
+name: Bug Report
+description: Report a reproducible Markline bug
+title: "[Bug]: "
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Markline. Please use synthetic Markdown or stable example domains when possible.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What went wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction Steps
+      description: List the shortest steps needed to reproduce the issue.
+      placeholder: |
+        1. Initialize Markline with ...
+        2. Render this Markdown ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: markdown
+    attributes:
+      label: Minimal Markdown Fixture
+      description: Use a small synthetic fixture. Remove private URLs, local paths, and personal content.
+      render: markdown
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - iOS
+        - Android
+        - C++ core
+        - Both iOS and Android
+        - Documentation or packaging
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Markline Version Or Commit
+      placeholder: 0.2.0
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional Context
+      description: Attach redacted logs, screenshots, or public sample links.

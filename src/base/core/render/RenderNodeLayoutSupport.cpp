@@ -1,0 +1,97 @@
+#include "RenderNodeLayoutSupport.h"
+#include "ParagraphRenderNode.h"
+
+#include "InlineItem.h"
+#include "InlineTextMeasurer.h"
+#include "FriBidiResolver.h"
+#include "Font.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+
+namespace md {
+
+const MarkdownLayoutStyle& RenderNodeLayoutSupport::style(const LayoutEnvironment& environment) {
+    static const MarkdownLayoutStyle defaults;
+    return environment.markdownStyle ? *environment.markdownStyle : defaults;
+}
+
+double RenderNodeLayoutSupport::lineHeight(const MeasureContext& context) {
+    if (context.lineHeight > 0.0) return context.lineHeight;
+    return std::max(1.0, context.fontSize > 0.0 ? context.fontSize * 18.0 / 14.0 : 18.0);
+}
+
+bool RenderNodeLayoutSupport::isWhitespaceOnlyText(const RenderNode& object) {
+    if (object.kind() != RenderNodeKind::Text || object.text().empty()) return false;
+    for (unsigned char byte : object.text()) {
+        if (!std::isspace(byte)) return false;
+    }
+    return true;
+}
+
+double RenderNodeLayoutSupport::paragraphSpacing(const LayoutEnvironment& environment) {
+    const double naturalLineHeight = std::max(1.0, environment.fontSize > 0.0 ? environment.fontSize * 18.0 / 14.0 : 18.0);
+    return naturalLineHeight * std::max(0.0, style(environment).typography.paragraphSpacingFactor);
+}
+
+double RenderNodeLayoutSupport::headingSpacingBefore(const RenderNode& child, const RenderNode* previous, const LayoutEnvironment& environment) {
+    if (!previous || child.headingLevel() == 0) return 0.0;
+    const double spacing = lineHeight(environment) * std::max(0.0, style(environment).typography.headingSpacingBeforeFactor);
+    double previousSpacing = 0.0;
+    if (previous->kind() == RenderNodeKind::Paragraph) {
+        const auto& paragraph = static_cast<const ParagraphRenderNode&>(*previous);
+        previousSpacing = paragraph.trailingSpacing(previous->hasResolvedEnvironment() ? previous->resolvedEnvironment() : environment);
+    }
+    // The previous paragraph already owns its trailing space; only add the difference.
+    return std::max(0.0, spacing - previousSpacing);
+}
+
+double RenderNodeLayoutSupport::visibleListMarkerWidth(const RenderNode& marker, const LayoutEnvironment& environment) {
+    std::string visible = marker.text();
+    while (!visible.empty() && std::isspace(static_cast<unsigned char>(visible.back()))) visible.pop_back();
+    if (visible.empty() || visible.size() == marker.text().size()) return marker.intrinsicSize().maxContentWidth;
+    const InlineTextMeasurer measurer(environment);
+    const double measured = measurer.measureWidth(InlineItem::textRun(visible));
+    return measured > 0.0 ? std::min(measured, marker.intrinsicSize().maxContentWidth) : marker.intrinsicSize().maxContentWidth;
+}
+
+void RenderNodeLayoutSupport::appendBlockDirectionText(const RenderNode& object, std::string& text) {
+    if (object.semantic() == RenderSemantic::ListMarker) return;
+    if (!object.text().empty()) text += object.text();
+    for (const auto& child : object.children()) {
+        if (child) appendBlockDirectionText(*child, text);
+    }
+}
+
+bool RenderNodeLayoutSupport::resolvesRightToLeft(const RenderNode& object, const LayoutEnvironment& environment) {
+    if (environment.rtl) return true;
+    std::string text;
+    appendBlockDirectionText(object, text);
+    if (text.empty()) return false;
+    return FriBidiResolver().resolve(text).baseDirection == TextDirection::RightToLeft;
+}
+
+LayoutEnvironment RenderNodeLayoutSupport::codeTextEnvironment(LayoutEnvironment environment, const MarkdownLayoutStyle& markdownStyle) {
+    const double scale = std::max(0.1, markdownStyle.typography.codeBlockFontScale);
+    environment.fontSize *= scale;
+    environment.codeCharWidth *= scale;
+    if (environment.lineHeight > 0.0) environment.lineHeight *= scale;
+    return environment;
+}
+
+size_t RenderNodeLayoutSupport::decimalDigitCount(size_t value) {
+    size_t digits = 1;
+    while (value >= 10) {
+        value /= 10;
+        ++digits;
+    }
+    return digits;
+}
+
+double RenderNodeLayoutSupport::codeLineNumberGutterWidth(size_t lineCount, const LayoutEnvironment& environment, const MarkdownLayoutStyle& markdownStyle) {
+    if (!markdownStyle.showsCodeBlockLineNumbers) return 0.0;
+    return static_cast<double>(decimalDigitCount(std::max<size_t>(1, lineCount)) + 2) * environment.codeCharWidth;
+}
+
+} // namespace md

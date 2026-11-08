@@ -1,0 +1,183 @@
+import groovy.json.JsonSlurper
+import java.util.jar.JarInputStream
+
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+apply plugin: 'kotlin-kapt'
+
+def marklineLegalResourcesDir = file("$buildDir/generated/marklineLegalResources")
+
+task generateMarklineLegalResources(type: Sync) {
+    into new File(marklineLegalResourcesDir, 'META-INF')
+    from(rootProject.file('../../../LICENSE')) { rename { 'LICENSE.markline' } }
+    from(rootProject.file('../../../NOTICE')) { rename { 'NOTICE.markline' } }
+    from(rootProject.file('../../../src/base/thirdparty/mdc4/LICENSE')) { rename { 'LICENSE.md4c' } }
+    from(rootProject.file('../../../src/base/thirdparty/libunibreak/LICENCE')) { rename { 'LICENSE.libunibreak' } }
+    from(rootProject.file('../../../src/base/thirdparty/utf8proc/LICENSE.md')) { rename { 'LICENSE.utf8proc' } }
+    from(rootProject.file('../../../src/base/thirdparty/harfbuzz/COPYING')) { rename { 'LICENSE.harfbuzz' } }
+    from(rootProject.file('../../../src/base/thirdparty/fribidi/COPYING')) { rename { 'LICENSE.fribidi' } }
+    from(rootProject.file('../../../src/base/thirdparty/treesitter/runtime/LICENSE')) { rename { 'LICENSE.tree-sitter-runtime' } }
+    from(rootProject.file('../../../src/base/thirdparty/treesitter/runtime/src/unicode/LICENSE')) { rename { 'LICENSE.tree-sitter-unicode' } }
+    from(rootProject.file('../../../src/base/thirdparty/treesitter/json/LICENSE')) { rename { 'LICENSE.tree-sitter-json' } }
+    from(rootProject.file('../../../src/base/thirdparty/treesitter/javascript/LICENSE')) { rename { 'LICENSE.tree-sitter-javascript' } }
+    from(rootProject.file('../../../src/base/thirdparty/treesitter/typescript/LICENSE')) { rename { 'LICENSE.tree-sitter-typescript' } }
+    from(rootProject.file('../../../src/base/thirdparty/treesitter/python/LICENSE')) { rename { 'LICENSE.tree-sitter-python' } }
+    from(rootProject.file('../../../src/base/thirdparty/treesitter/c/LICENSE')) { rename { 'LICENSE.tree-sitter-c' } }
+    from(rootProject.file('../../../src/base/thirdparty/treesitter/cpp/LICENSE')) { rename { 'LICENSE.tree-sitter-cpp' } }
+}
+
+android {
+    compileSdkVersion 29
+    buildToolsVersion "29.0.3"
+
+    defaultConfig {
+        minSdkVersion 21
+        targetSdkVersion 29
+        versionCode rootProject.ext.marklineVersionCode
+        versionName rootProject.ext.marklineVersion
+
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles "consumer-rules.pro"
+        externalNativeBuild {
+            ndk {
+                abiFilters 'armeabi-v7a', 'x86', 'arm64-v8a', 'x86_64' // 测试程序在ndk上跑，需要支持 x86
+            }
+            cmake {
+                arguments "-DMARKLINE_ENABLE_HARFBUZZ=ON",
+                          "-DMARKLINE_ENABLE_FRIBIDI=ON",
+                          "-DMARKLINE_ENABLE_TREE_SITTER=ON"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Publish a stable library ABI. The consuming application remains free to
+            // shrink the AAR with the rules exported from consumer-rules.pro.
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    ndkVersion "21.3.6528147"
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.10.2"
+        }
+    }
+    sourceSets {
+        main.resources.srcDir marklineLegalResourcesDir
+        androidTest.assets.srcDirs += '../../../../src/base/thirdparty/harfbuzz/src/wasm/sample/c'
+    }
+}
+
+preBuild.dependsOn generateMarklineLegalResources
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+dependencies {
+    implementation fileTree(dir: "libs", include: ["*.jar"])
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:${rootProject.ext.kotlin_version}"
+    implementation 'androidx.core:core-ktx:1.3.1'
+    implementation 'androidx.appcompat:appcompat:1.2.0'
+    implementation 'androidx.customview:customview:1.1.0'
+    implementation 'com.googlecode.plist:dd-plist:1.21'
+    testImplementation 'junit:junit:4.12'
+    androidTestImplementation 'androidx.test.ext:junit:1.1.2'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.3.0'
+
+
+}
+
+task marklinePublishDryRun {
+    group = 'publishing'
+    description = 'Validates Markline Android release AAR packaging inputs without uploading artifacts.'
+    dependsOn 'assembleRelease'
+
+    doLast {
+        def aarFile = file("$buildDir/outputs/aar/${project.name}-release.aar")
+        if (!aarFile.exists()) {
+            throw new GradleException("Missing release AAR: ${aarFile}")
+        }
+        if (android.defaultConfig.versionName == null || android.defaultConfig.versionName.toString().trim().isEmpty()) {
+            throw new GradleException('Missing android.defaultConfig.versionName')
+        }
+        if (android.defaultConfig.versionCode == null || android.defaultConfig.versionCode <= 0) {
+            throw new GradleException('Missing positive android.defaultConfig.versionCode')
+        }
+
+        def requiredApiEntries = [
+            'com/tsuijunxi/markline/api/IImageLoader.class',
+            'com/tsuijunxi/markline/api/IImageLoader$Cancellable.class',
+            'com/tsuijunxi/markline/api/MLSize.class',
+            'com/tsuijunxi/markline/api/MarklineInsets.class',
+            'com/tsuijunxi/markline/api/MarklineStyle.class',
+            'com/tsuijunxi/markline/api/MarklineSelectionAction.class',
+            'com/tsuijunxi/markline/api/MarklineEngine.class',
+            'com/tsuijunxi/markline/api/MarklineFontFace.class',
+            'com/tsuijunxi/markline/api/MarklineDocument.class',
+            'com/tsuijunxi/markline/api/MarklineBlockContainerKind.class',
+            'com/tsuijunxi/markline/api/MarklineAccessibilityRole.class',
+            'com/tsuijunxi/markline/api/MarklineAccessibilityAction.class',
+            'com/tsuijunxi/markline/api/MarklineHeading.class',
+            'com/tsuijunxi/markline/api/MarklineSummary.class',
+            'com/tsuijunxi/markline/api/MarklinePlaybackView.class',
+            'com/tsuijunxi/markline/api/MarklineDocumentBuilder.class',
+            'com/tsuijunxi/markline/api/MarklineStream.class',
+            'com/tsuijunxi/markline/api/MarklineStreamUpdate.class',
+            'com/tsuijunxi/markline/api/MarklineViewListener.class',
+            'com/tsuijunxi/markline/api/TexAlignment.class',
+            'com/tsuijunxi/markline/native_/plugin/ICustomViewGenerator.class',
+            'com/tsuijunxi/markline/native_/utils/IView.class'
+        ]
+        def requiredLegalEntries = [
+            'META-INF/LICENSE.markline',
+            'META-INF/NOTICE.markline',
+            'META-INF/LICENSE.md4c',
+            'META-INF/LICENSE.libunibreak',
+            'META-INF/LICENSE.utf8proc',
+            'META-INF/LICENSE.harfbuzz',
+            'META-INF/LICENSE.fribidi',
+            'META-INF/LICENSE.tree-sitter-runtime',
+            'META-INF/LICENSE.tree-sitter-unicode',
+            'META-INF/LICENSE.tree-sitter-json',
+            'META-INF/LICENSE.tree-sitter-javascript',
+            'META-INF/LICENSE.tree-sitter-typescript',
+            'META-INF/LICENSE.tree-sitter-python',
+            'META-INF/LICENSE.tree-sitter-c',
+            'META-INF/LICENSE.tree-sitter-cpp'
+        ]
+        def packagedEntries = [] as Set
+        def aar = new java.util.zip.ZipFile(aarFile)
+        try {
+            def classesJar = aar.getEntry('classes.jar')
+            if (classesJar == null) {
+                throw new GradleException("Missing classes.jar in release AAR: ${aarFile}")
+            }
+            def classes = new JarInputStream(aar.getInputStream(classesJar))
+            try {
+                def entry
+                while ((entry = classes.nextJarEntry) != null) {
+                    packagedEntries.add(entry.name)
+                }
+            } finally {
+                classes.close()
+            }
+        } finally {
+            aar.close()
+        }
+        def missingApiEntries = requiredApiEntries.findAll { !packagedEntries.contains(it) }
+        if (!missingApiEntries.isEmpty()) {
+            throw new GradleException("Release AAR is missing public API classes: ${missingApiEntries.join(', ')}")
+        }
+        def missingLegalEntries = requiredLegalEntries.findAll { !packagedEntries.contains(it) }
+        if (!missingLegalEntries.isEmpty()) {
+            throw new GradleException("Release AAR is missing legal resources: ${missingLegalEntries.join(', ')}")
+        }
+        println "Markline publish dry-run OK: ${aarFile}"
+        println "Markline Android version: ${android.defaultConfig.versionName} (${android.defaultConfig.versionCode})"
+    }
+}

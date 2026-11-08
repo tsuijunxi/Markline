@@ -1,0 +1,59 @@
+#pragma once
+
+#include "HarfBuzzTextShaper.h"
+#include "InlineItem.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace md {
+
+struct HarfBuzzFontBlob {
+    std::string familyName;
+    int fontStyle = 0;
+    int unitsPerEm = 0;
+    unsigned int faceIndex = 0;
+    std::string fingerprint;
+    std::vector<uint8_t> data;
+    std::shared_ptr<const std::vector<uint8_t>> sharedData;
+    std::shared_ptr<const std::vector<double>> horizontalAdvances;
+
+    bool isValid() const;
+    const uint8_t* bytes() const;
+    size_t byteSize() const;
+    bool sharesBackingWith(const HarfBuzzFontBlob& other) const;
+    static HarfBuzzFontBlob fromBytes(const std::string& familyName, int fontStyle, int unitsPerEm, const std::vector<uint8_t>& data);
+};
+
+struct HarfBuzzFontRequest {
+    std::string familyName;
+    int fontStyle = 0;
+    int fontSize = 10;
+    std::string language;
+};
+
+struct HarfBuzzFontLifecycleOptions {
+    unsigned int faceIndex = 0;
+    int xScale = 0;
+    int yScale = 0;
+    std::vector<FontVariationAxis> variations;
+};
+
+struct HarfBuzzFontHandle {
+    HarfBuzzFontRequest request;
+    HarfBuzzFontBlob blob;
+    HarfBuzzFontLifecycleOptions options;
+    std::string cacheKey;
+    std::string diagnostic;
+
+    bool valid() const;
+    static HarfBuzzFontHandle prepare(const HarfBuzzFontRequest& request, const HarfBuzzFontBlob& blob,
+        const HarfBuzzFontLifecycleOptions& options = HarfBuzzFontLifecycleOptions());
+};
+
+using HarfBuzzFontProvider = std::function<HarfBuzzFontBlob(const HarfBuzzFontRequest& request)>;
+
+}

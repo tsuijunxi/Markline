@@ -1,0 +1,57 @@
+#include "AndroidRetainedGlyphSink_Android.h"
+
+#include "jni_def.h"
+#include "jni_helper.h"
+#include "JniScopedResource.h"
+
+#include <memory>
+#include <vector>
+
+namespace md {
+namespace {
+
+struct GlobalGraphicsRef {
+    explicit GlobalGraphicsRef(jobject graphics) {
+        JNIEnv* env = JNIRuntime::environment();
+        if (env && graphics) value = env->NewGlobalRef(graphics);
+    }
+    ~GlobalGraphicsRef() {
+        JNIEnv* env = JNIRuntime::environment();
+        if (env && value) env->DeleteGlobalRef(value);
+    }
+    jobject value = nullptr;
+};
+
+}
+
+AndroidGlyphDrawSink AndroidRetainedGlyphSinkFactory::create(jobject javaGraphics2D) {
+    const std::shared_ptr<GlobalGraphicsRef> graphics = std::make_shared<GlobalGraphicsRef>(javaGraphics2D);
+    return [graphics](const AndroidGlyphDrawRequest& request) {
+        JNIEnv* env = JNIRuntime::environment();
+        const jmethodID drawRetainedGlyphs = JNIRuntime::bindings().graphics.drawRetainedGlyphs;
+        if (!env || !graphics->value || !drawRetainedGlyphs) {
+            return AndroidGlyphSinkStatus::CanvasUnavailable;
+        }
+        std::vector<jint> ids(request.glyphIds.begin(), request.glyphIds.end());
+        JniScopedLocalRef<jintArray> javaIds(env, env->NewIntArray(static_cast<jsize>(ids.size())));
+        JniScopedLocalRef<jfloatArray> javaPositions(env, env->NewFloatArray(static_cast<jsize>(request.positions.size())));
+        JniScopedLocalRef<jstring> javaFontId(env, JNIValueBridge::toJavaString(env, request.stableFontId));
+        if (!javaIds.get() || !javaPositions.get() || !javaFontId.get()) {
+            jniExceptionPendingAndClear(env);
+            return AndroidGlyphSinkStatus::InvocationFailed;
+        }
+        env->SetIntArrayRegion(javaIds.get(), 0, static_cast<jsize>(ids.size()), ids.data());
+        env->SetFloatArrayRegion(javaPositions.get(), 0, static_cast<jsize>(request.positions.size()), request.positions.data());
+        const jint status = env->CallIntMethod(graphics->value, drawRetainedGlyphs, javaIds.get(), javaPositions.get(), javaFontId.get(),
+                                               static_cast<jlong>(request.fontGeneration));
+        if (jniExceptionPendingAndClear(env)) {
+            return AndroidGlyphSinkStatus::InvocationFailed;
+        }
+        if (status == 0) return AndroidGlyphSinkStatus::Drawn;
+        if (status == 2) return AndroidGlyphSinkStatus::FontUnavailable;
+        if (status == 3) return AndroidGlyphSinkStatus::CanvasUnavailable;
+        return AndroidGlyphSinkStatus::InvocationFailed;
+    };
+}
+
+}

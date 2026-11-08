@@ -1,0 +1,488 @@
+
+#include <cstdint>
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <vector>
+#include <unordered_set>
+
+#include <jni.h>
+
+#include "AndroidEventBridge.h"
+#include "AndroidDocumentHandleRegistry.h"
+#include "RenderDocument.h"
+#include "JniScopedResource.h"
+#include "BlockContainerMountSpec.h"
+#include "RenderPlan.h"
+#include "Graphics2D_Android.h"
+#include "View_Android.h"
+#include "ActivateEvent.h"
+#include "DefaultAction.h"
+#include "jni_def.h"
+#include "jni_helper.h"
+
+namespace md {
+
+class BlockContainerMountTarget_Android final : public BlockContainerMountTarget {
+public:
+    explicit BlockContainerMountTarget_Android(JNIEnv* env) : env_(env), list_(env) {
+        JniScopedLocalRef<jclass> listClass(env_, env_ ? env_->FindClass("java/util/ArrayList") : nullptr);
+        if (!listClass.get()) return;
+        listAdd_ = env_->GetMethodID(listClass.get(), "add", "(Ljava/lang/Object;)Z");
+        const jmethodID listInit = env_->GetMethodID(listClass.get(), "<init>", "()V");
+        if (listInit) list_.reset(env_->NewObject(listClass.get(), listInit));
+    }
+
+    void beginMount(size_t) override {}
+
+    void mountContainer(size_t index, const BlockContainerMountSpec& spec, const std::shared_ptr<const RenderPlan>&, const std::shared_ptr<const RenderPlan>&) override {
+        if (!list_.get() || !listAdd_) return;
+        const JNIMapBindings& mapBindings = JNIRuntime::bindings().map;
+        JniScopedLocalRef<jobject> map(env_, env_->NewObject(mapBindings.type, mapBindings.construct));
+        if (!map.get()) return;
+        const JNIMapWriter writer(env_, map.get());
+        writer.putInt("index", static_cast<int>(index));
+        writer.putString("identifier", spec.identifier);
+        writer.putInt("kind", static_cast<int>(spec.kind));
+        writer.putFloat("x", static_cast<float>(spec.frame.x));
+        writer.putFloat("y", static_cast<float>(spec.frame.y));
+        writer.putFloat("viewportWidth", static_cast<float>(spec.viewport.viewportRect.width));
+        writer.putFloat("viewportHeight", static_cast<float>(spec.viewport.viewportRect.height));
+        writer.putFloat("contentWidth", static_cast<float>(spec.viewport.contentRect.width));
+        writer.putFloat("contentHeight", static_cast<float>(spec.viewport.contentRect.height));
+        writer.putFloat("offsetX", static_cast<float>(spec.viewport.offset.x));
+        writer.putFloat("offsetY", static_cast<float>(spec.viewport.offset.y));
+        writer.putBoolean("horizontallyScrollable", spec.viewport.horizontallyScrollable());
+        writer.putBoolean("verticallyScrollable", spec.viewport.verticallyScrollable());
+        writer.putFloat("pinnedLeadingWidth", static_cast<float>(spec.pinnedLeadingWidth));
+        writer.putFloat("headerHeight", static_cast<float>(spec.headerHeight));
+        writer.putBoolean("showsCodeLanguage", spec.showsCodeLanguage);
+        writer.putBoolean("showsCodeCopyButton", spec.showsCodeCopyButton);
+        writer.putString("codeLanguage", spec.codeLanguage);
+        writer.putString("codeText", spec.codeText);
+        env_->CallBooleanMethod(list_.get(), listAdd_, map.get());
+    }
+
+    void endMount() override {}
+
+    jobject release() { return list_.release(); }
+
+private:
+    JNIEnv* env_ = nullptr;
+    JniScopedLocalRef<jobject> list_;
+    jmethodID listAdd_ = nullptr;
+};
+
+class AndroidBlockContainerBridge final {
+public:
+    static bool paintMain(const std::shared_ptr<RenderDocument>& document, jobject graphics, int x, int y, int apiLevel, uint32_t foregroundRGBA) {
+        if (!document || !graphics) return false;
+        const auto plan = document->getMainRenderPlan();
+        Graphics2D_Android canvas(graphics, apiLevel);
+        canvas.setColor(std::make_shared<Color_Android>(foregroundRGBA));
+        return plan && canvas.paint(plan, x, y).publishable;
+    }
+
+    static bool paintHost(const std::shared_ptr<RenderDocument>& document, size_t index, jobject graphics, int apiLevel, uint32_t foregroundRGBA, bool pinned) {
+        if (!document || !graphics) return false;
+        const auto plan = document->getBlockContainerRenderPlan(index, pinned);
+        Graphics2D_Android canvas(graphics, apiLevel);
+        canvas.setColor(std::make_shared<Color_Android>(foregroundRGBA));
+        return plan && canvas.paint(plan).publishable;
+    }
+
+    static jobject describe(JNIEnv* env, const std::shared_ptr<RenderDocument>& document) {
+        BlockContainerMountTarget_Android target(env);
+        if (document) document->mountBlockContainers(target);
+        return target.release();
+    }
+};
+
+class AndroidDocumentPaintBridge final {
+public:
+    static bool paint(jlong handle, jobject graphics, int x, int y, int apiLevel, uint32_t foregroundRGBA) {
+        const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
+        if (!document || !graphics) return false;
+        const auto plan = document->renderPlan();
+        Graphics2D_Android canvas(graphics, apiLevel);
+        canvas.setColor(std::make_shared<Color_Android>(foregroundRGBA));
+        return plan && canvas.paint(plan, x, y).publishable;
+    }
+
+    static bool paintMain(jlong handle, jobject graphics, int x, int y, int apiLevel, uint32_t foregroundRGBA) {
+        return AndroidBlockContainerBridge::paintMain(AndroidDocumentHandleRegistry::acquire(handle), graphics, x, y, apiLevel, foregroundRGBA);
+    }
+
+    static bool paintBlockContainer(jlong handle, int index, jobject graphics, int apiLevel, uint32_t foregroundRGBA, bool pinned) {
+        if (index < 0) return false;
+        return AndroidBlockContainerBridge::paintHost(AndroidDocumentHandleRegistry::acquire(handle), static_cast<size_t>(index), graphics, apiLevel, foregroundRGBA, pinned);
+    }
+};
+
+class AndroidDocumentQueryBridge final {
+public:
+    static int width(jlong handle) {
+        const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
+        return document ? document->getDocumentWidth() : 0;
+    }
+
+    static int height(jlong handle) {
+        const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
+        return document ? document->getDocumentHeight() : 0;
+    }
+
+    static jstring rawContent(JNIEnv* env, jlong handle) {
+        const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
+        return document ? JNIValueBridge::toJavaString(env, document->getRawContent()) : nullptr;
+    }
+
+    static jlong documentGeneration(jlong handle) {
+        const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
+        const std::shared_ptr<const RenderPlan> plan = document ? document->renderPlan() : nullptr;
+        return plan ? static_cast<jlong>(plan->documentGeneration) : 0L;
+    }
+
+    static jobject areaInfo(JNIEnv* env, jlong handle, float x, float y) {
+        const JNIMapBindings& mapBindings = JNIRuntime::bindings().map;
+        JniScopedLocalRef<jobject> result(env, env->NewObject(mapBindings.type, mapBindings.construct));
+        if (!result.get()) return nullptr;
+        const JNIMapWriter map(env, result.get());
+        const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
+        const std::shared_ptr<const ActivateEvent> event = document ? document->createActivateEvent(x, y, EventOrigin::Touch) : nullptr;
+        if (event) {
+            const EventTarget& target = event->target();
+            map.putInt("targetFrameId", target.identifier());
+            map.putString("url", target.url());
+            map.putInt("role", static_cast<int>(target.role()));
+            if (!target.taskMark().empty()) map.putString("task_mark", target.taskMark());
+            if (target.sourceRange().isValid()) {
+                map.putInt("sourceStart", target.sourceRange().start);
+                map.putInt("sourceEnd", target.sourceRange().end);
+            }
+            map.putLong("documentGeneration", static_cast<jlong>(event->documentGeneration()));
+            map.putLong("eventSequence", static_cast<jlong>(event->sequence()));
+            const DefaultActionDecision decision = document->completeActivateEvent(*event, EventDisposition::Continue);
+            map.putInt("defaultActionStatus", static_cast<int>(decision.status()));
+            map.putBoolean("defaultPrevented", false);
+        }
+        return result.release();
+    }
+
+};
+
+class AndroidDocumentAccessibilityBridge final {
+public:
+    static jboolean replaceDocumentIdentities(JNIEnv* env, jlong handle, jlong generation, jintArray nodeIds, jlongArray hostIds, jobjectArray stableIds) {
+        if (!nodeIds || !hostIds || !stableIds) return JNI_FALSE;
+        const jsize count = env->GetArrayLength(nodeIds);
+        if (env->GetArrayLength(hostIds) != count || env->GetArrayLength(stableIds) != count) return JNI_FALSE;
+        const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
+        if (!document) return JNI_FALSE;
+
+        std::vector<jint> ids(static_cast<size_t>(count));
+        std::vector<jlong> hosts(static_cast<size_t>(count));
+        env->GetIntArrayRegion(nodeIds, 0, count, ids.data());
+        env->GetLongArrayRegion(hostIds, 0, count, hosts.data());
+        std::vector<AccessibilityDocumentIdentity> identities;
+        identities.reserve(static_cast<size_t>(count));
+        for (jsize index = 0; index < count; ++index) {
+            JniScopedLocalRef<jstring> stableId(env, static_cast<jstring>(env->GetObjectArrayElement(stableIds, index)));
+            identities.push_back({static_cast<uint64_t>(generation), static_cast<int>(ids[static_cast<size_t>(index)]),
+                static_cast<uint64_t>(hosts[static_cast<size_t>(index)]), JNIValueBridge::toString(env, stableId.get())});
+        }
+        return document->replaceAccessibilityDocumentIdentities(generation, identities) ? JNI_TRUE : JNI_FALSE;
+    }
+
+    static void setDocumentIdentity(JNIEnv* env, jlong handle, jlong generation, jint nodeId, jlong hostId, jstring stableId) {
+        const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
+        if (!document) return;
+        document->setAccessibilityDocumentIdentity(static_cast<uint64_t>(generation), static_cast<int>(nodeId), static_cast<uint64_t>(hostId),
+            JNIValueBridge::toString(env, stableId));
+    }
+
+    static void clearDocumentIdentities(jlong handle, jlong generation) {
+        const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
+        if (document) {
+            document->clearAccessibilityDocumentIdentities(static_cast<uint64_t>(generation));
+        }
+    }
+
+    static jobject nodes(JNIEnv* env, jlong handle) {
+        JniScopedLocalRef<jclass> listClass(env, env->FindClass("java/util/ArrayList"));
+        if (!listClass.get()) return nullptr;
+        const jmethodID listInit = env->GetMethodID(listClass.get(), "<init>", "()V");
+        const jmethodID listAdd = env->GetMethodID(listClass.get(), "add", "(Ljava/lang/Object;)Z");
+        JniScopedLocalRef<jobject> list(env, env->NewObject(listClass.get(), listInit));
+        const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
+        if (!list.get() || !document) return list.release();
+
+        const AccessibilitySnapshot snapshot = document->getAccessibilitySnapshot();
+        for (const AccessibilityNode& node : snapshot.nodes) {
+            const JNIMapBindings& mapBindings = JNIRuntime::bindings().map;
+            JniScopedLocalRef<jobject> map(env, env->NewObject(mapBindings.type, mapBindings.construct));
+            if (!map.get()) continue;
+            const JNIMapWriter writer(env, map.get());
+            writer.putInt("nodeId", node.id);
+            writer.putInt("targetIdentifier", node.targetIdentifier);
+            writer.putLong("hostId", static_cast<jlong>(node.hostId));
+            writer.putString("stableId", node.stableId);
+            writer.putString("blockContainerIdentifier", node.blockContainerId);
+            writer.putInt("parentId", node.parentId);
+            writer.putLong("snapshotRevision", static_cast<jlong>(node.snapshotRevision));
+            writer.putInt("role", static_cast<int>(node.role));
+            writer.putInt("headingLevel", node.headingLevel);
+            writer.putBoolean("checked", node.checked);
+            writer.putFloat("x", static_cast<float>(node.rect.x));
+            writer.putFloat("y", static_cast<float>(node.rect.y));
+            writer.putFloat("width", static_cast<float>(node.rect.width));
+            writer.putFloat("height", static_cast<float>(node.rect.height));
+            writer.putInt("sourceStart", node.sourceRange.start);
+            writer.putInt("sourceEnd", node.sourceRange.end);
+            writer.putBoolean("interactive", node.interactive);
+            writer.putString("url", node.url);
+            writer.putString("label", node.label);
+            writer.putIntArray("children", node.children);
+            std::vector<int> actions;
+            actions.reserve(node.actions.size());
+            for (const AccessibilityAction action : node.actions) {
+                actions.push_back(static_cast<int>(action));
+            }
+            writer.putIntArray("actions", actions);
+            env->CallBooleanMethod(list.get(), listAdd, map.get());
+        }
+        return list.release();
+    }
+
+};
+
+} // namespace md
+
+extern "C" JNIEXPORT jfloatArray JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPaintDamage(JNIEnv* env, jobject, jlong handle, jlong previousHandle) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    const auto previous = md::AndroidDocumentHandleRegistry::acquire(previousHandle);
+    const auto plan = document ? document->getMainRenderPlan() : nullptr;
+    const auto previousPlan = previous ? previous->getMainRenderPlan() : nullptr;
+    if (!plan || !previousPlan) return nullptr;
+    const md::FrameRect rect = plan->damageFrom(*previousPlan);
+    const jfloat values[] = {static_cast<jfloat>(rect.x), static_cast<jfloat>(rect.y), static_cast<jfloat>(rect.width), static_cast<jfloat>(rect.height)};
+    jfloatArray result = env->NewFloatArray(4);
+    if (result) env->SetFloatArrayRegion(result, 0, 4, values);
+    return result;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetWidth(JNIEnv*, jobject, jlong handle) {
+    return md::AndroidDocumentQueryBridge::width(handle);
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetHeight(JNIEnv*, jobject, jlong handle) {
+    return md::AndroidDocumentQueryBridge::height(handle);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nPaintDocument(
+    JNIEnv*, jobject, jlong handle, jobject graphics, jint x, jint y,
+    jint apiLevel, jint foregroundColor) {
+    return md::AndroidDocumentPaintBridge::paint(handle, graphics, x, y, apiLevel, static_cast<uint32_t>(foregroundColor)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nPaintMain(
+    JNIEnv*, jobject, jlong handle, jobject graphics, jint x, jint y,
+    jint apiLevel, jint foregroundColor) {
+    return md::AndroidDocumentPaintBridge::paintMain(handle, graphics, x, y, apiLevel, static_cast<uint32_t>(foregroundColor)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nPaintBlockContainer(
+    JNIEnv*, jobject, jlong handle, jint index, jobject graphics,
+    jint apiLevel, jint foregroundColor, jboolean pinned) {
+    return md::AndroidDocumentPaintBridge::paintBlockContainer(handle, index, graphics, apiLevel, static_cast<uint32_t>(foregroundColor), pinned == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nFinalize(JNIEnv*, jobject, jlong handle) {
+    md::AndroidDocumentHandleRegistry::remove(handle);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetRawContent(JNIEnv* env, jobject, jlong handle) {
+    return md::AndroidDocumentQueryBridge::rawContent(env, handle);
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetCustomViews(JNIEnv* env, jobject, jlong handle) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    const auto plan = document ? document->renderPlan() : nullptr;
+    md::JniScopedLocalRef<jclass> type(env, env->FindClass("java/util/ArrayList"));
+    if (!type.get()) return nullptr;
+    const auto init = env->GetMethodID(type.get(), "<init>", "()V");
+    if (!init) return nullptr;
+    const auto add = env->GetMethodID(type.get(), "add", "(Ljava/lang/Object;)Z");
+    if (!add) return nullptr;
+    md::JniScopedLocalRef<jobject> result(env, env->NewObject(type.get(), init));
+    if (!result.get()) return nullptr;
+    std::unordered_set<const md::View*> seen;
+    if (plan) for (const auto& command : plan->commands) {
+        const auto* view = command.payload.platformView.get();
+        if (!view || !seen.insert(view).second) continue;
+        auto* androidView = dynamic_cast<md::View_Android*>(command.payload.platformView.get());
+        if (!androidView) continue;
+        const auto native = static_cast<jobject>(androidView->getNativeView());
+        if (!native) continue;
+        env->CallBooleanMethod(result.get(), add, native);
+        if (env->ExceptionCheck()) return nullptr;
+    }
+    return result.release();
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetDocumentGeneration(JNIEnv*, jobject, jlong handle) {
+    return md::AndroidDocumentQueryBridge::documentGeneration(handle);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nUsesResource(
+    JNIEnv* env, jobject, jlong handle, jstring resourceId) {
+    const std::shared_ptr<md::RenderDocument> document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    return document && document->usesResource(md::JNIValueBridge::toString(env, resourceId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nCreateActivateEvent(
+    JNIEnv* env, jobject, jlong handle, jfloat x, jfloat y, jint origin) {
+    return md::AndroidEventBridge::createActivateEvent(env, handle, x, y, origin);
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nCreateActivateEventForTarget(
+    JNIEnv* env, jobject, jlong handle, jint targetIdentifier, jint origin) {
+    return md::AndroidEventBridge::createActivateEventForTarget(env, handle, targetIdentifier, origin);
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nCreateSelectionEvent(
+    JNIEnv* env, jobject, jlong handle, jfloat anchorX, jfloat anchorY, jfloat focusX, jfloat focusY, jint phase, jint origin) {
+    return md::AndroidEventBridge::createSelectionEvent(env, handle, anchorX, anchorY, focusX, focusY, phase, origin);
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nCompleteActivateEvent(
+    JNIEnv* env, jobject, jlong handle, jobject event, jint disposition) {
+    return md::AndroidEventBridge::completeActivateEvent(env, handle, event, disposition);
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nCreateSelectAllEvent(JNIEnv* env, jobject, jlong handle) {
+    return md::AndroidEventBridge::createSelectAllEvent(env, handle);
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetAreaInfo(
+    JNIEnv* env, jobject, jlong handle, jfloat x, jfloat y) {
+    return md::AndroidDocumentQueryBridge::areaInfo(env, handle, x, y);
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetBlockContainers(JNIEnv* env, jobject, jlong handle) {
+    return md::AndroidBlockContainerBridge::describe(env, md::AndroidDocumentHandleRegistry::acquire(handle));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nReplaceAccessibilityDocumentIdentities(
+    JNIEnv* env, jobject, jlong handle, jlong generation, jintArray nodeIds, jlongArray hostIds, jobjectArray stableIds) {
+    return md::AndroidDocumentAccessibilityBridge::replaceDocumentIdentities(env, handle, generation, nodeIds, hostIds, stableIds);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nSetAccessibilityDocumentIdentity(
+    JNIEnv* env, jobject, jlong handle, jlong generation, jint nodeId,
+    jlong hostId, jstring stableId) {
+    md::AndroidDocumentAccessibilityBridge::setDocumentIdentity(env, handle, generation, nodeId, hostId, stableId);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nClearAccessibilityDocumentIdentities(
+    JNIEnv*, jobject, jlong handle, jlong generation) {
+    md::AndroidDocumentAccessibilityBridge::clearDocumentIdentities(handle, generation);
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetAccessibilityNodes(JNIEnv* env, jobject, jlong handle) {
+    return md::AndroidDocumentAccessibilityBridge::nodes(env, handle);
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nFindText(JNIEnv* env, jobject, jlong handle, jstring query, jboolean caseSensitive, jint limit) {
+    return md::AndroidEventBridge::findText(env, handle, query, caseSensitive == JNI_TRUE, limit);
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPlaybackFrame(JNIEnv* env, jobject, jlong handle, jdouble progress, jint resumeSource) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    const auto frame = document ? document->playbackFrame(progress, resumeSource) : md::PlaybackFrame();
+    const auto& bindings = md::JNIRuntime::bindings().map;
+    md::JniScopedLocalRef<jobject> map(env, env->NewObject(bindings.type, bindings.construct));
+    if (!map.get()) return nullptr;
+    const md::JNIMapWriter writer(env, map.get());
+    writer.putDouble("progress", frame.progress);
+    writer.putDouble("total", frame.total);
+    writer.putFloat("height", static_cast<float>(frame.contentHeight));
+    writer.putFloat("rowTop", static_cast<float>(frame.rowTop));
+    writer.putInt("sourceEnd", frame.sourceEnd);
+    writer.putBoolean("complete", frame.complete);
+    writer.putString("text", frame.text);
+    std::vector<double> clips;
+    for (const auto& rect : frame.clips) clips.insert(clips.end(), {rect.x, rect.y, rect.width, rect.height});
+    writer.putDoubleArray("clips", clips);
+    return map.release();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nPreparePlayback(JNIEnv*, jobject, jlong handle) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    if (!document) return JNI_FALSE;
+    document->playbackFrame(0);
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetSourceContent(JNIEnv* env, jobject, jlong handle) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    return md::JNIValueBridge::toJavaString(env, document ? document->getSourceContent() : std::string());
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPresentationSourceEnd(JNIEnv*, jobject, jlong handle) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    return document ? static_cast<jlong>(document->getPresentationSourceEnd()) : -1L;
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetSummary(JNIEnv* env, jobject, jlong handle, jint lineLimit) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    const auto summary = document ? document->summarize(static_cast<size_t>(std::max(0, static_cast<int>(lineLimit)))) : md::TextSummary();
+    const auto& bindings = md::JNIRuntime::bindings().map;
+    md::JniScopedLocalRef<jobject> map(env, env->NewObject(bindings.type, bindings.construct));
+    if (!map.get()) return nullptr;
+    const md::JNIMapWriter writer(env, map.get());
+    writer.putString("text", summary.text);
+    writer.putFloat("contentHeight", static_cast<float>(summary.contentHeight));
+    writer.putInt("lineCount", static_cast<int>(summary.lineCount));
+    writer.putBoolean("truncated", summary.truncated);
+    return map.release();
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetHeadings(JNIEnv* env, jobject, jlong handle) {
+    md::JniScopedLocalRef<jclass> listClass(env, env->FindClass("java/util/ArrayList"));
+    if (!listClass.get()) return nullptr;
+    const jmethodID init = env->GetMethodID(listClass.get(), "<init>", "()V");
+    const jmethodID add = env->GetMethodID(listClass.get(), "add", "(Ljava/lang/Object;)Z");
+    if (!init || !add) return nullptr;
+    md::JniScopedLocalRef<jobject> list(env, env->NewObject(listClass.get(), init));
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    if (!list.get() || !document) return list.release();
+    const auto& bindings = md::JNIRuntime::bindings().map;
+    for (const auto& heading : document->getHeadings()) {
+        md::JniScopedLocalRef<jobject> map(env, env->NewObject(bindings.type, bindings.construct));
+        if (!map.get()) continue;
+        const md::JNIMapWriter writer(env, map.get());
+        writer.putString("identifier", heading.identifier);
+        writer.putString("title", heading.title);
+        writer.putInt("level", heading.level);
+        writer.putFloat("x", heading.rect.x);
+        writer.putFloat("y", heading.rect.y);
+        writer.putFloat("width", heading.rect.width);
+        writer.putFloat("height", heading.rect.height);
+        writer.putInt("sourceStart", heading.sourceRange.start);
+        writer.putInt("sourceEnd", heading.sourceRange.end);
+        env->CallBooleanMethod(list.get(), add, map.get());
+    }
+    return list.release();
+}

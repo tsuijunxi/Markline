@@ -1,0 +1,11 @@
+[
+  {
+    "name": "markline",
+    "attachName": "markline",
+    "path": "src/adapter/android/markline",
+    "groupId": "com.tsuijunxi.markline",
+    "components": [
+      "markline"
+    ]
+  }
+]

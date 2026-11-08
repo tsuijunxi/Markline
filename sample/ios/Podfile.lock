@@ -1,0 +1,31 @@
+PODS:
+  - Markline/Core (0.2.0)
+  - Markline/Extension (0.2.0):
+    - Markline/Core
+    - SDWebImage
+  - Markline/TextEngine (0.2.0):
+    - Markline/Core
+  - SDWebImage (5.21.7):
+    - SDWebImage/Core (= 5.21.7)
+  - SDWebImage/Core (5.21.7)
+
+DEPENDENCIES:
+  - Markline/Core (from `../../`)
+  - Markline/Extension (from `../../`)
+  - Markline/TextEngine (from `../../`)
+
+SPEC REPOS:
+  trunk:
+    - SDWebImage
+
+EXTERNAL SOURCES:
+  Markline:
+    :path: "../../"
+
+SPEC CHECKSUMS:
+  Markline: d59dcd40e23182c7aaeef0e0469658e2eb9d1551
+  SDWebImage: e9fc87c1aab89a8ab1bbd74eba378c6f53be8abf
+
+PODFILE CHECKSUM: c88cb59f26393e820f4500137f662bc0ddf03050
+
+COCOAPODS: 1.11.3

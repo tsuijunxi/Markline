@@ -1,0 +1,39 @@
+name: Platform Environment
+description: Report build, packaging, CocoaPods, Gradle, Xcode, or NDK environment problems
+title: "[Environment]: "
+labels: [platform, build, needs-triage]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - iOS CocoaPods
+        - iOS Xcode build
+        - Android Gradle
+        - Android NDK or CMake
+        - Release validation scripts
+        - Package publishing dry-run
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: Paste the command you ran. Remove machine-specific paths when possible.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Redacted Output
+      description: Paste the relevant error output. Remove private paths, credentials, and personal data.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Tool Versions
+      description: Include Xcode, CocoaPods, Ruby, Java, Gradle, Android SDK, NDK, Kotlin, and host OS versions when relevant.

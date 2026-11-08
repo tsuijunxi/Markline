@@ -1,0 +1,62 @@
+#pragma once
+
+#include "AndroidAssetFontProviderRuntime.h"
+#include "AndroidFontFamilyCatalog.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace md {
+
+enum class AndroidFontFallbackFailureKind {
+    None,
+    InvalidScalar,
+    CatalogUnavailable,
+    AssetLoadFailed,
+    StableIdentityMismatch,
+    CoverageMissing
+};
+
+using AndroidOwnedFontCoverage = std::function<bool(const AndroidOwnedFontBlob&, int32_t)>;
+
+struct AndroidFontFallbackAttempt {
+    AndroidFontCatalogCandidate candidate;
+    AndroidOwnedFontBlob font;
+    bool loaded = false;
+    bool stableIdentityMatched = false;
+    bool covered = false;
+    std::string diagnostic;
+};
+
+struct AndroidFontFallbackResolution {
+    AndroidFontCatalogRequest request;
+    int32_t codePoint = 0;
+    std::vector<AndroidFontFallbackAttempt> attempts;
+    AndroidOwnedFontBlob selectedFont;
+    AndroidFontMatchReason selectedReason = AndroidFontMatchReason::None;
+    std::string diagnostic;
+    AndroidFontFallbackFailureKind failureKind = AndroidFontFallbackFailureKind::None;
+
+    bool ready() const;
+};
+
+class AndroidFontFallbackResolver {
+public:
+    AndroidFontFallbackResolver(std::shared_ptr<const AndroidFontFamilyCatalog> catalog, std::shared_ptr<const std::unordered_map<std::string, AndroidOwnedFontBlob>> fonts, AndroidAssetFontProviderRuntime& runtime, AndroidOwnedFontCoverage coverage = AndroidOwnedFontCoverage());
+
+    AndroidFontFallbackResolution resolve(const AndroidFontCatalogRequest& request, int32_t codePoint) const;
+
+private:
+    std::shared_ptr<const AndroidFontFamilyCatalog> catalog_;
+    std::shared_ptr<const std::unordered_map<std::string, AndroidOwnedFontBlob>> fonts_;
+    AndroidAssetFontProviderRuntime& runtime_;
+    AndroidOwnedFontCoverage coverage_;
+};
+
+AndroidFontCatalogFace makeAndroidFontCatalogFace(const AndroidOwnedFontBlob& font, std::vector<std::string> scripts, std::vector<std::string> locales, bool defaultSans = false, bool emoji = false);
+
+}

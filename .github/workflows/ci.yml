@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    name: Release metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - run: ruby scripts/check_release.rb
+      - run: ruby scripts/check_dependencies.rb
+      - run: ruby scripts/tests/check_dependencies_test.rb
+      - run: ruby scripts/test_core_boundaries.rb
+      - run: ruby scripts/test_entity_source_mapping.rb
+      - run: ruby -c Markline.podspec
+
+  ios:
+    name: iOS build and tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - run: gem install cocoapods --no-document
+      - run: scripts/ci_ios.sh
+
+  android:
+    name: Android build and package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "11"
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-29" "build-tools;29.0.3" "cmake;3.10.2.4988404" "ndk;21.3.6528147"
+      - run: scripts/ci_android.sh
+
+  android-instrumentation:
+    name: Android instrumentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "11"
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-29" "build-tools;29.0.3" "cmake;3.10.2.4988404" "ndk;21.3.6528147"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: scripts/ci_android_instrumentation.sh

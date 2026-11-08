@@ -1,0 +1,275 @@
+package com.tsuijunxi.markline.api
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.SystemClock
+import android.util.TypedValue
+import android.view.View
+import android.widget.FrameLayout
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.tsuijunxi.markline.native_.utils.screenDensity
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class MarklinePlaybackTest {
+    @Test fun fractionalWidthViewPaintsInsideAWiderCanvas() {
+        MarklineInitializer.init(context.applicationContext as Application)
+        val param = MarklineParam("Viewport text", MLSize(200.75f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
+        requireNotNull(MarklineEngine.buildDocument(param)).use { document ->
+            main {
+                val view = MarklineView(context)
+                view.bindMarklineDocument(document)
+                val width = kotlin.math.round(200.75f * screenDensity).toInt()
+                val height = kotlin.math.ceil(document.getHeight() * screenDensity).toInt().coerceAtLeast(1)
+                view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                view.layout(0, 0, width, height)
+                val bitmap = Bitmap.createBitmap(width + 100, height, Bitmap.Config.ARGB_8888)
+                try {
+                    view.draw(Canvas(bitmap))
+                    val pixels = IntArray(bitmap.width * bitmap.height)
+                    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                    assertTrue("Fractional layout width must paint using the view width, not the wider canvas", pixels.any { android.graphics.Color.alpha(it) > 0 })
+                } finally {
+                    bitmap.recycle()
+                    view.release()
+                }
+            }
+        }
+    }
+    @Test fun independentRelayoutFlushesPendingAndTracksTheNewHeight() {
+        val first = build("First")
+        val latest = build("First latest content repeated long enough to occupy several lines before the end.")
+        val oldHeight = latest.getHeight().toFloat()
+        lateinit var view: MarklinePlaybackView
+        val done = java.util.concurrent.CountDownLatch(1)
+        var adopted = false
+        main {
+            view = MarklinePlaybackView(context); view.playbackEnabled = true
+            view.applyStreamUpdate(update(first, 1)); paint(view)
+            view.applyStreamUpdate(update(latest, 2, true))
+            val param = MarklineParam("ignored", MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(30f, TypedValue.COMPLEX_UNIT_DIP))
+            view.contentView.updateAppearance(param) { adopted = it; done.countDown() }
+        }
+        assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS)); assertTrue(adopted)
+        main {
+            assertFalse(view.isPlaying); assertTrue(view.isPlaybackComplete); assertTrue(view.displayHeight > oldHeight)
+            assertEquals(0L, first.getDocumentGeneration()); assertEquals(0L, latest.getDocumentGeneration())
+            val field = MarklineView::class.java.getDeclaredField("document").apply { isAccessible = true }
+            val rebuilt = field.get(view.contentView) as MarklineDocument
+            assertEquals(view.displayHeight, rebuilt.getHeight().toFloat(), 0.01f)
+            assertTrue(rebuilt.sourceContent().contains("latest content"))
+            view.release(); assertEquals(0L, rebuilt.getDocumentGeneration())
+        }
+    }
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private fun main(block: () -> Unit) {
+        var failure: Throwable? = null
+        instrumentation.runOnMainSync { try { block() } catch (error: Throwable) { failure = error } }
+        failure?.let { throw it }
+    }
+    private fun build(text: String): MarklineDocument {
+        MarklineInitializer.init(context.applicationContext as Application)
+        return requireNotNull(MarklineEngine.buildDocument(MarklineParam(text, MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))))
+    }
+    private fun update(document: MarklineDocument, revision: Long, final: Boolean = false) = MarklineStreamUpdate(revision, MarklineStreamRenderStatus.PUBLISHED, final, document)
+    private fun paint(view: MarklinePlaybackView): IntArray {
+        val width = (200 * screenDensity).toInt()
+        val height = kotlin.math.ceil(view.displayHeight * screenDensity).toInt().coerceAtLeast(1)
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, width, height)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        view.draw(canvas)
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        assertEquals(width, canvas.width)
+        bitmap.recycle()
+        return pixels
+    }
+    @Test fun unicodeProgressUsesExistingClustersWithoutRebuilding() {
+        build("A é 👨‍👩‍👧‍👦 שלום").use { document ->
+            val generation = document.getDocumentGeneration()
+            val first = document.playbackFrame(1.0)
+            assertEquals("A", first.text); assertFalse(first.complete)
+            val full = document.playbackFrame(Double.POSITIVE_INFINITY)
+            assertTrue(full.text.contains("👨‍👩‍👧‍👦"))
+            for (i in 0 until full.total.toInt()) {
+                val text = document.playbackFrame(i.toDouble()).text
+                assertFalse(text.contains("�"))
+                assertFalse(text.endsWith("\u200d"))
+                if (text.contains("👨")) assertTrue(text.contains("👨‍👩‍👧‍👦"))
+                assertFalse(text.endsWith("e"))
+            }
+            assertEquals(generation, document.getDocumentGeneration())
+        }
+    }
+    @Test fun finalCompletionIsIndependentOfNetworkAndFiresOnce() {
+        val document = build("Still revealing")
+        main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true
+            var completed = 0; view.playbackCompletionHandler = { completed++ }
+            view.applyStreamUpdate(update(document, 1)); view.showAll()
+            assertFalse(view.isPlaybackComplete); assertEquals(0, completed)
+            view.applyStreamUpdate(update(document, 2, true))
+            assertTrue(view.isPlaybackComplete); assertEquals(1, completed)
+            view.showAll(); view.advancePlayback(1.0); assertEquals(1, completed)
+            view.release()
+        }
+    }
+    @Test fun mixedMetricsAndAttachmentsDoNotShrinkTheVisibleHeight() {
+        for (text in listOf("Hello <sup>2</sup> and <sub>3</sub> text\n\nNext", "![Diagram](https://example.com/image.png)\n\nTail", "**Bold** [link](https://example.com) &amp; é 👨‍👩‍👧‍👦\n\nNext")) {
+            build(text).use { document ->
+                val total = document.playbackFrame(Double.POSITIVE_INFINITY).total.toInt()
+                var previous = 0f
+                for (i in 0..total) {
+                    val frame = document.playbackFrame(i.toDouble())
+                    assertTrue(frame.height + 0.01f >= previous); previous = frame.height
+                }
+            }
+        }
+    }
+    @Test fun preparedDocumentSupportsIndependentViewsAndClosedHandlesFailSafely() {
+        val document = build("ABCDEFG\n\nSecond")
+        assertTrue(document.preparePlayback())
+        main {
+            val a = MarklinePlaybackView(context); val b = MarklinePlaybackView(context)
+            a.playbackEnabled = true; b.playbackEnabled = true; a.bindDocument(document); b.bindDocument(document)
+            a.playbackRate = 10.0; b.playbackRate = 10.0
+            a.advancePlayback(0.1); b.advancePlayback(0.15); b.advancePlayback(0.1)
+            assertEquals("A", a.contentDescription); assertEquals("AB", b.contentDescription)
+            a.release(); b.release()
+        }
+        document.close(); assertFalse(document.preparePlayback()); assertTrue(document.playbackFrame(10.0).complete)
+    }
+    @Test fun codeTableAndQuotePixelsMatchImmediateAtCompletion() {
+        for (source in listOf("```text\nalpha\n\nomega\n```", "| A | B |\n|---|---|\n| C | D |\n| E | F |", "> quoted **words** and a link\n\nNext paragraph")) {
+            build(source).use { document -> main {
+                val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.bindDocument(document); view.playbackRate = 40.0
+                view.advancePlayback(0.1); assertTrue(paint(view).isNotEmpty())
+                view.showAll()
+                val immediate = MarklinePlaybackView(context); immediate.bindDocument(document)
+                assertArrayEquals(paint(immediate), paint(view))
+                view.release(); immediate.release()
+            } }
+        }
+    }
+    @Test fun codeBlankRowsAndTableRowsAreAtomic() {
+        build("```text\nalpha\n\nomega\n```").use { code ->
+            assertTrue(code.playbackFrame(3.0).clips.isEmpty())
+            val first = code.playbackFrame(4.0)
+            assertTrue(first.text.contains("alpha")); assertFalse(first.text.contains("omega"))
+            assertTrue(code.playbackFrame(8.0).height > first.height)
+            assertEquals(12.0, code.playbackFrame(Double.POSITIVE_INFINITY).total, 0.01)
+        }
+        build("| A | B |\n|---|---|\n| C | D |\n| E | F |").use { table ->
+            val row = table.playbackFrame(4.0)
+            assertTrue(row.text.contains("A")); assertTrue(row.text.contains("B")); assertFalse(row.text.contains("C")); assertFalse(row.complete)
+        }
+    }
+    @Test fun disabledByDefaultAndHostOwnedDocumentsRemainOpen() {
+        build("First\n\nSecond").use { document -> main {
+            val view = MarklinePlaybackView(context)
+            view.bindDocument(document)
+            assertFalse(view.isPlaying); assertEquals(document.getHeight().toFloat(), view.displayHeight, 0.01f)
+            view.playbackEnabled = true; assertTrue(view.isPlaying); assertEquals(0f, view.displayHeight, 0.01f)
+            view.release(); assertTrue(document.getDocumentGeneration() != 0L)
+        } }
+    }
+    @Test fun latestPendingClosesIntermediateAndDrainsIntoCompleteFinal() {
+        val a = build("First"); val b = build("First second"); val c = build("First second third")
+        main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true
+            assertTrue(view.applyStreamUpdate(update(a, 1)))
+            assertTrue(view.applyStreamUpdate(update(b, 2)))
+            assertTrue(view.applyStreamUpdate(update(c, 3, true)))
+            assertEquals(0L, b.getDocumentGeneration()); assertTrue(a.getDocumentGeneration() != 0L)
+            assertFalse(view.isPlaybackComplete)
+            view.playbackRate = 10000.0; view.advancePlayback(0.15)
+            assertEquals(0L, a.getDocumentGeneration()); assertTrue(c.getDocumentGeneration() != 0L)
+            view.showAll(); assertTrue(view.isPlaybackComplete)
+            view.release(); assertEquals(0L, c.getDocumentGeneration())
+        }
+    }
+    @Test fun pausedAndDelayedTicksDoNotAdvanceUnboundedText() {
+        build("ABCDEFGHIJKLMNO").use { document -> main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.bindDocument(document)
+            view.playbackRate = 10.0; view.playbackPaused = true
+            view.advancePlayback(30.0); assertEquals(0f, view.displayHeight, 0.01f)
+            view.playbackPaused = false; view.advancePlayback(30.0)
+            assertEquals("A", view.contentDescription); assertTrue(view.isPlaying)
+            view.playbackRate = Double.NaN; assertEquals(60.0, view.playbackRate, 0.01)
+            view.release()
+        } }
+    }
+    @Test fun sameLineCharactersDoNotNotifyHeightRepeatedly() {
+        build("ABCDEFGHIJKLMNO").use { document -> main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.bindDocument(document)
+            view.playbackRate = 10.0
+            var calls = 0; view.playbackChangeHandler = { _, _ -> calls++ }
+            view.advancePlayback(0.1); val height = view.displayHeight
+            view.advancePlayback(0.1); assertEquals(height, view.displayHeight, 0.01f); assertEquals(1, calls)
+            view.release()
+        } }
+    }
+    @Test fun replaceRejectsStaleAndDiscardsOldPendingOwnership() {
+        val a = build("Old"); val b = build("Old pending"); val c = build("Replacement")
+        main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true
+            view.applyStreamUpdate(update(a, 1)); view.applyStreamUpdate(update(b, 2))
+            view.applyStreamUpdate(update(c, 3), replacingContent = true)
+            assertEquals(0L, a.getDocumentGeneration()); assertEquals(0L, b.getDocumentGeneration())
+            assertFalse(view.applyStreamUpdate(update(c, 2)))
+            view.showAll(); view.release(); assertEquals(0L, c.getDocumentGeneration())
+        }
+    }
+    @Test fun revealingBlocksTouchAndExposesOnlyVisibleAccessibilityText() {
+        build("[Visible link](https://example.com)\n\nHidden tail").use { document -> main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.bindDocument(document)
+            view.advancePlayback(0.05)
+            assertFalse(view.contentDescription.toString().contains("Hidden"))
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, view.contentView.importantForAccessibility)
+            val event = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 1f, 1f, 0)
+            assertTrue(view.onInterceptTouchEvent(event)); event.recycle()
+            view.showAll(); assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, view.contentView.importantForAccessibility)
+            view.release()
+        } }
+    }
+    @Test fun pixelsAdvanceWithinTheSameRowAndFinallyMatchImmediateRendering() {
+        build("ABCDEFGHIJKLMNO\n\nHidden tail").use { document -> main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.bindDocument(document); view.playbackRate = 10.0
+            view.advancePlayback(0.1); val first = paint(view)
+            view.advancePlayback(0.1); val second = paint(view)
+            assertEquals(first.size, second.size); assertFalse(first.contentEquals(second))
+            view.showAll(); val final = paint(view)
+            val immediate = MarklinePlaybackView(context); immediate.bindDocument(document)
+            assertArrayEquals(paint(immediate), final)
+            view.release(); immediate.release()
+        } }
+    }
+    @Test fun detachStopsScheduledTicksAndReleaseDrainsOwnedResults() {
+        val document = build("Long content keeps the playback running for many timer ticks.")
+        val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        lateinit var view: MarklinePlaybackView
+        main {
+            view = MarklinePlaybackView(activity); view.playbackEnabled = true; view.playbackRate = 10.0
+            view.applyStreamUpdate(update(document, 1))
+            activity.setContentView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        SystemClock.sleep(200)
+        main {
+            assertTrue(view.displayHeight > 0)
+            (view.parent as android.view.ViewGroup).removeView(view)
+            val field = view.javaClass.getDeclaredField("scheduled").apply { isAccessible = true }
+            assertFalse(field.getBoolean(view))
+            view.release(); assertEquals(0L, document.getDocumentGeneration()); activity.finish()
+        }
+    }
+}

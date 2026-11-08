@@ -1,0 +1,45 @@
+name: Render Mismatch
+description: Report visual differences between Markline outputs, platforms, or native text engines
+title: "[Render Mismatch]: "
+labels: [rendering, needs-triage]
+body:
+  - type: textarea
+    id: fixture
+    attributes:
+      label: Markdown Fixture
+      description: Provide the smallest Markdown sample that shows the mismatch.
+      render: markdown
+    validations:
+      required: true
+  - type: dropdown
+    id: surfaces
+    attributes:
+      label: Compared Surfaces
+      options:
+        - RenderTree vs RenderSnapshot
+        - RenderPlan vs platform rendering
+        - iOS vs Android
+        - Markline vs browser or native text baseline
+        - Full render vs streaming render
+        - Selection or hit-test geometry
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Rendering
+      description: Describe line breaks, glyphs, selection rects, images, or custom views that should appear.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Rendering
+      description: Attach screenshots or redacted dumps where possible.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include platform version, device or simulator, font family, width, theme, RTL mode, and dynamic type scale.

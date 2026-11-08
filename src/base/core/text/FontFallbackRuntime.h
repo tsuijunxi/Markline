@@ -1,0 +1,148 @@
+#pragma once
+
+#include "FontFallbackPlan.h"
+#include "FriBidiResolver.h"
+#include "HarfBuzzShaperAdapter.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include <utility>
+
+namespace md {
+
+struct FontFallbackRuntimeOptions {
+    FontFallbackOptions fallbackOptions;
+    TextShaperOptions shaperOptions;
+    PlatformFontBridgeKind platform = PlatformFontBridgeKind::Unknown;
+    bool allowFallbackShaper = true;
+    bool requireRealShaping = false;
+    uint64_t fontGeneration = 0;
+    size_t maxBlobCacheEntries = 16;
+    size_t maxCoverageCacheEntries = 4096;
+    size_t maxShapingCacheEntries = 512;
+    size_t maxFallbackPlanCacheEntries = 512;
+    size_t maxBlobCacheBytes = 64 * 1024 * 1024;
+    size_t maxCoverageCacheBytes = 2 * 1024 * 1024;
+    size_t maxShapingCacheBytes = 16 * 1024 * 1024;
+    size_t maxFallbackPlanCacheBytes = 16 * 1024 * 1024;
+    std::shared_ptr<const BidiParagraph> paragraphBidi;
+    size_t paragraphTextOffset = 0;
+};
+
+struct FontFallbackRuntimeRun {
+    size_t textStart = 0;
+    size_t textEnd = 0;
+    std::string text;
+    SourceRange sourceRange;
+    FontFallbackCandidate font;
+    std::string stableFontId;
+    UnicodeScript script = UnicodeScript::Unknown;
+    TextDirection direction = TextDirection::LeftToRight;
+    unsigned int embeddingLevel = 0;
+    HarfBuzzAdapterResult shaping;
+};
+
+struct FontFallbackRuntimeProfile {
+    uint64_t bidiNanoseconds = 0;
+    uint64_t fontResolutionNanoseconds = 0;
+    uint64_t shapingNanoseconds = 0;
+};
+
+struct FontFallbackRuntimeResult {
+    InlineItem item;
+    BidiParagraph bidiParagraph;
+    std::vector<FontFallbackRuntimeRun> runs;
+    size_t missingGlyphCount = 0;
+    bool usedFriBidi = false;
+    bool usedRealShaping = false;
+    bool usedFallbackShaping = false;
+    size_t committedShapingTransactionCount = 0;
+    size_t abortedShapingTransactionCount = 0;
+    bool completeTextCoverage = false;
+    bool bidiSourceMapReady = false;
+    bool fontFallbackCommitReady = false;
+    bool fontIdentityReady = false;
+    bool ready = false;
+    FontFallbackRuntimeProfile profile;
+    std::vector<std::string> issues;
+};
+
+struct FontFallbackRuntimeStats {
+    size_t blobHits = 0;
+    size_t blobMisses = 0;
+    size_t coverageHits = 0;
+    size_t coverageMisses = 0;
+    size_t shapingHits = 0;
+    size_t shapingMisses = 0;
+    size_t fallbackPlanHits = 0;
+    size_t fallbackPlanMisses = 0;
+    size_t blobCacheBytes = 0;
+    size_t coverageCacheBytes = 0;
+    size_t shapingCacheBytes = 0;
+    size_t fallbackPlanCacheBytes = 0;
+};
+
+class FontFallbackRuntime {
+public:
+    FontFallbackRuntime(PlatformFontBlobProvider blobProvider = PlatformFontBlobProvider(), PlatformFontCoverageProvider coverageProvider = PlatformFontCoverageProvider());
+
+    FontFallbackRuntimeResult shapeParagraph(const InlineItem& item, const FontFallbackRuntimeOptions& options) const;
+    void clearCaches();
+    FontFallbackRuntimeStats stats() const;
+
+private:
+    HarfBuzzFontBlob resolveBlob(const PlatformFontBridgeRequest& request, const FontFallbackRuntimeOptions& options) const;
+    PlatformFontCoverageResult resolveCoverage(const PlatformFontCoverageRequest& request, const PlatformFontCoverageProvider& explicitProvider, const FontFallbackRuntimeOptions& options) const;
+    HarfBuzzAdapterResult shapeCached(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontRequest& fontRequest, const HarfBuzzFontProvider& provider, const HarfBuzzAdapterOptions& adapterOptions, const FontFallbackRuntimeOptions& cacheOptions) const;
+    FontFallbackResolverResult resolveFallbackCached(const std::string& text, const FontFallbackOptions& options, const PlatformFontCoverageProvider& coverageProvider, SourceRange sourceRange, const FontFallbackRuntimeOptions& cacheOptions) const;
+
+    // Caller holds mutex_. Values are immutable so copying/remapping can happen after unlocking.
+    template<class Value> struct Cache {
+        struct Entry { std::shared_ptr<const Value> value; size_t cost; };
+        std::unordered_map<std::string, Entry> entries;
+        size_t bytes = 0;
+
+        void trim(size_t count, size_t budget) {
+            while (!entries.empty() && (entries.size() > count || bytes > budget)) {
+                auto entry = entries.begin();
+                bytes -= entry->second.cost;
+                entries.erase(entry);
+            }
+        }
+        std::shared_ptr<const Value> find(const std::string& key, size_t count, size_t budget) {
+            if (!count || !budget) return {};
+            trim(count, budget);
+            auto found = entries.find(key);
+            return found == entries.end() ? nullptr : found->second.value;
+        }
+        void insert(const std::string& key, std::shared_ptr<const Value> value, size_t payloadBytes, size_t count, size_t budget) {
+            if (!value || !count || !budget) return;
+            const size_t cost = sizeof(Entry) + key.size() + payloadBytes;
+            auto old = entries.find(key);
+            if (old != entries.end()) { bytes -= old->second.cost; entries.erase(old); }
+            trim(count, budget);
+            if (cost > budget) return;
+            trim(count - 1, budget - cost);
+            entries.emplace(key, Entry{std::move(value), cost});
+            bytes += cost;
+        }
+        void clear() { entries.clear(); bytes = 0; }
+    };
+
+    PlatformFontBlobProvider blobProvider_;
+    PlatformFontCoverageProvider coverageProvider_;
+    mutable std::mutex mutex_;
+    mutable Cache<HarfBuzzFontBlob> blobCache_;
+    mutable Cache<PlatformFontCoverageResult> coverageCache_;
+    mutable Cache<HarfBuzzAdapterResult> shapingCache_;
+    mutable Cache<FontFallbackResolverResult> fallbackPlanCache_;
+    mutable FontFallbackRuntimeStats stats_;
+};
+
+
+}

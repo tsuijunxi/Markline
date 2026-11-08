@@ -1,0 +1,77 @@
+//
+//  MLViewController.m
+//  Markline
+//
+//  Created by tsuijunxi on 03/13/2026.
+// Copyright © 2023 tsuijunxi. All rights reserved.
+//
+
+#import "MLViewController.h"
+#import "MLDetailViewController.h"
+#import "MLPerformanceViewController.h"
+#import <Markline/Markline.h>
+#include <string>
+
+
+@interface MLViewController ()
+@property (nonatomic, strong) NSMutableArray *dataSource;
+@end
+
+@implementation MLViewController
+
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Markline Demo (Objective-C)";
+    [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"UITableViewCell"];
+    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染"].mutableCopy;
+    
+}
+
+
+#pragma mark - Table view data source
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 1;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.dataSource.count;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    return 44;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"UITableViewCell" forIndexPath:indexPath];
+    cell.textLabel.text = self.dataSource[indexPath.row];
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    switch (indexPath.row) {
+        case 0: {
+            MLDetailViewController *vc = [[MLDetailViewController alloc] init];
+            vc.plistName = @"markline_extended_grammar.plist";
+            [self.navigationController pushViewController:vc animated:YES];
+            break;
+        }
+        case 1: {
+            MLDetailViewController *vc = [[MLDetailViewController alloc] init];
+            vc.plistName = @"markline_production_gallery.plist";
+            [self.navigationController pushViewController:vc animated:YES];
+            break;
+        }
+        case 2: {
+            MLPerformanceViewController *vc = [[MLPerformanceViewController alloc] init];
+            [self.navigationController pushViewController:vc animated:YES];
+            break;
+        }
+            
+        default:
+            break;
+    }
+}
+
+@end

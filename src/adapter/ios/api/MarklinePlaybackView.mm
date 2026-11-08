@@ -1,0 +1,292 @@
+#import "MarklinePlaybackView.h"
+#import "MarklineView.h"
+#import "MarklineParam.h"
+#import "MarklineStream.h"
+#import <QuartzCore/QuartzCore.h>
+#include "RenderDocument.h"
+#include <cmath>
+
+static char MarklinePlaybackViewportContext;
+
+@interface MarklineDocument ()
+@property std::shared_ptr<md::RenderDocument> document;
+@end
+
+@interface MarklineView (PlaybackObservation)
+@property (nonatomic, copy) void (^willRebuildHandler)(void);
+@property (nonatomic, copy) void (^documentBoundHandler)(MarklineDocument *);
+@end
+
+// CADisplayLink retains its target; the clock must not keep its view alive.
+@interface MarklinePlaybackClock : NSObject
+@property (nonatomic, copy) void (^tick)(CADisplayLink *);
+- (void)displayLinkDidFire:(CADisplayLink *)link;
+@end
+
+@implementation MarklinePlaybackClock
+- (void)displayLinkDidFire:(CADisplayLink *)link { self.tick(link); }
+@end
+
+@interface MarklinePlaybackView ()
+@property (nonatomic, strong, readwrite) MarklineView *contentView;
+@property (nonatomic, strong) MarklineDocument *currentDocument;
+@property (nonatomic, strong) MarklineStreamUpdate *pendingUpdate;
+@property (nonatomic, strong) CADisplayLink *playbackDisplayLink;
+@property (nonatomic, strong) CAShapeLayer *revealMask;
+@property (nonatomic) md::PlaybackFrame playbackFrame;
+@property (nonatomic) NSTimeInterval lastTick;
+@property (nonatomic) uint64_t lastRevision;
+@property (nonatomic) BOOL sourceFinished;
+@property (nonatomic) BOOL applicationActive;
+@property (nonatomic) CGFloat documentWidth;
+@property (nonatomic) CGFloat notifiedHeight;
+@property (nonatomic) BOOL notifiedPlaying;
+@property (nonatomic) BOOL completionNotified;
+@property (nonatomic) CGFloat paintedHeight;
+@property (nonatomic, strong) NSHashTable<UIScrollView *> *observedScrollViews;
+@end
+
+@implementation MarklinePlaybackView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _playbackRate = 60;
+        _notifiedHeight = NAN;
+        _applicationActive = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+        self.clipsToBounds = YES;
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationStateChanged:) name:UIApplicationDidBecomeActiveNotification object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationStateChanged:) name:UIApplicationWillResignActiveNotification object:nil];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_playbackDisplayLink invalidate];
+    for (UIScrollView *scroll in _observedScrollViews) [scroll removeObserver:self forKeyPath:@"contentOffset" context:&MarklinePlaybackViewportContext];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (BOOL)isPlaying { return self.currentDocument && !_playbackFrame.complete; }
+
+- (BOOL)isPlaybackComplete { return self.sourceFinished && !self.isPlaying && !self.pendingUpdate; }
+
+- (CGFloat)displayHeight { return self.playbackEnabled && !_playbackFrame.complete ? _playbackFrame.contentHeight : self.currentDocument.height; }
+
+- (CGSize)intrinsicContentSize { return CGSizeMake(self.currentDocument.width, self.displayHeight); }
+
+- (void)setPlaybackRate:(double)rate { if (NSThread.isMainThread) _playbackRate = std::isfinite(rate) && rate > 0 ? MIN(rate, 10000) : 60; }
+
+- (void)setPlaybackEnabled:(BOOL)enabled {
+    if (!NSThread.isMainThread || _playbackEnabled == enabled) return;
+    _playbackEnabled = enabled;
+    [self.contentView cancelSelection];
+    [self.contentView clearSearchHighlights];
+    if (!enabled) [self showAll];
+    else if (self.currentDocument) { self.playbackFrame = self.currentDocument.document->playbackFrame(0); [self updatePresentation]; }
+}
+
+- (void)setPlaybackPaused:(BOOL)paused {
+    if (!NSThread.isMainThread) return;
+    _playbackPaused = paused;
+    [self updateClock];
+}
+
+- (void)bindDocument:(MarklineDocument *)document {
+    if (!NSThread.isMainThread || !document.document) return;
+    [self stopClock];
+    self.pendingUpdate = nil;
+    self.lastRevision = 0;
+    self.sourceFinished = YES;
+    self.completionNotified = NO;
+    [self installDocument:document resumeSource:-1];
+}
+
+- (void)installDocument:(MarklineDocument *)document resumeSource:(int)source {
+    // Resume by source position so newly appended revisions do not replay visible rows.
+    self.currentDocument = document;
+    self.documentWidth = std::isfinite(document.param.maxWidth) && document.param.maxWidth > 0 ? document.param.maxWidth : document.width;
+    if (self.contentView) [self.contentView bindDocument:document];
+    else {
+        self.contentView = [[MarklineView alloc] initWithDocument:document];
+        [self addSubview:self.contentView];
+        __weak MarklinePlaybackView *weakSelf = self;
+        self.contentView.willRebuildHandler = ^{
+            MarklinePlaybackView *view = weakSelf;
+            if (view.isPlaying || view.pendingUpdate) [view showAll];
+        };
+        self.contentView.documentBoundHandler = ^(MarklineDocument *rebuilt) {
+            MarklinePlaybackView *view = weakSelf;
+            if (!view.currentDocument || view.currentDocument.document == rebuilt.document) return;
+            view.currentDocument = rebuilt;
+            view.documentWidth = rebuilt.param.maxWidth;
+            view.playbackFrame = md::PlaybackFrame();
+            [view updatePresentation];
+        };
+    }
+    self.contentView.summaryLineLimit = 0;
+    self.playbackFrame = document.document->playbackFrame(self.playbackEnabled ? 0 : INFINITY, source);
+    [self updatePresentation];
+}
+
+- (BOOL)applyStreamUpdate:(MarklineStreamUpdate *)update replacingContent:(BOOL)replacing {
+    if (!NSThread.isMainThread || !update.isPublished || !update.document.document || update.revision <= self.lastRevision) return NO;
+    self.lastRevision = update.revision;
+    self.completionNotified = NO;
+    self.sourceFinished = update.isFinal;
+    const std::string previous = self.currentDocument ? self.currentDocument.document->getSourceContent() : std::string();
+    const std::string next = update.document.document->getSourceContent();
+    const BOOL append = next.size() >= previous.size() && next.compare(0, previous.size(), previous) == 0;
+    if (replacing || !append || !self.currentDocument) {
+        self.pendingUpdate = nil;
+        [self installDocument:update.document resumeSource:-1];
+    } else if (self.isPlaying && self.playbackEnabled) {
+        self.pendingUpdate = update;
+    } else {
+        const int offset = _playbackFrame.sourceEnd;
+        self.pendingUpdate = nil;
+        [self installDocument:update.document resumeSource:offset];
+    }
+    return YES;
+}
+
+- (void)advancePlayback:(NSTimeInterval)elapsed {
+    if (!NSThread.isMainThread || !self.playbackEnabled || self.playbackPaused || !self.isPlaying || !std::isfinite(elapsed) || elapsed <= 0) return;
+    self.playbackFrame = self.currentDocument.document->playbackFrame(_playbackFrame.progress + MIN(elapsed, 0.15) * self.playbackRate);
+    if (_playbackFrame.complete && self.pendingUpdate) {
+        MarklineDocument *next = self.pendingUpdate.document;
+        const int offset = _playbackFrame.sourceEnd;
+        self.pendingUpdate = nil;
+        [self installDocument:next resumeSource:offset];
+    } else [self updatePresentation];
+}
+
+- (void)showAll {
+    if (!NSThread.isMainThread) return;
+    [self stopClock];
+    if (self.pendingUpdate) {
+        MarklineDocument *next = self.pendingUpdate.document;
+        self.pendingUpdate = nil;
+        [self installDocument:next resumeSource:INT_MAX];
+        return;
+    }
+    if (self.currentDocument) self.playbackFrame = self.currentDocument.document->playbackFrame(INFINITY);
+    [self updatePresentation];
+}
+
+- (void)updatePresentation {
+    // Reveal one immutable publication; unrevealed text is neither interactive nor accessible.
+    const BOOL revealing = self.playbackEnabled && self.isPlaying;
+    self.contentView.userInteractionEnabled = !revealing;
+    self.contentView.accessibilityElementsHidden = revealing;
+    self.isAccessibilityElement = revealing;
+    self.accessibilityLabel = revealing ? ([[NSString alloc] initWithBytes:_playbackFrame.text.data() length:_playbackFrame.text.size() encoding:NSUTF8StringEncoding] ?: @"") : nil;
+    if (revealing) {
+        if (!self.revealMask) self.revealMask = [CAShapeLayer layer];
+        CGMutablePathRef path = CGPathCreateMutable();
+        for (const auto& rect : _playbackFrame.clips) CGPathAddRect(path, nullptr, CGRectMake(rect.x, rect.y, rect.width, rect.height));
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        self.revealMask.path = path;
+        self.contentView.layer.mask = self.revealMask;
+        [CATransaction commit]; CGPathRelease(path);
+    } else self.contentView.layer.mask = nil;
+    const BOOL heightChanged = !std::isfinite(self.notifiedHeight) || fabs(self.notifiedHeight - self.displayHeight) > 0.01;
+    const BOOL stateChanged = self.notifiedPlaying != self.isPlaying;
+    if (heightChanged) { [self invalidateIntrinsicContentSize]; [self setNeedsLayout]; }
+    if (self.displayHeight > self.paintedHeight) [self.contentView setNeedsDisplayInRect:CGRectMake(0, MAX(0, self.paintedHeight - 1), self.bounds.size.width, self.displayHeight - self.paintedHeight + 2)];
+    self.paintedHeight = self.displayHeight;
+    [self updateClock];
+    if (heightChanged || stateChanged) {
+        self.notifiedHeight = self.displayHeight;
+        self.notifiedPlaying = self.isPlaying;
+        if (self.playbackChangeHandler) self.playbackChangeHandler(self.isPlaying, self.displayHeight);
+    }
+    if (self.isPlaybackComplete && !self.completionNotified) {
+        self.completionNotified = YES;
+        if (self.playbackCompletionHandler) self.playbackCompletionHandler();
+    }
+}
+
+- (void)stopClock { [self.playbackDisplayLink invalidate]; self.playbackDisplayLink = nil; self.lastTick = 0; }
+
+- (void)updateClock {
+    if (!self.playbackEnabled || !self.isPlaying || self.playbackPaused || !self.window || !self.applicationActive || ![self isInViewport] || UIAccessibilityIsReduceMotionEnabled()) {
+        [self stopClock];
+        if (self.isPlaying && UIAccessibilityIsReduceMotionEnabled()) [self showAll];
+        return;
+    }
+    if (self.playbackDisplayLink) return;
+    self.lastTick = 0;
+    __weak MarklinePlaybackView *weakSelf = self;
+    MarklinePlaybackClock *clock = [MarklinePlaybackClock new];
+    clock.tick = ^(CADisplayLink *link) {
+        MarklinePlaybackView *view = weakSelf;
+        if (!view) { [link invalidate]; return; }
+        NSTimeInterval elapsed = view.lastTick > 0 ? link.timestamp - view.lastTick : link.duration;
+        view.lastTick = link.timestamp;
+        [view advancePlayback:elapsed];
+    };
+    self.playbackDisplayLink = [CADisplayLink displayLinkWithTarget:clock selector:@selector(displayLinkDidFire:)];
+    self.playbackDisplayLink.preferredFramesPerSecond = 60;
+    [self.playbackDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (void)applicationStateChanged:(NSNotification *)notification {
+    self.applicationActive = [notification.name isEqualToString:UIApplicationDidBecomeActiveNotification];
+    [self updateClock];
+}
+
+- (BOOL)isInViewport {
+    if (self.hidden || !self.window) return NO;
+    CGRect visible = [self convertRect:CGRectMake(0, 0, self.bounds.size.width, MAX(1, self.bounds.size.height)) toView:self.window];
+    visible = CGRectIntersection(visible, self.window.bounds);
+    for (UIView *view = self.superview; view; view = view.superview) {
+        if (view.hidden) return NO;
+        if (view.clipsToBounds) visible = CGRectIntersection(visible, [view convertRect:view.bounds toView:self.window]);
+    }
+    return !CGRectIsNull(visible) && !CGRectIsEmpty(visible);
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    for (UIScrollView *scroll in self.observedScrollViews) [scroll removeObserver:self forKeyPath:@"contentOffset" context:&MarklinePlaybackViewportContext];
+    self.observedScrollViews = [NSHashTable weakObjectsHashTable];
+    if (self.window) for (UIView *view = self.superview; view; view = view.superview) if ([view isKindOfClass:UIScrollView.class]) {
+        UIScrollView *scroll = (UIScrollView *)view;
+        [self.observedScrollViews addObject:scroll];
+        [scroll addObserver:self forKeyPath:@"contentOffset" options:0 context:&MarklinePlaybackViewportContext];
+    }
+    [self updateClock];
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context == &MarklinePlaybackViewportContext) [self updateClock];
+    else [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
+
+- (void)setHidden:(BOOL)hidden { [super setHidden:hidden]; [self updateClock]; }
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.isPlaying && self.bounds.size.width > 0 && fabs(self.bounds.size.width - self.documentWidth) > 0.5) [self showAll];
+    self.contentView.frame = CGRectMake(0, 0, self.bounds.size.width, MAX(self.currentDocument.height, self.displayHeight));
+    [self updateClock];
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return hit && self.playbackEnabled && self.isPlaying ? self : hit;
+}
+
+- (void)releaseContent {
+    if (!NSThread.isMainThread) return;
+    [self stopClock];
+    self.pendingUpdate = nil;
+    [self.contentView removeFromSuperview];
+    self.contentView = nil;
+    self.currentDocument = nil;
+    self.playbackFrame = md::PlaybackFrame();
+    self.sourceFinished = NO;
+    self.lastRevision = 0;
+    [self updatePresentation];
+}
+@end

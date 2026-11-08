@@ -1,0 +1,28 @@
+//
+//  DocSyntaxNode.h
+//  Markline
+//
+//  Created by tsuijunxi on 18/3/2026.
+//
+
+#ifndef DocSyntaxNode_H
+#define DocSyntaxNode_H
+
+#include "SyntaxNode.h"
+
+namespace md { class SpecNode; }
+
+namespace md {
+class DocSyntaxNode : public SyntaxNode {
+protected:
+    std::shared_ptr<SyntaxNode> cloneShallow() const override {
+        return std::make_shared<DocSyntaxNode>(*this);
+    }
+public:
+    DocSyntaxNode(const std::string &name, const std::map<std::string, std::string> &attributes) : SyntaxNode(name, attributes) {}
+
+    virtual std::shared_ptr<SpecNode> buildSpecNode() override;
+};
+
+}
+#endif /* DocSyntaxNode_H */

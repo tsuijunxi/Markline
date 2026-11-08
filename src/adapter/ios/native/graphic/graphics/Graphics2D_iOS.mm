@@ -1,0 +1,317 @@
+//
+//  Graphics2D_iOS.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 19/3/2026.
+//
+
+#include "Graphics2D_iOS.h"
+#include "Font_iOS.h"
+#include "ColorUtil.h"
+#include "MLImageView_iOS.h"
+#include "RenderPlanPainter.h"
+
+#include <algorithm>
+#include <limits>
+#include <utility>
+
+
+namespace md {
+
+CGRect Graphics2D_iOS::visibleRect(UIView* view) {
+    CGRect visible = view.bounds;
+    for (UIView* ancestor = view.superview; ancestor; ancestor = ancestor.superview) {
+        if (ancestor.clipsToBounds || ancestor == view.window) visible = CGRectIntersection(visible, [view convertRect:ancestor.bounds fromView:ancestor]);
+    }
+    return CGRectIsNull(visible) ? CGRectZero : visible;
+}
+
+RenderPlanPaintResult Graphics2D_iOS::paint(const std::shared_ptr<const RenderPlan>& requestedPlan, double originX, double originY, const FrameRect* clip, PaintMode mode) {
+    // Custom-view callbacks can replace the host's current plan during painting.
+    const std::shared_ptr<const RenderPlan> plan = requestedPlan;
+    if (!plan) {
+        RenderPlanPaintResult rejected;
+        rejected.mode = mode;
+        rejected.publishable = false;
+        rejected.publicationOutcome = TextPublicationOutcome::Discarded;
+        rejected.stableLineFailureReason = "render-plan-unavailable";
+        return rejected;
+    }
+    if (mode == PaintMode::Validate) return RenderPlanPainter(*plan, *this, originX, originY, clip, mode).paint();
+    if (!_context || !_color || !_color->_color) {
+        RenderPlanPaintResult rejected;
+        rejected.totalCommands = plan->commandCount();
+        rejected.retainedGlyphFailures = plan->retainedGlyphSummary().commandCount;
+        rejected.publishable = false;
+        rejected.publicationOutcome = TextPublicationOutcome::Discarded;
+        rejected.stableLineFailureReason = "canvas-unavailable";
+        return rejected;
+    }
+
+    RetainedGlyphPaintOptions options;
+    options.currentFontGeneration = plan->retainedGlyphSummary().fontGeneration;
+    const GenerationObserverNotification receipt = PlatformFontProvider::lastGenerationNotification();
+    options.currentProviderRolloverGeneration = receipt.generation;
+    options.currentProviderRolloverSequence = receipt.sequence;
+    setGlyphPainting(PlatformFontProvider::glyphFontResolver(), options);
+
+    beginViewMountTransaction();
+    RenderPlanPaintResult preflight = RenderPlanPainter(*plan, *this, originX, originY, clip, PaintMode::Validate).paint();
+    if (!preflight.publishable || preflight.retainedGlyphFailures != 0) {
+        preflight.publishable = false;
+        if (preflight.publicationOutcome == TextPublicationOutcome::Committed) preflight.publicationOutcome = TextPublicationOutcome::Discarded;
+        finishViewMountTransaction(false);
+        return preflight;
+    }
+
+    // UIKit owns the backing store; paint with the already-bound canvas state.
+    const auto previousColor = _color;
+    const auto previousFont = _font;
+    const CGAffineTransform previousTextMatrix = CGContextGetTextMatrix(_context);
+    CGContextSaveGState(_context);
+    setColor(_color);
+    RenderPlanPaintResult painted = RenderPlanPainter(*plan, *this, originX, originY, clip).paint();
+    _color = previousColor;
+    _font = previousFont;
+    CGContextRestoreGState(_context);
+    CGContextSetTextMatrix(_context, previousTextMatrix);
+
+    if (painted.paintedCommands() != preflight.paintedCommands() || painted.retainedGlyphFailures != 0) {
+        painted.publishable = false;
+        if (painted.stableLineFailureReason.empty()) painted.stableLineFailureReason = "paint-preflight-mismatch";
+    }
+    if (!painted.publishable && painted.publicationOutcome == TextPublicationOutcome::Committed) painted.publicationOutcome = TextPublicationOutcome::Discarded;
+    finishViewMountTransaction(painted.publishable);
+    return painted;
+}
+
+Graphics2D_iOS::Graphics2D_iOS(CGContextRef context, CGFloat scale) : _scale(scale) {
+    fontResolver_ = PlatformFontProvider::glyphFontResolver();
+    _context = context;
+    _font = std::make_shared<Font_iOS>("Serif", Font::PLAIN, 12);
+    _color = std::static_pointer_cast<Color_iOS>(ColorUtil::Instance().RED);
+    _mountedViews = [[NSMutableArray alloc] init];
+    _pendingViews = [[NSMutableArray alloc] init];
+    _mountedViewFrames = [[NSMutableArray alloc] init];
+    _pendingViewFrames = [[NSMutableArray alloc] init];
+    if (context) {
+        CGContextRetain(context);
+        CGContextSetStrokeColorWithColor(context, NULL);
+        CGContextSetFillColorWithColor(context, _color->_color);
+        CGContextScaleCTM(context, _scale, _scale);
+    }
+}
+
+Graphics2D_iOS::Graphics2D_iOS(CGContextRef context) : Graphics2D_iOS(context, 1.f) {
+}
+
+Graphics2D_iOS::Graphics2D_iOS() : Graphics2D_iOS(NULL, [UIScreen mainScreen].scale) {
+}
+
+Graphics2D_iOS::~Graphics2D_iOS() {
+    if(_context) CGContextRelease(_context);
+}
+
+void Graphics2D_iOS::setContext(CGContextRef context) {
+    if (_context == context) return;
+    if (_context) CGContextRelease(_context);
+    _context = context;
+    if (_context) CGContextRetain(_context);
+}
+
+void Graphics2D_iOS::setColor(const std::shared_ptr<Color>& color) {
+    std::shared_ptr<Color_iOS> nativeColor = std::dynamic_pointer_cast<Color_iOS>(color);
+    if (!nativeColor) return;
+    _color = std::move(nativeColor);
+    if (!_context) return;
+    CGContextSetStrokeColorWithColor(_context, _color->_color);
+    CGContextSetFillColorWithColor(_context, _color->_color);
+}
+
+bool Graphics2D_iOS::clipBounds(FrameRect& bounds) const {
+    if (!_context) return false;
+    const CGRect clip = CGContextGetClipBoundingBox(_context);
+    bounds = {clip.origin.x, clip.origin.y, clip.size.width, clip.size.height};
+    return true;
+}
+
+void Graphics2D_iOS::setGlyphPainting(GlyphFontCreateResolver resolver, RetainedGlyphPaintOptions options) {
+    fontResolver_ = resolver ? std::move(resolver) : PlatformFontProvider::glyphFontResolver();
+    glyphOptions_ = options;
+}
+
+GlyphPaintResult Graphics2D_iOS::drawGlyphRun(const GlyphRunPaintRequest& request, PaintMode mode) {
+    GlyphPaintResult result;
+    result.retainedGlyphFailure = true;
+    if (!request.valid()) return result;
+    if (glyphOptions_.currentFontGeneration != 0 && request.fontGeneration != glyphOptions_.currentFontGeneration) return result;
+    if (glyphOptions_.currentProviderRolloverSequence != 0 && (request.providerRolloverSequence != glyphOptions_.currentProviderRolloverSequence || request.providerRolloverGeneration != glyphOptions_.currentProviderRolloverGeneration)) {
+        result.providerReceiptMismatch = true;
+        result.status = GlyphPaintStatus::Retry;
+        return result;
+    }
+    if (request.containsColorGlyphs && !glyphOptions_.supportsColorGlyphs) return result;
+    if (!fontResolver_) return result;
+
+    const GlyphRunPaintContract& contract = *request.run;
+    ResolvedGlyphFont resolved = fontResolver_(request.stableFontId, contract.fontSize, request.fontGeneration);
+    if (!resolved.font) return result;
+    if (resolved.stableFontId != request.stableFontId || resolved.fontGeneration != request.fontGeneration || (!_context && mode == PaintMode::Draw)) {
+        CFRelease(resolved.font);
+        return result;
+    }
+
+    std::vector<CGGlyph> glyphs;
+    std::vector<CGPoint> positions;
+    glyphs.reserve(contract.glyphs.size());
+    positions.reserve(contract.glyphs.size());
+    for (const GlyphPaintSpan& glyph : contract.glyphs) {
+        if (glyph.glyphId > std::numeric_limits<CGGlyph>::max()) {
+            CFRelease(resolved.font);
+            return result;
+        }
+        glyphs.push_back(static_cast<CGGlyph>(glyph.glyphId));
+        positions.push_back(CGPointMake(request.originX + glyph.x, request.originY + glyph.y));
+    }
+    if (mode == PaintMode::Draw) {
+        // The text matrix must be restored separately from graphics state.
+        const CGAffineTransform previousTextMatrix = CGContextGetTextMatrix(_context);
+        CGContextSaveGState(_context);
+        const CGFloat baseline = request.originY + contract.baselineY;
+        CGAffineTransform textMatrix = CGAffineTransformTranslate(CGAffineTransformIdentity, 0.0, baseline * 2.0);
+        textMatrix = CGAffineTransformScale(textMatrix, 1.0, -1.0);
+        CGContextSetTextMatrix(_context, textMatrix);
+        CTFontDrawGlyphs(resolved.font, glyphs.data(), positions.data(), glyphs.size(), _context);
+        CGContextRestoreGState(_context);
+        CGContextSetTextMatrix(_context, previousTextMatrix);
+    }
+    CFRelease(resolved.font);
+    result.status = GlyphPaintStatus::Painted;
+    result.retainedGlyphFailure = false;
+    return result;
+}
+
+std::shared_ptr<Color> Graphics2D_iOS::getColor() {
+    return _color;
+}
+
+std::shared_ptr<Font> Graphics2D_iOS::getFont() {
+    return _font;
+}
+
+void Graphics2D_iOS::setFont(const std::shared_ptr<Font>& font) {
+    std::shared_ptr<Font_iOS> nativeFont = std::dynamic_pointer_cast<Font_iOS>(font);
+    if (nativeFont) _font = std::move(nativeFont);
+}
+
+void Graphics2D_iOS::fillRect(double x, double y, double width, double height) {
+    if (!_context) return;
+    CGContextFillRect(_context, CGRectMake(x, y, width, height));
+}
+
+void Graphics2D_iOS::fillRoundedRect(double x, double y, double width, double height, double radiusX, double radiusY) {
+    if (!_context) return;
+    CGPathRef path = CGPathCreateWithRoundedRect(CGRectMake(x, y, width, height), radiusX, radiusY, nullptr);
+    CGContextAddPath(_context, path);
+    CGContextFillPath(_context);
+    CGPathRelease(path);
+}
+
+void Graphics2D_iOS::beginViewMountTransaction() {
+    [_pendingViews removeAllObjects];
+    [_pendingViewFrames removeAllObjects];
+    [_mountedViewFrames removeAllObjects];
+    for (UIView *view in _mountedViews) [_mountedViewFrames addObject:[NSValue valueWithCGRect:view.frame]];
+}
+
+void Graphics2D_iOS::finishViewMountTransaction(bool publishable) {
+    if (!publishable) {
+        for (NSUInteger index = 0; index < _mountedViews.count; ++index) _mountedViews[index].frame = _mountedViewFrames[index].CGRectValue;
+        [_pendingViews removeAllObjects];
+        [_pendingViewFrames removeAllObjects];
+        [_mountedViewFrames removeAllObjects];
+        return;
+    }
+    for (UIView *view in _mountedViews) {
+        if (![_pendingViews containsObject:view]) [view removeFromSuperview];
+    }
+    for (NSUInteger index = 0; index < _pendingViews.count; ++index) {
+        UIView *view = _pendingViews[index];
+        view.frame = _pendingViewFrames[index].CGRectValue;
+        if (view.superview != parentView) {
+            [view removeFromSuperview];
+            [parentView addSubview:view];
+        }
+        if ([view isKindOfClass:MLImageView_iOS.class]) [(MLImageView_iOS *)view prepareForDisplay];
+        [parentView bringSubviewToFront:view];
+    }
+    [_mountedViews setArray:_pendingViews];
+    [_mountedViewFrames removeAllObjects];
+    [_pendingViewFrames removeAllObjects];
+}
+
+
+bool Graphics2D_iOS::draw(const GraphicsTextPaint& paint) {
+    if (!_context || !_font || !_font->nativeFont()) return false;
+    NSString *utf8String = [NSString stringWithCString:paint.text.c_str() encoding:NSUTF8StringEncoding];
+    if (!utf8String) return false;
+    NSMutableAttributedString *attributedString = [[NSMutableAttributedString alloc] initWithString:utf8String];
+    const NSRange fullRange = NSMakeRange(0, attributedString.length);
+    [attributedString addAttribute:(__bridge NSString *)kCTFontAttributeName value:(__bridge id)_font->nativeFont() range:fullRange];
+    if (_color && _color->_color) {
+        [attributedString addAttribute:(__bridge NSString *)kCTForegroundColorAttributeName value:(__bridge id)_color->_color range:fullRange];
+    }
+    for (const TextSpan& span : paint.spans) {
+        if (!span.hasForegroundColor || span.endUtf16 <= span.startUtf16) continue;
+        const NSUInteger start = span.startUtf16;
+        const NSUInteger end = span.endUtf16;
+        if (start >= attributedString.length) continue;
+        const NSRange range = NSMakeRange(start, std::min<NSUInteger>(end - start, attributedString.length - start));
+        CGColorRef color = createColor(span.foregroundRGBA);
+        [attributedString addAttribute:(__bridge NSString *)kCTForegroundColorAttributeName value:(__bridge id)color range:range];
+        CGColorRelease(color);
+    }
+    if (paint.clipped) {
+        CGContextSaveGState(_context);
+        CGContextClipToRect(_context, CGRectMake(paint.clipX, paint.clipY, paint.clipWidth, paint.clipHeight));
+    }
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attributedString);
+    CGContextSaveGState(_context);
+    CGContextSetTextPosition(_context, paint.x, paint.baseline);
+    CTLineDraw(line, _context);
+    CGContextRestoreGState(_context);
+    CFRelease(line);
+    if (paint.clipped) CGContextRestoreGState(_context);
+    return true;
+}
+
+CGColorRef Graphics2D_iOS::createColor(uint32_t rgba) {
+    const CGFloat components[] = {static_cast<CGFloat>((rgba >> 16) & 0xff) / 255.0, static_cast<CGFloat>((rgba >> 8) & 0xff) / 255.0,
+        static_cast<CGFloat>(rgba & 0xff) / 255.0, static_cast<CGFloat>((rgba >> 24) & 0xff) / 255.0};
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGColorRef color = CGColorCreate(colorSpace, components);
+    CGColorSpaceRelease(colorSpace);
+    return color;
+}
+
+
+void Graphics2D_iOS::draw(const std::shared_ptr<View>& view) {
+    if (!view) return;
+    UIView *nativeView = (__bridge UIView *)view->getNativeView();
+    const CGRect frame = nativeView.frame;
+    if ([nativeView isKindOfClass:MLImageView_iOS.class]) {
+        // Keep requests and decoded images alive across immutable document revisions.
+        for (UIView *mounted in _mountedViews) {
+            if (mounted.superview == parentView && ![_pendingViews containsObject:mounted] && [mounted isKindOfClass:MLImageView_iOS.class] && [(MLImageView_iOS *)mounted canReuseForImageView:(MLImageView_iOS *)nativeView]) {
+                nativeView = mounted;
+                break;
+            }
+        }
+    }
+    if (nativeView && ![_pendingViews containsObject:nativeView]) {
+        [_pendingViews addObject:nativeView];
+        [_pendingViewFrames addObject:[NSValue valueWithCGRect:frame]];
+    }
+}
+
+} // namespace md

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<string># JavaScript 代码块
+```js
+const greeting = "hello";
+function add(a, b) {
+  return a + b;
+}
+```</string>
+	<string># TypeScript 代码块
+```typescript
+type User = { name: string; score: number };
+const 用户: User = { name: "tsuijunxi", score: 42 };
+console.log(用户.name);
+```</string>
+	<string># Python 代码块
+```python
+def greet(name: str) -&gt; str:
+    message = f"hello, {name}"
+    return message
+```</string>
+	<string># JSON 代码块
+```json
+{
+  "name": "Markline",
+  "features": ["parse", "layout", "events"],
+  "enabled": true
+}
+```</string>
+	<string># C 代码块
+```c
+#include &lt;stdio.h&gt;
+#define MARKLINE_ENABLED 1
+
+static int add(int left, int right) {
+    // Keep indentation and comments visible.
+    return left + right;
+}
+
+int main(void) {
+    const char* label = "Markline";
+    printf("%s: %d\n", label, add(20, 22));
+    return 0;
+}
+```</string>
+	<string># C++ 代码块
+```cpp
+#include &lt;string&gt;
+const char* value = R"(literal
+line two)";
+```</string>
+	<string># 缩进代码块
+    line one
+    line two
+    preserve    spacing</string>
+	<string># 可横向滚动代码块
+```text
+This line is intentionally long enough to exercise horizontal overflow and soft-wrap mapping: 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
+```</string>
+</array>
+</plist>

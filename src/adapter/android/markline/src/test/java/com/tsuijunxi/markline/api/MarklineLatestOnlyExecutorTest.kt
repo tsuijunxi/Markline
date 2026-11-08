@@ -1,0 +1,57 @@
+package com.tsuijunxi.markline.api
+
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class MarklineLatestOnlyExecutorTest {
+    @Test fun rejectsAccessOutsideItsWorker() {
+        val executor = MarklineLatestOnlyExecutor("build-test")
+        val completed = CountDownLatch(1)
+        val failure = AtomicReference<Throwable>()
+        try {
+            try {
+                executor.checkWorkerThread()
+                fail("Caller is not the build worker")
+            } catch (_: IllegalStateException) {}
+            executor.execute(Runnable {
+                try { executor.checkWorkerThread() }
+                catch (error: Throwable) { failure.set(error) }
+                finally { completed.countDown() }
+            })
+            assertTrue(completed.await(5, TimeUnit.SECONDS))
+            assertNull(failure.get())
+        } finally { executor.shutdownNow() }
+    }
+
+    @Test fun distinguishesExecutorsWithTheSameThreadName() {
+        val first = MarklineLatestOnlyExecutor("same-build-name")
+        val second = MarklineLatestOnlyExecutor("same-build-name")
+        val ready = CountDownLatch(1)
+        val completed = CountDownLatch(1)
+        val failure = AtomicReference<Throwable>()
+        try {
+            second.execute(Runnable { ready.countDown() })
+            assertTrue(ready.await(5, TimeUnit.SECONDS))
+            first.execute(Runnable {
+                try {
+                    first.checkWorkerThread()
+                    try {
+                        second.checkWorkerThread()
+                        fail("Another executor's worker must be rejected")
+                    } catch (_: IllegalStateException) {}
+                } catch (error: Throwable) { failure.set(error) }
+                finally { completed.countDown() }
+            })
+            assertTrue(completed.await(5, TimeUnit.SECONDS))
+            assertNull(failure.get())
+        } finally {
+            first.shutdownNow()
+            second.shutdownNow()
+        }
+    }
+}

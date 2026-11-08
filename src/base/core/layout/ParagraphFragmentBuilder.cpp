@@ -1,0 +1,286 @@
+#include "ParagraphFragmentBuilder.h"
+
+#include "GlyphRunPaint.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+
+namespace md {
+namespace {
+
+constexpr const char* kGlyphSchemaVersion = "markline.glyph-paint-command.v1";
+
+bool sourceRangesAgree(SourceRange left, SourceRange right) {
+    if (!left.isValid() || !right.isValid()) return false;
+    // Parser-synthesized indentation can share a source edge without owning bytes.
+    if (left.start == left.end || right.start == right.end) return left.start == right.start && left.end == right.end;
+    return left.start < right.end && right.start < left.end;
+}
+
+const FontFallbackRuntimeRun* runtimeRunForFrame(const ParagraphLayoutTransactionResult& transaction, const InlineFrame& frame) {
+    if (frame.runtimeIndex >= transaction.textRuntimeResults.size()) return nullptr;
+    const auto& runs = transaction.textRuntimeResults[frame.runtimeIndex].runs;
+    return frame.runIndex < runs.size() ? &runs[frame.runIndex] : nullptr;
+}
+
+void addIssue(ParagraphFragmentProjection& projection, ParagraphFragmentIssueKind kind, SourceRange range) {
+    ParagraphFragmentIssue issue;
+    issue.kind = kind;
+    issue.machineReason = ParagraphFragmentBuilder::issueKindName(kind);
+    issue.sourceRange = range;
+    projection.issues.push_back(std::move(issue));
+}
+
+std::string styleTokenFor(const InlineStyle& style) {
+    if (style.code) return "code.inline";
+    std::string token;
+    if (style.bold) token += ".bold";
+    if (style.italic) token += ".italic";
+    if (style.strikethrough) token += ".strikethrough";
+    if (style.underline) token += ".underline";
+    if (style.scriptPosition == InlineScriptPosition::Subscript) token += ".subscript";
+    if (style.scriptPosition == InlineScriptPosition::Superscript) token += ".superscript";
+    return token.empty() ? std::string() : "text" + token;
+}
+
+void appendDecorationFragment(ParagraphFragmentProjection& projection, const InlineFrame& frame, const FrameRenderItem& text, const LayoutEnvironment& environment, bool underline, int& fragmentId) {
+    static const MarkdownLayoutStyle defaults;
+    const MarkdownLayoutStyle& markdownStyle = environment.markdownStyle ? *environment.markdownStyle : defaults;
+    const double thickness = std::max(0.5, underline ? markdownStyle.underlineWidth : markdownStyle.strikeThroughWidth);
+    const double offset = thickness * std::max(1.0, markdownStyle.underlineBottomPaddingFactor);
+    const auto& color = underline ? markdownStyle.underlineColor : markdownStyle.strikeThroughColor;
+    const std::string style = underline ? "text-decoration.underline" : "text-decoration.strike";
+    const RenderSemantic semantic = underline ? RenderSemantic::Underline : RenderSemantic::Strikethrough;
+    const double y = text.rect.y + (underline ? std::max(0.0, text.rect.height - offset) : std::max(0.0, (text.rect.height - thickness) * 0.55));
+    const FrameRect rect = {text.rect.x, y, text.rect.width, thickness};
+    for (auto fragment = projection.fragments.rbegin(); fragment != projection.fragments.rend(); ++fragment) {
+        if (fragment->type != FrameTypeRule || fragment->semantic != semantic || fragment->lineIndex != text.lineIndex || fragment->interactionOwnerId != frame.item.interactionOwnerId || fragment->rect.height != thickness || fragment->foregroundColor != color) continue;
+        if (std::abs(fragment->rect.y - rect.y) > 0.5 || rect.x > fragment->rect.x + fragment->rect.width + 0.5) break;
+        const double right = std::max(fragment->rect.x + fragment->rect.width, rect.x + rect.width);
+        fragment->rect.x = std::min(fragment->rect.x, rect.x);
+        fragment->rect.width = right - fragment->rect.x;
+        if (frame.sourceRange.isValid()) {
+            if (!fragment->sourceRange.isValid()) fragment->sourceRange = frame.sourceRange;
+            else {
+                fragment->sourceRange.start = std::min(fragment->sourceRange.start, frame.sourceRange.start);
+                fragment->sourceRange.end = std::max(fragment->sourceRange.end, frame.sourceRange.end);
+            }
+        }
+        return;
+    }
+
+    FrameRenderItem rule;
+    rule.id = fragmentId++;
+    rule.type = FrameTypeRule;
+    rule.rect = rect;
+    rule.lineIndex = text.lineIndex;
+    rule.paintOrder = rule.id;
+    rule.role = frame.item.role;
+    rule.url = frame.item.url;
+    rule.taskMark = frame.item.taskMark;
+    rule.interactionOwnerId = frame.item.interactionOwnerId;
+    rule.styleToken = style;
+    rule.semantic = semantic;
+    rule.sourceRange = frame.sourceRange;
+    rule.foregroundColor = color;
+    projection.fragments.push_back(std::move(rule));
+}
+
+void appendInlineCodeBackgrounds(ParagraphFragmentProjection& projection, const LineFrame& line, const LayoutEnvironment& environment, int lineIndex, int& fragmentId) {
+    size_t start = 0;
+    while (start < line.children.size()) {
+        if (!line.children[start].item.style.code) {
+            ++start;
+            continue;
+        }
+        size_t end = start + 1;
+        while (end < line.children.size() && line.children[end].item.style.code && line.children[end].item.interactionOwnerId == line.children[start].item.interactionOwnerId) ++end;
+        const InlineFrame& first = line.children[start];
+        const InlineFrame& last = line.children[end - 1];
+        const double left = first.x - (first.inlineCodeLeadingPadding ? kInlineCodeHorizontalPadding : 0.0);
+        const double right = last.x + last.width - (last.inlineCodeTrailingPadding ? kInlineCodeOuterSpacing : 0.0);
+
+        FrameRenderItem background;
+        background.id = fragmentId++;
+        background.type = FrameTypeInline;
+        background.rect = {left, line.y, std::max(0.0, right - left), line.height};
+        background.lineIndex = lineIndex;
+        background.paintOrder = background.id;
+        background.styleToken = "code.inline.background";
+        background.semantic = RenderSemantic::InlineCodeBackground;
+        background.role = first.item.role;
+        background.url = first.item.url;
+        background.taskMark = first.item.taskMark;
+        background.interactionOwnerId = first.item.interactionOwnerId;
+        background.sourceRange = first.sourceRange;
+        for (size_t index = start + 1; index < end; ++index) {
+            const SourceRange& range = line.children[index].sourceRange;
+            if (!range.isValid()) continue;
+            if (!background.sourceRange.isValid()) background.sourceRange = range;
+            else {
+                background.sourceRange.start = std::min(background.sourceRange.start, range.start);
+                background.sourceRange.end = std::max(background.sourceRange.end, range.end);
+            }
+        }
+        if (environment.markdownStyle) background.backgroundColor = environment.markdownStyle->codeBackgroundColor;
+        projection.fragments.push_back(std::move(background));
+        start = end;
+    }
+}
+
+} // namespace
+
+bool ParagraphFragmentProjection::ready() const {
+    const size_t textFragmentCount = static_cast<size_t>(std::count_if(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeInline && !fragment.text.empty(); }));
+    const bool hasAttachment = std::any_of(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeCustomView; });
+    const bool textReady = retainedRunCount == textFragmentCount && (textFragmentCount == 0 || glyphCount > 0);
+    const bool hasBlankLine = std::any_of(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeLine; });
+    return schemaVersion == "markline.paragraph-fragment.v1" && fontGeneration > 0 && (textFragmentCount > 0 || hasAttachment || hasBlankLine) && textReady &&
+        publicationOutcome == TextPublicationOutcome::Committed && publicationReceipt.outcome == publicationOutcome &&
+        shapingInvocationCount == 0 && sourceMapReady && immutableGlyphPayloadReady && issues.empty();
+}
+
+const char* ParagraphFragmentBuilder::issueKindName(ParagraphFragmentIssueKind kind) {
+    switch (kind) {
+        case ParagraphFragmentIssueKind::TransactionNotReady: return "transaction-not-ready";
+        case ParagraphFragmentIssueKind::MissingRetainedGlyphRun: return "missing-retained-glyph-run";
+        case ParagraphFragmentIssueKind::MissingFontIdentity: return "missing-font-identity";
+        case ParagraphFragmentIssueKind::UnresolvedGlyphId: return "unresolved-glyph-id";
+        case ParagraphFragmentIssueKind::SourceRangeMismatch: return "source-range-mismatch";
+    }
+    return "transaction-not-ready";
+}
+
+ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayoutTransactionResult& transaction) {
+    return build(transaction, LayoutEnvironment());
+}
+
+ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayoutTransactionResult& transaction, const LayoutEnvironment& environment, double paintOffsetX, double paintOffsetY) {
+    ParagraphFragmentProjection projection;
+    projection.fontGeneration = transaction.request.fontGeneration == 0 ? transaction.request.generation : transaction.request.fontGeneration;
+    projection.documentGeneration = transaction.request.generation;
+    projection.providerRolloverReceipt = transaction.providerRolloverReceipt;
+    projection.publicationOutcome = transaction.publicationOutcome;
+    projection.publicationReceipt.documentGeneration = transaction.request.generation;
+    projection.publicationReceipt.providerRolloverGeneration = transaction.providerRolloverReceipt.generation;
+    projection.publicationReceipt.providerRolloverSequence = transaction.providerRolloverReceipt.sequence;
+    projection.publicationReceipt.outcome = transaction.publicationOutcome;
+    if (!transaction.ready()) {
+        addIssue(projection, ParagraphFragmentIssueKind::TransactionNotReady, transaction.request.sourceRange());
+        return projection;
+    }
+
+    bool allSourceRangesReady = true;
+    bool allPayloadsImmutable = true;
+    int fragmentId = 0;
+    for (size_t lineIndex = 0; lineIndex < transaction.paragraphFrame.lines.size(); ++lineIndex) {
+        const LineFrame& line = transaction.paragraphFrame.lines[lineIndex];
+        appendInlineCodeBackgrounds(projection, line, environment, static_cast<int>(lineIndex), fragmentId);
+        const bool hasVisibleContent = std::any_of(line.children.begin(), line.children.end(), [](const InlineFrame& frame) {
+            return frame.item.type == InlineItemType::TextRun || frame.item.isAttachment();
+        });
+        if (!hasVisibleContent) {
+            FrameRenderItem blank;
+            blank.id = fragmentId++;
+            blank.type = FrameTypeLine;
+            blank.rect = {0.0, line.y, line.width, line.height};
+            blank.baseline = line.y + line.baseline;
+            blank.lineIndex = static_cast<int>(lineIndex);
+            blank.sourceRange = transaction.request.sourceRange();
+            allSourceRangesReady = allSourceRangesReady && blank.sourceRange.isValid();
+            projection.fragments.push_back(std::move(blank));
+        }
+        for (const InlineFrame& frame : line.children) {
+            if (frame.item.isAttachment()) {
+                FrameRenderItem item;
+                item.id = fragmentId++;
+                item.type = FrameTypeCustomView;
+                item.stableNodeId = frame.item.stableNodeId;
+                item.rect = {frame.x, frame.y, frame.width, frame.height + frame.depth};
+                item.baseline = frame.baseline;
+                item.lineIndex = static_cast<int>(lineIndex);
+                item.sourceRange = frame.sourceRange;
+                item.interactionOwnerId = frame.item.interactionOwnerId;
+                item.role = frame.item.role;
+                item.url = frame.item.url;
+                item.taskMark = frame.item.taskMark;
+                allSourceRangesReady = allSourceRangesReady && frame.sourceRange.isValid();
+                projection.fragments.push_back(std::move(item));
+                continue;
+            }
+            if (frame.item.type != InlineItemType::TextRun) continue;
+            if (!frame.hasShapedText()) {
+                addIssue(projection, ParagraphFragmentIssueKind::MissingRetainedGlyphRun, frame.sourceRange);
+                continue;
+            }
+            const FontFallbackRuntimeRun* runtimeRun = runtimeRunForFrame(transaction, frame);
+            if (!runtimeRun || runtimeRun->stableFontId.empty()) {
+                addIssue(projection, ParagraphFragmentIssueKind::MissingFontIdentity, frame.sourceRange);
+                continue;
+            }
+            TextShaperOptions options;
+            options.fontName = runtimeRun->font.familyName;
+            options.fontStyle = runtimeRun->font.fontStyle;
+            options.fontSize = runtimeRun->font.fontSize;
+            options.direction = frame.shapedText.direction;
+            const auto glyphRun = std::make_shared<const GlyphRunPaintContract>(GlyphRunPaintContract::build(frame.shapedText, options, frame.x + paintOffsetX, frame.baseline + paintOffsetY));
+            if (!glyphRun || glyphRun->empty()) {
+                addIssue(projection, ParagraphFragmentIssueKind::MissingRetainedGlyphRun, frame.sourceRange);
+                continue;
+            }
+            if (!glyphRun->hasResolvedGlyphIds) {
+                addIssue(projection, ParagraphFragmentIssueKind::UnresolvedGlyphId, frame.sourceRange);
+                continue;
+            }
+            if (!sourceRangesAgree(glyphRun->sourceRange, frame.sourceRange)) {
+                addIssue(projection, ParagraphFragmentIssueKind::SourceRangeMismatch, frame.sourceRange);
+                continue;
+            }
+
+            FrameRenderItem item;
+            item.id = fragmentId++;
+            item.type = FrameTypeInline;
+            item.rect = {frame.x - (frame.inlineCodeLeadingPadding ? kInlineCodeHorizontalPadding : 0.0), frame.y, frame.width - (frame.inlineCodeLeadingPadding ? kInlineCodeOuterSpacing : 0.0) - (frame.inlineCodeTrailingPadding ? kInlineCodeOuterSpacing : 0.0), frame.height + frame.depth};
+            item.baseline = frame.baseline;
+            item.lineIndex = static_cast<int>(lineIndex);
+            item.paintOrder = item.id;
+            item.role = frame.item.role;
+            item.url = frame.item.url;
+            item.taskMark = frame.item.taskMark;
+            item.interactionOwnerId = frame.item.interactionOwnerId;
+            item.text = frame.item.text;
+            item.styleToken = styleTokenFor(frame.item.style);
+            item.semantic = frame.item.style.code ? RenderSemantic::InlineCode : RenderSemantic::None;
+            item.fontName = runtimeRun->font.familyName;
+            item.fontSize = runtimeRun->font.fontSize;
+            item.fontStyle = runtimeRun->font.fontStyle;
+            item.inlineCodePaddingResolved = true;
+            item.inlineCodeLeadingPadding = frame.inlineCodeLeadingPadding;
+            item.inlineCodeTrailingPadding = frame.inlineCodeTrailingPadding;
+            item.sourceRange = frame.sourceRange;
+            item.decodedTextOffset = frame.decodedTextOffset;
+            if (frame.item.role == HitRegionRoleLink && environment.markdownStyle) item.foregroundColor = environment.markdownStyle->linkForegroundColor;
+            item.glyphSchemaVersion = kGlyphSchemaVersion;
+            item.stableFontId = runtimeRun->stableFontId;
+            item.fontGeneration = projection.fontGeneration;
+            item.providerRolloverGeneration = projection.providerRolloverReceipt.generation;
+            item.providerRolloverSequence = projection.providerRolloverReceipt.sequence;
+            item.containsColorGlyphs = runtimeRun->font.role == FontFallbackRole::Emoji || runtimeRun->script == UnicodeScript::Emoji;
+            item.retainedGlyphRun = glyphRun;
+            projection.glyphCount += glyphRun->glyphs.size();
+            ++projection.retainedRunCount;
+            allSourceRangesReady = allSourceRangesReady && glyphRun->sourceRange.isValid();
+            allPayloadsImmutable = allPayloadsImmutable && item.retainedGlyphRun && item.glyphSchemaVersion == kGlyphSchemaVersion && item.fontGeneration > 0;
+            const size_t textFragmentIndex = projection.fragments.size();
+            projection.fragments.push_back(std::move(item));
+            if (frame.item.style.underline) appendDecorationFragment(projection, frame, projection.fragments[textFragmentIndex], environment, true, fragmentId);
+            if (frame.item.style.strikethrough) appendDecorationFragment(projection, frame, projection.fragments[textFragmentIndex], environment, false, fragmentId);
+        }
+    }
+    projection.sourceMapReady = allSourceRangesReady && !projection.fragments.empty();
+    projection.immutableGlyphPayloadReady = allPayloadsImmutable && !projection.fragments.empty();
+    return projection;
+}
+
+} // namespace md

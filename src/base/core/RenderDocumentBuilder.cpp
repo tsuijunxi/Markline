@@ -1,0 +1,378 @@
+//
+//  RenderDocumentBuilder.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 18/3/2026.
+//
+
+#include "RenderDocumentBuilder.h"
+#include "StreamPresentation.h"
+#include "BuildAccessGuard.h"
+#include "DiagnosticTimer.h"
+#include "DocumentSpecNode.h"
+#include "RenderDocument.h"
+#include "RenderNode.h"
+#include "InlineTextMeasurer.h"
+#include "ParagraphLayoutRuntime.h"
+#include "MLLayoutConfig.h"
+#include "Font.h"
+#include "RenderPlan.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <utility>
+#include <tuple>
+#include <vector>
+
+namespace md {
+
+namespace {
+
+uint64_t nextParserGeneration() {
+    static std::atomic<uint64_t> generation{1};
+    return generation.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool sameInsets(const LayoutInsets& a, const LayoutInsets& b) {
+    return std::tie(a.top, a.left, a.bottom, a.right) == std::tie(b.top, b.left, b.bottom, b.right);
+}
+
+bool sameGeometryStyle(const MarkdownLayoutStyle& a, const MarkdownLayoutStyle& b) {
+    const auto values = [](const MarkdownLayoutStyle& s) {
+        return std::tie(s.typography.headingFontScales, s.typography.headingSpacingBeforeFactor, s.typography.headingSpacingAfterFactor, s.typography.paragraphSpacingFactor,
+            s.typography.codeBlockFontScale, s.tableBorderWidth, s.quoteRuleWidth, s.showsCodeBlockLineNumbers,
+            s.showsCodeBlockLanguage, s.showsCodeBlockCopyButton, s.wrapsCodeBlockLines, s.listLeftPadding,
+            s.underlineWidth, s.underlineBottomPaddingFactor, s.strikeThroughWidth);
+    };
+    return values(a) == values(b) && sameInsets(a.tableCellInsets, b.tableCellInsets)
+        && sameInsets(a.quoteContentInsets, b.quoteContentInsets) && sameInsets(a.codeContentInsets, b.codeContentInsets);
+}
+
+bool sameLayoutInputs(const LayoutEnvironment& a, const LayoutEnvironment& b) {
+    const auto values = [](const LayoutEnvironment& e) {
+        return std::tie(e.constraints.minWidth, e.constraints.maxWidth, e.constraints.minHeight, e.constraints.maxHeight,
+            e.fontName, e.fontSize, e.scale, e.lineHeight, e.codeCharWidth, e.fontStyle, e.alignment, e.rtl);
+    };
+    if (values(a) != values(b) || !a.markdownStyle || !b.markdownStyle || !sameGeometryStyle(*a.markdownStyle, *b.markdownStyle)) return false;
+    if (!a.paragraphLayoutRuntime || !b.paragraphLayoutRuntime) return a.paragraphLayoutRuntime == b.paragraphLayoutRuntime;
+    return a.paragraphLayoutRuntime->sharesLayoutInputsWith(*b.paragraphLayoutRuntime);
+}
+
+bool samePaintInputs(const LayoutEnvironment& a, const LayoutEnvironment& b) {
+    if (a.foreground != b.foreground || a.background != b.background || !a.markdownStyle || !b.markdownStyle) return false;
+    const auto values = [](const MarkdownLayoutStyle& s) {
+        return std::tie(s.tableBorderColor, s.quoteRuleColor, s.quoteForegroundColor, s.codeBackgroundColor,
+            s.codeLineNumberRGBA, s.linkForegroundColor, s.underlineColor, s.strikeThroughColor);
+    };
+    return values(*a.markdownStyle) == values(*b.markdownStyle);
+}
+
+class ReusedBlockSpecNode final : public SpecNode {
+public:
+    ReusedBlockSpecNode(std::shared_ptr<const RenderNode> prototype, uint64_t& cloneNanoseconds) : prototype_(std::move(prototype)), cloneNanoseconds_(cloneNanoseconds) {}
+
+    std::unique_ptr<RenderNode> buildRenderNode(const RenderNodeMetadata& = {}) const override {
+        const DiagnosticTimer timer;
+        std::unique_ptr<RenderNode> block = prototype_->clone();
+        block->setReusesCommittedLayout(true);
+        cloneNanoseconds_ += timer.elapsedNanoseconds();
+        return block;
+    }
+
+private:
+    std::shared_ptr<const RenderNode> prototype_;
+    uint64_t& cloneNanoseconds_;
+};
+
+} // namespace
+
+RenderDocumentBuilder::RenderDocumentBuilder() : parserGeneration_(nextParserGeneration()) {
+    parser = std::make_unique<MarkdownParser>();
+}
+
+RenderDocumentBuilder::RenderDocumentBuilder(const std::shared_ptr<MLBuildParam>& param) : parserGeneration_(nextParserGeneration()) {
+    if (param) param->normalize();
+    parser = std::make_unique<MarkdownParser>(param);
+    mBuildParam = param;
+}
+
+void RenderDocumentBuilder::setBuildParam(const std::shared_ptr<MLBuildParam>& param) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    if (param) param->normalize();
+    mBuildParam = param;
+    parser->setBuildParam(param);
+    parserGeneration_ = nextParserGeneration();
+}
+
+void RenderDocumentBuilder::setParagraphLayoutRuntime(const std::shared_ptr<ParagraphLayoutRuntime>& runtime) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    paragraphLayoutRuntime_ = runtime;
+}
+
+void RenderDocumentBuilder::setLayoutStyle(const MarkdownLayoutStyle& style) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    MarkdownLayoutStyle normalized = style;
+    normalized.normalize();
+    layoutStyle_ = std::make_shared<const MarkdownLayoutStyle>(std::move(normalized));
+}
+
+void RenderDocumentBuilder::resetLayoutStyle() {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    layoutStyle_.reset();
+}
+
+void RenderDocumentBuilder::setCustomNodeFactory(const CustomNodeFactory& factory) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    parser->setCustomNodeFactory(factory);
+    parserGeneration_ = nextParserGeneration();
+}
+
+void RenderDocumentBuilder::setCustomHtmlTagPredicate(const MarkdownParser::CustomHtmlTagPredicate& predicate) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    parser->setCustomHtmlTagPredicate(predicate);
+    parserGeneration_ = nextParserGeneration();
+}
+
+void RenderDocumentBuilder::setExtensionOptions(const MarkdownExtensionOptions& options) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    parser->setExtensionOptions(options);
+    parserGeneration_ = nextParserGeneration();
+}
+
+void RenderDocumentBuilder::parse(const std::string& str) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    parseInternal(str);
+}
+
+void RenderDocumentBuilder::parseInternal(const std::string& str) {
+    presentationSourceEnd_ = std::string::npos;
+    reusableRenderRoot_.reset();
+    reusableBlockCount_ = 0;
+    reusedBlockRenderObjectCount_ = 0;
+    reusableSourcePrefixEnd_ = -1;
+    buildProfile_ = BuildProfile();
+    parser->setParseErrorCallback(callback);
+    parser->parse(str);
+}
+
+std::shared_ptr<RenderDocument> RenderDocumentBuilder::build(const std::string& str, size_t presentationSourceEnd) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    parseInternal(str);
+    if (!preparePresentationInternal(presentationSourceEnd)) return {};
+    return buildParsedInternal();
+}
+
+std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsed() {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    return buildParsedInternal();
+}
+
+bool RenderDocumentBuilder::canReusePresentation(const RenderDocument& document) const {
+    const auto tree = document.getRenderTree();
+    const auto root = tree ? tree->layoutRoot() : nullptr;
+    if (!root || !root->hasResolvedEnvironment()) return false;
+    const auto context = layoutEnvironment(0);
+    return sameLayoutInputs(context, root->resolvedEnvironment()) && samePaintInputs(context, root->resolvedEnvironment());
+}
+
+std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal() {
+    buildProfile_ = BuildProfile();
+    const int reusableSourcePrefixEnd = std::exchange(reusableSourcePrefixEnd_, -1);
+    if (paragraphLayoutRuntime_ && !paragraphLayoutRuntime_->fontGenerationIsCurrent()) {
+        reusableRenderRoot_.reset();
+        reusableBlockCount_ = 0;
+        reusedBlockRenderObjectCount_ = 0;
+        return rejectBuild("layout", "font-generation-changed");
+    }
+    try {
+        const DiagnosticTimer setupTimer;
+        MeasureContext context = layoutEnvironment(reusableSourcePrefixEnd);
+        if (reusableRenderRoot_) {
+            const bool sameGeometry = reusableRenderRoot_->hasResolvedEnvironment() && sameLayoutInputs(context, reusableRenderRoot_->resolvedEnvironment());
+            if (!sameGeometry || !samePaintInputs(context, reusableRenderRoot_->resolvedEnvironment())) {
+                reusableRenderRoot_.reset();
+                reusableBlockCount_ = 0;
+                // Paint is reprojected from fresh nodes; unchanged paragraphs can retain their geometry.
+                if (!sameGeometry) context.reusableSourcePrefixEnd = 0;
+            }
+        }
+        buildProfile_.layoutSetupNanoseconds = setupTimer.elapsedNanoseconds();
+        const DiagnosticTimer constructionTimer;
+        std::unique_ptr<RenderNode> root = createRenderRoot();
+        buildProfile_.renderObjectBuildNanoseconds = constructionTimer.elapsedNanoseconds();
+        const DiagnosticTimer layoutTimer;
+        const std::shared_ptr<const RenderTree> tree = layout(std::move(root), context);
+        buildProfile_.measureLayoutNanoseconds = layoutTimer.elapsedNanoseconds();
+        const DiagnosticTimer publicationTimer;
+        std::shared_ptr<RenderDocument> document = publish(tree);
+        buildProfile_.publicationNanoseconds = publicationTimer.elapsedNanoseconds();
+        return document;
+    } catch (const TextMeasurementError& error) {
+        reusableRenderRoot_.reset();
+        reusableBlockCount_ = 0;
+        reusedBlockRenderObjectCount_ = 0;
+        return rejectBuild("measurement", error.what());
+    }
+}
+
+std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared_ptr<const RenderTree>& tree) {
+    if (!tree || !tree->layoutRoot()) return parsedDocumentReady() ? rejectBuild("publish", "render-tree-missing") : nullptr;
+
+    std::shared_ptr<RenderDocument> document = std::make_shared<RenderDocument>();
+    const DiagnosticTimer commandTimer;
+    RenderPlan plan = tree->buildRenderPlan();
+    buildProfile_.metrics.commandBuildNanoseconds = commandTimer.elapsedNanoseconds();
+    MARKLINE_DIAGNOSTIC(buildProfile_.metrics.commandCount = plan.commands.size());
+    plan.fontSize = mBuildParam ? mBuildParam->fontSize : 14.0;
+    plan.fontName = mBuildParam && !mBuildParam->fontName.empty() ? mBuildParam->fontName : "Serif";
+    if (paragraphLayoutRuntime_) {
+        plan.documentGeneration = paragraphLayoutRuntime_->documentGeneration();
+    }
+    plan.publicationReceipt.documentGeneration = plan.documentGeneration;
+    const DiagnosticTimer sourceTimer;
+    document->setRawContent(parser ? parser->getRawContent() : std::string());
+    document->setSourceContent(parser ? parser->sourceContent() : std::string(), presentationSourceEnd_);
+    buildProfile_.metrics.sourceCopyNanoseconds = sourceTimer.elapsedNanoseconds();
+    if (paragraphLayoutRuntime_ && !paragraphLayoutRuntime_->fontGenerationIsCurrent()) return rejectBuild("publish", "font-generation-changed");
+    std::string rejectionReason;
+    if (!document->commitRenderDocument(std::move(plan), tree, &buildProfile_.metrics, &rejectionReason)) {
+#if MARKLINE_DEBUG_DIAGNOSTICS && defined(MARKLINE_ENABLE_DIAGNOSTIC_LOGS) && MARKLINE_ENABLE_DIAGNOSTIC_LOGS
+        std::fprintf(stderr, "[MarklineBuild] render-plan rejected: %s\n", rejectionReason.c_str());
+#endif
+        return rejectBuild("publish", rejectionReason);
+    }
+    return document;
+}
+
+std::shared_ptr<RenderDocument> RenderDocumentBuilder::rejectBuild(const std::string& stage, const std::string& reason) const {
+    if (callback) callback(stage + ": " + reason);
+    return {};
+}
+
+MeasureContext RenderDocumentBuilder::layoutEnvironment(int reusableSourcePrefixEnd) const {
+    const double maxWidth = mBuildParam ? mBuildParam->maxWidth : 0.0;
+    MeasureContext measureContext;
+    measureContext.constraints.maxWidth = maxWidth;
+    measureContext.fontName = mBuildParam && !mBuildParam->fontName.empty() ? mBuildParam->fontName : "Serif";
+    measureContext.fontSize = mBuildParam ? mBuildParam->fontSize : 14.0;
+    measureContext.fontStyle = (mBuildParam ? mBuildParam->style : 0) | Font::PLAIN;
+    if (mBuildParam && mBuildParam->lineHeightMultiple > 0.0) {
+        measureContext.lineHeight = measureContext.fontSize * (1.0 + mBuildParam->lineHeightMultiple);
+    }
+    measureContext.alignment = mBuildParam ? mBuildParam->align : Align::Natural;
+    measureContext.rtl = mBuildParam && mBuildParam->enableRTL;
+    measureContext.markdownStyle = layoutStyle_ ? layoutStyle_ : std::make_shared<const MarkdownLayoutStyle>(MLLayoutConfig::Instance().snapshot());
+    measureContext.paragraphLayoutRuntime = paragraphLayoutRuntime_;
+    measureContext.reusableSourcePrefixEnd = reusableSourcePrefixEnd;
+    return measureContext;
+}
+
+std::shared_ptr<const RenderTree> RenderDocumentBuilder::layout(std::unique_ptr<RenderNode> root, const MeasureContext& measureContext) {
+    if (!root) return {};
+    LayoutContext layoutContext = measureContext;
+    const DiagnosticTimer measureTimer;
+    root->measure(measureContext);
+    buildProfile_.measureNanoseconds = measureTimer.elapsedNanoseconds();
+    const DiagnosticTimer placementTimer;
+    root->layout(layoutContext);
+    buildProfile_.placementNanoseconds = placementTimer.elapsedNanoseconds();
+    RenderTree::BuildProfile treeProfile;
+    std::shared_ptr<const RenderTree> tree = RenderTree::build(std::move(root), &treeProfile);
+    buildProfile_.nodeIdentityNanoseconds = treeProfile.nodeIdentityNanoseconds;
+    buildProfile_.fragmentProjectionNanoseconds = treeProfile.fragmentProjectionNanoseconds;
+    buildProfile_.interactionIndexNanoseconds = treeProfile.interactionIndexNanoseconds;
+    buildProfile_.metrics = treeProfile.metrics;
+    return tree;
+}
+
+std::unique_ptr<RenderNode> RenderDocumentBuilder::createRenderRoot() {
+    const auto previousRoot = std::move(reusableRenderRoot_);
+    const size_t reusableBlockCount = std::exchange(reusableBlockCount_, 0);
+    reusedBlockRenderObjectCount_ = 0;
+    if (!parsedDocumentReady()) return {};
+    const std::shared_ptr<SyntaxNode> rootNode = parsedRootNode();
+    std::vector<std::shared_ptr<SpecNode>> children;
+    children.reserve(rootNode->mChildren.size());
+    for (size_t index = 0; index < rootNode->mChildren.size(); ++index) {
+        const std::shared_ptr<SyntaxNode>& node = rootNode->mChildren[index];
+        if (!node) continue;
+        const RenderNode* prototype = previousRoot && index < reusableBlockCount
+            ? previousRoot->children()[index] : nullptr;
+        bool reusable = false;
+        if (prototype) {
+            const DiagnosticTimer timer;
+            reusable = prototype->supportsStructuralReuse() && prototype->stableNodeId() == node->stableNodeId() && prototype->sourceRange().start == node->getSourceRange().start && prototype->sourceRange().end == node->getSourceRange().end;
+            buildProfile_.reuseCheckNanoseconds += timer.elapsedNanoseconds();
+        }
+        if (reusable) {
+            // Keep the published root alive until the referenced block is cloned.
+            children.push_back(std::make_shared<ReusedBlockSpecNode>(std::shared_ptr<const RenderNode>(previousRoot, prototype), buildProfile_.cloneNanoseconds));
+            ++reusedBlockRenderObjectCount_;
+        } else {
+            const std::shared_ptr<SpecNode> element = node->buildSpecNode();
+            if (element) children.push_back(element);
+        }
+    }
+    DocumentSpecNode document(std::move(children));
+    document.sourceRange = rootNode->getSourceRange();
+    document.stableNodeId = rootNode->stableNodeId();
+    return document.buildRenderNode();
+}
+
+bool RenderDocumentBuilder::parsedDocumentReady() const {
+    return parser && parser->rootNode() && !parser->budgetExceeded();
+}
+
+std::shared_ptr<SyntaxNode> RenderDocumentBuilder::parsedRootNode() const {
+    return parser ? parser->rootNode() : std::shared_ptr<SyntaxNode>();
+}
+
+void RenderDocumentBuilder::adoptParsedRootNode(std::shared_ptr<SyntaxNode> rootNode, std::string sourceContent) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    presentationSourceEnd_ = std::string::npos;
+    if (parser) parser->adoptRootNode(std::move(rootNode), std::move(sourceContent));
+}
+
+bool RenderDocumentBuilder::preparePresentation(size_t sourceEnd) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    return preparePresentationInternal(sourceEnd);
+}
+
+bool RenderDocumentBuilder::preparePresentationInternal(size_t sourceEnd) {
+    if (!parsedDocumentReady()) return false;
+    if (presentationSourceEnd_ != std::string::npos) {
+        if (presentationSourceEnd_ == sourceEnd) return true;
+        const std::string source = parser->sourceContent();
+        parser->parse(source);
+        presentationSourceEnd_ = std::string::npos;
+        if (!parsedDocumentReady()) return false;
+    }
+    if (sourceEnd == std::string::npos || sourceEnd >= parser->sourceContent().size()) return true;
+    std::string source = parser->sourceContent();
+    auto prefix = sourceEnd == 0 ? std::shared_ptr<SyntaxNode>() : StreamPresentation::prefixRoot(parser->rootNode(), sourceEnd, mBuildParam);
+    if (!prefix) {
+        // Uncloneable extensions or synthetic text ranges use the same configured parser.
+        parser->parse(source.substr(0, sourceEnd));
+        if (!parsedDocumentReady()) return false;
+        prefix = parser->rootNode();
+        prefix->snapshotBuildParams(mBuildParam);
+    }
+    parser->adoptRootNode(std::move(prefix), std::move(source));
+    presentationSourceEnd_ = sourceEnd;
+    return true;
+}
+
+void RenderDocumentBuilder::setReusableRenderRoot(std::shared_ptr<const RenderNode> root, size_t reusableBlockCount) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    reusableRenderRoot_ = std::move(root);
+    reusableBlockCount_ = reusableRenderRoot_ ? std::min(reusableBlockCount, reusableRenderRoot_->children().size()) : 0;
+}
+
+void RenderDocumentBuilder::setReusableSourcePrefixEnd(int sourceOffset) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    reusableSourcePrefixEnd_ = sourceOffset;
+}
+
+} // namespace md

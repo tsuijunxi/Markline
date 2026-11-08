@@ -1,0 +1,69 @@
+Markline
+Copyright (c) 2023 tsuijunxi
+
+This project includes third-party software:
+
+MD4C
+Copyright (c) 2016-2020 Martin Mitas
+License: MIT
+
+The MD4C source files are located under src/base/thirdparty/mdc4 and retain
+their original copyright headers and LICENSE file.
+
+
+libunibreak
+Copyright (C) Wu Yongwei and contributors
+License: zlib/libpng style license
+
+The libunibreak source files are located under src/base/thirdparty/libunibreak
+and include the original LICENCE file.
+
+
+utf8proc
+Copyright (c) 2014-2021 Steven G. Johnson, Jiahao Chen, Tony Kelman,
+Jonas Fonseca, and other contributors.
+License: MIT/expat, with Unicode data license terms for bundled Unicode data.
+
+The utf8proc source files are located under src/base/thirdparty/utf8proc
+and include the original LICENSE.md file.
+
+HarfBuzz
+Version: 14.2.1
+Source: https://github.com/harfbuzz/harfbuzz/releases/tag/14.2.1
+Archive SHA-256: a54a5d8e9380a41fbb762ce367bcbf7704792dfca0d93f1bbca86c5a57902e0e
+License: Old MIT style license
+
+HarfBuzz source is bundled under src/base/thirdparty/harfbuzz and is compiled
+only by the opt-in TextEngine package. The upstream license is preserved as COPYING.
+
+FriBidi
+Version: 1.0.16
+Source: https://github.com/fribidi/fribidi/releases/tag/v1.0.16
+Archive SHA-256: 1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c
+License: LGPL-2.1-or-later
+
+FriBidi source is bundled under src/base/thirdparty/fribidi and is compiled
+only by the opt-in TextEngine package. The upstream license is preserved as COPYING.
+Distributors of TextEngine binaries must complete the LGPL linking and relinking review.
+
+Tree-sitter runtime and grammars
+Copyright (c) Max Brunsfeld and contributors
+License: MIT
+
+The Tree-sitter runtime and the bundled JSON, JavaScript, TypeScript, Python,
+C, and C++ grammars are located under src/base/thirdparty/treesitter. Each
+component retains its upstream LICENSE file.
+
+The Tree-sitter runtime also contains a small subset of ICU Unicode headers
+under src/base/thirdparty/treesitter/runtime/src/unicode. Those files are
+distributed under the Unicode/ICU terms preserved in that directory's LICENSE.
+
+Roboto 2.137 sample font
+Copyright 2011 Google Inc.
+License: Apache License 2.0
+
+The identical fixture files are located at
+src/base/thirdparty/harfbuzz/src/wasm/sample/c/test.ttf and
+sample/android/src/main/assets/fonts/Roboto-Regular.ttf. Their
+SHA-256 is 79b7c6c55061f23e264446ae99697a9fc7140b30b2307efc29a16c0957772423.
+The complete license is stored beside the Android demo font asset.

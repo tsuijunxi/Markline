@@ -1,0 +1,355 @@
+//
+//  RenderPlan.cpp
+//  Markline
+//
+
+#include "RenderPlan.h"
+#include "RenderTree.h"
+#include "Color.h"
+
+#include <algorithm>
+#include <cmath>
+#include <sstream>
+#include <utility>
+
+namespace md {
+
+namespace {
+
+bool finiteRect(const FrameRect& rect) {
+    return std::isfinite(rect.x) && std::isfinite(rect.y) && std::isfinite(rect.width) && std::isfinite(rect.height) && rect.width >= 0.0 && rect.height >= 0.0;
+}
+
+bool hasValidGeometry(const FrameRenderCommand& command) {
+    const FrameRenderPayload& payload = command.payload;
+    if (!finiteRect(payload.rect) || !finiteRect(payload.visibleRect) || !finiteRect(payload.contentRect) || !std::isfinite(payload.baseline) ||
+        !std::isfinite(payload.fontSize) || !std::isfinite(payload.borderWidth)) return false;
+    return !payload.hasResourceSizing || payload.resourceSizing.placeholderSize.isValid();
+}
+
+bool hasValidGeometry(const BlockContainerPlacement& placement) {
+    return finiteRect(placement.viewport) && finiteRect(placement.content) && std::isfinite(placement.pinnedLeadingWidth) && placement.pinnedLeadingWidth >= 0 &&
+        std::isfinite(placement.headerHeight) && placement.headerHeight >= 0;
+}
+
+bool sameRect(const FrameRect& a, const FrameRect& b) {
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+FrameRect united(const FrameRect& a, const FrameRect& b) {
+    if (a.width <= 0.0 || a.height <= 0.0) return b;
+    if (b.width <= 0.0 || b.height <= 0.0) return a;
+    const double x = std::min(a.x, b.x), y = std::min(a.y, b.y);
+    return {x, y, std::max(a.x + a.width, b.x + b.width) - x, std::max(a.y + a.height, b.y + b.height) - y};
+}
+
+bool sameGlyphs(const std::shared_ptr<const GlyphRunPaintContract>& a, const std::shared_ptr<const GlyphRunPaintContract>& b) {
+    if (a == b) return true;
+    if (!a || !b || a->fontName != b->fontName || a->fontStyle != b->fontStyle || a->fontSize != b->fontSize ||
+        a->originX != b->originX || a->baselineY != b->baselineY || a->hasResolvedGlyphIds != b->hasResolvedGlyphIds ||
+        a->direction != b->direction || a->text != b->text || a->glyphs.size() != b->glyphs.size()) return false;
+    for (size_t index = 0; index < a->glyphs.size(); ++index) {
+        const GlyphPaintSpan& x = a->glyphs[index];
+        const GlyphPaintSpan& y = b->glyphs[index];
+        if (x.glyphId != y.glyphId || x.x != y.x || x.y != y.y || x.xAdvance != y.xAdvance || x.yAdvance != y.yAdvance) return false;
+    }
+    return true;
+}
+
+bool sameColor(const std::shared_ptr<Color>& left, const std::shared_ptr<Color>& right) {
+    return left == right || (left && right && left->equals(*right));
+}
+
+bool samePaint(const FrameRenderCommand& left, const FrameRenderCommand& right) {
+    const FrameRenderPayload& a = left.payload;
+    const FrameRenderPayload& b = right.payload;
+    if (left.type != right.type || left.frameType != right.frameType || !sameRect(a.rect, b.rect) || !sameRect(a.visibleRect, b.visibleRect) ||
+        a.baseline != b.baseline || a.text != b.text || a.semantic != b.semantic || a.codeTokenKind != b.codeTokenKind || a.fontName != b.fontName || a.fontSize != b.fontSize ||
+        a.fontStyle != b.fontStyle || a.inlineCodePaddingResolved != b.inlineCodePaddingResolved || a.inlineCodeLeadingPadding != b.inlineCodeLeadingPadding ||
+        a.inlineCodeTrailingPadding != b.inlineCodeTrailingPadding || a.foregroundRGBA != b.foregroundRGBA || a.hasForegroundColor != b.hasForegroundColor ||
+        a.backgroundRGBA != b.backgroundRGBA || a.hasBackgroundColor != b.hasBackgroundColor || !sameColor(a.foregroundColor, b.foregroundColor) ||
+        !sameColor(a.backgroundColor, b.backgroundColor) || a.clippedByViewport != b.clippedByViewport || a.borderWidth != b.borderWidth ||
+        a.hasTablePaintPayload != b.hasTablePaintPayload || a.tableBackgroundRGBA != b.tableBackgroundRGBA || a.tableBorderRGBA != b.tableBorderRGBA ||
+        !sameColor(a.tableBorderColor, b.tableBorderColor) || a.stableFontId != b.stableFontId || a.glyphSchemaVersion != b.glyphSchemaVersion ||
+        a.fontGeneration != b.fontGeneration || a.providerRolloverGeneration != b.providerRolloverGeneration || a.providerRolloverSequence != b.providerRolloverSequence ||
+        a.containsColorGlyphs != b.containsColorGlyphs || a.platformView != b.platformView || a.textRuns.size() != b.textRuns.size() ||
+        !sameGlyphs(a.retainedGlyphRun, b.retainedGlyphRun)) return false;
+    for (size_t index = 0; index < a.textRuns.size(); ++index) {
+        const FrameRenderTextRun& x = a.textRuns[index];
+        const FrameRenderTextRun& y = b.textRuns[index];
+        if (x.startByte != y.startByte || x.endByte != y.endByte || x.codeTokenKind != y.codeTokenKind || x.foregroundRGBA != y.foregroundRGBA ||
+            x.hasForegroundColor != y.hasForegroundColor || x.backgroundRGBA != y.backgroundRGBA || x.hasBackgroundColor != y.hasBackgroundColor) return false;
+    }
+    return true;
+}
+
+}
+
+FrameRect FrameRenderCommand::paintBounds() const {
+    if (type == FrameRenderCommandType::Skip || type == FrameRenderCommandType::DrawTable) return {};
+    if (type == FrameRenderCommandType::DrawContainer && !payload.hasBackgroundColor && !payload.backgroundColor &&
+        frameType != FrameTypeCode && payload.semantic != RenderSemantic::InlineCodeBackground) return {};
+    FrameRect bounds = united(payload.rect, payload.visibleRect);
+    if (type == FrameRenderCommandType::DrawText && payload.hasTextPayload()) {
+        // Include overhangs and diacritics outside the logical advance box.
+        const double padding = (payload.fontSize > 0.0 ? payload.fontSize : 14.0) * 2.0;
+        bounds = {bounds.x - padding, bounds.y - padding, bounds.width + padding * 2.0, bounds.height + padding * 2.0};
+    }
+    return bounds;
+}
+
+FrameRect RenderPlan::damageFrom(const RenderPlan& previous) const {
+    FrameRect damage;
+    const bool sameEnvironment = layoutWidth == previous.layoutWidth && fontName == previous.fontName && fontSize == previous.fontSize;
+    const size_t count = std::max(commands.size(), previous.commands.size());
+    for (size_t index = 0; index < count; ++index) {
+        if (sameEnvironment && index < commands.size() && index < previous.commands.size() && samePaint(commands[index], previous.commands[index])) continue;
+        if (index < commands.size()) damage = united(damage, commands[index].paintBounds());
+        if (index < previous.commands.size()) damage = united(damage, previous.commands[index].paintBounds());
+    }
+    return damage;
+}
+
+FrameRenderCommandType RenderCommandFactory::typeFor(const FrameRenderItem& item) {
+    switch (item.type) {
+        case FrameTypeText:
+        case FrameTypeInline:
+            if (item.text.empty()) return FrameRenderCommandType::DrawContainer;
+            return FrameRenderCommandType::DrawText;
+        case FrameTypeRule:
+            return FrameRenderCommandType::DrawRule;
+        case FrameTypeCustomView:
+            return FrameRenderCommandType::DrawCustomView;
+        case FrameTypeTable:
+            return FrameRenderCommandType::DrawTable;
+        case FrameTypeTableCell:
+            return FrameRenderCommandType::DrawTableCell;
+        case FrameTypeHorizontal:
+        case FrameTypeVertical:
+        case FrameTypeList:
+        case FrameTypeQuote:
+        case FrameTypeScale:
+        case FrameTypeCode:
+        case FrameTypeParagraph:
+        case FrameTypeLine:
+            return FrameRenderCommandType::DrawContainer;
+        case FrameTypeGlue:
+        case FrameTypeStrut:
+        case FrameTypeUnknown:
+        default:
+            return FrameRenderCommandType::Skip;
+    }
+}
+
+bool FrameRenderPayload::hasTextPayload() const {
+    return !text.empty();
+}
+
+bool FrameRenderPayload::hasResourcePayload() const {
+    return hasResourceSizing && resourceSizing.placeholderSize.isValid();
+}
+
+RenderPlanValidationResult RenderPlan::validate() const {
+    if (!usesRenderTree) return {RenderPlanValidationStatus::MissingRenderTree, "render-tree-missing"};
+    // A validated empty plan is a no-op paint that can unmount previous native views.
+    if (requiresFallback) return {RenderPlanValidationStatus::FallbackRequired, "fallback-required"};
+    if (publicationOutcome != TextPublicationOutcome::Committed) return {RenderPlanValidationStatus::PublicationNotCommitted, "publication-not-committed"};
+    if (publicationReceipt.outcome != publicationOutcome) return {RenderPlanValidationStatus::PublicationReceiptMismatch, "publication-receipt-mismatch"};
+    if (publicationReceipt.hasProvenance() && documentGeneration == 0) return {RenderPlanValidationStatus::MissingDocumentGeneration, "document-generation-missing"};
+    if (publicationReceipt.documentGeneration != documentGeneration) {
+        return {RenderPlanValidationStatus::PublicationReceiptMismatch, "publication-receipt-mismatch"};
+    }
+    if (!std::isfinite(layoutWidth) || layoutWidth < 0.0 || !std::isfinite(fontSize) || fontSize <= 0.0 ||
+        !std::all_of(commands.begin(), commands.end(), [](const FrameRenderCommand& command) { return hasValidGeometry(command); }) ||
+        !std::all_of(blockContainerPlacements.begin(), blockContainerPlacements.end(), [](const BlockContainerPlacement& placement) { return hasValidGeometry(placement); })) {
+        return {RenderPlanValidationStatus::InvalidGeometry, "render-geometry-invalid"};
+    }
+    return {RenderPlanValidationStatus::Ready, "ready"};
+}
+
+bool RenderPlan::empty() const {
+    return commands.empty();
+}
+
+size_t RenderPlan::commandCount() const {
+    return commands.size();
+}
+
+RenderPlanGlyphSummary RenderPlan::retainedGlyphSummary() const {
+    RenderPlanGlyphSummary summary;
+    for (const FrameRenderCommand& command : commands) {
+        if (!command.payload.hasRetainedGlyphPayload()) continue;
+        if (summary.fontGeneration == 0) {
+            summary.fontGeneration = command.payload.fontGeneration;
+            summary.providerRolloverGeneration = command.payload.providerRolloverGeneration;
+            summary.providerRolloverSequence = command.payload.providerRolloverSequence;
+        }
+        ++summary.commandCount;
+        summary.glyphCount += command.payload.retainedGlyphRun->glyphs.size();
+    }
+    return summary;
+}
+
+bool RenderPlanViewportResult::ready() const {
+    return decision == RenderPlanViewportDecision::Ready;
+}
+
+RenderPlanViewportResult RenderPlan::viewportResult(double viewportWidth, double tolerance) const {
+    RenderPlanViewportResult result;
+    result.layoutWidth = layoutWidth;
+    result.viewportWidth = viewportWidth;
+    if (!std::isfinite(layoutWidth) || !std::isfinite(viewportWidth) ||
+        !std::isfinite(tolerance) || layoutWidth <= 0.0 ||
+        viewportWidth <= 0.0 || tolerance < 0.0) {
+        result.machineReason = "layout-width-invalid";
+        return result;
+    }
+    if (std::abs(layoutWidth - viewportWidth) > tolerance) {
+        result.decision = RenderPlanViewportDecision::RelayoutRequired;
+        result.machineReason = "layout-width-superseded";
+        return result;
+    }
+    result.decision = RenderPlanViewportDecision::Ready;
+    result.machineReason = "layout-width-current";
+    return result;
+}
+
+bool FrameRenderPayload::hasRetainedGlyphPayload() const {
+    return glyphSchemaVersion == "markline.glyph-paint-command.v1" && retainedGlyphRun && !retainedGlyphRun->empty() && fontGeneration > 0;
+}
+
+bool FrameRenderCommand::canRenderDirectly() const {
+    switch (type) {
+        case FrameRenderCommandType::DrawRule:
+            return true;
+        case FrameRenderCommandType::DrawCustomView:
+            return payload.platformView || payload.hasResourcePayload();
+        case FrameRenderCommandType::DrawText:
+            return payload.hasTextPayload();
+        case FrameRenderCommandType::DrawTable:
+            return true;
+        case FrameRenderCommandType::DrawContainer:
+        case FrameRenderCommandType::Skip:
+            return false;
+        case FrameRenderCommandType::DrawTableCell:
+            return payload.hasTablePaintPayload;
+    }
+    return false;
+}
+
+
+std::string RenderCommandFactory::resourceId(const FrameRenderItem& item) {
+    if (!item.url.empty()) return item.url;
+    std::ostringstream out;
+    out << "frame:" << item.id;
+    if (item.sourceRange.isValid()) {
+        out << ":" << item.sourceRange.start << ":" << item.sourceRange.end;
+    }
+    return out.str();
+}
+
+ResourceSizingRequest RenderCommandFactory::resourceSizing(const FrameRenderItem& item) {
+    ResourceSizingRequest request;
+    request.resourceId = resourceId(item);
+    request.kind = item.role == HitRegionRoleImage ? ResourceSizingKind::Image : ResourceSizingKind::CustomView;
+    request.placeholderSize.width = item.rect.width;
+    request.placeholderSize.height = item.rect.height;
+    request.placeholderSize.depth = 0.0;
+    request.sourceRange = item.sourceRange;
+    request.url = item.url;
+    return request;
+}
+
+FrameRenderPayload RenderCommandFactory::payloadFor(const FrameRenderItem& item) {
+    FrameRenderPayload payload;
+    payload.rect = item.rect;
+    payload.visibleRect = item.rect;
+    payload.baseline = item.baseline;
+    payload.text = item.text;
+    payload.textRuns = item.textRuns;
+    payload.styleToken = item.styleToken;
+    payload.semantic = item.semantic;
+    payload.codeTokenKind = item.codeTokenKind;
+    payload.fontName = item.fontName;
+    payload.fontSize = item.fontSize;
+    payload.fontStyle = item.fontStyle;
+    payload.inlineCodePaddingResolved = item.inlineCodePaddingResolved;
+    payload.inlineCodeLeadingPadding = item.inlineCodeLeadingPadding;
+    payload.inlineCodeTrailingPadding = item.inlineCodeTrailingPadding;
+    payload.foregroundRGBA = item.foregroundRGBA;
+    payload.hasForegroundColor = item.hasForegroundColor;
+    payload.backgroundRGBA = item.backgroundRGBA;
+    payload.hasBackgroundColor = item.hasBackgroundColor;
+    payload.foregroundColor = item.foregroundColor;
+    payload.backgroundColor = item.backgroundColor;
+    payload.platformView = item.platformView;
+    payload.glyphSchemaVersion = item.glyphSchemaVersion;
+    payload.stableFontId = item.stableFontId;
+    payload.fontGeneration = item.fontGeneration;
+    payload.providerRolloverGeneration = item.providerRolloverGeneration;
+    payload.providerRolloverSequence = item.providerRolloverSequence;
+    payload.containsColorGlyphs = item.containsColorGlyphs;
+    payload.retainedGlyphRun = item.retainedGlyphRun;
+    if (item.type == FrameTypeCustomView || item.role == HitRegionRoleImage) {
+        payload.resourceSizing = resourceSizing(item);
+        payload.hasResourceSizing = true;
+    }
+    if (item.type == FrameTypeTableCell) {
+        payload.contentRect = item.rect;
+        payload.borderWidth = item.borderWidth > 0.0 ? item.borderWidth : 1.0;
+        payload.hasTablePaintPayload = true;
+        payload.tableBackgroundRGBA = item.semantic == RenderSemantic::TableHeader ? 0xfff3f4f6 : 0xffffffff;
+        payload.tableBorderRGBA = 0xffd0d7de;
+        payload.tableBorderColor = item.borderColor;
+    }
+    return payload;
+}
+
+FrameRenderCommand RenderCommandFactory::commandFor(const FrameRenderItem& item) {
+    FrameRenderCommand command;
+    command.type = typeFor(item);
+    command.frameType = item.type;
+    command.fragmentId = item.id;
+    command.payload = payloadFor(item);
+    command.blockContainerId = item.blockContainerId;
+    return command;
+}
+
+RenderPlan RenderPlanBuilder::buildFromItems(const std::vector<FrameRenderItem>& items) {
+    RenderPlan plan;
+    plan.commands.reserve(items.size());
+    plan.usesRenderTree = !items.empty();
+
+    for (const auto& item : items) {
+        FrameRenderCommand command = RenderCommandFactory::commandFor(item);
+        if (command.canRenderDirectly()) {
+            ++plan.directCommandCount;
+        } else if (command.type != FrameRenderCommandType::Skip && command.type != FrameRenderCommandType::DrawContainer) {
+            // Containers are structural RenderNode nodes; their child commands own paint.
+            plan.requiresFallback = true;
+        }
+        if (command.type == FrameRenderCommandType::Skip && item.type != FrameTypeGlue && item.type != FrameTypeStrut) {
+            // Glue and strut frames only carry layout spacing.
+            plan.requiresFallback = true;
+        }
+        plan.commands.push_back(std::move(command));
+    }
+
+    return plan;
+}
+
+RenderPlan RenderPlanBuilder::build(const RenderTree& tree) {
+    const std::shared_ptr<const RenderSnapshot>& snapshot = tree.renderSnapshot();
+    if (!snapshot) return RenderPlan();
+    RenderPlan plan = buildFromItems(snapshot->fragments());
+    plan.usesRenderTree = true;
+    plan.blockContainerPlacements = snapshot->blockContainerPlacements();
+    plan.layoutWidth = snapshot->layoutWidth();
+    plan.documentGeneration = snapshot->documentGeneration();
+    plan.publicationOutcome = snapshot->publicationOutcome();
+    plan.publicationReceipt = snapshot->publicationReceipt();
+    plan.sourceRenderSnapshot = snapshot;
+    return plan;
+}
+
+}

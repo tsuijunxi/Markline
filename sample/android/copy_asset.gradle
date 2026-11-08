@@ -1,0 +1,13 @@
+def generatedAssetsDir = file("$buildDir/generated/sampleAssets")
+
+task copySampleAssets(type: Sync) {
+    from(file('../resource'))
+    into(new File(generatedAssetsDir, 'plists'))
+    include 'markline_extended_grammar.plist', 'markline_production_gallery.plist'
+}
+
+android.sourceSets.main.assets.srcDir generatedAssetsDir
+
+project.afterEvaluate {
+    preBuild.dependsOn(copySampleAssets)
+}

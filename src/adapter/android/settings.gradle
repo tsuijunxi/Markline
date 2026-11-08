@@ -1,0 +1,4 @@
+include ':markline'
+include ':app'
+project(':app').projectDir = file('../../../sample/android')
+apply from: file("attach.settings.gradle.kts")

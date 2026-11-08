@@ -1,0 +1,113 @@
+#include "TableRenderNode.h"
+
+#include "RenderNodeLayoutSupport.h"
+#include "TableCellRenderNode.h"
+
+#include <algorithm>
+#include <vector>
+
+namespace md {
+
+std::unique_ptr<RenderNode> TableRenderNode::clone() const {
+    auto result = std::make_unique<TableRenderNode>();
+    cloneInto(*result);
+    return result;
+}
+
+void TableRenderNode::layout(const LayoutContext& context) {
+    const LayoutContext tableContext = resolveEnvironment(context);
+    const MarkdownLayoutStyle& style = RenderNodeLayoutSupport::style(tableContext);
+    const bool rightToLeft = RenderNodeLayoutSupport::resolvesRightToLeft(*this, tableContext);
+    const LayoutInsets& cellInsets = style.tableCellInsets;
+    const double horizontalPadding = cellInsets.left + cellInsets.right;
+    const double verticalPadding = cellInsets.top + cellInsets.bottom;
+    constexpr double minimumColumnWidth = 44.0;
+
+    std::vector<double> columnWidths;
+    for (const auto& section : children_) {
+        if (!section) continue;
+        for (const auto& row : section->children()) {
+            if (!row) continue;
+            columnWidths.resize(std::max(columnWidths.size(), row->children().size()), minimumColumnWidth);
+            for (size_t column = 0; column < row->children().size(); ++column) {
+                const auto& cell = row->children()[column];
+                if (!cell) continue;
+                cell->setBorder(style.tableBorderWidth, style.tableBorderColor);
+                columnWidths[column] = std::max(columnWidths[column], cell->intrinsicSize().maxContentWidth + horizontalPadding);
+            }
+        }
+    }
+
+    double width = 0.0;
+    for (double columnWidth : columnWidths) width += columnWidth;
+    const double viewportWidth = tableContext.constraints.maxWidth > 0.0 ? tableContext.constraints.maxWidth : width;
+    if (!columnWidths.empty() && width < viewportWidth) {
+        const double extra = (viewportWidth - width) / static_cast<double>(columnWidths.size());
+        for (double& columnWidth : columnWidths) columnWidth += extra;
+        width = viewportWidth;
+    }
+
+    std::vector<double> columnOrigins(columnWidths.size(), 0.0);
+    double columnX = rightToLeft ? width : 0.0;
+    for (size_t column = 0; column < columnWidths.size(); ++column) {
+        if (rightToLeft) columnX -= columnWidths[column];
+        columnOrigins[column] = columnX;
+        if (!rightToLeft) columnX += columnWidths[column];
+    }
+
+    double y = 0.0;
+    for (const auto& section : children_) {
+        if (!section) continue;
+        double sectionHeight = 0.0;
+        for (const auto& row : section->children()) {
+            if (!row) continue;
+            double rowHeight = 0.0;
+            for (size_t column = 0; column < row->children().size(); ++column) {
+                const auto& cell = row->children()[column];
+                if (!cell) continue;
+                const double cellWidth = columnWidths[column];
+                const double contentWidth = std::max(0.0, cellWidth - horizontalPadding);
+                double contentY = cellInsets.top;
+                const auto* tableCell = dynamic_cast<const TableCellRenderNode*>(cell.get());
+                const Align alignment = tableCell ? tableCell->alignment() : Align::Left;
+                for (const auto& content : cell->children()) {
+                    if (!content) continue;
+                    const double desiredWidth = std::min(contentWidth, std::max(0.0, content->intrinsicSize().maxContentWidth));
+                    const double layoutWidth = desiredWidth > 0.0 ? desiredWidth : contentWidth;
+                    LayoutContext contentContext = tableContext;
+                    contentContext.constraints = {0.0, layoutWidth, 0.0, 0.0};
+                    content->layout(contentContext);
+                    FrameRect contentRect = content->rect();
+                    double contentX = cellInsets.left;
+                    if (alignment == Align::Center) contentX += (contentWidth - contentRect.width) * 0.5;
+                    else if (alignment == Align::Right) contentX += contentWidth - contentRect.width;
+                    contentRect.x = std::max(cellInsets.left, contentX);
+                    contentRect.y = contentY;
+                    content->setRect(contentRect);
+                    contentY += contentRect.height;
+                }
+                rowHeight = std::max(rowHeight, contentY + cellInsets.bottom);
+            }
+            rowHeight = std::max(rowHeight, verticalPadding + std::max(1.0, style.tableBorderWidth));
+            for (size_t column = 0; column < row->children().size(); ++column) {
+                const auto& cell = row->children()[column];
+                if (!cell) continue;
+                cell->setRect({columnOrigins[column], 0.0, columnWidths[column], rowHeight});
+            }
+            row->setRect({0.0, sectionHeight, width, rowHeight});
+            sectionHeight += rowHeight;
+        }
+        section->setRect({0.0, y, width, sectionHeight});
+        y += sectionHeight;
+    }
+    rect_.width = width;
+    rect_.height = y;
+    BlockContainerPlacement containerPlacement;
+    containerPlacement.kind = BlockContainerKind::Table;
+    containerPlacement.viewport = {0.0, 0.0, std::min(width, viewportWidth), rect_.height};
+    containerPlacement.content = {0.0, 0.0, width, rect_.height};
+    containerPlacement.rightToLeft = rightToLeft;
+    setBlockContainerPlacement(std::move(containerPlacement));
+}
+
+} // namespace md

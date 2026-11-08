@@ -1,0 +1,147 @@
+#include "CodeSyntaxHighlighter.h"
+#include "TreeSitterCCodeBlockProvider.h"
+#include "TreeSitterJsonCodeBlockProvider.h"
+#include "TreeSitterPythonCodeBlockProvider.h"
+#include "TreeSitterScriptCodeBlockProvider.h"
+
+#include <algorithm>
+#include <cctype>
+
+namespace md {
+namespace {
+
+CodeTokenKind kindForCapture(const std::string& name) {
+    std::string normalized = name;
+    for (char& value : normalized) value = static_cast<char>(std::tolower(static_cast<unsigned char>(value)));
+    if (normalized.find("keyword") != std::string::npos || normalized.find("constant.builtin") != std::string::npos) return CodeTokenKind::Keyword;
+    if (normalized.find("string") != std::string::npos || normalized.find("character") != std::string::npos) return CodeTokenKind::String;
+    if (normalized.find("comment") != std::string::npos) return CodeTokenKind::Comment;
+    if (normalized.find("number") != std::string::npos || normalized.find("float") != std::string::npos) return CodeTokenKind::Number;
+    if (normalized.find("operator") != std::string::npos || normalized.find("punctuation") != std::string::npos) return CodeTokenKind::Operator;
+    if (normalized.find("type") != std::string::npos || normalized.find("constructor") != std::string::npos) return CodeTokenKind::Type;
+    if (normalized.find("function") != std::string::npos || normalized.find("method") != std::string::npos) return CodeTokenKind::Function;
+    if (normalized.find("property") != std::string::npos || normalized.find("field") != std::string::npos) return CodeTokenKind::Property;
+    if (normalized.find("preproc") != std::string::npos || normalized.find("directive") != std::string::npos) return CodeTokenKind::Preprocessor;
+    return CodeTokenKind::Plain;
+}
+
+struct LineRange { size_t start = 0; size_t end = 0; };
+
+std::string canonicalLanguage(std::string language) {
+    std::transform(language.begin(), language.end(), language.begin(), [](char value) {
+        return static_cast<char>(std::tolower(static_cast<unsigned char>(value)));
+    });
+    if (language == "js" || language == "jsx") return "javascript";
+    if (language == "ts" || language == "tsx") return "typescript";
+    if (language == "py") return "python";
+    if (language == "c++" || language == "cxx" || language == "cc") return "cpp";
+    if (language == "jsonc") return "json";
+    return language;
+}
+
+std::vector<LineRange> lineRanges(const std::string& code) {
+    std::vector<LineRange> result;
+    size_t start = 0;
+    for (size_t i = 0; i < code.size(); ++i) {
+        if (code[i] == '\n') {
+            result.push_back({start, i});
+            start = i + 1;
+        }
+    }
+    result.push_back({start, code.size()});
+    return result;
+}
+
+}
+
+std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokensFromCaptures(const std::string& code, const std::vector<CodeBlockSyntaxCapture>& captures) {
+    std::vector<CodeTokenInput> result;
+    const std::vector<LineRange> lines = lineRanges(code);
+    result.reserve(captures.size());
+    for (const auto& capture : captures) {
+        const size_t start = std::min(capture.startByte, code.size());
+        const size_t end = std::min(capture.endByte, code.size());
+        if (capture.captureName.empty() || end <= start) continue;
+        const CodeTokenKind kind = kindForCapture(capture.captureName);
+        // Captures and line ranges are source ordered. Start at the first
+        // line that can intersect the capture instead of rescanning the prefix.
+        const auto firstLine = std::lower_bound(lines.begin(), lines.end(), start, [](const LineRange& line, size_t offset) { return line.end <= offset; });
+        const size_t firstLineIndex = static_cast<size_t>(firstLine - lines.begin());
+        for (size_t line = firstLineIndex; line < lines.size(); ++line) {
+            const LineRange& lineRange = lines[line];
+            if (lineRange.start >= end) break;
+            const size_t tokenStart = std::max(start, lineRange.start);
+            const size_t tokenEnd = std::min(end, lineRange.end);
+            if (tokenEnd <= tokenStart) continue;
+            CodeTokenInput token;
+            token.kind = kind;
+            token.line = line;
+            token.startColumn = tokenStart - lineRange.start;
+            token.endColumn = tokenEnd - lineRange.start;
+            token.sourceRange.start = static_cast<int>(tokenStart);
+            token.sourceRange.end = static_cast<int>(tokenEnd);
+            result.push_back(token);
+        }
+    }
+    std::sort(result.begin(), result.end(), [](const CodeTokenInput& left, const CodeTokenInput& right) {
+        if (left.sourceRange.start != right.sourceRange.start) return left.sourceRange.start < right.sourceRange.start;
+        if (left.sourceRange.end != right.sourceRange.end) return left.sourceRange.end < right.sourceRange.end;
+        return static_cast<int>(left.kind) < static_cast<int>(right.kind);
+    });
+    return result;
+}
+
+std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokens(const std::string& language, const std::string& code) {
+#if defined(MARKLINE_HAS_TREE_SITTER)
+    const std::string canonical = canonicalLanguage(language);
+    std::vector<CodeBlockSyntaxCapture> captures;
+    if (canonical == "c" || canonical == "cpp") {
+        captures = TreeSitterCCodeBlockProvider::captures(canonical, code);
+    } else if (canonical == "javascript" || canonical == "typescript") {
+        captures = TreeSitterScriptCodeBlockProvider::captures(canonical, code);
+    } else if (canonical == "python") {
+        captures = TreeSitterPythonCodeBlockProvider::captures(code);
+    } else if (canonical == "json") {
+        captures = TreeSitterJsonCodeBlockProvider::captures(code);
+    }
+    return tokensFromCaptures(code, captures);
+#else
+    (void)language;
+    (void)code;
+    return {};
+#endif
+}
+
+const char* CodeSyntaxHighlighter::styleToken(CodeTokenKind kind) {
+    switch (kind) {
+        case CodeTokenKind::Keyword: return "code.keyword";
+        case CodeTokenKind::String: return "code.string";
+        case CodeTokenKind::Comment: return "code.comment";
+        case CodeTokenKind::Number: return "code.number";
+        case CodeTokenKind::Operator: return "code.operator";
+        case CodeTokenKind::Type: return "code.type";
+        case CodeTokenKind::Function: return "code.function";
+        case CodeTokenKind::Property: return "code.property";
+        case CodeTokenKind::Preprocessor: return "code.preprocessor";
+        case CodeTokenKind::Plain: return "code.plain";
+    }
+    return "code.plain";
+}
+
+uint32_t CodeSyntaxHighlighter::foregroundRGBA(CodeTokenKind kind) {
+    switch (kind) {
+        case CodeTokenKind::Keyword: return 0xff7c3aed;
+        case CodeTokenKind::String: return 0xff0f766e;
+        case CodeTokenKind::Comment: return 0xff6b7280;
+        case CodeTokenKind::Number: return 0xffb45309;
+        case CodeTokenKind::Operator: return 0xff374151;
+        case CodeTokenKind::Type: return 0xff0369a1;
+        case CodeTokenKind::Function: return 0xff9f1239;
+        case CodeTokenKind::Property: return 0xff1d4ed8;
+        case CodeTokenKind::Preprocessor: return 0xffa21caf;
+        case CodeTokenKind::Plain: return 0xff111827;
+    }
+    return 0xff111827;
+}
+
+}

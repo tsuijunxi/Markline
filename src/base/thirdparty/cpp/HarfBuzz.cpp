@@ -1,0 +1,294 @@
+#include "HarfBuzz.h"
+
+#include <algorithm>
+#include <memory>
+
+#ifdef MARKLINE_HAS_HARFBUZZ
+#include "hb.h"
+#include "hb-ot.h"
+#endif
+
+namespace md { namespace thirdparty {
+
+#ifdef MARKLINE_HAS_HARFBUZZ
+namespace {
+
+struct BlobDeleter {
+    void operator()(hb_blob_t* value) const { if (value) hb_blob_destroy(value); }
+};
+struct FaceDeleter {
+    void operator()(hb_face_t* value) const { if (value) hb_face_destroy(value); }
+};
+struct FontDeleter {
+    void operator()(hb_font_t* value) const { if (value) hb_font_destroy(value); }
+};
+struct BufferDeleter {
+    void operator()(hb_buffer_t* value) const { if (value) hb_buffer_destroy(value); }
+};
+struct DrawFuncsDeleter {
+    void operator()(hb_draw_funcs_t* value) const { if (value) hb_draw_funcs_destroy(value); }
+};
+using Blob = std::unique_ptr<hb_blob_t, BlobDeleter>;
+using Face = std::unique_ptr<hb_face_t, FaceDeleter>;
+using Font = std::unique_ptr<hb_font_t, FontDeleter>;
+using Buffer = std::unique_ptr<hb_buffer_t, BufferDeleter>;
+using DrawFuncs = std::unique_ptr<hb_draw_funcs_t, DrawFuncsDeleter>;
+
+struct FontHandle {
+    Blob blob{nullptr};
+    Face face{nullptr};
+    Font font{nullptr};
+};
+
+class PlatformGlyphMetrics final {
+public:
+    static void install(hb_font_t* font, const std::vector<double>* advances) {
+        static hb_font_funcs_t* functions = [] {
+            hb_font_funcs_t* value = hb_font_funcs_create();
+            hb_font_funcs_set_glyph_h_advance_func(value, advance, nullptr, nullptr);
+            hb_font_funcs_make_immutable(value);
+            return value;
+        }();
+        hb_font_set_funcs(font, functions, const_cast<std::vector<double>*>(advances), nullptr);
+    }
+
+private:
+    static hb_position_t advance(hb_font_t* font, void* data, hb_codepoint_t glyph, void*) {
+        const auto& advances = *static_cast<const std::vector<double>*>(data);
+        return glyph < advances.size() ? static_cast<hb_position_t>(advances[glyph] * 64.0 + 0.5)
+                                      : hb_font_get_glyph_h_advance(hb_font_get_parent(font), glyph);
+    }
+};
+
+FontHandle makeFont(const uint8_t* data, size_t size, unsigned int faceIndex) {
+    FontHandle result;
+    if (!data || size == 0) return result;
+    result.blob.reset(hb_blob_create(reinterpret_cast<const char*>(data),
+                                     static_cast<unsigned int>(size),
+                                     HB_MEMORY_MODE_READONLY, nullptr, nullptr));
+    result.face.reset(hb_face_create(result.blob.get(), faceIndex));
+    result.font.reset(hb_font_create(result.face.get()));
+    if (result.font) hb_ot_font_set_funcs(result.font.get());
+    return result;
+}
+
+std::vector<hb_feature_t> parseFeatures(const std::vector<OpenTypeFeature>& features) {
+    std::vector<hb_feature_t> result;
+    result.reserve(features.size());
+    for (const auto& feature : features) {
+        hb_feature_t parsed;
+        if (!hb_feature_from_string(feature.tag.c_str(), -1, &parsed)) continue;
+        parsed.value = feature.enabled ? 1 : 0;
+        parsed.start = feature.start;
+        parsed.end = feature.end;
+        result.push_back(parsed);
+    }
+    return result;
+}
+
+void moveTo(hb_draw_funcs_t*, void* data, hb_draw_state_t*, float x, float y, void*) {
+    auto* outline = static_cast<HarfBuzzOutline*>(data);
+    outline->commands.push_back({GlyphOutlineVerb::MoveTo, x, y});
+}
+void lineTo(hb_draw_funcs_t*, void* data, hb_draw_state_t*, float x, float y, void*) {
+    auto* outline = static_cast<HarfBuzzOutline*>(data);
+    outline->commands.push_back({GlyphOutlineVerb::LineTo, x, y});
+}
+void quadraticTo(hb_draw_funcs_t*, void* data, hb_draw_state_t*,
+                 float cx, float cy, float x, float y, void*) {
+    auto* outline = static_cast<HarfBuzzOutline*>(data);
+    outline->commands.push_back({GlyphOutlineVerb::QuadTo, cx, cy, x, y});
+}
+void cubicTo(hb_draw_funcs_t*, void* data, hb_draw_state_t*,
+             float c1x, float c1y, float c2x, float c2y, float x, float y, void*) {
+    auto* outline = static_cast<HarfBuzzOutline*>(data);
+    outline->commands.push_back({GlyphOutlineVerb::CubicTo, c1x, c1y, c2x, c2y, x, y});
+}
+void closePath(hb_draw_funcs_t*, void* data, hb_draw_state_t*, void*) {
+    static_cast<HarfBuzzOutline*>(data)->commands.push_back(
+        {GlyphOutlineVerb::Close});
+}
+
+bool hasTable(hb_face_t* face, hb_tag_t tag) {
+    Blob table(hb_face_reference_table(face, tag));
+    return table && hb_blob_get_length(table.get()) > 0;
+}
+
+GlyphOutlineFormat outlineFormat(hb_face_t* face) {
+    if (hasTable(face, HB_TAG('C','O','L','R'))) return GlyphOutlineFormat::ColorLayers;
+    if (hasTable(face, HB_TAG('C','B','D','T')) || hasTable(face, HB_TAG('s','b','i','x'))) {
+        return GlyphOutlineFormat::BitmapColor;
+    }
+    if (hasTable(face, HB_TAG('S','V','G',' '))) return GlyphOutlineFormat::SvgColor;
+    if (hasTable(face, HB_TAG('g','l','y','f'))) return GlyphOutlineFormat::TrueTypeGlyf;
+    if (hasTable(face, HB_TAG('C','F','F','2'))) return GlyphOutlineFormat::Cff2;
+    if (hasTable(face, HB_TAG('C','F','F',' '))) return GlyphOutlineFormat::Cff;
+    return GlyphOutlineFormat::Unknown;
+}
+
+}
+#endif
+
+bool harfBuzzAvailable() {
+#ifdef MARKLINE_HAS_HARFBUZZ
+    return true;
+#else
+    return false;
+#endif
+}
+
+std::vector<GlyphRecord> shapeHarfBuzzText(const std::string& text, const uint8_t* fontData, size_t fontDataSize, unsigned int faceIndex, const HarfBuzzShapeOptions& options, TextVerticalMetrics* metrics) {
+    if (metrics) *metrics = {};
+#ifdef MARKLINE_HAS_HARFBUZZ
+    if (text.empty()) return {};
+    FontHandle handle = makeFont(fontData, fontDataSize, faceIndex);
+    if (!handle.blob || !handle.face || !handle.font) return {};
+
+    const int scale = std::max(1, options.fontSize) * 64;
+    hb_font_set_scale(handle.font.get(), scale, scale);
+    if (options.horizontalAdvances) {
+        Font font(hb_font_create_sub_font(handle.font.get()));
+        PlatformGlyphMetrics::install(font.get(), options.horizontalAdvances.get());
+        handle.font = std::move(font);
+    }
+    if (metrics) {
+        hb_font_extents_t extents;
+        if (hb_font_get_h_extents(handle.font.get(), &extents)) {
+            metrics->ascent = std::max(0.0, extents.ascender / 64.0);
+            metrics->descent = std::max(0.0, -extents.descender / 64.0);
+            metrics->lineGap = std::max(0.0, extents.line_gap / 64.0);
+            metrics->leading = metrics->lineGap;
+            metrics->lineHeight = metrics->ascent + metrics->descent + metrics->leading;
+            metrics->baseline = metrics->ascent + metrics->leading * 0.5;
+            metrics->source = VerticalMetricsSource::HarfBuzzFont;
+        }
+    }
+    Buffer buffer(hb_buffer_create());
+    if (!buffer) return {};
+
+    hb_buffer_set_direction(buffer.get(),
+        options.direction == TextDirection::RightToLeft ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
+    if (!options.language.empty()) {
+        hb_buffer_set_language(buffer.get(),
+            hb_language_from_string(options.language.c_str(), -1));
+    }
+    if (!options.script.empty()) {
+        hb_buffer_set_script(buffer.get(),
+            hb_script_from_string(options.script.c_str(), -1));
+    }
+    hb_buffer_set_cluster_level(buffer.get(), HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES);
+    hb_buffer_set_flags(buffer.get(), static_cast<hb_buffer_flags_t>(
+        HB_BUFFER_FLAG_BOT | HB_BUFFER_FLAG_EOT));
+    hb_buffer_add_utf8(buffer.get(), text.data(), static_cast<int>(text.size()), 0,
+                       static_cast<int>(text.size()));
+    hb_buffer_guess_segment_properties(buffer.get());
+
+    const std::vector<hb_feature_t> parsed = parseFeatures(options.features);
+    hb_shape(handle.font.get(), buffer.get(), parsed.empty() ? nullptr : parsed.data(),
+             static_cast<unsigned int>(parsed.size()));
+
+    unsigned int count = 0;
+    hb_glyph_info_t* infos = hb_buffer_get_glyph_infos(buffer.get(), &count);
+    hb_glyph_position_t* positions = hb_buffer_get_glyph_positions(buffer.get(), &count);
+    std::vector<GlyphRecord> result;
+    result.reserve(count);
+    for (unsigned int index = 0; index < count; ++index) {
+        result.push_back({
+            infos[index].codepoint,
+            infos[index].cluster,
+            positions[index].x_advance / 64.0,
+            positions[index].y_advance / 64.0,
+            positions[index].x_offset / 64.0,
+            positions[index].y_offset / 64.0
+        });
+    }
+    return result;
+#else
+    (void)text; (void)fontData; (void)fontDataSize; (void)faceIndex; (void)options;
+    return {};
+#endif
+}
+
+bool harfBuzzFontCoversCodePoint(const uint8_t* fontData, size_t fontDataSize,
+                                  int32_t codePoint, unsigned int faceIndex) {
+#ifdef MARKLINE_HAS_HARFBUZZ
+    if (!fontData || fontDataSize == 0 || codePoint < 0) return false;
+    FontHandle handle = makeFont(fontData, fontDataSize, faceIndex);
+    if (!handle.blob || !handle.face || !handle.font) return false;
+    hb_codepoint_t glyph = 0;
+    return hb_font_get_nominal_glyph(handle.font.get(),
+        static_cast<hb_codepoint_t>(codePoint), &glyph) && glyph != 0;
+#else
+    (void)fontData; (void)fontDataSize; (void)codePoint; (void)faceIndex;
+    return false;
+#endif
+}
+
+unsigned int harfBuzzFaceIndexForPostScriptName(
+    const uint8_t* fontData, size_t fontDataSize,
+    const std::string& postScriptName) {
+#ifdef MARKLINE_HAS_HARFBUZZ
+    if (!fontData || fontDataSize == 0 || postScriptName.empty()) return 0;
+    Blob blob(hb_blob_create(reinterpret_cast<const char*>(fontData),
+                             static_cast<unsigned int>(fontDataSize),
+                             HB_MEMORY_MODE_READONLY, nullptr, nullptr));
+    if (!blob) return 0;
+    const unsigned int faceCount = hb_face_count(blob.get());
+    for (unsigned int index = 0; index < faceCount; ++index) {
+        Face face(hb_face_create(blob.get(), index));
+        if (!face) continue;
+        unsigned int entryCount = 0;
+        const hb_ot_name_entry_t* entries =
+            hb_ot_name_list_names(face.get(), &entryCount);
+        for (unsigned int entryIndex = 0; entryIndex < entryCount; ++entryIndex) {
+            const hb_ot_name_entry_t& entry = entries[entryIndex];
+            if (entry.name_id != HB_OT_NAME_ID_POSTSCRIPT_NAME) continue;
+            unsigned int size = 0;
+            hb_ot_name_get_utf8(face.get(), entry.name_id, entry.language,
+                                &size, nullptr);
+            if (size == 0) continue;
+            std::string name(size + 1, '\0');
+            unsigned int capacity = static_cast<unsigned int>(name.size());
+            hb_ot_name_get_utf8(face.get(), entry.name_id, entry.language,
+                                &capacity, &name[0]);
+            name.resize(capacity);
+            if (name == postScriptName) return index;
+        }
+    }
+#else
+    (void)fontData;
+    (void)fontDataSize;
+    (void)postScriptName;
+#endif
+    return 0;
+}
+
+HarfBuzzOutline extractHarfBuzzGlyphOutline(
+    const uint8_t* fontData, size_t fontDataSize, unsigned int faceIndex,
+    uint32_t glyphId) {
+    HarfBuzzOutline result;
+    result.glyphId = glyphId;
+#ifdef MARKLINE_HAS_HARFBUZZ
+    FontHandle handle = makeFont(fontData, fontDataSize, faceIndex);
+    if (!handle.blob || !handle.face || !handle.font) return result;
+    result.unitsPerEm = static_cast<int>(hb_face_get_upem(handle.face.get()));
+    result.format = outlineFormat(handle.face.get());
+    result.formatSupported = result.format == GlyphOutlineFormat::TrueTypeGlyf ||
+                             result.format == GlyphOutlineFormat::Cff ||
+                             result.format == GlyphOutlineFormat::Cff2;
+    if (!result.formatSupported) return result;
+
+    hb_font_set_scale(handle.font.get(), result.unitsPerEm, result.unitsPerEm);
+    DrawFuncs funcs(hb_draw_funcs_create());
+    if (!funcs) return result;
+    hb_draw_funcs_set_move_to_func(funcs.get(), moveTo, nullptr, nullptr);
+    hb_draw_funcs_set_line_to_func(funcs.get(), lineTo, nullptr, nullptr);
+    hb_draw_funcs_set_quadratic_to_func(funcs.get(), quadraticTo, nullptr, nullptr);
+    hb_draw_funcs_set_cubic_to_func(funcs.get(), cubicTo, nullptr, nullptr);
+    hb_draw_funcs_set_close_path_func(funcs.get(), closePath, nullptr, nullptr);
+    result.ready = hb_font_draw_glyph_or_fail(handle.font.get(), glyphId, funcs.get(), &result);
+#endif
+    return result;
+}
+
+}}

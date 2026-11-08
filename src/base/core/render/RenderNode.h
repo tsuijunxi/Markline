@@ -1,0 +1,210 @@
+#pragma once
+
+#include "RenderTypes.h"
+#include "InteractionSpec.h"
+#include "LayoutEnvironment.h"
+#include "View.h"
+
+#include <algorithm>
+#include <memory>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace md {
+
+struct ParagraphLayoutTransactionResult;
+
+struct IntrinsicSize {
+    double minContentWidth = 0.0;
+    double maxContentWidth = 0.0;
+    double height = 0.0;
+    double ascent = 0.0;
+    double descent = 0.0;
+
+    double baseline() const { return ascent; }
+    void setVerticalMetrics(double nextAscent, double nextDescent) {
+        ascent = nextAscent;
+        descent = nextDescent;
+        height = std::max(height, ascent + descent);
+    }
+};
+
+enum class RenderNodeKind {
+    Generic,
+    Document,
+    Paragraph,
+    Quote,
+    List,
+    ListItem,
+    Table,
+    CodeBlock,
+    TableSection,
+    TableRow,
+    TableCell,
+    Inline,
+    Text,
+    Leaf,
+    Rule,
+    CustomView
+};
+
+struct RenderNodeMetadata {
+    SourceRange sourceRange;
+    std::string stableNodeId;
+    InteractionSpec interaction;
+};
+
+class RenderNode {
+public:
+    class ConstChildren {
+    public:
+        class Iterator {
+        public:
+            explicit Iterator(std::vector<std::unique_ptr<RenderNode>>::const_iterator iterator) : iterator_(iterator) {}
+            const RenderNode* operator*() const { return iterator_->get(); }
+            Iterator& operator++() { ++iterator_; return *this; }
+            bool operator!=(const Iterator& other) const { return iterator_ != other.iterator_; }
+        private:
+            std::vector<std::unique_ptr<RenderNode>>::const_iterator iterator_;
+        };
+
+        explicit ConstChildren(const std::vector<std::unique_ptr<RenderNode>>& children) : children_(children) {}
+        size_t size() const { return children_.size(); }
+        bool empty() const { return children_.empty(); }
+        const RenderNode* operator[](size_t index) const { return children_[index].get(); }
+        const RenderNode* front() const { return children_.front().get(); }
+        const RenderNode* back() const { return children_.back().get(); }
+        Iterator begin() const { return Iterator(children_.begin()); }
+        Iterator end() const { return Iterator(children_.end()); }
+    private:
+        const std::vector<std::unique_ptr<RenderNode>>& children_;
+    };
+
+    virtual ~RenderNode() = default;
+    virtual bool requiresTransactionLayout() const { return false; }
+    virtual const ParagraphLayoutTransactionResult* paragraphTransaction() const { return nullptr; }
+
+    static FrameType frameTypeForKind(RenderNodeKind kind);
+
+    RenderNodeKind kind() const { return kind_; }
+    const std::vector<std::unique_ptr<RenderNode>>& children() { return children_; }
+    ConstChildren children() const { return ConstChildren(children_); }
+    const IntrinsicSize& intrinsicSize() const { return intrinsicSize_; }
+    const FrameRect& rect() const { return rect_; }
+    double baseline() const { return baseline_; }
+    const SourceRange& sourceRange() const { return sourceRange_; }
+    const std::string& stableNodeId() const { return stableNodeId_; }
+    const std::string& text() const { return text_; }
+    const std::vector<FrameRenderTextRun>& textRuns() const { return textRuns_; }
+    const std::string& styleToken() const { return styleToken_; }
+    RenderSemantic semantic() const { return semantic_; }
+    uint32_t foregroundRGBA() const { return foregroundRGBA_; }
+    bool hasForegroundColor() const { return hasForegroundColor_; }
+    uint32_t backgroundRGBA() const { return backgroundRGBA_; }
+    bool hasBackgroundColor() const { return hasBackgroundColor_; }
+    const std::shared_ptr<Color>& foregroundColor() const { return foregroundColor_; }
+    const std::shared_ptr<Color>& backgroundColor() const { return backgroundColor_; }
+    const std::shared_ptr<Color>& resolvedForegroundColor() const { return resolvedEnvironment_.foreground; }
+    double borderWidth() const { return borderWidth_; }
+    const std::shared_ptr<Color>& borderColor() const { return borderColor_; }
+    int headingLevel() const { return headingLevel_; }
+    bool hasResolvedEnvironment() const { return hasResolvedEnvironment_; }
+    const LayoutEnvironment& resolvedEnvironment() const { return resolvedEnvironment_; }
+    int nodeId() const { return nodeId_; }
+    int parentNodeId() const { return parentNodeId_; }
+    const InteractionSpec& interaction() const { return interaction_; }
+    HitRegionRole role() const { return interaction_.role(); }
+    const std::string& url() const { return interaction_.url(); }
+    const std::string& taskMark() const { return interaction_.taskMark(); }
+    const std::shared_ptr<View>& platformView() const { return platformView_; }
+    const std::vector<FrameRenderItem>& localRenderItems() const { return localRenderItems_; }
+    const std::shared_ptr<const BlockContainerPlacement>& blockContainerPlacement() const { return blockContainerPlacement_; }
+    bool reusesCommittedLayout() const { return reusesCommittedLayout_; }
+
+    void setRect(FrameRect rect) { rect_ = rect; }
+    void setBaseline(double baseline) { baseline_ = baseline; }
+    void setIntrinsicSize(IntrinsicSize size) { intrinsicSize_ = size; }
+    void setText(std::string text) { text_ = std::move(text); }
+    void setTextRuns(std::vector<FrameRenderTextRun> runs) { textRuns_ = std::move(runs); }
+    void setStyleToken(std::string token) { styleToken_ = std::move(token); }
+    void setSemantic(RenderSemantic semantic) { semantic_ = semantic; }
+    void setForegroundColor(uint32_t rgba) {
+        foregroundRGBA_ = rgba;
+        hasForegroundColor_ = true;
+    }
+    void setForegroundColor(std::shared_ptr<Color> color) { foregroundColor_ = std::move(color); }
+    void setBackgroundColor(uint32_t rgba) {
+        backgroundRGBA_ = rgba;
+        hasBackgroundColor_ = true;
+    }
+    void setBackgroundColor(std::shared_ptr<Color> color) { backgroundColor_ = std::move(color); }
+    void setBorder(double width, std::shared_ptr<Color> color) {
+        borderWidth_ = std::max(0.0, width);
+        borderColor_ = std::move(color);
+    }
+    void addFontStyle(int style) { fontStyleMask_ |= style; }
+    void setFontSizeScale(double scale) { fontSizeScale_ = scale > 0.0 ? scale : 1.0; }
+    void setHeadingLevel(int level) { headingLevel_ = level >= 1 && level <= 6 ? level : 0; }
+    void setSourceRange(SourceRange range) { sourceRange_ = range; }
+    void setStableNodeId(std::string stableNodeId) { stableNodeId_ = std::move(stableNodeId); }
+    void setNodeIdentity(int nodeId, int parentNodeId) { nodeId_ = nodeId; parentNodeId_ = parentNodeId; }
+    void setInteraction(InteractionSpec interaction) { interaction_ = std::move(interaction); }
+    void setInteraction(HitRegionRole role, std::string url, SourceRange sourceRange = {}, std::string ownerId = {}, std::string taskMark = {}) {
+        interaction_ = InteractionSpec(role, std::move(url), sourceRange, std::move(ownerId), std::move(taskMark));
+    }
+    void setPlatformView(std::shared_ptr<View> view) { platformView_ = std::move(view); }
+    void setLocalRenderItems(std::vector<FrameRenderItem> items) { localRenderItems_ = std::move(items); }
+    void setBlockContainerPlacement(BlockContainerPlacement placement) {
+        blockContainerPlacement_ = std::make_shared<const BlockContainerPlacement>(std::move(placement));
+    }
+    void setReusesCommittedLayout(bool value) { reusesCommittedLayout_ = value; }
+    void appendChild(std::unique_ptr<RenderNode> child);
+    virtual std::unique_ptr<RenderNode> clone() const = 0;
+    virtual bool supportsStructuralReuse() const;
+    FrameRenderItem renderItem(const FrameRect& absoluteRect, int id, int paintOrder, const std::string& inheritedStyle = {}, RenderSemantic inheritedSemantic = RenderSemantic::None) const;
+    FrameRenderItem renderLocalItem(const FrameRect& objectRect, FrameRenderItem item, int id, int paintOrder, const std::string& inheritedStyle = {}, bool inheritTextRuns = true, RenderSemantic inheritedSemantic = RenderSemantic::None) const;
+    virtual IntrinsicSize measure(const MeasureContext&) = 0;
+    virtual void layout(const LayoutContext&) = 0;
+protected:
+    explicit RenderNode(RenderNodeKind kind = RenderNodeKind::Generic, const RenderNodeMetadata& metadata = {})
+        : kind_(kind), sourceRange_(metadata.sourceRange), stableNodeId_(metadata.stableNodeId), interaction_(metadata.interaction) {}
+
+    LayoutEnvironment resolveEnvironment(const LayoutEnvironment& inherited);
+    void cloneInto(RenderNode& target) const;
+
+    FrameRect rect_ = {0, 0, 0, 0};
+    double baseline_ = 0.0;
+    IntrinsicSize intrinsicSize_;
+    RenderNodeKind kind_ = RenderNodeKind::Generic;
+    SourceRange sourceRange_;
+    std::string stableNodeId_;
+    std::string text_;
+    std::vector<FrameRenderTextRun> textRuns_;
+    std::string styleToken_;
+    RenderSemantic semantic_ = RenderSemantic::None;
+    uint32_t foregroundRGBA_ = 0;
+    bool hasForegroundColor_ = false;
+    uint32_t backgroundRGBA_ = 0;
+    bool hasBackgroundColor_ = false;
+    std::shared_ptr<Color> foregroundColor_;
+    std::shared_ptr<Color> backgroundColor_;
+    double borderWidth_ = 0.0;
+    std::shared_ptr<Color> borderColor_;
+    int fontStyleMask_ = 0;
+    double fontSizeScale_ = 1.0;
+    int headingLevel_ = 0;
+    LayoutEnvironment resolvedEnvironment_;
+    bool hasResolvedEnvironment_ = false;
+    int nodeId_ = -1;
+    int parentNodeId_ = -1;
+    InteractionSpec interaction_;
+    std::shared_ptr<View> platformView_;
+    // Local paint data belongs to this RenderNode. RenderTree only projects it.
+    std::vector<FrameRenderItem> localRenderItems_;
+    std::shared_ptr<const BlockContainerPlacement> blockContainerPlacement_;
+    bool reusesCommittedLayout_ = false;
+    std::vector<std::unique_ptr<RenderNode>> children_;
+};
+
+} // namespace md

@@ -1,0 +1,26 @@
+use_frameworks! :linkage => :static
+use_modular_headers!
+
+source "https://cdn.cocoapods.org/"
+
+install! "cocoapods", :deterministic_uuids => false
+
+platform :ios, '12.0'
+
+target 'Markline_Example' do
+  pod 'Markline', :path => '../../', :subspecs => ['Core', 'Extension', 'TextEngine']
+  target 'Markline_Tests' do
+    # The hosted test bundle resolves Markline symbols from TEST_HOST. Linking the
+    # pod again would load a second copy of every Objective-C class.
+    inherit! :search_paths
+  end
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '12.0'
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*]'] = '15.0'
+    end
+  end
+end

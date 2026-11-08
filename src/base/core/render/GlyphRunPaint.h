@@ -1,0 +1,67 @@
+//
+//  GlyphRunPaint.h
+//  Markline
+//
+
+#ifndef GlyphRunPaint_h
+#define GlyphRunPaint_h
+
+#include "TextShaper.h"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace md {
+
+struct GlyphPaintSpan {
+    size_t glyphIndex = 0;
+    size_t clusterIndex = 0;
+    uint32_t glyphId = 0;
+    double x = 0.0;
+    double y = 0.0;
+    double xAdvance = 0.0;
+    double yAdvance = 0.0;
+    SourceRange sourceRange;
+};
+
+struct GlyphRunPaintContract {
+    std::string text;
+    std::string fontName;
+    int fontStyle = 0;
+    int fontSize = 10;
+    TextDirection direction = TextDirection::LeftToRight;
+    double originX = 0.0;
+    double baselineY = 0.0;
+    double advanceX = 0.0;
+    double advanceY = 0.0;
+    SourceRange sourceRange;
+    std::vector<GlyphPaintSpan> glyphs;
+    std::vector<TextClusterMapping> clusters;
+    bool hasResolvedGlyphIds = false;
+
+    bool empty() const;
+    bool requiresPlatformTextFallback() const;
+    static GlyphRunPaintContract build(const ShapedTextRun& run, const TextShaperOptions& options = TextShaperOptions(), double originX = 0.0,
+        double baselineY = 0.0);
+};
+
+// Fully resolved input for a platform glyph sink. RenderPlanPainter creates
+// this request so platform adapters never need to inspect render commands.
+struct GlyphRunPaintRequest {
+    std::shared_ptr<const GlyphRunPaintContract> run;
+    std::string stableFontId;
+    uint64_t fontGeneration = 0;
+    uint64_t providerRolloverGeneration = 0;
+    uint64_t providerRolloverSequence = 0;
+    bool containsColorGlyphs = false;
+    double originX = 0.0;
+    double originY = 0.0;
+
+    bool valid() const;
+};
+
+} 
+
+#endif

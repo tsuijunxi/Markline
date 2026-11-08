@@ -1,0 +1,52 @@
+#pragma once
+
+#include "FontTypes.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace md { namespace thirdparty {
+
+struct HarfBuzzShapeOptions {
+    int fontSize = 10;
+    TextDirection direction = TextDirection::LeftToRight;
+    std::string language;
+    std::string script;
+    std::vector<OpenTypeFeature> features;
+    std::shared_ptr<const std::vector<double>> horizontalAdvances;
+};
+
+struct HarfBuzzOutline {
+    uint32_t glyphId = 0;
+    int unitsPerEm = 0;
+    GlyphOutlineFormat format = GlyphOutlineFormat::Unknown;
+    bool ready = false;
+    bool formatSupported = false;
+    std::vector<GlyphOutlineCommand> commands;
+};
+
+bool harfBuzzAvailable();
+
+std::vector<GlyphRecord> shapeHarfBuzzText(const std::string& text, const uint8_t* fontData, size_t fontDataSize, unsigned int faceIndex, const HarfBuzzShapeOptions& options, TextVerticalMetrics* metrics = nullptr);
+
+bool harfBuzzFontCoversCodePoint(
+    const uint8_t* fontData,
+    size_t fontDataSize,
+    int32_t codePoint,
+    unsigned int faceIndex = 0);
+
+unsigned int harfBuzzFaceIndexForPostScriptName(
+    const uint8_t* fontData,
+    size_t fontDataSize,
+    const std::string& postScriptName);
+
+HarfBuzzOutline extractHarfBuzzGlyphOutline(
+    const uint8_t* fontData,
+    size_t fontDataSize,
+    unsigned int faceIndex,
+    uint32_t glyphId);
+
+}}

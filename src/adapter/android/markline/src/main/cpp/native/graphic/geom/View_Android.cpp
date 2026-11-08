@@ -1,0 +1,66 @@
+//  View_Android.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 2023/04/04.
+//
+
+#include "View_Android.h"
+
+#include <utility>
+#include "jni_def.h"
+#include "JniScopedResource.h"
+
+namespace md {
+
+View_Android::View_Android(double width, double height, double depth, jobject view) : view_(view), width_(width), height_(height), depth_(depth) {}
+
+View_Android::~View_Android() {
+    JNIEnv* env = JNIRuntime::environment();
+    if (env && view_) env->DeleteGlobalRef(view_);
+}
+
+void * View_Android::getNativeView() {
+    return view_;
+}
+
+void View_Android::setX(double x) {
+    JNIEnv* env = JNIRuntime::environment();
+    if (!env || !view_) return;
+    JniScopedLocalRef<jclass> viewClass(env, env->GetObjectClass(view_));
+    if (!viewClass.get()) return;
+    const jmethodID method = env->GetMethodID(viewClass.get(), "setX", "(D)V");
+    if (method) env->CallVoidMethod(view_, method, x);
+}
+
+void View_Android::setY(double y) {
+    JNIEnv* env = JNIRuntime::environment();
+    if (!env || !view_) return;
+    JniScopedLocalRef<jclass> viewClass(env, env->GetObjectClass(view_));
+    if (!viewClass.get()) return;
+    const jmethodID method = env->GetMethodID(viewClass.get(), "setY", "(D)V");
+    if (method) env->CallVoidMethod(view_, method, y);
+}
+
+void View_Android::setSize(double width, double height, double depth) {
+    width_ = width;
+    height_ = height;
+    depth_ = depth;
+}
+
+double View_Android::getHeight() {
+    return height_;
+}
+
+double View_Android::getWidth() {
+    return width_;
+}
+
+double View_Android::getDepth() {
+    return depth_;
+}
+
+void View_Android::setForegroundColor(const std::shared_ptr<Color>&) {}
+
+void View_Android::setBackgroundColor(const std::shared_ptr<Color>&) {}
+
+} // namespace md

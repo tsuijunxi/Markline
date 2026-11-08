@@ -1,0 +1,106 @@
+//
+//  MLCustomViewGenerator.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 2023/03/24.
+//
+
+#include "jni_def.h"
+#include "jni_helper.h"
+#include "MLCustomViewGenerator.h"
+#include "AndroidCustomGeneratorHandleRegistry.h"
+#include "JniScopedResource.h"
+
+#include <algorithm>
+#include <cctype>
+
+namespace md {
+
+MLCustomViewGenerator::MLCustomViewGenerator(jobject globalGenerator) : generator_(globalGenerator) {}
+
+MLCustomViewGenerator::~MLCustomViewGenerator() {
+    if (generator_) {
+        JNIEnv* env = JNIRuntime::environment();
+        if (env) env->DeleteGlobalRef(generator_);
+    }
+}
+
+bool MLCustomViewGenerator::interceptTag(const std::string& name) const {
+    std::string normalized = name;
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    std::lock_guard<std::mutex> lock(namesMutex_);
+    return names_.find(normalized) != names_.end();
+}
+
+ jobject MLCustomViewGenerator::createView(const std::string& name, const std::map<std::string, std::string>& attributes) const {
+    JNIEnv* env = JNIRuntime::environment();
+    if (!env || !generator_) return nullptr;
+    JniScopedLocalRef<jobject> javaAttributes(env, JNIValueBridge::toJavaMap(attributes));
+    JniScopedLocalRef<jstring> javaName(env, JNIValueBridge::toJavaString(env, name));
+    JniScopedLocalRef<jobject> javaView(env, env->CallObjectMethod(generator_, JNIRuntime::bindings().customView.create, javaName.get(), javaAttributes.get()));
+    if (jniExceptionPendingAndClear(env) || !javaView.get()) return nullptr;
+    return env->NewGlobalRef(javaView.get());
+}
+
+std::tuple<double, double, double> MLCustomViewGenerator::layoutView(const std::string& name, const std::map<std::string, std::string>& attributes) const {
+    JNIEnv* env = JNIRuntime::environment();
+    if (!env || !generator_) return std::make_tuple(0.0, 0.0, 0.0);
+    JniScopedLocalRef<jobject> javaAttributes(env, JNIValueBridge::toJavaMap(attributes));
+    JniScopedLocalRef<jstring> javaName(env, JNIValueBridge::toJavaString(env, name));
+    JniScopedLocalRef<jfloatArray> dimensions(env,
+        static_cast<jfloatArray>(
+        env->CallObjectMethod(
+            generator_, JNIRuntime::bindings().customView.layout,
+            javaName.get(), javaAttributes.get())));
+    if (jniExceptionPendingAndClear(env) || !dimensions.get() || env->GetArrayLength(dimensions.get()) < 3) {
+        jniExceptionPendingAndClear(env);
+        return std::make_tuple(0.0, 0.0, 0.0);
+    }
+    JniScopedPrimitiveArray<jfloatArray, jfloat> values(env, dimensions.get());
+    return values.get() ? std::make_tuple(static_cast<double>(values.get()[0]), static_cast<double>(values.get()[1]), static_cast<double>(values.get()[2]))
+        : std::make_tuple(0.0, 0.0, 0.0);
+}
+
+void MLCustomViewGenerator::registerName(const std::string& name) {
+    std::string normalized = name;
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    std::lock_guard<std::mutex> lock(namesMutex_);
+    names_.insert(std::move(normalized));
+}
+
+class AndroidCustomViewGeneratorJniBridge final {
+public:
+    static jlong create(JNIEnv* env, jobject generator) {
+        if (!env || !generator) return 0L;
+        return AndroidCustomGeneratorHandleRegistry::insert(std::make_shared<MLCustomViewGenerator>(env->NewGlobalRef(generator)));
+    }
+
+    static void release(jlong handle) {
+        AndroidCustomGeneratorHandleRegistry::remove(handle);
+    }
+
+    static void registerName(JNIEnv* env, jlong handle, jstring name) {
+        const std::shared_ptr<MLCustomViewGenerator> generator = AndroidCustomGeneratorHandleRegistry::acquire(handle);
+        if (generator) generator->registerName(JNIValueBridge::toString(env, name));
+    }
+};
+
+} // namespace md
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_native_1_plugin_CustomViewGeneratorManager_nCreate(JNIEnv* env, jobject, jobject generator) {
+    return md::AndroidCustomViewGeneratorJniBridge::create(env, generator);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_native_1_plugin_CustomViewGeneratorManager_nFinalize(JNIEnv*, jobject, jlong handle) {
+    md::AndroidCustomViewGeneratorJniBridge::release(handle);
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_tsuijunxi_markline_native_1_plugin_CustomViewGeneratorManager_nRegister(
+    JNIEnv* env, jobject, jstring name, jlong handle) {
+    md::AndroidCustomViewGeneratorJniBridge::registerName(env, handle, name);
+}

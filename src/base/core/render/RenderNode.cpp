@@ -1,0 +1,195 @@
+#include "RenderNode.h"
+#include "RenderNodeLayoutSupport.h"
+#include "InlineItem.h"
+#include "Font.h"
+
+#include <algorithm>
+
+namespace md {
+
+FrameType RenderNode::frameTypeForKind(RenderNodeKind kind) {
+    switch (kind) {
+        case RenderNodeKind::Document:
+        case RenderNodeKind::ListItem:
+        case RenderNodeKind::TableSection: return FrameTypeVertical;
+        case RenderNodeKind::Paragraph: return FrameTypeParagraph;
+        case RenderNodeKind::Quote: return FrameTypeQuote;
+        case RenderNodeKind::List: return FrameTypeList;
+        case RenderNodeKind::Table: return FrameTypeTable;
+        case RenderNodeKind::CodeBlock: return FrameTypeCode;
+        case RenderNodeKind::TableRow: return FrameTypeHorizontal;
+        case RenderNodeKind::TableCell: return FrameTypeTableCell;
+        case RenderNodeKind::Inline: return FrameTypeInline;
+        case RenderNodeKind::Text: return FrameTypeText;
+        case RenderNodeKind::Rule: return FrameTypeRule;
+        case RenderNodeKind::CustomView: return FrameTypeCustomView;
+        case RenderNodeKind::Leaf:
+        case RenderNodeKind::Generic: return FrameTypeUnknown;
+    }
+    return FrameTypeUnknown;
+}
+
+namespace {
+
+std::string resolvedStyleToken(const std::string& local, const std::string& inherited) {
+    // Diagnostic label composition only; semantic and font state are inherited separately.
+    if (local.empty()) return inherited;
+    if (inherited.rfind("heading.", 0) == 0 && local.rfind("heading.", 0) != 0) {
+        return inherited + "." + local;
+    }
+    return local;
+}
+
+} // namespace
+
+FrameRenderItem RenderNode::renderItem(const FrameRect& absoluteRect, int id, int paintOrder, const std::string& inheritedStyle, RenderSemantic inheritedSemantic) const {
+    FrameRenderItem item;
+    item.id = id;
+    item.nodeId = nodeId_;
+    item.stableNodeId = stableNodeId_;
+    item.type = frameTypeForKind(kind_);
+    item.rect = absoluteRect;
+    item.baseline = absoluteRect.y + (baseline_ > 0.0 ? baseline_ : absoluteRect.height * 0.8);
+    item.paintOrder = paintOrder;
+    item.role = role();
+    item.url = url();
+    item.taskMark = taskMark();
+    item.text = text_;
+    item.textRuns = textRuns_;
+    item.accessibilityLabel = text_;
+    item.styleToken = resolvedStyleToken(styleToken_, inheritedStyle);
+    item.semantic = semantic_ == RenderSemantic::None ? inheritedSemantic : semantic_;
+    if (hasResolvedEnvironment_) {
+        item.fontName = resolvedEnvironment_.fontName;
+        item.fontSize = resolvedEnvironment_.fontSize;
+        item.fontStyle = resolvedEnvironment_.fontStyle;
+    }
+    if (item.semantic == RenderSemantic::InlineCode) {
+        item.rect.x -= kInlineCodeHorizontalPadding;
+        item.rect.width += kInlineCodeHorizontalPadding * 2.0;
+    }
+    item.foregroundRGBA = hasForegroundColor_ ? foregroundRGBA_ : 0;
+    item.hasForegroundColor = hasForegroundColor_;
+    item.backgroundRGBA = backgroundRGBA_;
+    item.hasBackgroundColor = hasBackgroundColor_;
+    item.foregroundColor = foregroundColor_ ? foregroundColor_ : resolvedEnvironment_.foreground;
+    item.backgroundColor = backgroundColor_;
+    item.borderWidth = borderWidth_;
+    item.borderColor = borderColor_;
+    item.sourceRange = sourceRange_;
+    item.interactionOwnerId = interaction_.ownerId();
+    item.platformView = platformView_;
+    return item;
+}
+
+FrameRenderItem RenderNode::renderLocalItem(const FrameRect& objectRect, FrameRenderItem item, int id, int paintOrder, const std::string& inheritedStyle, bool inheritTextRuns, RenderSemantic inheritedSemantic) const {
+    item.nodeId = nodeId_;
+    if (item.stableNodeId.empty()) item.stableNodeId = stableNodeId_;
+    if (item.id < 0) item.id = id;
+    if (item.parentId < 0) item.parentId = -1;
+    if (item.type == FrameTypeUnknown) item.type = frameTypeForKind(kind_);
+    if (item.rect.height <= 0.0 || (item.rect.width <= 0.0 && !item.retainedGlyphRun && item.type != FrameTypeLine)) item.rect = objectRect;
+    else {
+        item.rect.x += objectRect.x;
+        item.rect.y += objectRect.y;
+    }
+    if (item.paintOrder == 0) item.paintOrder = paintOrder;
+    if (!item.sourceRange.isValid()) item.sourceRange = sourceRange_;
+    if (item.role == HitRegionRoleNone) item.role = role();
+    if (item.url.empty()) item.url = url();
+    if (item.taskMark.empty()) item.taskMark = taskMark();
+    if (item.text.empty()) item.text = text_;
+    if (inheritTextRuns && item.textRuns.empty()) item.textRuns = textRuns_;
+    if (item.styleToken.empty()) item.styleToken = resolvedStyleToken(styleToken_, inheritedStyle);
+    if (item.semantic == RenderSemantic::None) item.semantic = semantic_ == RenderSemantic::None ? inheritedSemantic : semantic_;
+    if (item.fontName.empty() && hasResolvedEnvironment_) {
+        item.fontName = resolvedEnvironment_.fontName;
+        item.fontSize = resolvedEnvironment_.fontSize;
+        item.fontStyle = resolvedEnvironment_.fontStyle;
+    }
+    if (!item.hasForegroundColor) {
+        item.foregroundRGBA = hasForegroundColor_ ? foregroundRGBA_ : 0;
+        item.hasForegroundColor = hasForegroundColor_;
+    }
+    if (!item.hasBackgroundColor && hasBackgroundColor_) {
+        item.backgroundRGBA = backgroundRGBA_;
+        item.hasBackgroundColor = true;
+    }
+    if (!item.foregroundColor) item.foregroundColor = foregroundColor_;
+    if (!item.backgroundColor) item.backgroundColor = backgroundColor_;
+    if (item.borderWidth <= 0.0) item.borderWidth = borderWidth_;
+    if (!item.borderColor) item.borderColor = borderColor_;
+    if (item.interactionOwnerId.empty()) item.interactionOwnerId = interaction_.ownerId();
+    if (!item.platformView) item.platformView = platformView_;
+    if (item.baseline <= 0.0) item.baseline = baseline_ > 0.0 ? baseline_ : objectRect.height * 0.8;
+    item.baseline += objectRect.y;
+    return item;
+}
+
+LayoutEnvironment RenderNode::resolveEnvironment(const LayoutEnvironment& inherited) {
+    LayoutEnvironment resolved = inherited;
+    resolved.fontStyle |= fontStyleMask_;
+    if (headingLevel_ > 0 || semantic_ == RenderSemantic::TableHeader) resolved.fontStyle |= Font::BOLD;
+    double typographyScale = fontSizeScale_;
+    if (headingLevel_ >= 1 && headingLevel_ <= 6) {
+        const MarkdownLayoutStyle& style = RenderNodeLayoutSupport::style(inherited);
+        typographyScale *= std::max(0.1, style.typography.headingFontScales[headingLevel_ - 1]);
+    }
+    resolved.fontSize *= typographyScale;
+    if (resolved.lineHeight > 0.0) resolved.lineHeight *= typographyScale;
+    if (foregroundColor_) {
+        resolved.foreground = foregroundColor_;
+    } else if (interaction_.role() == HitRegionRoleLink && resolved.markdownStyle && resolved.markdownStyle->linkForegroundColor) {
+        resolved.foreground = resolved.markdownStyle->linkForegroundColor;
+    }
+    if (backgroundColor_) resolved.background = backgroundColor_;
+
+    resolvedEnvironment_ = resolved;
+    hasResolvedEnvironment_ = true;
+    return resolved;
+}
+
+void RenderNode::appendChild(std::unique_ptr<RenderNode> child) {
+    if (!child) return;
+    children_.push_back(std::move(child));
+}
+
+bool RenderNode::supportsStructuralReuse() const {
+    if (platformView_ || kind_ == RenderNodeKind::CustomView) return false;
+    return std::all_of(children_.begin(), children_.end(), [](const std::unique_ptr<RenderNode>& child) { return !child || child->supportsStructuralReuse(); });
+}
+
+void RenderNode::cloneInto(RenderNode& target) const {
+    target.rect_ = rect_;
+    target.baseline_ = baseline_;
+    target.intrinsicSize_ = intrinsicSize_;
+    target.sourceRange_ = sourceRange_;
+    target.stableNodeId_ = stableNodeId_;
+    target.text_ = text_;
+    target.textRuns_ = textRuns_;
+    target.styleToken_ = styleToken_;
+    target.semantic_ = semantic_;
+    target.foregroundRGBA_ = foregroundRGBA_;
+    target.hasForegroundColor_ = hasForegroundColor_;
+    target.backgroundRGBA_ = backgroundRGBA_;
+    target.hasBackgroundColor_ = hasBackgroundColor_;
+    target.foregroundColor_ = foregroundColor_;
+    target.backgroundColor_ = backgroundColor_;
+    target.borderWidth_ = borderWidth_;
+    target.borderColor_ = borderColor_;
+    target.fontStyleMask_ = fontStyleMask_;
+    target.fontSizeScale_ = fontSizeScale_;
+    target.headingLevel_ = headingLevel_;
+    target.resolvedEnvironment_ = resolvedEnvironment_;
+    target.hasResolvedEnvironment_ = hasResolvedEnvironment_;
+    target.nodeId_ = -1;
+    target.parentNodeId_ = -1;
+    target.interaction_ = interaction_;
+    target.platformView_ = platformView_;
+    target.localRenderItems_ = localRenderItems_;
+    target.blockContainerPlacement_ = blockContainerPlacement_;
+    target.reusesCommittedLayout_ = reusesCommittedLayout_;
+    for (const auto& child : children_) if (child) target.appendChild(child->clone());
+}
+
+} // namespace md

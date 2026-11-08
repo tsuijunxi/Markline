@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<string># 标题
+# 一级标题
+## 二级标题
+### 三级标题
+#### 四级标题
+##### 五级标题
+###### 六级标题</string>
+	<string># 段落
+I really like using Markdown.
+
+I think I&apos;ll use it to format all of my documents from now on.</string>
+	<string># 换行
+This is the first line.  
+And this is the second line.</string>
+	<string># 强调
+## 粗体
+I just love **bold text**.
+I just love __bold text__.
+Love **is** bold
+## 斜体
+Italicized text is the *cat&apos;s meow*.
+Italicized text is the _cat&apos;s meow_.
+## 粗体+斜体
+This text is ***really important*** test.
+This text is ___really important___.
+This text is __*really important*__.
+This text is **_really important_**.
+This is really ***really*** important text.</string>
+	<string># 引用
+&gt; Dorothy followed her through many of the beautiful rooms in her castle.
+&gt;
+&gt;&gt; The Witch bade her clean the pots and kettles and sweep the floor and keep the fire fed with wood.</string>
+	<string># 列表
+## 有序列表
+1. First item
+2. Second item
+3. Third item
+4. Fourth item
+## 有序列表嵌套
+1. First item
+2. Second item
+3. Third item
+    1. Indented item
+    2. Indented item
+4. Fourth item
+## 无序列表
+- First item
+- Second item
+- Third item
+- Fourth item
+## 无序列表嵌套
+- First itemFirst itemFirst itemFirst itemFirst itemFirst itemFirst item
+- Second item
+- Third item
+    - Indented item
+    - Indented item
+- Fourth item
+## 列表嵌套引用块
+*   This is the first list item.
+*   Here&apos;s the second list item.
+    &gt; A blockquote would look great below the second list item.
+*   And here&apos;s the third list item.
+## 有序嵌套无序
+1. First item
+2. Second item
+3. Third item
+    - Indented item
+    - Indented item
+4. Fourth item</string>
+	<string># 代码语法
+At the `command` prompt, type `nano`.</string>
+	<string># 分割线
+Try to put a blank line before...
+
+---
+
+...and after a horizontal rule.</string>
+	<string># 链接
+这是一个链接 [Markdown语法](https://markdown.com.cn)。
+
+I love supporting the **[EFF](https://eff.org)**.
+
+This is the *[Markdown Guide](https://www.markdownguide.org)*.
+
+See the section on [`code`](#code).</string>
+	<string># 图片
+![Sample landscape](https://picsum.photos/id/237/800/450 &quot;Sample image&quot;)</string>
+	<string># 表格
+## 普通表格
+| Syntax      | Description |
+| ----------- | ----------- |
+| Header     | Title       |
+| Pragraph   | Text        |
+
+## 对齐表格
+
+| 作品名称        | 在线地址   |  上线日期  |
+| --------: | :-----:  | :---- |
+| 倾城之链 | [https://nicelinks.site](https://nicelinks.site/??utm_source=markdown.lovejade.cn) |2017-09-20|
+| 晚晴幽草轩 | [https://jeffjade.com](https://jeffjade.com/??utm_source=markdown.lovejade.cn) |2014-09-20|
+| 静轩之别苑 | [http://quickapp.lovejade.cn](http://quickapp.lovejade.cn/??utm_source=markdown.lovejade.cn) |2019-01-12|</string>
+	<string># 删除线
+~~世界是平坦的。~~ 我们现在知道世界是圆的。</string>
+	<string># 下划线
+&lt;u&gt;这是一条很长的下划线，这是一条很长的下划线，这是一条很长的下划线&lt;/u&gt;</string>
+	<string># 任务列表
+- [x] Write the press release
+- [ ] Update the website
+- [ ] Contact the media</string>
+	<string># 自动网址链接
+http://www.example.com</string>
+	<string># JavaScript 代码块
+```js
+const greeting = "hello";
+function add(a, b) {
+  return a + b;
+}
+```</string>
+	<string>## TypeScript 代码块
+```typescript
+type User = { name: string; score: number };
+const 用户: User = { name: "tsuijunxi", score: 42 };
+console.log(用户.name);
+```</string>
+	<string>## Python 代码块
+```python
+def greet(name: str) -&gt; str:
+    message = f"hello, {name}"
+    return message
+```</string>
+	<string>## JSON 代码块
+```json
+{
+  "name": "Markline",
+  "features": ["parse", "layout", "events"],
+  "enabled": true
+}
+```</string>
+	<string>## C 代码块
+```c
+#include &lt;stdio.h&gt;
+#define MARKLINE_ENABLED 1
+
+static int add(int left, int right) {
+    // Keep indentation and comments visible.
+    return left + right;
+}
+```</string>
+	<string>## C++ 代码块
+```cpp
+#include &lt;string&gt;
+const char* value = R"(literal
+line two)";
+```</string>
+	<string>## 缩进代码块
+    line one
+    line two
+    preserve    spacing</string>
+	<string>## 可横向滚动代码块
+```text
+This line is intentionally long enough to exercise horizontal overflow: 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
+```</string>
+	<string>## 可横向滚动表格
+| Name | Platform | Parser | Layout | Event handling | Long description |
+| --- | --- | --- | --- | --- | --- |
+| Markline | iOS | md4c callbacks | RenderTree | click, selection, scroll | This cell is intentionally long so the table must preserve its full content width and allow horizontal scrolling. |
+| Markline | Android | md4c callbacks | RenderTree | click, selection, scroll | Android consumes the same C++ block container plan through a native viewport host. |
+| Markdown engine | Cross-platform | CommonMark extensions | native viewport host | link and accessibility | The table should remain readable while the surrounding document keeps its normal vertical scroll behavior. |
+</string>
+</array>
+</plist>

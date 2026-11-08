@@ -1,0 +1,185 @@
+package com.tsuijunxi.markline.api
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.TextView
+import com.tsuijunxi.markline.native_.graphic.Graphics2D
+import com.tsuijunxi.markline.native_.utils.screenDensity
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
+
+internal class BlockContainerView(
+    context: Context,
+    private var document: MarklineDocument,
+    var spec: MarklineBlockContainerSpec,
+    private val onContentTap: (Float, Float) -> Unit,
+    private val onViewportChanged: () -> Unit,
+    private val onCodeCopy: ((String) -> Unit)? = null
+) : FrameLayout(context) {
+    val scrollView = object : HorizontalScrollView(context) {
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private var downX = 0f
+        private var downY = 0f
+        private var downGeneration = -1L
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; downGeneration = bindingGeneration }
+                MotionEvent.ACTION_CANCEL -> downGeneration = -1L
+                MotionEvent.ACTION_UP -> {
+                    val current = downGeneration == bindingGeneration
+                    downGeneration = -1L
+                    if (current && abs(event.x - downX) <= touchSlop && abs(event.y - downY) <= touchSlop) {
+                        onContentTap(spec.x + (scrollX + event.x.coerceAtLeast(spec.pinnedLeadingWidth * screenDensity)) / screenDensity,
+                            spec.y + (scrollY + event.y.coerceAtLeast(spec.headerHeight * screenDensity)) / screenDensity)
+                        performClick()
+                    }
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+        override fun performClick(): Boolean { super.performClick(); return true }
+        override fun onScrollChanged(left: Int, top: Int, oldLeft: Int, oldTop: Int) {
+            super.onScrollChanged(left, top, oldLeft, oldTop)
+            if (left != oldLeft || top != oldTop) { getChildAt(0)?.invalidate(); onViewportChanged() }
+        }
+    }
+    val codeCopyButton: Button? get() = copyButton
+    private var copyButton: Button? = null
+    private var bindingGeneration = 0L
+
+    fun canRebind(next: MarklineBlockContainerSpec, nextDocument: MarklineDocument): Boolean =
+        spec.identifier == next.identifier && spec.kind == next.kind && spec.pinnedLeadingWidth == next.pinnedLeadingWidth &&
+            spec.headerHeight == next.headerHeight && spec.showsCodeLanguage == next.showsCodeLanguage &&
+            spec.showsCodeCopyButton == next.showsCodeCopyButton && spec.codeLanguage == next.codeLanguage &&
+            document.param.layoutStyle == nextDocument.param.layoutStyle
+
+    fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec) {
+        ++bindingGeneration
+        document = nextDocument
+        spec = next
+        scrollView.isHorizontalScrollBarEnabled = spec.horizontallyScrollable
+        scrollView.overScrollMode = if (spec.horizontallyScrollable) OVER_SCROLL_IF_CONTENT_SCROLLS else OVER_SCROLL_NEVER
+        val contentWidth = pixels(max(spec.contentWidth, spec.viewportWidth))
+        val contentHeight = pixels(if (spec.verticallyScrollable) max(spec.contentHeight, spec.viewportHeight) else spec.viewportHeight)
+        (scrollView.getChildAt(0) as BlockContainerRenderView).bind(document, spec, contentWidth, contentHeight)
+        for (index in 0 until childCount) (getChildAt(index) as? BlockContainerRenderView)?.bind(document, spec, pixels(spec.pinnedLeadingWidth), contentHeight)
+        requestLayout()
+        invalidate()
+    }
+
+    init {
+        setBackgroundColor(Color.TRANSPARENT)
+        scrollView.isFillViewport = false
+        scrollView.isHorizontalScrollBarEnabled = spec.horizontallyScrollable
+        scrollView.isVerticalScrollBarEnabled = false
+        scrollView.overScrollMode = if (spec.horizontallyScrollable) OVER_SCROLL_IF_CONTENT_SCROLLS else OVER_SCROLL_NEVER
+        addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        val contentWidth = pixels(max(spec.contentWidth, spec.viewportWidth))
+        val contentHeight = pixels(if (spec.verticallyScrollable) max(spec.contentHeight, spec.viewportHeight) else spec.viewportHeight)
+        scrollView.addView(BlockContainerRenderView(context, document, spec, contentWidth, contentHeight), LayoutParams(contentWidth, contentHeight))
+        if (spec.pinnedLeadingWidth > 0) {
+            val pinned = BlockContainerRenderView(context, document, spec, pixels(spec.pinnedLeadingWidth), contentHeight, true)
+            pinned.isEnabled = false
+            addView(pinned, LayoutParams(pixels(spec.pinnedLeadingWidth), contentHeight))
+        }
+        if (spec.headerHeight > 0) {
+            val header = FrameLayout(context)
+            header.setBackgroundColor(document.param.layoutStyle?.codeBackgroundColor ?: 0xffdfe2e5.toInt())
+            val height = pixels(spec.headerHeight)
+            if (spec.showsCodeLanguage) {
+                val label = TextView(context)
+                label.text = spec.codeLanguage.ifEmpty { "text" }
+                label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
+                label.setTextColor(Color.GRAY)
+                label.gravity = Gravity.CENTER_VERTICAL
+                label.maxLines = 1
+                label.ellipsize = TextUtils.TruncateAt.END
+                label.setPadding(pixels(8f), 0, 0, 0)
+                val params = LayoutParams(LayoutParams.MATCH_PARENT, height)
+                params.rightMargin = if (spec.showsCodeCopyButton) pixels(56f.coerceAtMost(spec.viewportWidth)) else 0
+                header.addView(label, params)
+            }
+            if (spec.showsCodeCopyButton) {
+                copyButton = Button(context).apply {
+                    setText(android.R.string.copy)
+                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
+                    minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+                    setPadding(0, 0, 0, 0)
+                    contentDescription = "Copy complete code"
+                    setOnClickListener { onCodeCopy?.invoke(spec.identifier) }
+                }
+                header.addView(copyButton, LayoutParams(pixels(56f.coerceAtMost(spec.viewportWidth)), height, Gravity.RIGHT))
+            }
+            addView(header, LayoutParams(LayoutParams.MATCH_PARENT, height))
+        }
+        post { scrollView.scrollTo(ceil(spec.offsetX * screenDensity).toInt(), ceil(spec.offsetY * screenDensity).toInt()) }
+    }
+
+    private fun pixels(value: Float): Int = max(1, ceil(value * screenDensity).toInt())
+}
+
+private class BlockContainerRenderView(
+    context: Context,
+    private var document: MarklineDocument,
+    private var spec: MarklineBlockContainerSpec,
+    private var contentWidth: Int,
+    private var contentHeight: Int,
+    private val pinned: Boolean = false
+) : FrameLayout(context) {
+    private val graphics = Graphics2D(context)
+
+    fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec, width: Int, height: Int) {
+        document = nextDocument
+        spec = next
+        contentWidth = width
+        contentHeight = height
+        layoutParams = FrameLayout.LayoutParams(width, height)
+        graphics.invalidateTextRender(null)
+        requestLayout()
+        invalidate()
+    }
+
+    init {
+        setBackgroundColor(Color.TRANSPARENT)
+        isClickable = false
+        setWillNotDraw(false)
+        graphics.setRootView(this)
+        graphics.setTextLayoutWidthFromRootView(true)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(resolveSize(contentWidth, widthMeasureSpec), resolveSize(contentHeight, heightMeasureSpec))
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        graphics.beginViewMountTransaction()
+        canvas.save()
+        if (!graphics.clipToVisibleViewport(canvas)) { canvas.restore(); return }
+        graphics.setCanvas(canvas)
+        canvas.scale(screenDensity, screenDensity)
+        if (!pinned) {
+            val offset = (parent as? HorizontalScrollView)?.scrollX?.div(screenDensity) ?: 0f
+            canvas.clipRect(offset + spec.pinnedLeadingWidth, spec.headerHeight, contentWidth / screenDensity, contentHeight / screenDensity)
+        }
+        val publishable = document.paintBlockContainer(spec.index, graphics, pinned)
+        canvas.restore()
+        graphics.finishViewMountTransaction(publishable)
+    }
+
+    override fun onDetachedFromWindow() {
+        graphics.releaseCommittedTextBitmap()
+        super.onDetachedFromWindow()
+    }
+}

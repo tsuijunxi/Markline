@@ -1,0 +1,39 @@
+#pragma once
+
+#include "BlockRenderNode.h"
+#include "LeafRenderNode.h"
+
+namespace md {
+
+class CodeLineRenderNode final : public LeafRenderNode {
+public:
+    CodeLineRenderNode() : LeafRenderNode({}, RenderNodeKind::Text) { setSemantic(RenderSemantic::CodeBlock); }
+    void setTextSourceRanges(std::vector<SourceRange> ranges) { textSourceRanges_ = std::move(ranges); }
+    bool requiresTransactionLayout() const override { return true; }
+    const ParagraphLayoutTransactionResult* paragraphTransaction() const override { return transactionResult_.get(); }
+    std::unique_ptr<RenderNode> clone() const override;
+    IntrinsicSize measure(const MeasureContext& context) override;
+    void layout(const LayoutContext& context) override;
+
+private:
+    std::vector<SourceRange> textSourceRanges_;
+    std::shared_ptr<const ParagraphLayoutTransactionResult> transactionResult_;
+};
+
+class CodeBlockRenderNode final : public BlockRenderNode {
+public:
+    explicit CodeBlockRenderNode(const RenderNodeMetadata& metadata = {});
+
+    void setLanguage(std::string language) { language_ = std::move(language); }
+    const std::string& language() const { return language_; }
+    void setCodeText(std::string text) { codeText_ = std::move(text); }
+    std::unique_ptr<RenderNode> clone() const override;
+    IntrinsicSize measure(const MeasureContext& context) override;
+    void layout(const LayoutContext& context) override;
+
+private:
+    std::string language_;
+    std::string codeText_;
+};
+
+} // namespace md

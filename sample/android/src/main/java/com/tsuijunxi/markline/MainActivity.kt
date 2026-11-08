@@ -1,0 +1,67 @@
+package com.tsuijunxi.markline
+
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import com.tsuijunxi.markline.api.MarklineInitializer
+import androidx.appcompat.widget.LinearLayoutCompat
+
+/**
+ * @Author: tsuijunxi
+ * @Date:   2023/04/06
+ */
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var linearLayout: LinearLayoutCompat
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        linearLayout = findViewById(R.id.linearLayout)
+        MarklineInitializer.init(application)
+        initPlists()
+        addStreamItem()
+    }
+
+    private fun addStreamItem() {
+        val view = TextView(this)
+        view.textSize = 14F
+        view.setTextColor(Color.BLACK)
+        view.gravity = Gravity.LEFT
+        view.setPadding(20, 20.dp2px(), 20, 20.dp2px())
+        view.text = "Markline 流式渲染"
+        view.setOnClickListener { startActivity(Intent(this, MarklineStreamActivity::class.java)) }
+        linearLayout.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    private fun initPlists() {
+        listOf("markline_extended_grammar.plist", "markline_production_gallery.plist").forEach(::addItem)
+    }
+
+    private fun sampleTitle(name: String): String {
+        return when (name) {
+            "markline_extended_grammar.plist" -> "Markline 扩展语法"
+            "markline_production_gallery.plist" -> "Markline 生产样例集"
+            else -> name
+        }
+    }
+
+    private fun addItem(name: String) {
+        val view = TextView(this)
+        view.textSize = 14.toFloat()
+        view.setTextColor(Color.BLACK)
+        view.gravity = Gravity.LEFT
+        view.setPadding(20, 20.dp2px(), 20, 20.dp2px())
+        view.text = sampleTitle(name)
+        view.setOnClickListener {
+            val intent = Intent(this, MarklineListActivity::class.java)
+            intent.putExtra("PLIST", "plists/${name}")
+            startActivity(intent)
+        }
+
+        linearLayout.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+}

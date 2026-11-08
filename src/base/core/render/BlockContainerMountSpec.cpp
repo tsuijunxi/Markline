@@ -1,0 +1,138 @@
+#include "BlockContainerMountSpec.h"
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace md {
+
+namespace {
+
+bool positiveRect(const FrameRect& rect) {
+    return rect.width > 0.0 && rect.height > 0.0;
+}
+
+bool finiteRect(const FrameRect& rect) {
+    return std::isfinite(rect.x) && std::isfinite(rect.y) && std::isfinite(rect.width) && std::isfinite(rect.height);
+}
+
+BlockContainerMountSpec makeMountSpec(const BlockContainerPlacement& placement) {
+    BlockContainerMountSpec spec;
+    spec.kind = placement.kind;
+    spec.frame = placement.viewport;
+    spec.identifier = placement.identifier;
+    spec.pinnedLeadingWidth = std::max(0.0, std::min(placement.pinnedLeadingWidth, spec.frame.width));
+    spec.headerHeight = std::max(0.0, std::min(placement.headerHeight, spec.frame.height));
+    spec.showsCodeLanguage = placement.showsCodeLanguage;
+    spec.showsCodeCopyButton = placement.showsCodeCopyButton;
+    spec.codeLanguage = placement.codeLanguage;
+    spec.codeText = placement.codeText;
+    const double contentWidth = std::max(spec.frame.width, placement.content.width);
+    const double initialOffsetX = placement.rightToLeft ? std::max(0.0, contentWidth - spec.frame.width) : 0.0;
+    spec.viewport = BlockViewport::build(contentWidth, std::max(spec.frame.height, placement.content.height), spec.frame.width, spec.frame.height, BlockOverflowMode::Scroll, BlockOverflowMode::Clip, initialOffsetX, 0.0);
+    return spec;
+}
+
+RenderPlan emptyPlanLike(const RenderPlan& source) {
+    RenderPlan result;
+    result.layoutWidth = source.layoutWidth;
+    result.fontSize = source.fontSize;
+    result.fontName = source.fontName;
+    result.documentGeneration = source.documentGeneration;
+    result.usesRenderTree = source.usesRenderTree;
+    result.requiresFallback = source.requiresFallback;
+    result.publicationOutcome = source.publicationOutcome;
+    result.publicationReceipt = source.publicationReceipt;
+    result.sourceRenderSnapshot = source.sourceRenderSnapshot;
+    return result;
+}
+
+void appendCommand(RenderPlan& plan, FrameRenderCommand command) {
+    if (command.canRenderDirectly()) ++plan.directCommandCount;
+    plan.commands.push_back(std::move(command));
+}
+
+}
+
+bool BlockContainerMountSpec::ready() const {
+    return !identifier.empty() && finiteRect(frame) && positiveRect(frame) && viewport.viewportRect.width > 0.0 && viewport.viewportRect.height > 0.0 && viewport.contentRect.width > 0.0 && viewport.contentRect.height > 0.0;
+}
+
+namespace {
+
+void translateCommandToHost(FrameRenderCommand& command, const FrameRect& hostFrame) {
+    command.payload.rect.x -= hostFrame.x;
+    command.payload.rect.y -= hostFrame.y;
+    command.payload.visibleRect.x -= hostFrame.x;
+    command.payload.visibleRect.y -= hostFrame.y;
+    command.payload.contentRect.x -= hostFrame.x;
+    command.payload.contentRect.y -= hostFrame.y;
+    command.payload.visibleRect = command.payload.rect;
+    command.payload.clippedByViewport = false;
+    command.payload.baseline -= hostFrame.y;
+    if (!command.payload.retainedGlyphRun) return;
+    auto shifted = std::make_shared<GlyphRunPaintContract>(*command.payload.retainedGlyphRun);
+    shifted->originX -= hostFrame.x;
+    shifted->baselineY -= hostFrame.y;
+    for (GlyphPaintSpan& glyph : shifted->glyphs) {
+        glyph.x -= hostFrame.x;
+        glyph.y -= hostFrame.y;
+    }
+    command.payload.retainedGlyphRun = std::move(shifted);
+}
+
+}
+
+
+BlockContainerRenderPlanSplit BlockContainerPlanner::split(const RenderPlan& plan) {
+    BlockContainerRenderPlanSplit split;
+    split.mainPlan = emptyPlanLike(plan);
+    split.mainPlan.commands.reserve(plan.commands.size());
+    std::unordered_map<std::string, std::vector<const FrameRenderCommand*>> commandsByHost;
+    for (const auto& command : plan.commands) {
+        if (!command.blockContainerId.empty()) commandsByHost[command.blockContainerId].push_back(&command);
+    }
+    std::unordered_set<std::string> mountedHostIds;
+    for (const BlockContainerPlacement& placement : plan.blockContainerPlacements) {
+        if (placement.kind == BlockContainerKind::None || placement.identifier.empty()) continue;
+        BlockContainerRenderPlan host;
+        host.spec = makeMountSpec(placement);
+        if (!host.spec.ready()) continue;
+        host.renderPlan = emptyPlanLike(plan);
+        host.pinnedPlan = emptyPlanLike(plan);
+        host.pinnedPlan.layoutWidth = host.spec.pinnedLeadingWidth;
+        host.renderPlan.layoutWidth = host.spec.viewport.contentRect.width;
+        const auto commands = commandsByHost.find(host.spec.identifier);
+        if (commands == commandsByHost.end()) continue;
+        host.renderPlan.commands.reserve(commands->second.size());
+        for (const FrameRenderCommand* command : commands->second) {
+            FrameRenderCommand local = *command;
+            translateCommandToHost(local, host.spec.frame);
+            local.blockContainerId.clear();
+            if (host.spec.pinnedLeadingWidth > 0) {
+                if (local.payload.semantic == RenderSemantic::CodeLineNumber) {
+                    appendCommand(host.pinnedPlan, std::move(local));
+                    continue;
+                }
+                else if (local.frameType == FrameTypeCode && local.payload.semantic == RenderSemantic::CodeBlock) {
+                    FrameRenderCommand background = local;
+                    background.payload.rect.width = host.spec.pinnedLeadingWidth;
+                    background.payload.visibleRect = background.payload.rect;
+                    appendCommand(host.pinnedPlan, std::move(background));
+                }
+            }
+            appendCommand(host.renderPlan, std::move(local));
+        }
+        if (host.renderPlan.directCommandCount == 0) continue;
+        mountedHostIds.insert(host.spec.identifier);
+        split.containers.push_back(std::move(host));
+    }
+    for (const FrameRenderCommand& command : plan.commands) {
+        if (!command.blockContainerId.empty() && mountedHostIds.count(command.blockContainerId) != 0) continue;
+        appendCommand(split.mainPlan, command);
+    }
+    return split;
+}
+
+}

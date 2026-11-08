@@ -1,0 +1,48 @@
+#!/usr/bin/env ruby
+# Headless parser/AST regressions, independent of the XCTest target.
+require "tmpdir"
+require "open3"
+require "shellwords"
+
+root = File.expand_path("..", __dir__)
+Dir.chdir(root)
+manifest = File.readlines("config/markline_production_files.txt", chomp: true).reject(&:empty?)
+abort "production manifest contains duplicates" unless manifest.uniq == manifest
+manifest.each { |path| abort "missing production file: #{path}" unless File.file?(path) }
+includes = ["src/base", "src/base/core"] + manifest.map { |path| File.dirname(path) }.uniq
+flags = includes.flat_map { |path| ["-I", path] }
+flags += ["-fsanitize=thread", "-g"] if ENV["MARKLINE_THREAD_SANITIZER"] == "1"
+cc = Shellwords.split(ENV.fetch("CC", "cc"))
+cxx = Shellwords.split(ENV.fetch("CXX", "c++"))
+
+def run!(*command)
+  output, status = Open3.capture2e(*command)
+  abort "#{command.shelljoin}\n#{output}\n#{status}" unless status.success?
+  output
+end
+
+# SyntaxNode virtual projection methods also reference semantic/RenderNode
+# implementations. Include those dependencies and selection resolution, excluding
+# document publication and platform painting, which these tests never call.
+sources = manifest.select do |path|
+  path.end_with?(".cpp", ".c") &&
+    path.match?(%r{src/base/(nodes/|specs/|config/|utils/|platform/|core/(parser/|text/|layout/|render/)|thirdparty/(cpp/|mdc4/|libunibreak/|utf8proc/))}) &&
+    !%w[RenderDocument.cpp RenderTree.cpp RenderPlanPainter.cpp].include?(File.basename(path))
+end
+
+Dir.mktmpdir("markline-entity-mapping-") do |directory|
+  objects = sources.select { |path| path.end_with?(".c") }.each_with_index.map do |source, index|
+    object = File.join(directory, "vendor-#{index}.o")
+    run!(*cc, "-std=c99", "-O0", *flags, "-c", source, "-o", object)
+    object
+  end
+  binary = File.join(directory, "entity-source-mapping")
+  puts "Compiling standalone C++14 parser/entity source mapping tests"
+  run!(*cxx, "-std=c++14", "-O0", "-UNDEBUG", "-DDEBUG=1", "-pthread", *flags,
+    "scripts/tests/entity_source_mapping.cpp", "scripts/tests/headless_factory_provider.cpp",
+    "scripts/tests/parser_concurrency_test.cpp",
+    "scripts/tests/entity_selection_test.cpp", "src/base/core/event/SelectionResolver.cpp",
+    *sources.select { |path| path.end_with?(".cpp") }, *objects, "-o", binary)
+  puts run!(binary)
+end
+puts "Markline parser/entity source mapping tests OK"

@@ -1,0 +1,255 @@
+package com.tsuijunxi.markline.api
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewTreeObserver
+import android.widget.FrameLayout
+import androidx.annotation.Keep
+import com.tsuijunxi.markline.native_.utils.screenDensity
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.min
+
+/** Optional main-thread playback of published documents, without additional parsing or layout. */
+@Keep
+class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : FrameLayout(context, attrs) {
+    val contentView = MarklineView(context)
+    private val playbackHandler = Handler(Looper.getMainLooper())
+    private var current: MarklineDocument? = null
+    private var currentOwned = false
+    private var pending: MarklineStreamUpdate? = null
+    private var frame = MarklinePlaybackFrame()
+    private var lastRevision = 0L
+    private var sourceFinished = false
+    private var scheduled = false
+    private var lastTick = 0L
+    private var ready = false
+    private var notifiedHeight = Float.NaN
+    private var notifiedPlaying = false
+    private var completionNotified = false
+    private var paintedRowTop = 0f
+    private val revealPath = Path()
+    private val scrollListener = ViewTreeObserver.OnScrollChangedListener { updateClock() }
+    private val tick = object : Runnable {
+        override fun run() {
+            scheduled = false
+            val now = SystemClock.uptimeMillis()
+            val elapsed = (now - lastTick) / 1000.0
+            lastTick = now
+            advancePlayback(elapsed)
+        }
+    }
+    var playbackEnabled = false
+        set(value) {
+            requireMainThread()
+            if (field == value) return
+            field = value
+            contentView.cancelSelection()
+            contentView.clearSearchHighlights()
+            if (!value) showAll() else {
+                frame = current?.playbackFrame(0.0) ?: MarklinePlaybackFrame()
+                updatePresentation()
+            }
+        }
+    var playbackPaused = false
+        set(value) { requireMainThread(); field = value; updateClock() }
+    var playbackRate = 60.0
+        set(value) { requireMainThread(); field = if (value.isFinite() && value > 0) min(value, 10000.0) else 60.0 }
+    val isPlaying: Boolean get() = current != null && !frame.complete
+    val isPlaybackComplete: Boolean get() = sourceFinished && !isPlaying && pending == null
+    val displayHeight: Float get() = if (playbackEnabled && !frame.complete) frame.height else (current?.getHeight() ?: 0).toFloat()
+    var playbackChangeHandler: ((Boolean, Float) -> Unit)? = null
+    var playbackCompletionHandler: (() -> Unit)? = null
+
+    init {
+        clipChildren = true
+        addView(contentView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        contentView.willRebuildHandler = { if (isPlaying || pending != null) showAll() }
+        contentView.documentBoundHandler = { rebuilt ->
+            val previous = current
+            if (previous != null && previous !== rebuilt) {
+                val owned = currentOwned
+                current = rebuilt
+                currentOwned = false // The inner view owns its accepted relayout result.
+                if (owned) previous.close()
+                frame = MarklinePlaybackFrame()
+                updatePresentation()
+            }
+        }
+        ready = true
+    }
+
+    private fun requireMainThread() = check(Looper.myLooper() == Looper.getMainLooper()) { "Playback operations require the main thread" }
+
+    /** Host retains ownership. Keep document open until it is no longer displayed. */
+    fun bindDocument(document: MarklineDocument) {
+        requireMainThread()
+        if (document.getDocumentGeneration() == 0L) return
+        stopClock()
+        discardPending()
+        lastRevision = 0
+        sourceFinished = true
+        completionNotified = false
+        installDocument(document, false)
+    }
+
+    /** Accepted stream documents transfer ownership to this container, including the latest pending result. */
+    @JvmOverloads fun applyStreamUpdate(update: MarklineStreamUpdate, replacingContent: Boolean = false): Boolean {
+        requireMainThread()
+        val next = update.document ?: return false
+        if (!update.published || next.getDocumentGeneration() == 0L || update.revision <= lastRevision) return false
+        lastRevision = update.revision
+        completionNotified = false
+        sourceFinished = update.final
+        val append = current?.let { next.sourceContent().startsWith(it.sourceContent()) } ?: false
+        if (replacingContent || !append || current == null) {
+            discardPending(next)
+            installDocument(next, true)
+        } else if (isPlaying && playbackEnabled) {
+            discardPending(next)
+            pending = update
+        } else {
+            val offset = frame.sourceEnd
+            discardPending(next)
+            installDocument(next, true, offset)
+        }
+        return true
+    }
+
+    private fun installDocument(document: MarklineDocument, owned: Boolean, source: Int = -1) {
+        // Resume by source position instead of replaying rows from a newer publication.
+        val previous = current
+        val previousOwned = currentOwned
+        current = document
+        currentOwned = owned || (previous === document && previousOwned)
+        contentView.summaryLineLimit = 0
+        contentView.bindMarklineDocument(document)
+        if (previous !== document && previousOwned) previous?.close()
+        frame = document.playbackFrame(if (playbackEnabled) 0.0 else Double.POSITIVE_INFINITY, source)
+        updatePresentation()
+    }
+
+    private fun discardPending(except: MarklineDocument? = null) {
+        pending?.document?.let { if (it !== except && it !== current) it.close() }
+        pending = null
+    }
+
+    internal fun advancePlayback(elapsed: Double) {
+        requireMainThread()
+        if (!playbackEnabled || playbackPaused || !isPlaying || !elapsed.isFinite() || elapsed <= 0) { updateClock(); return }
+        frame = current?.playbackFrame(frame.progress + min(elapsed, 0.15) * playbackRate) ?: MarklinePlaybackFrame()
+        val next = pending?.document
+        if (frame.complete && next != null) {
+            val offset = frame.sourceEnd
+            pending = null
+            installDocument(next, true, offset)
+        } else updatePresentation()
+    }
+
+    /** Reveals the latest accepted document immediately; parser state is unchanged. */
+    fun showAll() {
+        requireMainThread()
+        stopClock()
+        pending?.document?.let { pending = null; installDocument(it, true, Int.MAX_VALUE); return }
+        frame = current?.playbackFrame(Double.POSITIVE_INFINITY) ?: MarklinePlaybackFrame()
+        updatePresentation()
+    }
+
+    private fun updatePresentation() {
+        val revealing = playbackEnabled && isPlaying
+        contentView.isEnabled = !revealing
+        contentView.importantForAccessibility = if (revealing) IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        importantForAccessibility = if (revealing) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
+        contentDescription = if (revealing) frame.text else null
+        revealPath.reset()
+        val clips = frame.clips
+        for (i in clips.indices step 4) revealPath.addRect((clips[i] * screenDensity).toFloat(), (clips[i + 1] * screenDensity).toFloat(),
+            ((clips[i] + clips[i + 2]) * screenDensity).toFloat(), ((clips[i + 1] + clips[i + 3]) * screenDensity).toFloat(), Path.Direction.CW)
+        val heightChanged = notifiedHeight.isNaN() || abs(notifiedHeight - displayHeight) > 0.01f
+        val stateChanged = notifiedPlaying != isPlaying
+        contentView.invalidatePlaybackRegion(min(paintedRowTop, frame.rowTop), displayHeight)
+        paintedRowTop = frame.rowTop
+        if (heightChanged) requestLayout()
+        invalidate()
+        updateClock()
+        if (heightChanged || stateChanged) {
+            notifiedHeight = displayHeight
+            notifiedPlaying = isPlaying
+            playbackChangeHandler?.invoke(isPlaying, displayHeight)
+        }
+        if (isPlaybackComplete && !completionNotified) {
+            completionNotified = true
+            playbackCompletionHandler?.invoke()
+        }
+    }
+
+    private fun stopClock() { playbackHandler.removeCallbacks(tick); scheduled = false; lastTick = 0L }
+
+    private fun updateClock() {
+        if (!ready) return
+        if (isPlaying && Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) { showAll(); return }
+        val visible = Rect()
+        val inViewport = height == 0 || getGlobalVisibleRect(visible)
+        if (!playbackEnabled || !isPlaying || playbackPaused || !isAttachedToWindow || !isShown || windowVisibility != VISIBLE || !inViewport) { stopClock(); return }
+        if (scheduled) return
+        if (lastTick == 0L) lastTick = SystemClock.uptimeMillis()
+        scheduled = true
+        playbackHandler.postDelayed(tick, 50L)
+    }
+
+    override fun draw(canvas: Canvas) {
+        val saved = canvas.save()
+        if (playbackEnabled && isPlaying) canvas.clipPath(revealPath)
+        super.draw(canvas)
+        canvas.restoreToCount(saved)
+    }
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = (playbackEnabled && isPlaying) || super.onInterceptTouchEvent(event)
+
+    override fun onTouchEvent(event: MotionEvent): Boolean = (playbackEnabled && isPlaying) || super.onTouchEvent(event)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        setMeasuredDimension(measuredWidth, resolveSize(ceil(displayHeight * screenDensity).toInt(), heightMeasureSpec))
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val logicalWidth = (right - left) / screenDensity
+        if (isPlaying && logicalWidth > 0 && abs(logicalWidth - (current?.param?.logicalMaxWidth() ?: logicalWidth.toDouble())) > 0.5) showAll()
+        contentView.layout(0, 0, right - left, ceil((current?.getHeight() ?: 0) * screenDensity).toInt())
+        updateClock()
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); viewTreeObserver.addOnScrollChangedListener(scrollListener); updateClock() }
+
+    override fun onDetachedFromWindow() { stopClock(); if (viewTreeObserver.isAlive) viewTreeObserver.removeOnScrollChangedListener(scrollListener); super.onDetachedFromWindow() }
+
+    override fun onWindowVisibilityChanged(visibility: Int) { super.onWindowVisibilityChanged(visibility); if (ready) updateClock() }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) { super.onVisibilityChanged(changedView, visibility); if (ready) updateClock() }
+
+    /** Stops playback and releases owned stream documents; externally bound documents stay open. */
+    fun release() {
+        requireMainThread()
+        stopClock()
+        discardPending()
+        contentView.release()
+        if (currentOwned) current?.close()
+        current = null
+        currentOwned = false
+        frame = MarklinePlaybackFrame()
+        sourceFinished = false
+        lastRevision = 0
+        updatePresentation()
+    }
+}

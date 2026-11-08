@@ -1,0 +1,71 @@
+.DS_Store
+
+# Apple build products and per-user state
+DerivedData/
+*.framework/
+*.xcframework/
+*.dSYM/
+*.dSYM.zip
+*.xcarchive/
+*.ipa
+*.xcresult/
+*.xccheckout
+*.xcscmblueprint
+*.xcuserstate
+xcuserdata/
+sample/ios/Pods/
+
+# Android/Gradle build products
+**/.gradle/
+**/.cxx/
+**/.kotlin/
+**/.externalNativeBuild/
+**/build/
+local.properties
+*.apk
+*.aab
+*.aar
+**/.idea/
+
+# Native compilation products
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+**/CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+
+# Local signing credentials and environment
+*.p12
+*.pfx
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Local editor and temporary files
+.vscode/
+*.swp
+*.swo
+*.tmp
+*.bak
+*.orig
+*.rej
+*~
+
+# Generated verification artifacts
+.markline-stage/
+artifacts/
+*.log
+*LinkMap*.txt
+*.trace/
+*.profraw
+*.profdata

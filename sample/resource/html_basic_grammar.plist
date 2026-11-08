@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<string>&lt;div&gt;&lt;span&gt;123&lt;/span&gt;&lt;b&gt;456&lt;/b&gt;&lt;/div&gt;</string>
+	<string>&lt;img src=&quot;https://markdown.com.cn/assets/img/philly-magic-garden.9c0b4415.jpg&quot; width=&quot;578&quot; height=&quot;308&quot;/&gt;</string>
+	<string>这是一个简单的矩阵&lt;tex&gt;\(\begin{bmatrix} 4&amp;5\\ -3&amp;7\end{bmatrix}\)&lt;/tex&gt;</string>
+	<string>&lt;b&gt;&lt;i&gt;粗体+斜体&lt;/i&gt;&lt;/b&gt;</string>
+	<string>ul&amp;li演示：&lt;ul&gt;&lt;li&gt;第一个li&lt;/li&gt;&lt;li&gt;第二个li&lt;/li&gt;&lt;li&gt;第三个li&lt;/li&gt;&lt;/ul&gt; 这里看看这个块标签能不能换换</string>
+	<string>换行演示&lt;br/&gt;换行演示&lt;br/&gt;换行演示</string>
+	<string>这是一个图片，但是走了latex解析&lt;img class=&quot;latex&quot;  data-tex=&quot;x=\frac{-b\pm\sqrt{{b}^{2}-4ac}}{2a}&quot; style=&quot;width:7.02ex;height:4.843ex;vertical-align: -1.671ex;&quot; src=&quot;https://markdown.com.cn/assets/img/philly-magic-garden.9c0b4415.jpg&quot; /&gt;</string>
+	<string>这是一些html实体符号：&amp;#8377;&amp;nbsp;&amp;#39;&amp;minus;&amp;alpha;&amp;rArr;&amp;beta;&amp;there4;&amp;ndash;&amp;rsquo;&amp;gamma;&amp;amp;&amp;radic;&amp;ne;&amp;times;&amp;lsquo;&amp;quot;&amp;sup2;&amp;plusmn;&amp;hellip;&amp;le;&amp;ge;&amp;divide;&amp;lambda;&amp;deg;&amp;mdash;&amp;frac12;&amp;OQ&amp;Hints&amp;ordm;&amp;sup3;&amp;shy;&amp;pi;&amp;ang;&amp;Delta;&amp;perp;&amp;ldquo;&amp;rdquo;&amp;middot;&amp;sim;&amp;rarr;&amp;theta;&amp;prime;&amp;bdquo;&amp;sum;&amp;asymp;&amp;cong;&amp;thinsp;&amp;sdot;&amp;spades;&amp;hearts;&amp;diams;&amp;clubs;&amp;phi;&amp;isin;&amp;forall;&amp;notin;&amp;Prime;&amp;lowast;&amp;or;&amp;and;&amp;cup;&amp;delta;&amp;cap;&amp;frac14;&amp;sub;&amp;mu;&amp;int;&amp;aelig;&amp;ouml;&amp;para;&amp;plusmn;&amp;pm;&amp;pound;&amp;raquo;&amp;reg;&amp;sect;&amp;strns;&amp;sup1;&amp;sup2;&amp;sup3;&amp;szlig;&amp;thorn;&amp;times;&amp;uacute;&amp;ucirc;&amp;ugrave;&amp;uml;&amp;uuml;&amp;yacute;&amp;yen;&amp;yuml;</string>
+	<string>这是一个markdown表格
+
+|   | 上山 | 下山| 全程 | 
+|---|---|---|---|
+| 时间（小时）| 3  | 2|3+2|
+| 速度（千米/小时） | --|--|？|
+| 路程 （千米）| 4.8|4.8  |$4.8+4.8$  |</string>
+	<string>According to the TikTok video search results, there  are several lists of top-rated movies. Some of the movies that appear in these lists include &quot;Interstellar&quot; (&lt;sup&gt;1&lt;/sup&gt;, &lt;sup&gt;2&lt;/sup&gt;, &lt;sup&gt;3&lt;/sup&gt;), &quot;Whiplash&quot; (&lt;sup&gt;1&lt;/sup&gt;, &lt;sup&gt;2&lt;/sup&gt;),   &quot;Joker&quot; (&lt;sup&gt;1&lt;/sup&gt;, &lt;sup&gt;2&lt;/sup&gt;), &quot;Hacksaw Ridge&quot; (&lt;sup&gt;3&lt;/sup&gt;), &quot;Dunkirk&quot; (&lt;sup&gt;3&lt;/sup&gt;), &quot;Inglourious Basterds&quot; (&lt;sup&gt;3&lt;/sup&gt;), &quot;Forrest Gump&quot; (&lt;sup&gt;2&lt;/sup&gt;), &quot;Green Mile&quot; (&lt;sup&gt;2&lt;/sup&gt;), &quot;Ford v Ferrari&quot; (&lt;sup&gt;2&lt;/sup&gt;), &quot;Mad Max: Fury Road&quot; (&lt;sup&gt;2&lt;/sup&gt;), and &quot;The Departed&quot; (&lt;sup&gt;2&lt;/sup&gt;). Keep in mind 20233. These are just some of the movies that appear in these lists and that everyone&apos;s opinions may differ.</string>
+	<string>lists and that everyone&amp;apos;s opinions may differ.</string>
+	<string>1. &gt; asdf asdfasdf First item
+  
+2. Second item
+3. Third item
+4. Fourth item
+    &gt; Let&apos;s have a piece of English ah ah times Junfeng chili water lea    forge ahead Let&apos;s have a piece of English ah ah times Junfeng chili water forge ahead</string>
+	<string>Let&apos;s have a piece of English ah ah times Junfeng chili water lea    forge ahead Let&apos;s have a piece of English ah ah times Junfeng chili water forge ahead</string>
+	<string>&lt;string&gt;测试列表&lt;sup&gt;TM&lt;/sup&gt;
+- **粗体**、*斜体*、***粗斜体***
+- 链接：[www.baidu.com](www.baidu.com)
+- 上角标&amp;lt;sup&amp;gt;TM&amp;lt;/sup&amp;gt;和下角标&amp;lt;sub&amp;gt;AT&amp;lt;/sub&amp;gt;
+- emoji表情：😀😃😄😁
+- html实体：&amp;amp;minus;&amp;amp;alpha;&amp;amp;rArr;&amp;amp;beta;&lt;/string&gt;</string>
+	<string>H1&lt;/h1&gt;
+&lt;h2&gt;H2&lt;/h2&gt;
+&lt;h3&gt;H3&lt;/h3&gt;
+&lt;h4&gt;H4&lt;/h4&gt;
+&lt;h5&gt;H5&lt;/h5&gt;
+&lt;h6&gt;H6&lt;/h6&gt;
+&lt;hr&gt;
+&lt;em&gt;强调&lt;/em&gt;
+&lt;hr&gt;
+这是一个上标&lt;sup&gt;上标&lt;/sup&gt;
+&lt;hr&gt;
+这是一个下标&lt;sub&gt;下标&lt;/sub&gt;
+&lt;hr&gt;
+ul li演示：&lt;ul&gt;&lt;li&gt;第一个li&lt;/li&gt;&lt;li&gt;第二个li&lt;/li&gt;&lt;li&gt;第三个li&lt;/li&gt;&lt;/ul&gt;
+&lt;hr/&gt;
+br换行演示：&lt;br/&gt;换行演示&lt;br/&gt;换行演示
+&lt;hr&gt;
+&lt;hr/&gt;
+这是一个表格&lt;table border=&quot;1&quot;&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;名称&lt;/th&gt;&lt;th&gt;官网&lt;/th&gt;&lt;th&gt;性质&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;&lt;tr&gt;&lt;td&gt;C语言中文网&lt;/td&gt;&lt;td&gt;http://c.biancheng.net/&lt;/td&gt;&lt;td&gt;教育&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;百度&lt;/td&gt;&lt;td&gt;http://www.baidu.com/&lt;/td&gt;&lt;td&gt;搜索&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;当当&lt;/td&gt;&lt;td&gt;http://www.dangdang.com/&lt;/td&gt;&lt;td&gt;图书&lt;/td&gt;&lt;/tr&gt;&lt;/tbody&gt;&lt;/table&gt;
+&lt;hr/&gt;
+斜体：&lt;i&gt;斜体斜体斜体斜体斜体&lt;/i&gt;
+&lt;hr/&gt;
+粗体：&lt;b&gt;粗体粗体粗体粗体粗体粗体粗体粗体&lt;/b&gt;
+&lt;hr&gt;
+斜体+粗体：&lt;b&gt;&lt;i&gt;粗斜体&lt;/i&gt;&lt;/b&gt;
+&lt;hr/&gt;
+sout删除线：&lt;sout &gt;你好啊&lt;/sout&gt; &lt;hr&gt;
+del删除线：&lt;del&gt;你好啊&lt;/del&gt;
+&lt;hr/&gt;
+这是图片：
+&lt;img src=&quot;https://markdown.com.cn/assets/img/philly-magic-garden.9c0b4415.jpg&quot; width=&quot;578&quot; height=&quot;308&quot;/&gt;
+&lt;hr&gt;
+下划线：&lt;u&gt;这是一条很长的下划线，这是一条很长的下划线，这是一条很长的下划线&lt;/u&gt;
+&lt;hr&gt;
+dotline:&lt;dotline &gt;这是一条很长的文字，需要换行，不知道你支不支持换行？这是一条很长的文字，需要换行，不知道你支不支持换行？这是一条很长的文字，需要换行，不知道你支不支持换行？&lt;/dotline&gt;
+&lt;hr&gt;
+dashline: &lt;dashline &gt;这是一条很长的文字，需要换行，不知道你支不支持换行？这是一条很长的文字，需要换行，不知道你支不支持换行？这是一条很长的文字，需要换行，不知道你支不支持换行？&lt;/dashline&gt;
+</string>
+	<string>&lt;h1&gt;大标题&lt;/h1&gt;</string>
+	<string>&lt;html&gt;123456asdf&lt;/html&gt;</string>
+	<string>下划线：&lt;hr/&gt;&lt;u&gt;这是一条很长的下划线，这是一条很长的下划线，这是一条很长的下划线&lt;/u&gt;</string>
+	<string>&lt;img src=&quot;https://markdown.com.cn/assets/img/philly-magic-garden.9c0b4415.jpg&quot; width=&quot;578&quot; height=&quot;308&quot;/&gt;</string>
+	<string>sout删除线：&lt;sout &gt;你好啊&lt;/sout&gt;</string>
+	<string>斜体+粗体：&lt;b&gt;&lt;i&gt;粗斜体&lt;/i&gt;&lt;/b&gt;</string>
+	<string>&lt;table border=&quot;1&quot;&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;名称&lt;/th&gt;&lt;th&gt;官网&lt;/th&gt;&lt;th&gt;性质&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;&lt;tr&gt;&lt;td&gt;C语言中文网&lt;/td&gt;&lt;td&gt;http://c.biancheng.net/&lt;/td&gt;&lt;td&gt;教育&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;百度&lt;/td&gt;&lt;td&gt;http://www.baidu.com/&lt;/td&gt;&lt;td&gt;搜索&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;当当&lt;/td&gt;&lt;td&gt;http://www.dangdang.com/&lt;/td&gt;&lt;td&gt;图书&lt;/td&gt;&lt;/tr&gt;&lt;/tbody&gt;&lt;/table&gt;</string>
+	<string>&lt;ul&gt;&lt;li&gt;第一个li&lt;/li&gt;&lt;li&gt;第二个li&lt;/li&gt;&lt;li&gt;第三个li&lt;/li&gt;&lt;/ul&gt;</string>
+	<string>&lt;sup&gt;abc&lt;/sup&gt;</string>
+</array>
+</plist>

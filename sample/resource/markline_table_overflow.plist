@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<string># Markline table overflow corpus
+
+This page exercises cross-platform table overflow. The table is intentionally wider than the document viewport.
+
+| Name | Platform | Parser | Layout | Event handling | Long description |
+| --- | --- | --- | --- | --- | --- |
+| Markline | iOS | md4c callbacks | RenderTree | click, selection, scroll | This cell is intentionally long so the table must preserve its full content width and allow horizontal scrolling. |
+| Markline | Android | md4c callbacks | RenderTree | click, selection, scroll | Android consumes the same C++ block container plan through a native viewport host. |
+| Markdown engine | Cross-platform | CommonMark extensions | native viewport host | link and accessibility | The table should remain readable while the surrounding document keeps its normal vertical scroll behavior. |
+
+## Expected behavior
+
+- The table remains visible inside its own native block container.
+- A wide row can be horizontally scrolled without moving the outer document.
+- Table text and borders are rendered exactly once.
+</string>
+</array>
+</plist>
