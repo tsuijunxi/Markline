@@ -1,4 +1,13 @@
 #!/usr/bin/env ruby
+
+#
+#  test_entity_source_mapping.rb
+#  Markline
+#
+#  Created by tsuijunxi on 11/11/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
+#
+
 # Headless parser/AST regressions, independent of the XCTest target.
 require "tmpdir"
 require "open3"

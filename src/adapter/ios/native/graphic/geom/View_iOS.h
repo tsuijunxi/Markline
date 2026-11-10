@@ -3,6 +3,7 @@
 //  Markline
 //
 //  Created by tsuijunxi on 27/03/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #ifndef View_iOS_H

@@ -1,11 +1,14 @@
+//
+//  ScreenUtil.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.utils
 
 import android.content.res.Resources
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 val res: Resources = Resources.getSystem()
 val screenWidth

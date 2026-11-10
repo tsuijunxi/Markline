@@ -1,3 +1,11 @@
+//
+//  MarklineView.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.api
 
 import android.content.ClipData
@@ -37,11 +45,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import java.util.WeakHashMap
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 @Keep
 data class MarklineAccessibilityPublicationReceipt(val generation: Long, val nodeCount: Int, val accepted: Boolean, val current: Boolean)

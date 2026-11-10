@@ -1,3 +1,11 @@
+//
+//  public_api_markdown_corpus.inc
+//  Markline
+//
+//  Created by tsuijunxi on 11/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 // Whitespace and empty documents.
 ML_MARKDOWN_SAMPLE(EmptyDocument, "")
 ML_MARKDOWN_SAMPLE(SingleSpace, " ")

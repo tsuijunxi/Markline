@@ -3,6 +3,7 @@
 //  Markline
 //
 //  Created by tsuijunxi on 16/3/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "MarkdownParser.h"

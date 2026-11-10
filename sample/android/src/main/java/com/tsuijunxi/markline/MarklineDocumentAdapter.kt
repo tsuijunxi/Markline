@@ -1,3 +1,11 @@
+//
+//  MarklineDocumentAdapter.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline
 
 import android.graphics.Color
@@ -8,11 +16,6 @@ import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
 import com.tsuijunxi.markline.api.MarklineDocument
 import com.tsuijunxi.markline.api.MarklineView
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 class MarklineDocumentAdapter(private val documentList: MutableList<MarklineDocument>) : RecyclerView.Adapter<MarklineDocumentAdapter.ViewHolder>() {
 

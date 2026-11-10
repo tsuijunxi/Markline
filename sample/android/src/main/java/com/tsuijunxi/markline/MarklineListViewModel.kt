@@ -1,3 +1,11 @@
+//
+//  MarklineListViewModel.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline
 
 import android.content.res.AssetManager
@@ -14,11 +22,6 @@ import com.tsuijunxi.markline.native_.utils.screenWidth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 class MarklineListViewModel : ViewModel() {
     private val plistMap = mutableMapOf<String, List<MarklineModel>>()

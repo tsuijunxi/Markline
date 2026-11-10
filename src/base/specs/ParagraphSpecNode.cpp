@@ -2,7 +2,8 @@
 //  ParagraphSpecNode.cpp
 //  Markline
 //
-//  Created by tsuijunxi on 2023/5/31.
+//  Created by tsuijunxi on 2026/5/31.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "ParagraphSpecNode.h"

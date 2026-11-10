@@ -1,3 +1,11 @@
+//
+//  CustomBaseView.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.plugin
 
 import android.content.Context
@@ -8,11 +16,6 @@ import com.tsuijunxi.markline.native_.graphic.Graphics2D
 import com.tsuijunxi.markline.native_.utils.IView
 import com.tsuijunxi.markline.native_.utils.screenDensity
 import java.lang.ref.WeakReference
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 abstract class CustomBaseView(var width: MLSize, var height: MLSize, var depth: MLSize) : IView {
     private var left: Double = 0.0

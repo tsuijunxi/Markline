@@ -2,7 +2,8 @@
 //  StringHash.h
 //  Markline
 //
-//  Created by tsuijunxi on 2023/03/30.
+//  Created by tsuijunxi on 2026/03/30.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #ifndef StringHash_h

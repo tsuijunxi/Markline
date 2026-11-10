@@ -1,3 +1,11 @@
+//
+//  BlockContainerRenderView.mm
+//  Markline
+//
+//  Created by tsuijunxi on 11/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #import "BlockContainerRenderView.h"
 
 #import "Graphics2D_iOS.h"

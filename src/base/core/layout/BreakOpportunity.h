@@ -2,6 +2,14 @@
 //  BreakOpportunity.h
 //  Markline
 //
+//  Created by tsuijunxi on 11/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
+//
+//  BreakOpportunity.h
+//  Markline
+//
 
 #ifndef BreakOpportunity_h
 #define BreakOpportunity_h

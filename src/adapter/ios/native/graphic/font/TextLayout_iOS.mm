@@ -1,8 +1,9 @@
 //
-//  TextLayout_iOS.cpp
+//  TextLayout_iOS.mm
 //  Markline
 //
-//  Created by tsuijunxi on 2019/12/18.
+//  Created by tsuijunxi on 2026/12/18.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "TextLayout_iOS.h"

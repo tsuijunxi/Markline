@@ -1,8 +1,9 @@
 //
-//  MarklineEngine.h
+//  MarklineConfig.h
 //  Markline
 //
-//  Created by tsuijunxi on 2023/6/15.
+//  Created by tsuijunxi on 2026/6/15.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #import "MarklineEngine.h"

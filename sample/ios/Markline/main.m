@@ -3,7 +3,7 @@
 //  Markline
 //
 //  Created by tsuijunxi on 03/13/2026.
-//  Copyright (c) 2023 tsuijunxi. All rights reserved.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 @import UIKit;

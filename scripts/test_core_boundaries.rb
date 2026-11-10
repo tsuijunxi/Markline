@@ -1,5 +1,13 @@
 #!/usr/bin/env ruby
 
+#
+#  test_core_boundaries.rb
+#  Markline
+#
+#  Created by tsuijunxi on 11/11/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
+#
+
 require "tmpdir"
 require "open3"
 require "shellwords"

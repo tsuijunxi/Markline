@@ -1,3 +1,11 @@
+//
+//  Graphics2D.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.graphic
 
 import android.content.Context
@@ -37,11 +45,6 @@ data class AndroidTextRenderMemoryPolicy(
     val maxBytes: Long = AndroidTextRenderBitmapPool.DEFAULT_MAX_BYTES,
     val maxEntries: Int = AndroidTextRenderBitmapPool.DEFAULT_MAX_ENTRIES
 )
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 @Keep
 class Graphics2D @JvmOverloads constructor(

@@ -1,3 +1,11 @@
+//
+//  MarklineEngine.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.api
 
 import androidx.annotation.Keep
@@ -6,11 +14,6 @@ import android.os.Looper
 import java.util.concurrent.CopyOnWriteArrayList
 import com.tsuijunxi.markline.native_.graphic.AndroidFontCatalogHost
 import com.tsuijunxi.markline.native_.graphic.AndroidFontFaceManifest
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 interface OnParseErrorListener {
     /** Reports the failing input and diagnostic message on the main thread. */

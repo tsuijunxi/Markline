@@ -2,8 +2,10 @@
 //  ImageSyntaxNode_Android.cpp
 //  Markline
 //
-//  Created by tsuijunxi on 2023/03/24.
+//  Created by tsuijunxi on 2026/03/24.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
+
 #include "SpecNodeGroup.h"
 #include "ImageSyntaxNode_Android.h"
 #include "jni_helper.h"

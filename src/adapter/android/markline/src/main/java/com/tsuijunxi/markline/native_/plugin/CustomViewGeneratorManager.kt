@@ -1,3 +1,11 @@
+//
+//  CustomViewGeneratorManager.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.plugin
 
 import com.tsuijunxi.markline.api.MarklineParam
@@ -5,11 +13,6 @@ import com.tsuijunxi.markline.native_.utils.IView
 import java.util.*
 import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 
 

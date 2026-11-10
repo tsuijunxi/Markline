@@ -2,6 +2,14 @@
 //  BidiResolver.h
 //  Markline
 //
+//  Created by tsuijunxi on 11/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
+//
+//  BidiResolver.h
+//  Markline
+//
 
 #ifndef BidiResolver_h
 #define BidiResolver_h

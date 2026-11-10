@@ -1,12 +1,15 @@
+//
+//  Font.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.graphic
 
 import android.graphics.Typeface
 import androidx.annotation.Keep
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 @Keep
 class Font(private val typeface: Typeface, private val size: Float, val isItalic: Boolean) {

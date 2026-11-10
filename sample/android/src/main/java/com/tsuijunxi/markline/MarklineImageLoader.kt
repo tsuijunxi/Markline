@@ -1,3 +1,11 @@
+//
+//  MarklineImageLoader.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/09.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline
 
 import android.graphics.drawable.Drawable
@@ -8,11 +16,6 @@ import com.bumptech.glide.load.engine.GlideException
 import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.target.Target
 import com.tsuijunxi.markline.api.IImageLoader
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/09
- */
 
 object MarklineImageLoader : IImageLoader, IImageLoader.Cancellable {
 

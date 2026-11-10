@@ -2,8 +2,10 @@
 //  Graphics2D_Android.h
 //  Markline
 //
-//  Created by tsuijunxi on 2023/04/04.
+//  Created by tsuijunxi on 2026/04/04.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
+
 #ifndef Graphics2D_Android_h
 #define Graphics2D_Android_h
 

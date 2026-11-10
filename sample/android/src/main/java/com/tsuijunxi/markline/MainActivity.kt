@@ -1,3 +1,11 @@
+//
+//  MainActivity.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline
 
 import android.content.Intent
@@ -9,11 +17,6 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.tsuijunxi.markline.api.MarklineInitializer
 import androidx.appcompat.widget.LinearLayoutCompat
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 class MainActivity : AppCompatActivity() {
     private lateinit var linearLayout: LinearLayoutCompat

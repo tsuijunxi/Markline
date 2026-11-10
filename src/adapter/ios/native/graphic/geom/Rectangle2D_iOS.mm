@@ -1,8 +1,9 @@
 //
-//  Rectangle2D_iOS.cpp
+//  Rectangle2D_iOS.mm
 //  Markline
 //
 //  Created by tsuijunxi on 19/3/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "Rectangle2D_iOS.h"

@@ -1,3 +1,11 @@
+//
+//  MarklineDocument.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.api
 
 import androidx.annotation.Keep
@@ -9,11 +17,6 @@ import com.tsuijunxi.markline.native_.plugin.CustomImageView
 import java.io.Closeable
 import java.util.*
 import kotlin.collections.HashMap
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 /**
  * One visual selection region in document logical coordinates.

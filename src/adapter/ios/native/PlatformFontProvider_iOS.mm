@@ -1,3 +1,11 @@
+//
+//  PlatformFontProvider_iOS.mm
+//  Markline
+//
+//  Created by tsuijunxi on 11/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "PlatformFontProvider_iOS.h"
 #include "DiagnosticTimer.h"
 #include "GenerationObserverRegistry.h"

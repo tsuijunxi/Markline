@@ -2,6 +2,14 @@
 //  InlineItem.cpp
 //  Markline
 //
+//  Created by tsuijunxi on 11/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
+//
+//  InlineItem.cpp
+//  Markline
+//
 
 #include "InlineItem.h"
 #include <algorithm>

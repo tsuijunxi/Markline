@@ -2,7 +2,8 @@
 //  Font_Android.cpp
 //  Markline
 //
-//  Created by tsuijunxi on 2023/04/04.
+//  Created by tsuijunxi on 2026/04/04.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "Font_Android.h"

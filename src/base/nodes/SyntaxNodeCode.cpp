@@ -2,7 +2,8 @@
 //  SyntaxNodeCode.cpp
 //  Markline
 //
-//  Created by tsuijunxi on 2023/7/15.
+//  Created by tsuijunxi on 2026/7/15.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "SyntaxNodeCode.h"

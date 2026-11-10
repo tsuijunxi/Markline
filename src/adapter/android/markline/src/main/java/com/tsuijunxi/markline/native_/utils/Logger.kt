@@ -1,14 +1,17 @@
+//
+//  Logger.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.utils
 
 import android.util.Log
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.BuildConfig
 import com.tsuijunxi.markline.api.MarklineEngine
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 @Keep
 object Logger : ILogger {

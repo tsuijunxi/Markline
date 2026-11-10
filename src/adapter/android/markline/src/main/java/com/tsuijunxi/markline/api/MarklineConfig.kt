@@ -1,10 +1,13 @@
+//
+//  MarklineConfig.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/06/19.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.api
 import androidx.annotation.Keep
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/06/19
- */
 
 
 /** Global defaults for new builds. Initialize first; use MarklineStyle for request-local changes. */

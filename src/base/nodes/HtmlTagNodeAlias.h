@@ -3,6 +3,7 @@
 //  Markline
 //
 //  Created by tsuijunxi on 11/4/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #ifndef HtmlTagNodeAlias_h

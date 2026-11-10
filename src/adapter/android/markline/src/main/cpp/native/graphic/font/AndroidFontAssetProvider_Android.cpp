@@ -1,3 +1,11 @@
+//
+//  AndroidFontAssetProvider_Android.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 11/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "AndroidFontAssetProvider_Android.h"
 
 #include "jni_def.h"

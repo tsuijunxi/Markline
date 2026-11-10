@@ -1,14 +1,17 @@
+//
+//  MarklineDocumentBuilder.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.api
 
 import com.tsuijunxi.markline.native_.utils.Logger
 import com.tsuijunxi.markline.native_.plugin.CustomViewGeneratorManager
 import com.tsuijunxi.markline.native_.plugin.ICustomViewGenerator
 import java.io.Closeable
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 /** Single-use synchronous builder; build() always releases the builder's native resources. */
 class MarklineDocumentBuilder(private val param: MarklineParam) : Closeable {

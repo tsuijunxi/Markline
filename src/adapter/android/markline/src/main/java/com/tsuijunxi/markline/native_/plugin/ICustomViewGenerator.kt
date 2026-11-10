@@ -1,12 +1,15 @@
+//
+//  ICustomViewGenerator.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.plugin
 
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.native_.utils.IView
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 @Keep
 interface ICustomViewGenerator {

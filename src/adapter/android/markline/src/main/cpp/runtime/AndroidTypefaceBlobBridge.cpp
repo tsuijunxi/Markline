@@ -1,3 +1,11 @@
+//
+//  AndroidTypefaceBlobBridge.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 11/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "AndroidTypefaceBlobBridge.h"
 
 #include <sstream>

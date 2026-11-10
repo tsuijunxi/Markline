@@ -1,8 +1,9 @@
 //
-//  GraphicsFactory_iOS.cpp
+//  GraphicsFactory_iOS.mm
 //  Markline
 //
 //  Created by tsuijunxi on 19/3/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "GraphicsFactory_iOS.h"

@@ -1,14 +1,17 @@
+//
+//  CustomImageViewGenerator.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/05/11.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.plugin
 
 import android.util.TypedValue
 import com.tsuijunxi.markline.api.MLSize
 import com.tsuijunxi.markline.api.MarklineParam
 import com.tsuijunxi.markline.native_.utils.IView
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/05/11
- */
 
 internal class CustomImageViewGenerator() : ICustomViewGenerator {
     override fun createView(name: String, attribute: Map<String, String>): IView? {

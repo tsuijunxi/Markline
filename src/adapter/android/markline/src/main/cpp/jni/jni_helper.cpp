@@ -1,5 +1,9 @@
 //
-// Created by tsuijunxi on 22/03/2023.
+//  jni_helper.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 22/03/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "jni_helper.h"

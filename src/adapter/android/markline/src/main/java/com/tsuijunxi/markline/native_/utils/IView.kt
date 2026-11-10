@@ -1,14 +1,17 @@
+//
+//  IView.kt
+//  Markline
+//
+//  Created by tsuijunxi on 2026/04/06.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.utils
 
 import android.content.Context
 import android.view.View
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.native_.graphic.Graphics2D
-
-/**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
- */
 
 @Keep
 interface IView {

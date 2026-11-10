@@ -1,3 +1,11 @@
+//
+//  entity_selection_test.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 11/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "MarkdownParser.h"
 #include "InlineContent.h"
 #include "SelectionResolver.h"

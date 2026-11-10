@@ -1,9 +1,9 @@
 //
 //  MLDetailViewController.h
-//  Markline_Example
+//  Markline
 //
 //  Created by tsuijunxi on 18/3/2026.
-//  Copyright © 2023 tsuijunxi. All rights reserved.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #import <UIKit/UIKit.h>

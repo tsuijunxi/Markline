@@ -1,5 +1,13 @@
 #!/usr/bin/env ruby
 
+#
+#  check_release.rb
+#  Markline
+#
+#  Created by tsuijunxi on 11/11/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
+#
+
 require "pathname"
 require "digest"
 

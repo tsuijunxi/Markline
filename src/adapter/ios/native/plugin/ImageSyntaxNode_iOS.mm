@@ -1,8 +1,9 @@
 //
-//  ImageSyntaxNode_iOS.cpp
+//  ImageSyntaxNode_iOS.mm
 //  Markline
 //
 //  Created by tsuijunxi on 18/3/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "ImageSyntaxNode_iOS.h"

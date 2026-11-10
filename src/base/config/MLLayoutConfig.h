@@ -2,7 +2,8 @@
 //  MLLayoutConfig.h
 //  Markline
 //
-//  Created by tsuijunxi on 2023/6/16.
+//  Created by tsuijunxi on 2026/6/16.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #ifndef MLLayoutConfig_h

@@ -3,7 +3,9 @@
 //  Markline
 //
 //  Created by tsuijunxi on 19/3/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
+
 #if defined(__APPLE__)
 
 #ifndef GraphicsFactory_iOS_h

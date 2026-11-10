@@ -2,7 +2,8 @@
 //  HeadingSpecNode.cpp
 //  Markline
 //
-//  Created by tsuijunxi on 2023/8/1.
+//  Created by tsuijunxi on 2026/8/1.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "HeadingSpecNode.h"

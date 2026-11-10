@@ -2,7 +2,8 @@
 //  MarklineMagnifierView.m
 //  Markline
 //
-//  Created by tsuijunxi on 2023/7/27.
+//  Created by tsuijunxi on 2026/7/27.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #import "MarklineMagnifierView.h"

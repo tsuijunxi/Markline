@@ -2,7 +2,8 @@
 //  ImageSyntaxNode_Android.h
 //  Markline
 //
-//  Created by tsuijunxi on 2023/03/24.
+//  Created by tsuijunxi on 2026/03/24.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #ifndef ImageSyntaxNode_Android_h

@@ -1,3 +1,11 @@
+//
+//  PlaybackPlan.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 11/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "PlaybackPlan.h"
 
 #include "RenderSnapshot.h"

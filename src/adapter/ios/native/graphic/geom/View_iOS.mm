@@ -1,8 +1,9 @@
 //
-//  View_iOS.cpp
+//  View_iOS.mm
 //  Markline
 //
 //  Created by tsuijunxi on 27/03/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "View_iOS.h"
