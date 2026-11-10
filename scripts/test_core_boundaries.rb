@@ -21,6 +21,11 @@ def run!(*command)
 end
 
 Dir.mktmpdir("markline-core-boundaries-") do |directory|
+  hash_binary = File.join(directory, "string-hash-test")
+  puts "Compiling standalone StringHash header/hash tests"
+  run!(*cxx, "-std=c++14", "-O0", "-UNDEBUG", "-Isrc/base/utils", "scripts/tests/string_hash_test.cpp", "-o", hash_binary)
+  run!(hash_binary)
+
   c_sources = manifest.select { |path| path.end_with?(".c") && path.match?(%r{/(libunibreak|utf8proc)/}) }
   objects = c_sources.each_with_index.map do |source, index|
     object = File.join(directory, "vendor-#{index}.o")

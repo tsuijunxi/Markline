@@ -8,6 +8,8 @@
 #ifndef StringHash_h
 #define StringHash_h
 
+#include <cstdint>
+
 namespace md {
 
 
