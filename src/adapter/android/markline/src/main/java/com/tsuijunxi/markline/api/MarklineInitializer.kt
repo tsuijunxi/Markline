@@ -13,6 +13,7 @@ import com.tsuijunxi.markline.native_.graphic.AndroidSystemFontCatalog
 object MarklineInitializer {
     internal var application: Application? = null
 
+    /** Loads the native library and installs services/font discovery once. Call with the application before building. */
     @JvmStatic
     @Synchronized
     fun init(application: Application) {

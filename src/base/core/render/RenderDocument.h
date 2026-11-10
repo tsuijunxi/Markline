@@ -21,14 +21,21 @@ class BlockContainerMountTarget;
 }
 namespace md {
 
+/// A replaceable publication plus interaction state. Capture one snapshot for cross-field consistency.
 class RenderDocument final {
 public:
     struct PublishedRenderDocument {
+        /// Read-only layout tree used to derive all geometry in this publication.
         std::shared_ptr<const RenderTree> tree;
+        /// Complete drawing commands from the same tree.
         std::shared_ptr<const RenderPlan> plan;
+        /// Optional main/overflow/pinned drawing split; null when no hosts are needed.
         std::shared_ptr<const BlockContainerRenderPlanSplit> blockContainers;
+        /// Published visible text without Markdown delimiters.
         std::string rawContent;
+        /// Full original Markdown, including any suffix held back from display.
         std::string sourceContent;
+        /// Exclusive UTF-8 display boundary; npos means unrestricted source.
         size_t presentationSourceEnd = std::string::npos;
     };
 
@@ -59,21 +66,30 @@ private:
 public:
     RenderDocument() = default;
     
+    /// Full layout height in logical units, rounded upward; zero without a valid publication.
     int getDocumentHeight() const;
     
+    /// Full layout width in logical units, rounded upward; zero without a valid publication.
     int getDocumentWidth() const;
     
+    /// Visible rendered text, excluding Markdown delimiters and any waiting streaming suffix.
     std::string getRawContent() const;
+    /// Original Markdown source, including any suffix not yet published as visible content.
     std::string getSourceContent() const;
     // -1 means the full source is visible. Otherwise this is a UTF-8 byte boundary.
     int64_t getPresentationSourceEnd() const;
+    /// Visible headings and anchors from the captured publication.
     std::vector<DocumentHeading> getHeadings() const;
+    /// Literal visible-text matches with UTF-8 source ranges and logical geometry; does not change selection.
     std::vector<SelectionSnapshot> findText(const std::string& query, bool caseSensitive = true, size_t limit = 1000) const;
+    /// Computes an attachment-aware preview; zero lineLimit leaves the document untruncated.
     TextSummary summarize(size_t lineLimit) const;
+    /// Queries immutable reveal geometry at weighted progress; resumeSource is a UTF-8 source byte offset.
     PlaybackFrame playbackFrame(double progress, int resumeSource = -1) const;
     
     // Stage text for the next commit; existing publications remain unchanged.
     void setRawContent(const std::string&);
+    /// Stages original source and an optional UTF-8 display boundary for the next commit.
     void setSourceContent(const std::string&, size_t presentationSourceEnd = std::string::npos);
 
     // Retains one publication so tree, plan and blockContainers can be read together.
@@ -81,31 +97,49 @@ public:
     // Shares immutable visible geometry only when the visible source prefix is unchanged.
     // Returns null for a full publication or a changed prefix/boundary.
     std::shared_ptr<RenderDocument> withPendingSource(const std::string& source, size_t presentationSourceEnd) const;
+    /// Returns the current read-only tree, or null if none was published.
     std::shared_ptr<const RenderTree> getRenderTree() const;
     // The plan must originate from the supplied (or currently published) tree.
     // Publication retains a value copy so mutable caller aliases cannot alter it.
     bool commitRenderDocument(const std::shared_ptr<const RenderPlan>& plan, const std::shared_ptr<const RenderTree>& tree = {}, RenderBuildMetrics* metrics = nullptr, std::string* rejectionReason = nullptr);
     // Transfers an exclusively owned plan; shared-pointer callers retain copy isolation.
     bool commitRenderDocument(RenderPlan&& plan, const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics = nullptr, std::string* rejectionReason = nullptr);
+    /// Returns the complete published plan, including commands belonging to overflow hosts.
     std::shared_ptr<const RenderPlan> renderPlan() const;
+    /// Whether the current publication references this image/attachment resource identifier.
     bool usesResource(const std::string& resourceId) const;
+    /// Returns the main drawing plan with hosted overflow commands split out.
     std::shared_ptr<const RenderPlan> getMainRenderPlan() const;
     // Null when no block container placements exist; getMainRenderPlan then returns the isolated publication plan.
     std::shared_ptr<const BlockContainerRenderPlanSplit> getBlockContainerRenderPlanSplit() const;
+    /// Returns a host subplan, or its pinned layer; null for a missing index/layer.
     std::shared_ptr<const RenderPlan> getBlockContainerRenderPlan(size_t index, bool pinned = false) const;
+    /// Describes overflow hosts to a platform mount target; invoke on that target's required UI thread.
     void mountBlockContainers(BlockContainerMountTarget& target) const;
+    /// Resolves activation at a document-local logical point without executing a host action.
     std::shared_ptr<const ActivateEvent> createActivateEvent(double x, double y, EventOrigin origin = EventOrigin::Touch) const;
+    /// Resolves an existing semantic identifier in the current publication.
     std::shared_ptr<const ActivateEvent> createActivateEventForTarget(int targetIdentifier, EventOrigin origin = EventOrigin::Programmatic) const;
+    /// Updates selection from document-local logical anchor/focus points and gesture phase.
     std::shared_ptr<const SelectionEvent> createSelectionEvent(double anchorX, double anchorY, double focusX, double focusY, SelectionPhase phase, EventOrigin origin = EventOrigin::Touch) const;
+    /// Returns current selection state; stale document generations are handled by the selection controller.
     SelectionUpdate selectionUpdate() const;
+    /// Creates a selection event covering all published visible text.
     std::shared_ptr<const SelectionEvent> createSelectAllEvent(EventOrigin origin = EventOrigin::Programmatic) const;
+    /// Resolves a range without driving the gesture controller; returns logical text and visual fragments.
     SelectionSnapshot resolveSelection(double anchorX, double anchorY, double focusX, double focusY, SelectionGranularity granularity = SelectionGranularity::Word) const;
+    /// Checks generation/disposition and proposes an action; the caller performs any permitted side effect.
     DefaultActionDecision completeActivateEvent(const ActivateEvent& event, EventDisposition disposition) const;
+    /// Queries the current publication at document-local logical coordinates.
     HitTestResult hitTest(double x, double y) const;
     
+    /// Returns semantic reading nodes and geometry from one captured publication.
     AccessibilitySnapshot getAccessibilitySnapshot() const;
+    /// Sets host identity for one node only when generation matches the current publication.
     void setAccessibilityDocumentIdentity(uint64_t generation, int nodeId, uint64_t hostId, const std::string& stableId);
+    /// Replaces host identities atomically for a matching generation; false for a stale publication.
     bool replaceAccessibilityDocumentIdentities(uint64_t generation, const std::vector<AccessibilityDocumentIdentity>& identities);
+    /// Clears identities for the supplied generation without changing unrelated publications.
     void clearAccessibilityDocumentIdentities(uint64_t generation);
     
 };

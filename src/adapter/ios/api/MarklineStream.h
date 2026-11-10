@@ -24,32 +24,85 @@ typedef NS_ENUM(NSInteger, MarklineStreamParseMode) {
 /// Detailed timings and buildMetrics are Debug-only; coarse scheduling durations remain available.
 @interface MarklineStreamProfile : NSObject
 
+/// Parsing strategy actually used for this revision.
 @property (nonatomic, assign, readonly) MarklineStreamParseMode parseMode;
+
+/// Total accumulated source length in UTF-8 bytes.
 @property (nonatomic, assign, readonly) NSUInteger inputBytes;
+
+/// Source bytes submitted by the selected parse path; excludes other scanning and cloning work.
 @property (nonatomic, assign, readonly) NSUInteger parsedBytes;
+
+/// Number of top-level blocks in the parsed snapshot.
 @property (nonatomic, assign, readonly) NSUInteger blockCount;
+
+/// Stable syntax blocks reused from the previous parse baseline.
 @property (nonatomic, assign, readonly) NSUInteger reusedASTBlockCount;
+
+/// Stable layout blocks cloned from the previous RenderNode baseline.
 @property (nonatomic, assign, readonly) NSUInteger reusedRenderObjectBlockCount;
+
+/// Whether this session allows RenderNode reuse; other cache layers remain independent.
 @property (nonatomic, assign, readonly) BOOL renderObjectReuseEnabled;
+
+/// Time spent checking stable layout blocks for reuse, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval reuseCheckDuration;
+
+/// Time spent cloning reusable layout blocks, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval cloneDuration;
+
+/// Time spent creating the new layout tree, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval renderObjectBuildDuration;
+
+/// Combined measurement and placement time, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval measureLayoutDuration;
+
+/// Time spent preparing layout environments, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval layoutSetupDuration;
+
+/// Time spent measuring the layout tree, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval measureDuration;
+
+/// Time spent placing the measured nodes, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval placementDuration;
+
+/// Time spent assigning layout-node identities, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval nodeIdentityDuration;
+
+/// Time spent projecting layout into render fragments, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval fragmentProjectionDuration;
+
+/// Time spent building interaction indexes, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval interactionIndexDuration;
+
+/// Time spent preparing the render document publication, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval publicationDuration;
+
+/// Parse-stage duration including associated snapshot work, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval parseDuration;
+
+/// Time spent inside the Markdown parser, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval parserDuration;
+
+/// Time spent cloning syntax-tree data, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval astCloneDuration;
+
+/// Time spent capturing parse snapshot metadata, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval snapshotDuration;
+
+/// Layout/build stage duration used by streaming scheduling, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval layoutDuration;
+
+/// Time spent preparing this streaming build, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval prepareDuration;
+
+/// Time spent committing reuse baselines after publication, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval baselineCommitDuration;
+
+/// Total recorded build duration, in seconds; excludes screen drawing and playback.
 @property (nonatomic, assign, readonly) NSTimeInterval totalDuration;
+
+/// Diagnostic reason for full-parse fallback; empty when no reason was recorded.
 @property (nonatomic, copy, readonly) NSString *fallbackReason;
 
 /// Detailed build counters. Keys ending in Nanoseconds are durations; Count keys are work units.
@@ -59,11 +112,22 @@ typedef NS_ENUM(NSInteger, MarklineStreamParseMode) {
 
 @interface MarklineStreamUpdate : NSObject
 
+/// Monotonically increasing stream revision; independent of the document's layout generation.
 @property (nonatomic, assign, readonly) uint64_t revision;
+
+/// Build/publication outcome; inspect this before using document.
 @property (nonatomic, assign, readonly) MarklineStreamRenderStatus status;
+
+/// Whether this update represents completion of the input, not completion of playback.
 @property (nonatomic, assign, readonly, getter = isFinal) BOOL final;
+
+/// Published document when available; nil for stale, rejected or failed results.
 @property (nonatomic, strong, readonly, nullable) MarklineDocument *document;
+
+/// Build counters and timings when supplied; nil when no profile accompanies the update.
 @property (nonatomic, strong, readonly, nullable) MarklineStreamProfile *profile;
+
+/// YES only for a published status with a document.
 @property (nonatomic, assign, readonly, getter = isPublished) BOOL published;
 
 @end
@@ -74,15 +138,20 @@ typedef void (^MarklineStreamCompletion)(MarklineStreamUpdate *update);
 /// Serial background builds with coalescing; submissions from multiple threads are serialized.
 @interface MarklineStream : NSObject
 
+/// Monotonically increasing stream revision; independent of the document's layout generation.
 @property (nonatomic, assign, readonly) uint64_t revision;
 
+/// Snapshot of all accumulated source text, including content not yet displayed.
 @property (nonatomic, copy, readonly) NSString *content;
 
+/// YES after finish or cancellation closes input; no further append or replace is accepted.
 @property (nonatomic, assign, readonly, getter=isClosed) BOOL closed;
 
+/// Whether this session allows RenderNode reuse; other cache layers remain independent.
 @property (nonatomic, assign, readonly) BOOL renderObjectReuseEnabled;
 
 
+/// Captures parameters and creates a serial background session with RenderNode reuse enabled.
 - (instancetype)initWithParam:(MarklineParam *)param;
 
 /// Controls RenderNode reuse only; AST and paragraph-transaction caches remain enabled.

@@ -13,13 +13,25 @@ import com.tsuijunxi.markline.native_.graphic.AndroidFontFaceManifest
  */
 
 interface OnParseErrorListener {
+    /** Reports the failing input and diagnostic message on the main thread. */
     fun onParseError(parseContent: String, errorMsg: String)
 }
 
 interface CustomConfigInjector {
+    /** Applies global defaults during initialization, before document builds begin. */
     fun injectLayoutConfig()
 }
 
+/**
+ * Snapshot of one native handle registry's counters.
+ * @property live Number of currently registered live handles.
+ * @property inserted Cumulative successful handle registrations.
+ * @property capacityRejected Registrations rejected by the registry capacity limit.
+ * @property removed Cumulative handles explicitly removed.
+ * @property invalidRemove Removal attempts for unknown or already removed handles.
+ * @property drained Handles removed by registry-wide draining.
+ * @property drainCalls Number of registry drain operations.
+ */
 data class MarklineNativeHandleDomainTelemetry(
     val live: Long,
     val inserted: Long,
@@ -30,6 +42,14 @@ data class MarklineNativeHandleDomainTelemetry(
     val drainCalls: Long
 )
 
+/**
+ * Native registry diagnostics; counts handles rather than bytes.
+ * @property schemaVersion Version of this diagnostic record's schema.
+ * @property builder Builder handle counters.
+ * @property document Document handle counters.
+ * @property customGenerator Custom generator handle counters.
+ * @property stream Stream handle counters.
+ */
 data class MarklineNativeHandleTelemetry(
     val schemaVersion: Long,
     val builder: MarklineNativeHandleDomainTelemetry,
@@ -38,15 +58,19 @@ data class MarklineNativeHandleTelemetry(
     val stream: MarklineNativeHandleDomainTelemetry
 )
 
+/** Process-wide services. Initialize before use; stop active work before releasing the engine. */
 @Keep
 object MarklineEngine {
     @Volatile private var imageLoaderFactory: IImageLoader? = null
+    /** Enables diagnostic logging; configure before starting concurrent requests. */
     var debugMode = false
 
+    /** Registers the application image pipeline for subsequent image requests. */
     fun registerImageLoader(imageLoader: IImageLoader) {
         imageLoaderFactory = imageLoader
     }
 
+    /** Registers asset-backed font faces after initialization; returns whether the catalog accepted them. */
     @JvmStatic
     fun registerFontFaces(faces: List<MarklineFontFace>): Boolean {
         requireInitialized()
@@ -57,6 +81,7 @@ object MarklineEngine {
         })
     }
 
+    /** Registers regular and optional semibold/bold asset files for one family; returns registration success. */
     @JvmStatic
     fun registerFont(family: String, regularAssetPath: String, semiBoldAssetPath: String = "", boldAssetPath: String = ""): Boolean {
         val faces = mutableListOf(MarklineFontFace(family, regularAssetPath, weight = 400))
@@ -65,11 +90,13 @@ object MarklineEngine {
         return registerFontFaces(faces)
     }
 
+    /** Sets configuration applied during engine initialization; register before MarklineInitializer.init. */
     fun registerCustomConfigInjector(injector : CustomConfigInjector) {
         customLayoutConfigInjector = injector
     }
 
 
+    /** Returns the registered image loader, or null if none has been installed. */
     fun getImageLoader(): IImageLoader? {
         return imageLoaderFactory
     }
@@ -79,12 +106,14 @@ object MarklineEngine {
     private val imageSizeListeners = CopyOnWriteArrayList<(String) -> Unit>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    /** Adds a listener once; notifications run on the main thread. */
     fun addOnParseErrorListener(listener: OnParseErrorListener) {
         if (!onParseErrorListeners.contains(listener)) {
             onParseErrorListeners.add(listener)
         }
     }
 
+    /** Removes a previously registered parse-error listener. */
     fun removeOnParseErrorListener(listener: OnParseErrorListener) {
         onParseErrorListeners.remove(listener)
     }
@@ -99,10 +128,12 @@ object MarklineEngine {
         if (Looper.myLooper() == Looper.getMainLooper()) notify() else mainHandler.post(notify)
     }
 
+    /** Whether native initialization has completed; release resets this flag. */
     @Volatile
     var isInitialized = false
         private set
 
+    /** Initializes native services once. Applications should use MarklineInitializer.init(application). */
     @Synchronized
     fun init() {
         if (isInitialized) return
@@ -111,6 +142,7 @@ object MarklineEngine {
         isInitialized = true
     }
 
+    /** Shuts down native registries. Stop work and release views/documents before global shutdown. */
     @Synchronized
     fun release() {
         if (!isInitialized) return
@@ -124,6 +156,7 @@ object MarklineEngine {
         }
     }
 
+    /** Reports the failing input and diagnostic message on the main thread. */
     @JvmStatic
     fun onParseError(parseContent: String, errorMsg: String) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -142,12 +175,14 @@ object MarklineEngine {
         return MarklineDocumentBuilder(param).build()
     }
 
+    /** Checks parser acceptance synchronously; does not build layout or verify native drawing resources. */
     @JvmStatic
     fun canParse(content: String): Boolean {
         requireInitialized()
         return nCanParse(content)
     }
 
+    /** Returns native registry counters for leak/capacity diagnostics, not process memory usage. */
     @JvmStatic
     fun nativeHandleTelemetry(): MarklineNativeHandleTelemetry {
         val values = nNativeHandleTelemetry()

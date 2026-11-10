@@ -8,8 +8,18 @@ import com.tsuijunxi.markline.native_.utils.scaledDensity
 import com.tsuijunxi.markline.native_.utils.screenDensity
 
 /**
- * @Author: tsuijunxi
- * @Date:   2023/04/06
+ * Build input; do not mutate shared state while an associated request is running.
+ * @property content Original Markdown source.
+ * @property maxWidth Available width with an explicit unit; layout converts it to logical dp.
+ * @property fontSize Base text size with an explicit unit; SP respects the installed font scale.
+ * @property fontName Requested family, with fallback for missing characters; defaults to sans.
+ * @property fontStyle FontStyle bit mask applied to base text.
+ * @property lineHeightMultiple Extra line-height ratio: requested height is font size * (1 + ratio).
+ * @property alignment Paragraph alignment; NATURAL follows the paragraph base direction.
+ * @property foregroundColor Base text color as packed ARGB.
+ * @property backgroundColor Document background as packed ARGB; transparent by default.
+ * @property enableSemanticContentRightToLeft Requests an RTL base direction and container defaults.
+ * @property layoutStyle Immutable request-local style; null captures global defaults during construction.
  */
 
 @Keep
@@ -33,6 +43,7 @@ open class MarklineParam (
     protected var textSize: Float = normalizeMetric(getSize(fontSize), 14f, 1f, 512f)
     protected var alignValue: Int = alignment.value
 
+    /** Returns a parameter copy with a new width, preserving any streaming presentation boundary. */
     open fun withMaxWidth(value: MLSize): MarklineParam = MarklineParam(
         content = content,
         maxWidth = value,
@@ -47,6 +58,7 @@ open class MarklineParam (
         layoutStyle = layoutStyle
     ).also { it.presentationSourceEnd = presentationSourceEnd }
 
+    /** Returns a parameter copy with new source; clears the old source's presentation boundary. */
     open fun withContent(value: String): MarklineParam = MarklineParam(
         content = value,
         maxWidth = maxWidth,
@@ -61,11 +73,13 @@ open class MarklineParam (
         layoutStyle = layoutStyle
     )
 
+    /** Returns a parameter copy with this immutable style and the same source/display boundary. */
     open fun withLayoutStyle(style: MarklineStyle): MarklineParam = MarklineParam(
         content, maxWidth, fontSize, fontName, fontStyle, lineHeightMultiple, alignment,
         foregroundColor, backgroundColor, enableSemanticContentRightToLeft, style
     ).also { it.presentationSourceEnd = presentationSourceEnd }
 
+    /** Returns normalized layout width in logical dp units, clamped to the engine's supported range. */
     fun logicalMaxWidth(): Double = normalizeMetric(getSize(maxWidth), 1f, 1f, 32768f).toDouble()
 
     companion object {
@@ -97,13 +111,12 @@ open class MarklineParam (
 }
 
 /**
- * Set the default text size to a given unit and value.
- * @See [android.util.TypedValue] for the possible dimension units.
- *
- * @param unit The desired dimension unit.
- * @param size The desired size in the given units.
+ * A dimension with explicit units, used for width and font size.
+ * @property size Magnitude before unit conversion.
+ * @property unit TypedValue.COMPLEX_UNIT_PX, COMPLEX_UNIT_DIP or COMPLEX_UNIT_SP.
  */
 data class MLSize(val size: Float, val unit: Int) {
+    /** Converts this size to physical pixels using the installed display metrics; truncates to Int. */
     fun toPx(): Int {
         return when (unit) {
             TypedValue.COMPLEX_UNIT_PX -> {
@@ -120,6 +133,10 @@ data class MLSize(val size: Float, val unit: Int) {
     }
 }
 
+/**
+ * Paragraph alignment. Justified spacing expansion is currently limited.
+ * @property value Native enum code.
+ */
 enum class TexAlignment(val value: Int) {
     NATURAL(0),
     LEFT(1),

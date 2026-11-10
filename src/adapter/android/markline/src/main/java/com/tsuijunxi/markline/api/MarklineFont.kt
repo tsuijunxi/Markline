@@ -2,6 +2,18 @@ package com.tsuijunxi.markline.api
 
 import androidx.annotation.Keep
 
+/**
+ * Asset-backed font face registration, including fallback hints.
+ * @property family Family name used in Markline font requests.
+ * @property assetPath Font file path relative to application assets.
+ * @property faceIndex Face index within a collection file; zero for a single-face font.
+ * @property weight CSS-style font weight, normally 100 through 900.
+ * @property italic Whether the face is italic.
+ * @property defaultSans Whether to consider this face for default sans-serif requests.
+ * @property emoji Whether the face is intended for emoji fallback.
+ * @property scripts Optional script hints for fallback selection.
+ * @property locales Optional locale hints for fallback selection.
+ */
 @Keep
 data class MarklineFontFace(
     val family: String,

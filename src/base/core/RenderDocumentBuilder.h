@@ -40,20 +40,29 @@ public:
         RenderBuildMetrics metrics;
     };
 
+    /// Creates a builder with default parameters; configure it before use.
     RenderDocumentBuilder();
+    /// Creates a builder retaining these shared parameters; callers must not mutate them during a build.
     RenderDocumentBuilder(const std::shared_ptr<MLBuildParam>& param);
     
-    // set the build param
+    /// Replaces shared build parameters; do not mutate them during a build.
     void setBuildParam(const std::shared_ptr<MLBuildParam>& param);
+    /// Borrows the current shared-parameter slot; valid only while this builder remains unchanged.
     const std::shared_ptr<MLBuildParam>& buildParam() const { return mBuildParam; }
+    /// Sets the synchronous paragraph executor/cache used by later builds.
     void setParagraphLayoutRuntime(const std::shared_ptr<ParagraphLayoutRuntime>& runtime);
+    /// Captures a request-local block style rather than reading mutable global defaults during layout.
     void setLayoutStyle(const MarkdownLayoutStyle& style);
+    /// Clears the request-local override so a subsequent build can capture defaults.
     void resetLayoutStyle();
+    /// Returns a shared reference to the current paragraph runtime.
     std::shared_ptr<ParagraphLayoutRuntime> paragraphLayoutRuntime() const { return paragraphLayoutRuntime_; }
+    /// Sets the candidate stable-prefix end in UTF-8 source bytes; negative disables the prefix boundary.
     void setReusableSourcePrefixEnd(int sourceOffset);
     
-    // parse the markdown to markdown document
+    /// Parses and lays out synchronously; returns null on failure. The optional display end uses UTF-8 bytes.
     std::shared_ptr<RenderDocument> build(const std::string& MD, size_t presentationSourceEnd = std::string::npos);
+    /// Replaces the parsed source/tree synchronously without creating a render publication.
     void parse(const std::string& MD);
 
     // Restricts only the display tree; original source and parser configuration survive.
@@ -62,23 +71,33 @@ public:
 
     // Full and streaming builds share this pipeline; reuse inputs are consumed once.
     std::shared_ptr<RenderDocument> buildParsed();
+    /// Whether a parsed root exists and the parser's resource budget has not been exceeded.
     bool parsedDocumentReady() const;
+    /// Returns a mutable AST alias; do not modify it concurrently with builder operations.
     std::shared_ptr<SyntaxNode> parsedRootNode() const;
+    /// Adopts an externally prepared root and matching original source; ownership isolation is the caller's responsibility.
     void adoptParsedRootNode(std::shared_ptr<SyntaxNode> rootNode, std::string sourceContent);
+    /// Borrows this parser's input/resource limits; do not retain across builder destruction.
     const ParserLimits& parserLimits() const { return parser->limits(); }
+    /// Identity of the parser configuration used to validate compatible reuse inputs.
     uint64_t parserGeneration() const { return parserGeneration_; }
+    /// Supplies a read-only previous root and candidate stable-block count for the next build.
     void setReusableRenderRoot(std::shared_ptr<const RenderNode> root, size_t reusableBlockCount);
+    /// Number of stable layout blocks actually reused in the last build.
     size_t reusedBlockRenderObjectCount() const { return reusedBlockRenderObjectCount_; }
+    /// Borrows last-build timings in nanoseconds; overwritten by the next build.
     const BuildProfile& buildProfile() const { return buildProfile_; }
     // Validates measurement and paint inputs before sharing an unchanged presentation.
     bool canReusePresentation(const RenderDocument& document) const;
     
-    // register custom node parse logic
+    /// Installs build-thread custom-node creation; finish registration before starting a stream.
     void setCustomNodeFactory(const CustomNodeFactory& factory);
+    /// Sets which custom HTML names may reach the custom-node factory.
     void setCustomHtmlTagPredicate(const MarkdownParser::CustomHtmlTagPredicate& predicate);
+    /// Sets parser extension policy; do not change while building or using an incompatible stream baseline.
     void setExtensionOptions(const MarkdownExtensionOptions& options);
 
-    // callback
+    /// Optional synchronous diagnostic callback on the build thread; shared callback state needs synchronization.
     std::function<void(const std::string& error)> callback;
 private:
     std::atomic_flag activeOperation_ = ATOMIC_FLAG_INIT;

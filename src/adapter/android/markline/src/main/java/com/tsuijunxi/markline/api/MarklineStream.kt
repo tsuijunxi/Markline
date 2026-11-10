@@ -7,10 +7,43 @@ import com.tsuijunxi.markline.native_.plugin.CustomViewGeneratorManager
 import com.tsuijunxi.markline.native_.plugin.ICustomViewGenerator
 import java.io.Closeable
 
+/** Result status: PUBLISHED carries a document; other statuses report why no document was delivered. */
 enum class MarklineStreamRenderStatus { PUBLISHED, STALE, BUILD_FAILED, CLOSED, INVALID_REQUEST }
+/** Actual parse path: full, tail-only, unchanged baseline reuse, or full fallback. */
 enum class MarklineStreamParseMode { FULL, INCREMENTAL, REUSED, FULL_FALLBACK }
 
-/** Detailed timings and buildMetrics are Debug-only; coarse scheduling durations remain available. */
+/**
+ * Build costs for one revision. Time fields use milliseconds; source lengths use UTF-8 bytes.
+ * Detailed timings/buildMetrics are Debug-only; coarse scheduling durations remain available.
+ * @property parseMode Parsing strategy actually used for this revision.
+ * @property inputBytes Total accumulated source length in UTF-8 bytes.
+ * @property parsedBytes Source bytes submitted by the selected parse path; excludes other scanning and cloning work.
+ * @property blockCount Number of top-level blocks in the parsed snapshot.
+ * @property reusedAstBlockCount Stable syntax blocks reused from the previous parse baseline.
+ * @property reusedRenderObjectBlockCount Stable layout blocks cloned from the previous RenderNode baseline.
+ * @property parseDurationMillis Parse-stage duration including associated snapshot work, in milliseconds.
+ * @property layoutDurationMillis Layout/build stage duration used by streaming scheduling, in milliseconds.
+ * @property totalDurationMillis Total recorded build duration, in milliseconds; excludes screen drawing and playback.
+ * @property fallbackReason Diagnostic reason for full-parse fallback; empty when no reason was recorded.
+ * @property renderObjectReuseEnabled Whether this session allows RenderNode reuse; other cache layers remain independent.
+ * @property reuseCheckDurationMillis Time spent checking stable layout blocks for reuse, in milliseconds.
+ * @property cloneDurationMillis Time spent cloning reusable layout blocks, in milliseconds.
+ * @property renderObjectBuildDurationMillis Time spent creating the new layout tree, in milliseconds.
+ * @property measureLayoutDurationMillis Combined measurement and placement time, in milliseconds.
+ * @property publicationDurationMillis Time spent preparing the render document publication, in milliseconds.
+ * @property layoutSetupDurationMillis Time spent preparing layout environments, in milliseconds.
+ * @property measureDurationMillis Time spent measuring the layout tree, in milliseconds.
+ * @property placementDurationMillis Time spent placing the measured nodes, in milliseconds.
+ * @property nodeIdentityDurationMillis Time spent assigning layout-node identities, in milliseconds.
+ * @property fragmentProjectionDurationMillis Time spent projecting layout into render fragments, in milliseconds.
+ * @property interactionIndexDurationMillis Time spent building interaction indexes, in milliseconds.
+ * @property parserDurationMillis Time spent inside the Markdown parser, in milliseconds.
+ * @property astCloneDurationMillis Time spent cloning syntax-tree data, in milliseconds.
+ * @property snapshotDurationMillis Time spent capturing parse snapshot metadata, in milliseconds.
+ * @property prepareDurationMillis Time spent preparing this streaming build, in milliseconds.
+ * @property baselineCommitDurationMillis Time spent committing reuse baselines after publication, in milliseconds.
+ * @property buildMetrics Detailed counters: Nanoseconds keys measure time, Count keys measure work.
+ */
 data class MarklineStreamProfile(
     val parseMode: MarklineStreamParseMode, val inputBytes: Long, val parsedBytes: Long, val blockCount: Long,
     val reusedAstBlockCount: Long, val reusedRenderObjectBlockCount: Long,
@@ -25,13 +58,24 @@ data class MarklineStreamProfile(
     val buildMetrics: Map<String, Long> = emptyMap()
 )
 
+/**
+ * Result for one input revision. The receiver closes a delivered document unless a view accepts ownership.
+ * @property revision Input revision associated with this update.
+ * @property status Outcome of publication or default-action resolution.
+ * @property final Whether input is complete; playback may still be active.
+ * @property document Published document, or null for stale, rejected or failed updates; receiver owns it on delivery.
+ * @property profile Optional recorded build costs and reuse counters.
+ */
 data class MarklineStreamUpdate(val revision: Long, val status: MarklineStreamRenderStatus, val final: Boolean, val document: MarklineDocument?, val profile: MarklineStreamProfile? = null) {
+    /** True only when status is PUBLISHED and a document accompanies this update. */
     val published: Boolean get() = status == MarklineStreamRenderStatus.PUBLISHED && document != null
 }
 
 /**
  * Coalesces revisions on a serial worker and delivers callbacks on the main thread.
  * A published document belongs to the receiver and must be closed when no longer used.
+ * @param baseParam Content-independent configuration captured for subsequent builds.
+ * @property renderObjectReuseEnabled Enables stable RenderNode cloning; other caches remain independent.
  */
 @Keep
 class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val renderObjectReuseEnabled: Boolean = true) : Closeable {
@@ -187,10 +231,13 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
 
     private fun currentRevision(): Long = if (nativePtr == 0L) 0L else nRevision(nativePtr)
 
+    /** Latest input revision, or zero after close; distinct from layout document generation. */
     val revision: Long @Synchronized get() = currentRevision()
 
+    /** Accumulated Markdown source, including any suffix held back from display; empty after close. */
     val content: String @Synchronized get() = if (nativePtr == 0L) "" else nContent(nativePtr)
 
+    /** Whether finish, cancel or close has stopped further input. */
     val isClosed: Boolean @Synchronized get() = closed || nativePtr == 0L || nClosed(nativePtr)
 
     /** Closes input and invalidates pending work without synchronously interrupting an in-flight build. */

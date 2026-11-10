@@ -17,9 +17,11 @@ NS_ASSUME_NONNULL_BEGIN
 @interface MarklineSelectMenuView : UIView
 
 @property (nonatomic, weak) id<MarklineSelectMenuViewDelegate> delegate;
+
 @property (nonatomic, copy) NSArray<MarklineSelectionAction *> *selectionActions;
 
 - (void)showAtRect:(CGRect)rect animated:(BOOL)animated;
+
 - (void)showAtRect:(CGRect)rect withinRect:(CGRect)viewport animated:(BOOL)animated;
 
 - (void)hide;

@@ -5,15 +5,31 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Optional presentation layer. Main-thread API; ordinary MarklineView behavior is unchanged.
 @interface MarklinePlaybackView : UIView
+
+/// Mounted document view, or nil before binding and after releaseContent. Bind through this container.
 @property (nonatomic, strong, readonly, nullable) MarklineView *contentView;
+
+/// Enables progressive reveal; defaults to NO. Disabling reveals all accepted content.
 @property (nonatomic) BOOL playbackEnabled;
+
+/// Pauses only the reveal clock; input and background document builds may continue.
 @property (nonatomic) BOOL playbackPaused;
+
 /// Weighted units per second. Text clusters cost 1; code/table rows and attachments cost 4.
 @property (nonatomic) double playbackRate;
+
+/// YES while the current document is not fully revealed, including while playback is paused.
 @property (nonatomic, readonly, getter=isPlaying) BOOL playing;
+
+/// YES after the accepted final revision and all staged content have been fully revealed.
 @property (nonatomic, readonly, getter=isPlaybackComplete) BOOL playbackComplete;
+
+/// Currently revealed height in logical points, for sizing the host's message row.
 @property (nonatomic, readonly) CGFloat displayHeight;
+
+/// Main-thread notification of effective playing state or revealed-height changes.
 @property (nonatomic, copy, nullable) void (^playbackChangeHandler)(BOOL playing, CGFloat displayHeight);
+
 /// Once per accepted final revision after its latest document has been fully revealed.
 @property (nonatomic, copy, nullable) void (^playbackCompletionHandler)(void);
 

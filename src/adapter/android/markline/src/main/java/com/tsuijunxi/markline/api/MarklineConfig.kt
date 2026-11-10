@@ -7,6 +7,7 @@ import androidx.annotation.Keep
  */
 
 
+/** Global defaults for new builds. Initialize first; use MarklineStyle for request-local changes. */
 @Keep
 object MarklineConfig {
 
@@ -45,71 +46,88 @@ object MarklineConfig {
 
     private external fun nSnapshot(): Map<String, Any>
 
+    /** Changes the global default. Table cell border color. */
     fun setTableBorderColor(c : Int) {
         nSetTableBorderColor(c)
     }
 
+    /** Changes the global default. Table cell border thickness in logical dp units. */
     fun setTableBorderWidth(tableBorderWidth : Float) {
         nSetTableBorderWidth(tableBorderWidth)
     }
 
+    /** Changes the global default. Padding inside each table cell, in logical dp units. */
     fun setTableCellInsets(top : Int, left : Int, bottom: Int, right : Int) {
         nSetTableCellInsets(top, left, bottom, right)
     }
 
 
+    /** Changes the global default. Quote rule thickness, deducted from the child layout width. */
     fun setQuoteLeftRuleWidth(quoteLeftRuleWidth : Float) {
         nSetQuoteLeftRuleWidth(quoteLeftRuleWidth)
     }
 
+    /** Changes the global default. Quote rule color. */
     fun setQuoteLeftRuleBackgroundColor(c : Int) {
         nSetQuoteLeftRuleBackgroundColor(c)
     }
 
+    /** Changes the global default. Inherited text color inside quoted content. */
     fun setQuoteForegroundColor(c : Int) {
         nSetQuoteForegroundColor(c)
     }
 
+    /** Changes the global default. Padding between the quote rule/container and its children, in logical dp units. */
     fun setQuoteContentInsets(top : Int, left : Int, bottom: Int, right : Int) {
         nSetQuoteContentInsets(top, left, bottom, right)
     }
 
+    /** Changes the global default. Text color for links. */
     fun setLinkForegroundColor(c : Int) {
         nSetLinkForegroundColor(c)
     }
 
+    /** Changes the global default. Background color for inline code and code blocks. */
     fun setCodeBackgroundColor(c : Int) {
         nSetCodeBackgroundColor(c)
     }
 
+    /** Changes the global default. Code content padding in logical dp units; included in measurement. */
     fun setCodeContentInsets(top : Int, left : Int, bottom: Int, right : Int) {
         nSetCodeContentInsets(top, left, bottom, right)
     }
 
+    /** Changes the global default. Whether code blocks reserve and display a fixed line-number column. */
     fun setShowsCodeBlockLineNumbers(showsLineNumbers: Boolean) {
         nSetShowsCodeBlockLineNumbers(showsLineNumbers)
     }
 
+    /** Changes the global default. Additional gap between a list marker and its content, in logical dp units. */
     fun setListLeftPadding(listLeftPadding: Float) {
         nSetListLeftPadding(listLeftPadding)
     }
 
+    /** Changes the global default. Strikethrough thickness in logical dp units. */
     fun setStrikeThroughBorderWidth(strikeThroughBorderWidth: Float) {
         nSetStrikeThroughBorderWidth(strikeThroughBorderWidth)
     }
 
+    /** Changes the global default. Strikethrough color. */
     fun setStrikeThroughColor(c: Int) {
         nSetStrikeThroughColor(c)
     }
 
+    /** Changes the global default. Underline thickness in logical dp units. */
     fun setUnderlineBorderWidth(underlineBorderWidth : Float) {
         nSetUnderlineBorderWidth(underlineBorderWidth)
     }
 
+    /** Changes the global default. Multiplier controlling underline offset below the text baseline. */
     fun setUnderlineBottomPaddingFactor(underlineBottomPaddingFactor : Float) {
         nSetUnderlineBottomPaddingFactor(underlineBottomPaddingFactor)
     }
 
+    /** Changes the global default. Underline color. */
     fun setUnderlineColor(c : Int) {
         nSetUnderlineColor(c)
     }
@@ -151,10 +169,40 @@ object MarklineConfig {
 
 /** Insets in logical layout units; immutable so copies cannot share mutable geometry. */
 @Keep
+/**
+ * Padding in logical document units (dp).
+ * @property top Space above content.
+ * @property left Space to the left of content.
+ * @property bottom Space below content.
+ * @property right Space to the right of content.
+ */
 data class MarklineInsets(@JvmField val top: Double = 0.0, @JvmField val left: Double = 0.0, @JvmField val bottom: Double = 0.0, @JvmField val right: Double = 0.0)
 
 /** Independent block styles. Use MarklineConfig.snapshot() to capture global defaults. */
 @Keep
+/**
+ * Immutable per-request block style; use copy to change an existing configuration.
+ * @property tableBorderWidth Table cell border thickness in logical dp units.
+ * @property tableBorderColor Table cell border color.
+ * @property tableCellInsets Padding inside each table cell, in logical dp units.
+ * @property quoteLeftRuleWidth Quote rule thickness, deducted from the child layout width.
+ * @property quoteLeftRuleBackgroundColor Quote rule color.
+ * @property quoteContentInsets Padding between the quote rule/container and its children, in logical dp units.
+ * @property quoteForegroundColor Inherited text color inside quoted content.
+ * @property linkForegroundColor Text color for links.
+ * @property codeBackgroundColor Background color for inline code and code blocks.
+ * @property codeContentInsets Code content padding in logical dp units; included in measurement.
+ * @property showsCodeBlockLineNumbers Whether code blocks reserve and display a fixed line-number column.
+ * @property showsCodeBlockLanguage Whether code blocks show the language label in a measured header.
+ * @property showsCodeBlockCopyButton Whether code blocks show a whole-code copy button in the header.
+ * @property listLeftPadding Additional gap between a list marker and its content, in logical dp units.
+ * @property strikeThroughBorderWidth Strikethrough thickness in logical dp units.
+ * @property strikeThroughColor Strikethrough color.
+ * @property underlineBorderWidth Underline thickness in logical dp units.
+ * @property underlineBottomPaddingFactor Multiplier controlling underline offset below the text baseline.
+ * @property underlineColor Underline color.
+ * @property wrapsCodeBlockLines Enables display wrapping without changing code text or logical line numbers.
+ */
 data class MarklineStyle(
     @JvmField val tableBorderWidth: Double = 1.0,
     @JvmField val tableBorderColor: Int = 0xffdfe2e5.toInt(),

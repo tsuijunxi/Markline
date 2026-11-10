@@ -15,6 +15,16 @@ import kotlin.collections.HashMap
  * @Date:   2023/04/06
  */
 
+/**
+ * One visual selection region in document logical coordinates.
+ * @property x Horizontal origin in document logical units (dp).
+ * @property y Vertical origin in document logical units (dp).
+ * @property width Width in logical units (dp).
+ * @property height Height in logical units (dp).
+ * @property sourceStart Inclusive UTF-8 source byte offset; -1 when unavailable.
+ * @property sourceEnd Exclusive UTF-8 source byte offset; -1 when unavailable.
+ * @property blockContainerIdentifier Owning overflow host identifier; empty or null for main-document content.
+ */
 @Keep
 data class MarklineSelectionRect(
     val x: Float,
@@ -26,6 +36,28 @@ data class MarklineSelectionRect(
     val blockContainerIdentifier: String = ""
 )
 
+/**
+ * Published geometry and code metadata for a native overflow host.
+ * @property index Index used to select this host's subplan in the current publication.
+ * @property identifier Lookup identifier within the associated document publication.
+ * @property kind Container or action kind.
+ * @property x Horizontal origin in document logical units (dp).
+ * @property y Vertical origin in document logical units (dp).
+ * @property viewportWidth Visible host width in logical units.
+ * @property viewportHeight Visible host height in logical units.
+ * @property contentWidth Full scrollable content width in logical units.
+ * @property contentHeight Full scrollable content height in logical units.
+ * @property offsetX Initial horizontal scroll offset in logical units.
+ * @property offsetY Initial vertical scroll offset in logical units.
+ * @property horizontallyScrollable Whether content extends beyond the horizontal viewport.
+ * @property verticallyScrollable Whether content extends beyond the vertical viewport.
+ * @property pinnedLeadingWidth Width of the fixed line-number region in logical units.
+ * @property headerHeight Measured code header height in logical units.
+ * @property showsCodeLanguage Whether the code header includes its language label.
+ * @property showsCodeCopyButton Whether the code header includes a whole-block copy action.
+ * @property codeLanguage Code fence language label, or empty when unspecified.
+ * @property codeText Parsed code body without fences or line numbers; parser normalization may change tabs/newlines.
+ */
 @Keep
 data class MarklineBlockContainerSpec(
     val index: Int,
@@ -49,6 +81,30 @@ data class MarklineBlockContainerSpec(
     val codeText: String = ""
 )
 
+/**
+ * A semantic accessibility node from one publication; positions use document logical units.
+ * @property nodeId Accessibility node identifier within this publication.
+ * @property targetIdentifier Core semantic target used for activation.
+ * @property hostId Host-supplied identity used to associate accessibility elements.
+ * @property stableId Optional host identity stable across compatible updates.
+ * @property blockContainerIdentifier Owning overflow host identifier; empty or null for main-document content.
+ * @property parentId Parent accessibility node identifier.
+ * @property snapshotRevision Publication identity of the accessibility snapshot.
+ * @property role Semantic role used by event or accessibility handling.
+ * @property x Horizontal origin in document logical units (dp).
+ * @property y Vertical origin in document logical units (dp).
+ * @property width Width in logical units (dp).
+ * @property height Height in logical units (dp).
+ * @property sourceStart Inclusive UTF-8 source byte offset; -1 when unavailable.
+ * @property sourceEnd Exclusive UTF-8 source byte offset; -1 when unavailable.
+ * @property interactive Whether this node exposes an interaction target.
+ * @property url Link or image address, when applicable.
+ * @property label Visible or alternative text, when available.
+ * @property children Child node identifiers in reading order.
+ * @property actions Actions exposed to assistive technology.
+ * @property headingLevel Heading level, or zero for non-heading nodes.
+ * @property checked Whether a task node is checked.
+ */
 @Keep
 data class MarklineAccessibilityNode @JvmOverloads constructor(
     val nodeId: Int,
@@ -74,6 +130,18 @@ data class MarklineAccessibilityNode @JvmOverloads constructor(
     val checked: Boolean = false
 )
 
+/**
+ * Visible heading anchor and geometry from a single document publication.
+ * @property identifier Lookup identifier within the associated document publication.
+ * @property title Visible heading text, without Markdown delimiters.
+ * @property level Heading level from 1 through 6.
+ * @property x Horizontal origin in document logical units (dp).
+ * @property y Vertical origin in document logical units (dp).
+ * @property width Width in logical units (dp).
+ * @property height Height in logical units (dp).
+ * @property sourceStart Inclusive UTF-8 source byte offset; -1 when unavailable.
+ * @property sourceEnd Exclusive UTF-8 source byte offset; -1 when unavailable.
+ */
 @Keep
 data class MarklineHeading(
     val identifier: String,
@@ -87,6 +155,13 @@ data class MarklineHeading(
     val sourceEnd: Int
 )
 
+/**
+ * Read-only preview computed from the complete laid-out document.
+ * @property text Visible preview text.
+ * @property contentHeight Preview body height in logical units, excluding the expand/collapse control.
+ * @property lineCount Number of included visual layout bands, not source newline count.
+ * @property truncated Whether additional laid-out content lies beyond this preview.
+ */
 @Keep
 data class MarklineSummary(val text: String, val contentHeight: Float, val lineCount: Int, val truncated: Boolean)
 
@@ -97,6 +172,8 @@ internal data class MarklinePlaybackFrame(val progress: Double = 0.0, val total:
 /**
  * Owns a native publication until close(). Native access is serialized against close().
  * Source offsets use UTF-8 bytes, not Kotlin String indices; geometry uses document units.
+ * Obtain documents from MarklineEngine/MarklineDocumentBuilder or a stream, not by inventing handles.
+ * @property param Captured build configuration used for subsequent width/style rebuilds.
  */
 @Keep
 class MarklineDocument(@Volatile private var nativePtr: Long, val param: MarklineParam) : Closeable {
@@ -110,15 +187,18 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
         setCustomViewList(if (nativePtr != 0L) nGetCustomViews(nativePtr).orEmpty() else emptyList())
     }
 
+    /** Replaces retained attachment wrappers; use during setup, not concurrently with mounting or close. */
     fun setCustomViewList(list: List<IView>) {
         customViewList.clear()
         customViewList.addAll(list)
     }
 
+    /** Returns retained attachment wrappers; callers must not mutate the underlying list. */
     fun getCustomViewList(): List<IView> {
         return customViewList
     }
 
+    /** Whether this publication retains native attachments, including image wrappers. */
     fun hasCustomViews(): Boolean = customViewList.isNotEmpty()
 
     internal fun hasHostDefinedCustomViews(): Boolean = customViewList.any { it !is CustomImageView }
@@ -198,38 +278,46 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
         } ?: emptyList()
     }
 
+    /** Returns code hosts from this publication; codeText excludes fences and UI line numbers. */
     fun getCodeBlocks(): List<MarklineBlockContainerSpec> = getBlockContainers().filter { it.kind == MarklineBlockContainerKind.CODE_BLOCK }
 
+    /** Full layout width in logical document units, rounded by the native bridge; zero after close. */
     @Synchronized fun getWidth(): Int {
         if (nativePtr == 0L) return 0
         return nGetWidth(nativePtr)
     }
 
+    /** Full layout height in logical document units; excludes preview controls and playback clipping. */
     @Synchronized fun getHeight(): Int {
         if (nativePtr == 0L) return 0
         return nGetHeight(nativePtr)
     }
 
+    /** Paints the complete plan at the supplied logical origin. Use a compatible canvas on its owning thread. */
     @Synchronized fun paintDocument(g2: Graphics2D, x: Int, y: Int): Boolean {
         if (nativePtr == 0L) return false
         return nPaintDocument(nativePtr, g2, x, y, android.os.Build.VERSION.SDK_INT, param.foregroundColor)
     }
 
+    /** Paints the main plan, excluding commands delegated to native overflow hosts. */
     @Synchronized fun paintMain(g2: Graphics2D, x: Int, y: Int): Boolean {
         if (nativePtr == 0L) return false
         return nPaintMain(nativePtr, g2, x, y, android.os.Build.VERSION.SDK_INT, param.foregroundColor)
     }
 
+    /** Paints the indexed overflow plan, or its fixed line-number layer when pinned is true; false on failure. */
     @JvmOverloads @Synchronized fun paintBlockContainer(index: Int, g2: Graphics2D, pinned: Boolean = false): Boolean {
         if (nativePtr == 0L || index < 0) return false
         return nPaintBlockContainer(nativePtr, index, g2, android.os.Build.VERSION.SDK_INT, param.foregroundColor, pinned)
     }
 
+    /** Returns visible rendered text, not Markdown source; streaming may exclude the waiting suffix. */
     @Synchronized fun getRawContent(): String? {
         if (nativePtr == 0L) return ""
         return nGetRawContent(nativePtr)
     }
 
+    /** Returns this publication's layout identity; zero after close. Independent of stream revision. */
     @Synchronized fun getDocumentGeneration(): Long = if (nativePtr == 0L) 0L else nGetDocumentGeneration(nativePtr)
 
     /** Resolves a hit in document coordinates without executing the default action. */
@@ -238,13 +326,16 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
         return nCreateActivateEvent(nativePtr, x, y, origin.nativeValue)
     }
 
+    /** Resolves a current semantic target without executing its default action; null if unavailable. */
     @Synchronized fun createActivateEventForTarget(targetIdentifier: Int, origin: MarklineEventOrigin = MarklineEventOrigin.PROGRAMMATIC): MarklineActivateEvent? {
         if (nativePtr == 0L) return null
         return nCreateActivateEventForTarget(nativePtr, targetIdentifier, origin.nativeValue)
     }
 
+    /** Creates a selection covering the published visible text; null when no valid event can be produced. */
     @Synchronized fun createSelectAllEvent(): MarklineSelectionEvent? = if (nativePtr == 0L) null else nCreateSelectAllEvent(nativePtr)
 
+    /** Resolves anchor/focus in document logical coordinates; returns null after close or on failure. */
     @Synchronized fun createSelectionEvent(anchorX: Float, anchorY: Float, focusX: Float, focusY: Float, phase: MarklineSelectionPhase, origin: MarklineEventOrigin = MarklineEventOrigin.TOUCH): MarklineSelectionEvent? {
         if (nativePtr == 0L) return null
         return nCreateSelectionEvent(nativePtr, anchorX, anchorY, focusX, focusY, phase.nativeValue, origin.nativeValue)
@@ -256,6 +347,7 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
         return nCompleteActivateEvent(nativePtr, event, disposition.nativeValue)
     }
 
+    /** Queries hit metadata at a document-local logical point; null for no result or a closed document. */
     @Synchronized fun getAreaInfo(x: Float, y: Float): HashMap<String, Any>? {
         if (nativePtr == 0L) return null
         return nGetAreaInfo(nativePtr, x, y)?.apply {
@@ -264,11 +356,13 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
         }
     }
 
+    /** Associates a host identity with a current-generation accessibility node; ignores stale generations. */
     @Synchronized fun setDocumentAccessibilityIdentity(generation: Long, nodeId: Int, hostId: Long, stableId: String?) {
         if (nativePtr == 0L) return
         nSetAccessibilityDocumentIdentity(nativePtr, generation, nodeId, hostId, stableId)
     }
 
+    /** Replaces host identities for the supplied generation; false if the publication no longer matches. */
     @Synchronized fun replaceDocumentAccessibilityIdentities(generation: Long, nodes: List<MarklineAccessibilityNode>): Boolean {
         if (nativePtr == 0L || generation == 0L) return false
         val valid = nodes.filter { it.nodeId >= 0 && it.hostId != 0L && !it.stableId.isNullOrEmpty() }
@@ -281,11 +375,13 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
         )
     }
 
+    /** Clears host identities only for the supplied publication generation. */
     @Synchronized fun clearDocumentAccessibilityIdentities(generation: Long) {
         if (nativePtr == 0L) return
         nClearAccessibilityDocumentIdentities(nativePtr, generation)
     }
 
+    /** Returns semantic nodes and document-local logical geometry; empty after close. */
     @Synchronized fun getAccessibilityNodes(): List<MarklineAccessibilityNode> {
         if (nativePtr == 0L) return emptyList()
         return nGetAccessibilityNodes(nativePtr)?.map { map ->

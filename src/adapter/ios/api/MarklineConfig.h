@@ -10,122 +10,128 @@
 NS_ASSUME_NONNULL_BEGIN
 
 
-/***
-/// This is the default layout config
- 
-// table
-[MarklineConfig setTableBorderWidth:1.5];
-[MarklineConfig setTableCellInsets:UIEdgeInsetsMake(10, 10, 10, 10)];
-[MarklineConfig setTableBorderColor:UIRGBColorMake(223, 226, 229)];
-
-// quote
-[MarklineConfig setQuoteLeftRuleWidth:5];
-[MarklineConfig setQuoteContentInsets:UIEdgeInsetsMake(10, 20, 10, 0.f)];
-[MarklineConfig setQuoteLeftRuleBackgroundColor:UIRGBColorMake(223, 226, 229)];
-[MarklineConfig setQuoteForegroundColor:UIRGBColorMake(153, 153, 153)];
-
-// code
-[MarklineConfig setCodeContentInsets:UIEdgeInsetsMake(4.f, 6.f, 4.f, 6.f)];
-[MarklineConfig setCodeBackgroundColor:UIRGBColorMake(223, 226, 229)];
-
-// link
-[MarklineConfig setLinkForegroundColor:UIRGBColorMake(63, 92, 212)];
-
-// list
-[MarklineConfig setListLeftPadding:10.f];
-
-// underline
-[MarklineConfig setUnderlineColor:[UIColor blackColor]];
-[MarklineConfig setUnderlineBottomPaddingFactor:1.f];
-[MarklineConfig setUnderlineBorderWidth:1.f];
-
-// strikethrough
-[MarklineConfig setStrikeThroughColor:[UIColor blackColor]];
-[MarklineConfig setStrikeThroughBorderWidth:1.f];
-**/
+/// Dimensions below use logical points. For request-local changes, prefer MarklineParam.layoutStyle.
 
 /// Per-document block styles. Copy before changing a style used by another request.
 /// New instances use library defaults; +[MarklineConfig snapshot] captures global defaults.
 @interface MarklineStyle : NSObject <NSCopying>
+/// Table cell border thickness in points.
 @property (nonatomic, assign) CGFloat tableBorderWidth;
+/// Table cell border color.
 @property (nonatomic, strong, nullable) UIColor *tableBorderColor;
+/// Padding inside each table cell, in points.
 @property (nonatomic, assign) UIEdgeInsets tableCellInsets;
+/// Quote rule thickness, deducted from the child layout width.
 @property (nonatomic, assign) CGFloat quoteLeftRuleWidth;
+/// Quote rule color.
 @property (nonatomic, strong, nullable) UIColor *quoteLeftRuleBackgroundColor;
+/// Padding between the quote rule/container and its children, in points.
 @property (nonatomic, assign) UIEdgeInsets quoteContentInsets;
+/// Inherited text color inside quoted content.
 @property (nonatomic, strong, nullable) UIColor *quoteForegroundColor;
+/// Text color for links.
 @property (nonatomic, strong, nullable) UIColor *linkForegroundColor;
+/// Background color for inline code and code blocks.
 @property (nonatomic, strong, nullable) UIColor *codeBackgroundColor;
+/// Code content padding in points; included in measurement.
 @property (nonatomic, assign) UIEdgeInsets codeContentInsets;
+/// Whether code blocks reserve and display a fixed line-number column.
 @property (nonatomic, assign) BOOL showsCodeBlockLineNumbers;
+/// Whether code blocks show the language label in a measured header.
 @property (nonatomic, assign) BOOL showsCodeBlockLanguage;
+/// Whether code blocks show a whole-code copy button in the header.
 @property (nonatomic, assign) BOOL showsCodeBlockCopyButton;
 /// Defaults to NO. Display wrapping does not change code text or logical line numbers.
 @property (nonatomic, assign) BOOL wrapsCodeBlockLines;
+/// Additional gap between a list marker and its content, in points.
 @property (nonatomic, assign) CGFloat listLeftPadding;
+/// Strikethrough thickness in points.
 @property (nonatomic, assign) CGFloat strikeThroughBorderWidth;
+/// Strikethrough color.
 @property (nonatomic, strong, nullable) UIColor *strikeThroughColor;
+/// Underline thickness in points.
 @property (nonatomic, assign) CGFloat underlineBorderWidth;
+/// Multiplier controlling underline offset below the text baseline.
 @property (nonatomic, assign) CGFloat underlineBottomPaddingFactor;
+/// Underline color.
 @property (nonatomic, strong, nullable) UIColor *underlineColor;
 @end
 
+/// Global defaults captured by new builds; existing documents retain their resolved style.
 @interface MarklineConfig : NSObject
 
+/// Returns an independent copy of the current global defaults.
 + (MarklineStyle *)snapshot;
 
 #pragma mark - Table
 
+/// Application default: Table cell border thickness in points.
 @property (nonatomic, assign, class) CGFloat tableBorderWidth;
 
+/// Application default: Table cell border color.
 @property (nonatomic, strong, class) UIColor *tableBorderColor;
 
+/// Application default: Padding inside each table cell, in points.
 @property (nonatomic, assign, class) UIEdgeInsets tableCellInsets;
 
 
 #pragma mark - Quote
 
+/// Application default: Quote rule thickness, deducted from the child layout width.
 @property (nonatomic, assign, class) CGFloat quoteLeftRuleWidth;
 
+/// Application default: Quote rule color.
 @property (nonatomic, strong, class) UIColor *quoteLeftRuleBackgroundColor;
 
+/// Application default: Padding between the quote rule/container and its children, in points.
 @property (nonatomic, assign, class) UIEdgeInsets quoteContentInsets;
 
+/// Application default: Inherited text color inside quoted content.
 @property (nonatomic, strong, class) UIColor *quoteForegroundColor;
 
 
 #pragma mark - Link
 
+/// Application default: Text color for links.
 @property (nonatomic, strong, class) UIColor *linkForegroundColor;
 
 
 #pragma mark - Code(``)
 
+/// Application default: Background color for inline code and code blocks.
 @property (nonatomic, strong, class) UIColor *codeBackgroundColor;
 
+/// Application default: Code content padding in points; included in measurement.
 @property (nonatomic, assign, class) UIEdgeInsets codeContentInsets;
 
+/// Application default: Whether code blocks reserve and display a fixed line-number column.
 @property (nonatomic, assign, class) BOOL showsCodeBlockLineNumbers;
 
 
 #pragma mark - List
 
+/// Application default: Additional gap between a list marker and its content, in points.
 @property (nonatomic, assign, class) CGFloat listLeftPadding;
 
 
 #pragma mark - StrikeThrough
 
+/// Application default: Strikethrough thickness in points.
 @property (nonatomic, assign, class) CGFloat strikeThroughBorderWidth;
 
+/// Application default: Strikethrough color.
 @property (nonatomic, strong, class) UIColor *strikeThroughColor;
 
 
 #pragma mark - Underline
 
+/// Application default: Underline thickness in points.
 @property (nonatomic, assign, class) CGFloat underlineBorderWidth;
 
+/// Application default: Multiplier controlling underline offset below the text baseline.
 @property (nonatomic, assign, class) CGFloat underlineBottomPaddingFactor;
 
+/// Application default: Underline color.
 @property (nonatomic, strong, class) UIColor *underlineColor;
 
 

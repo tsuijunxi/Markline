@@ -13,32 +13,33 @@ NS_ASSUME_NONNULL_BEGIN
 @class MarklineDocument;
 @class MarklineParam;
 
+/// Process-wide services and synchronous document construction.
 @interface MarklineEngine : NSObject
 
-/// setup global layout config by calling the MarklineConfig's methods.
+/// Updates application defaults through MarklineConfig; built documents retain their snapshots.
 /// Builds wait for the configuration block to finish. Do not build recursively inside it.
-/// @param configBlock configBlock
+/// @param configBlock Synchronous configuration changes; must not recursively build a document.
 + (void)setupGlobalLayoutConfig:(dispatch_block_t)configBlock;
 
-/// provide an implementation class that follows the protocol <ImageDownloaderDelegate> for downloading images
-/// @param imageDownloader downloader
+/// Registers the application image pipeline used by subsequent image requests.
+/// @param imageDownloader Loader responsible for fetching, decoding and completing each request.
 + (void)registerImageDownloader:(id<ImageDownloaderDelegate>)imageDownloader;
 
 /// register custom fonts
 /// For example: familyName:PingFangSC regularName:PingFangSC semiBoldName:PingFangSC-Semibold boldName:PingFangSC-Bold
 + (void)registerFont:(NSString *)familyName regularName:(NSString *)regularName semiBoldName:(NSString *)semiBoldName boldName:(NSString *)boldName;
 
-/// setup global error callback
-/// parseErrorCallback error callback
+/// Installs a process-wide build/parse diagnostic callback; nil removes it.
+/// Diagnostics are delivered on the main thread, asynchronously when reported by a worker.
 + (void)setupParseErrorCallback:(void (^ _Nullable)(NSError *error))parseErrorCallback;
 
-/// check if the engine can parse the markdown string correctly
-/// @param md raw md
+/// Checks parser acceptance synchronously; success does not guarantee layout or resource readiness.
+/// @param md Complete Markdown input to check.
 + (BOOL)canParseMarkdown:(NSString * _Nonnull)md;
 
-/// the parse result
+/// Parses and lays out a document, or returns nil if construction fails.
 /// Runs synchronously on the calling thread; independent requests may run concurrently.
-/// @param param markdown param
+/// @param param Content and layout configuration; do not mutate it during the call.
 + (nullable MarklineDocument *)buildDocumentWithParam:(MarklineParam *)param;
 
 @end

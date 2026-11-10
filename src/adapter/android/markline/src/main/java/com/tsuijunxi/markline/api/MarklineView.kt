@@ -46,18 +46,29 @@ import java.util.WeakHashMap
 @Keep
 data class MarklineAccessibilityPublicationReceipt(val generation: Long, val nodeCount: Int, val accepted: Boolean, val current: Boolean)
 
+/**
+ * Custom selection-menu item.
+ * @property identifier Callback key; must be nonempty and must not use the reserved markline. prefix.
+ * @property title Nonempty user-visible menu title.
+ */
 @Keep
 data class MarklineSelectionAction(val identifier: String, val title: String) {
     init { require(identifier.isNotEmpty() && title.isNotEmpty() && !identifier.startsWith("markline.")) }
 }
 
+/** Main-thread event callbacks; the host executes permitted default actions. */
 interface MarklineViewListener {
+    /** Receives a main-thread event before default-action resolution; return the desired disposition. */
     fun onEvent(view: MarklineView, event: MarklineEvent): MarklineEventDisposition = MarklineEventDisposition.CONTINUE
+    /** Receives the resolved decision; the host performs permitted navigation/image/task actions. */
     fun onDefaultAction(view: MarklineView, event: MarklineEvent, decision: MarklineDefaultActionDecision) {}
+    /** Handles a host accessibility action on main; return true when handled. */
     fun didPerformAccessibilityAction(view: MarklineView, action: MarklineAccessibilityAction, node: MarklineAccessibilityNode, info: Map<String, Any>): Boolean = false
 }
 
+/** Host rebuild hooks, required to recreate host-defined native attachments. Complete each request once. */
 interface MarklineRelayoutHandler {
+    /** Rebuilds at a logical dp width, recreating custom generators; complete once with a document or null. */
     fun rebuild(document: MarklineDocument, logicalWidth: Double, completion: (MarklineDocument?) -> Unit)
 
     /** Override for appearance updates; the width-only overload cannot apply typography or colors. */
@@ -66,11 +77,15 @@ interface MarklineRelayoutHandler {
 
 private enum class MarklineSelectionGestureMode { NONE, EXTEND, HANDLE }
 
+/** Native document host. Configure, bind and interact with it on the main thread. */
 @Keep
 class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0) : FrameLayout(context, attrs, defStyleAttr) {
+    /** Additional selection-menu items; built-in actions remain available. */
     var selectionActions: List<MarklineSelectionAction> = emptyList()
         set(value) { field = value.toList(); selectionActionMode?.invalidate() }
+    /** Main-thread callback for a custom menu item, with its identifier and selected visible text. */
     var selectionActionHandler: ((identifier: String, selectedText: String) -> Unit)? = null
+    /** Current visible selection text, or an empty string when no selection is active. */
     val selectedText: String get() = selectionOverlay.selectedText
     private var listener: MarklineViewListener? = null
     private var document: MarklineDocument? = null
@@ -92,6 +107,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private var calculatedSummaryLimit = -1
     private var summaryButton: Button? = null
     private var summarySavedClipping = true
+    /** Preview visual-band limit; zero disables truncation. Attachments are kept whole. */
     var summaryLineLimit: Int = 0
         set(value) {
             check(Looper.myLooper() == Looper.getMainLooper())
@@ -102,6 +118,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
             clipChildren = if (limit > 0) true else summarySavedClipping
             summaryPresentationChanged()
         }
+    /** User expansion preference, retained when adopting a replacement document. */
     var summaryExpanded: Boolean = false
         set(value) {
             check(Looper.myLooper() == Looper.getMainLooper())
@@ -110,12 +127,17 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
             if (summaryLineLimit == 0) return
             summaryPresentationChanged()
         }
+    /** Whether the current content exceeds the preview limit and is currently collapsed. */
     val isSummaryCollapsed: Boolean get() = summaryLineLimit > 0 && summaryInfo.truncated && !summaryExpanded
     private val summaryContentHeight: Float get() = if (isSummaryCollapsed) summaryInfo.contentHeight else (document?.getHeight() ?: 0).toFloat()
+    /** Effective height in logical dp, including the expand/collapse control when present. */
     val displayHeight: Float get() = summaryContentHeight + if (summaryLineLimit > 0 && summaryInfo.truncated) 44f else 0f
+    /** Main-thread notification of effective expansion and display height in logical units. */
     var summaryChangeHandler: ((Boolean, Float) -> Unit)? = null
+    /** Search matches accepted for the current document; use applySearchResults to replace them. */
     var searchMatches: List<MarklineSelectionSnapshot> = emptyList()
         private set
+    /** Emphasized match index, or -1 for none; does not change text selection or scroll position. */
     var activeSearchResultIndex: Int = -1
         set(value) {
             check(Looper.myLooper() == Looper.getMainLooper())
@@ -191,14 +213,17 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
+    /** Installs or removes the main-thread event listener. */
     fun setListener(listener : MarklineViewListener?) {
         this.listener = listener
     }
 
+    /** Installs a host rebuild hook for width/style changes involving custom attachments. */
     fun setRelayoutHandler(handler: MarklineRelayoutHandler?) {
         relayoutHandler = handler
     }
 
+    /** Returns relayout scheduling/adoption counters for diagnostics. */
     fun getRelayoutTelemetry(): MarklineRelayoutTelemetry = relayoutCoordinator.snapshot()
     internal var willRebuildHandler: (() -> Unit)? = null
     internal var documentBoundHandler: ((MarklineDocument) -> Unit)? = null
@@ -630,6 +655,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         return true
     }
 
+    /** Clears search highlights while preserving the document and any text selection. */
     fun clearSearchHighlights() {
         check(Looper.myLooper() == Looper.getMainLooper())
         searchMatches = emptyList()
@@ -788,6 +814,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         return true
     }
 
+    /** Clears selection geometry, handles and menu; safe when no selection is active. */
     fun cancelSelection() {
         check(Looper.myLooper() == Looper.getMainLooper())
         stopSelectionAutoScroll()
