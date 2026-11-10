@@ -18,6 +18,56 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MarklinePlaybackTest {
+    @Test fun hardwareWindowRevealsCharactersWithinOneRow() {
+        val document = build("ABCDEFGHIJKLMNO\n\nHidden tail")
+        val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        lateinit var view: MarklinePlaybackView
+        fun capture(): IntArray {
+            SystemClock.sleep(200)
+            val rect = android.graphics.Rect()
+            main {
+                assertTrue(view.isHardwareAccelerated)
+                val position = IntArray(2)
+                view.getLocationInWindow(position)
+                rect.set(position[0], position[1], position[0] + view.width, position[1] + view.height)
+            }
+            val bitmap = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
+            val done = java.util.concurrent.CountDownLatch(1)
+            var status = -1
+            android.view.PixelCopy.request(activity.window, rect, bitmap, { status = it; done.countDown() }, android.os.Handler(android.os.Looper.getMainLooper()))
+            assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(android.view.PixelCopy.SUCCESS, status)
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            bitmap.recycle()
+            return pixels
+        }
+        try {
+            main {
+                view = MarklinePlaybackView(activity)
+                activity.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE))
+                view.playbackEnabled = true
+                view.bindDocument(document)
+                view.playbackRate = 10.0
+                view.advancePlayback(0.1)
+                view.playbackPaused = true
+                activity.setContentView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
+            }
+            val first = capture()
+            main {
+                view.playbackPaused = false
+                view.advancePlayback(0.1)
+                view.playbackPaused = true
+            }
+            val second = capture()
+            assertEquals(first.size, second.size)
+            assertFalse("Hardware window must reveal another character without waiting for a new row", first.contentEquals(second))
+        } finally {
+            main { view.release(); activity.finish() }
+            document.close()
+        }
+    }
     @Test fun fractionalWidthViewPaintsInsideAWiderCanvas() {
         MarklineInitializer.init(context.applicationContext as Application)
         val param = MarklineParam("Viewport text", MLSize(200.75f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
@@ -181,6 +231,40 @@ class MarklinePlaybackTest {
             view.playbackEnabled = true; assertTrue(view.isPlaying); assertEquals(0f, view.displayHeight, 0.01f)
             view.release(); assertTrue(document.getDocumentGeneration() != 0L)
         } }
+    }
+    @Test fun appendKeepsCompletedParagraphSpacingWithoutRevealingTheNextParagraph() {
+        val first = build("First paragraph.\n\n")
+        val next = build("First paragraph.\n\nSecond paragraph with more words.")
+        main {
+            val view = MarklinePlaybackView(context)
+            view.playbackEnabled = true
+            view.playbackRate = 10000.0
+            view.applyStreamUpdate(update(first, 1))
+            view.advancePlayback(0.15)
+            assertFalse(view.isPlaying)
+            val completedHeight = view.displayHeight
+            assertEquals(first.getHeight().toFloat(), completedHeight, 0.01f)
+            var previousHeight = completedHeight
+            view.playbackChangeHandler = { _, height ->
+                assertTrue(height + 0.01f >= previousHeight)
+                previousHeight = height
+            }
+            view.applyStreamUpdate(update(next, 2))
+            assertTrue(view.isPlaying)
+            assertTrue(view.displayHeight + 0.01f >= completedHeight)
+            assertFalse(view.contentDescription.toString().contains("Second"))
+            view.advancePlayback(0.15)
+            assertFalse(view.isPlaying)
+            assertEquals(next.getHeight().toFloat(), view.displayHeight, 0.01f)
+            view.playbackChangeHandler = null
+            view.applyStreamUpdate(update(build("Replacement"), 3), replacingContent = true)
+            assertEquals(0f, view.displayHeight, 0.01f)
+            view.showAll()
+            view.playbackEnabled = false
+            view.playbackEnabled = true
+            assertEquals(0f, view.displayHeight, 0.01f)
+            view.release()
+        }
     }
     @Test fun latestPendingClosesIntermediateAndDrainsIntoCompleteFinal() {
         val a = build("First"); val b = build("First second"); val c = build("First second third")

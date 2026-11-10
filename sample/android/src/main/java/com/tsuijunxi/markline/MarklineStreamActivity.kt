@@ -1,6 +1,7 @@
 package com.tsuijunxi.markline
 
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.content.Context
 import android.os.Bundle
@@ -10,7 +11,6 @@ import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Spinner
@@ -30,8 +30,10 @@ import com.tsuijunxi.markline.api.TexAlignment
 import com.tsuijunxi.markline.native_.plugin.CustomBaseView
 import com.tsuijunxi.markline.native_.plugin.ICustomViewGenerator
 import com.tsuijunxi.markline.native_.utils.IView
+import com.tsuijunxi.markline.native_.utils.screenDensity
 import java.text.BreakIterator
 import java.util.Locale
+import kotlin.math.roundToInt
 
 class MarklineStreamActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
@@ -41,9 +43,10 @@ class MarklineStreamActivity : ComponentActivity() {
     private lateinit var playbackSwitch: Switch
     private lateinit var playbackStatus: TextView
     private lateinit var playbackPauseButton: Button
-    private lateinit var scrollView: ScrollView
+    private lateinit var scrollView: StreamDemoScrollView
     private var playbackRate = 60.0
     private var receivedFinal = false
+    private var buildError: String? = null
     private var destroyed = false
     private lateinit var stream: MarklineStream
     private var currentDocument: MarklineDocument? = null
@@ -143,7 +146,7 @@ class MarklineStreamActivity : ComponentActivity() {
         }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(profileView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        scrollView = ScrollView(this)
+        scrollView = StreamDemoScrollView(this)
         scrollView.addView(content, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         root.addView(scrollView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -152,16 +155,18 @@ class MarklineStreamActivity : ComponentActivity() {
 
     private fun resetStreaming(parent: LinearLayout? = marklineView.parent as? LinearLayout) {
         pauseStreaming()
+        scrollView.resetFollowing()
         if (::stream.isInitialized) stream.close()
         nextChunkIndex = 0
         awaitingUpdate = false
         receivedFinal = false
+        buildError = null
         profileSampleCount = 0
         accumulatedBuildMillis = 0.0
         comparisonSummaries.remove(reuseSwitch.isChecked)
         chunks = chunksForSource(streamingSource(), 240)
         val widthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 32F
-        val param = MarklineParam(content = "流式输出准备中…", maxWidth = MLSize(widthDp, TypedValue.COMPLEX_UNIT_DIP), fontSize = MLSize(16F, TypedValue.COMPLEX_UNIT_SP), alignment = TexAlignment.NATURAL, enableSemanticContentRightToLeft = true)
+        val param = MarklineParam(content = "流式输出准备中…", maxWidth = MLSize(widthDp, TypedValue.COMPLEX_UNIT_DIP), fontSize = MLSize(16F, TypedValue.COMPLEX_UNIT_SP), alignment = TexAlignment.NATURAL)
         stream = MarklineStream(param, renderObjectReuseEnabled = reuseSwitch.isChecked)
         stream.registerViewGenerator("stream-badge", StreamBadgeGenerator())
         val document = MarklineEngine.buildDocument(param) ?: return
@@ -178,11 +183,11 @@ class MarklineStreamActivity : ComponentActivity() {
             playbackRate = this@MarklineStreamActivity.playbackRate
             playbackChangeHandler = { _, _ ->
                 updatePlaybackStatus()
-                scrollView.post { if (!destroyed) scrollView.fullScroll(View.FOCUS_DOWN) }
             }
             playbackCompletionHandler = { updatePlaybackStatus() }
         }
         parent?.addView(marklineView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        scrollView.body = marklineView
         profileView.text = "等待开始"
         updatePlaybackStatus()
     }
@@ -202,6 +207,10 @@ class MarklineStreamActivity : ComponentActivity() {
 
     private fun updatePlaybackStatus() {
         if (!::playbackStatus.isInitialized || !::marklineView.isInitialized) return
+        buildError?.let {
+            playbackStatus.text = it
+            return
+        }
         val receiving = if (receivedFinal) "接收完成" else if (running) "接收中" else "接收暂停"
         val playing = when {
             !playbackSwitch.isChecked -> "即时显示"
@@ -221,6 +230,12 @@ class MarklineStreamActivity : ComponentActivity() {
         }
         awaitingUpdate = false
         val nextDocument = update.document
+        if (!update.published) {
+            nextDocument?.close()
+            buildError = "第 $nextChunkIndex 批构建失败：${update.status}，保留上次内容，请重置后重试"
+            pauseStreaming()
+            return
+        }
         if (!marklineView.applyStreamUpdate(update)) {
             nextDocument?.close()
             return
@@ -273,43 +288,7 @@ class MarklineStreamActivity : ComponentActivity() {
         return result
     }
 
-    private fun streamingSource(): String = """
-        # Markline 流式渲染
-
-        稳定段落会复用 **Block AST**、RenderNode 和段落排版事务。
-
-        ## 图片与原生组件
-
-        山景照片通过图片加载器异步加载，声明尺寸让加载前后的占位保持一致。
-
-        <img src="https://www.markdownguide.org/assets/images/san-juan-mountains.jpg" alt="圣胡安山脉" width="240" height="128" />
-
-        当前状态：<stream-badge>原生状态标签</stream-badge>，这个标签由 TextView 展示，与前后文字一起参与排版和播放。
-
-        > العربية تختبر اتجاه النص من اليمين إلى اليسار。
-
-        - 事件和选择仍绑定当前 publication
-        - 旧 revision 不会覆盖新内容
-        - 😀 emoji 与系统回退字体继续走同一排版链路
-
-        | 阶段 | 策略 |
-        | --- | --- |
-        | Parse | mutable tail |
-        | Layout | stable block reuse |
-        | Publish | atomic snapshot |
-
-        ```cpp
-        auto document = engine.buildDocument(param);
-        stream.appendChunk(chunk);
-        playback.applyStreamUpdate(update);
-        ```
-
-        大批内容到达后，正文逐步出现；代码按行、表格按整行展示。暂停播放不会暂停接收和构建，显示全部则直接展示最新结果。
-
-        这里继续加入一段较长的正文，用来观察接收完成后仍在播放的情形。输入分批到达，但播放进度不必跟随每一批输入立即跳到末尾。多份已经构建的结果只保留当前展示与最新待展示版本，而不是积压每一份中间结果。
-
-        最后一段会随着 chunk 持续增长，用来验证不完整 Markdown 与最终收口。
-    """.trimIndent()
+    private fun streamingSource(): String = assets.open("markline_streaming.md").bufferedReader(Charsets.UTF_8).use { it.readText() }
 
     override fun onDestroy() {
         destroyed = true
@@ -323,6 +302,7 @@ class MarklineStreamActivity : ComponentActivity() {
 
     override fun onStop() {
         pauseStreaming()
+        scrollView.stopFollowingClock()
         if (::marklineView.isInitialized) marklineView.playbackPaused = true
         updatePlaybackStatus()
         super.onStop()
@@ -330,10 +310,18 @@ class MarklineStreamActivity : ComponentActivity() {
 }
 
 private class StreamBadgeGenerator : ICustomViewGenerator {
-    override fun layoutView(name: String, attribute: Map<String, String>): FloatArray = floatArrayOf(104F, 24F, 0F)
+    private val baseline: Float = run {
+        val metrics = Paint().apply {
+            textSize = MarklineParam.getSize(MLSize(13F, TypedValue.COMPLEX_UNIT_SP)) * screenDensity
+        }.fontMetricsInt
+        val height = (24F * screenDensity).roundToInt()
+        ((height - (metrics.descent - metrics.ascent)) / 2 - metrics.ascent) / screenDensity
+    }
+
+    override fun layoutView(name: String, attribute: Map<String, String>): FloatArray = floatArrayOf(104F, baseline, 24F - baseline)
 
     override fun createView(name: String, attribute: Map<String, String>): IView = object : CustomBaseView(
-        MLSize(104F, TypedValue.COMPLEX_UNIT_DIP), MLSize(24F, TypedValue.COMPLEX_UNIT_DIP), MLSize(0F, TypedValue.COMPLEX_UNIT_DIP)
+        MLSize(104F, TypedValue.COMPLEX_UNIT_DIP), MLSize(baseline, TypedValue.COMPLEX_UNIT_DIP), MLSize(24F - baseline, TypedValue.COMPLEX_UNIT_DIP)
     ) {
         override fun createAndroidView(context: Context): View = TextView(context).apply {
             text = attribute["content"] ?: "原生状态标签"
@@ -341,6 +329,7 @@ private class StreamBadgeGenerator : ICustomViewGenerator {
             textSize = 13F
             gravity = Gravity.CENTER
             includeFontPadding = false
+            setPadding(0, 0, 0, 0)
             setTextColor(Color.rgb(20, 102, 79))
             background = GradientDrawable().apply {
                 setColor(Color.rgb(222, 245, 235))

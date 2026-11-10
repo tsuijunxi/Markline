@@ -6,11 +6,10 @@ import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
-import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
@@ -18,13 +17,15 @@ import androidx.annotation.Keep
 import com.tsuijunxi.markline.native_.utils.screenDensity
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.min
 
 /** Optional main-thread playback of published documents, without additional parsing or layout. */
 @Keep
 class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : FrameLayout(context, attrs) {
+    /** Inner main-thread document host. Bind documents through this container to keep playback state consistent. */
     val contentView = MarklineView(context)
-    private val playbackHandler = Handler(Looper.getMainLooper())
+    private val choreographer = Choreographer.getInstance()
     private var current: MarklineDocument? = null
     private var currentOwned = false
     private var pending: MarklineStreamUpdate? = null
@@ -38,22 +39,24 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     private var notifiedPlaying = false
     private var completionNotified = false
     private var paintedRowTop = 0f
+    private var minimumPlaybackHeight = 0f
     private val revealPath = Path()
     private val scrollListener = ViewTreeObserver.OnScrollChangedListener { updateClock() }
-    private val tick = object : Runnable {
-        override fun run() {
+    private val tick = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
             scheduled = false
-            val now = SystemClock.uptimeMillis()
-            val elapsed = (now - lastTick) / 1000.0
-            lastTick = now
+            val elapsed = if (lastTick > 0L) (frameTimeNanos - lastTick) / 1e9 else 1.0 / (display?.refreshRate ?: 60f)
+            lastTick = frameTimeNanos
             advancePlayback(elapsed)
         }
     }
+    /** Enables progressive reveal; defaults to false. Turning it off reveals all accepted content. */
     var playbackEnabled = false
         set(value) {
             requireMainThread()
             if (field == value) return
             field = value
+            minimumPlaybackHeight = 0f
             contentView.cancelSelection()
             contentView.clearSearchHighlights()
             if (!value) showAll() else {
@@ -61,14 +64,21 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
                 updatePresentation()
             }
         }
+    /** Pauses the reveal clock only; input and document construction may continue. */
     var playbackPaused = false
         set(value) { requireMainThread(); field = value; updateClock() }
+    /** Weighted units per second, default 60. Text clusters cost 1; code/table rows and attachments cost 4. */
     var playbackRate = 60.0
         set(value) { requireMainThread(); field = if (value.isFinite() && value > 0) min(value, 10000.0) else 60.0 }
+    /** True while current content is not fully revealed, including while paused. */
     val isPlaying: Boolean get() = current != null && !frame.complete
+    /** True after the accepted final revision and any pending document are fully revealed. */
     val isPlaybackComplete: Boolean get() = sourceFinished && !isPlaying && pending == null
-    val displayHeight: Float get() = if (playbackEnabled && !frame.complete) frame.height else (current?.getHeight() ?: 0).toFloat()
+    /** Revealed height in logical document units (dp), not physical View pixels. */
+    val displayHeight: Float get() = if (playbackEnabled && !frame.complete) max(frame.height, minimumPlaybackHeight) else (current?.getHeight() ?: 0).toFloat()
+    /** Main-thread callback with playing state and current revealed height in logical units. */
     var playbackChangeHandler: ((Boolean, Float) -> Unit)? = null
+    /** Main-thread callback once the accepted final revision has been fully revealed. */
     var playbackCompletionHandler: (() -> Unit)? = null
 
     init {
@@ -83,6 +93,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
                 currentOwned = false // The inner view owns its accepted relayout result.
                 if (owned) previous.close()
                 frame = MarklinePlaybackFrame()
+                minimumPlaybackHeight = 0f
                 updatePresentation()
             }
         }
@@ -128,6 +139,8 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
 
     private fun installDocument(document: MarklineDocument, owned: Boolean, source: Int = -1) {
         // Resume by source position instead of replaying rows from a newer publication.
+        // Preserve completed-prefix spacing until the next revealed row reaches it.
+        minimumPlaybackHeight = if (source >= 0 && current != null) min(displayHeight, document.getHeight().toFloat()) else 0f
         val previous = current
         val previousOwned = currentOwned
         current = document
@@ -193,7 +206,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         }
     }
 
-    private fun stopClock() { playbackHandler.removeCallbacks(tick); scheduled = false; lastTick = 0L }
+    private fun stopClock() { choreographer.removeFrameCallback(tick); scheduled = false; lastTick = 0L }
 
     private fun updateClock() {
         if (!ready) return
@@ -202,15 +215,15 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         val inViewport = height == 0 || getGlobalVisibleRect(visible)
         if (!playbackEnabled || !isPlaying || playbackPaused || !isAttachedToWindow || !isShown || windowVisibility != VISIBLE || !inViewport) { stopClock(); return }
         if (scheduled) return
-        if (lastTick == 0L) lastTick = SystemClock.uptimeMillis()
         scheduled = true
-        playbackHandler.postDelayed(tick, 50L)
+        choreographer.postFrameCallback(tick)
     }
 
-    override fun draw(canvas: Canvas) {
+    override fun dispatchDraw(canvas: Canvas) {
+        // Hardware rendering can skip draw() for a backgroundless FrameLayout.
         val saved = canvas.save()
         if (playbackEnabled && isPlaying) canvas.clipPath(revealPath)
-        super.draw(canvas)
+        super.dispatchDraw(canvas)
         canvas.restoreToCount(saved)
     }
 
@@ -246,6 +259,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         contentView.release()
         if (currentOwned) current?.close()
         current = null
+        minimumPlaybackHeight = 0f
         currentOwned = false
         frame = MarklinePlaybackFrame()
         sourceFinished = false

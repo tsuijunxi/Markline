@@ -10,6 +10,7 @@
 #import "MarklineEventAdapter.h"
 #import "MLPerformanceViewController.h"
 #import "MLViewController.h"
+#import "MLSceneDelegate.h"
 #import "MLSearchViewController.h"
 #import "MLDetailViewController.h"
 #include "MarkdownParser.h"
@@ -88,6 +89,41 @@
 #import <SDWebImage/SDImageCache.h>
 
 typedef void (^MarklineImageTestCompletion)(UIImage *, NSError *);
+@interface MarklineSceneLifecycleXCTest : XCTestCase
+@end
+
+@implementation MarklineSceneLifecycleXCTest
+
+- (void)testManifestUsesTheObjectiveCSceneDelegateWithoutAStoryboard {
+    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+    NSDictionary *manifest = info[@"UIApplicationSceneManifest"];
+    XCTAssertNotNil(manifest);
+    XCTAssertEqualObjects(manifest[@"UIApplicationSupportsMultipleScenes"], @NO);
+    NSArray *configurations = manifest[@"UISceneConfigurations"][@"UIWindowSceneSessionRoleApplication"];
+    XCTAssertEqual(configurations.count, 1u);
+    XCTAssertEqualObjects(configurations.firstObject[@"UISceneDelegateClassName"], NSStringFromClass(MLSceneDelegate.class));
+    XCTAssertNil(info[@"UIMainStoryboardFile"]);
+    XCTAssertNil(configurations.firstObject[@"UISceneStoryboardFile"]);
+}
+
+- (void)testConnectedSceneOwnsTheVisibleDemoWindow {
+    MLSceneDelegate *delegate = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene.delegate isKindOfClass:MLSceneDelegate.class]) {
+            delegate = (MLSceneDelegate *)scene.delegate;
+            break;
+        }
+    }
+    XCTAssertNotNil(delegate);
+    XCTAssertNotNil(delegate.window.windowScene);
+    XCTAssertFalse(delegate.window.hidden);
+    XCTAssertTrue([delegate.window.rootViewController isKindOfClass:UINavigationController.class]);
+    UINavigationController *navigation = (UINavigationController *)delegate.window.rootViewController;
+    XCTAssertTrue([navigation.viewControllers.firstObject isKindOfClass:MLViewController.class]);
+}
+
+@end
+
 @interface MarklineDeferredImageDownloader : NSObject <ImageDownloaderDelegate>
 @property NSMutableArray<UIImageView *> *receivers;
 @property NSMutableArray<MarklineImageTestCompletion> *completions;
@@ -12219,6 +12255,10 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
     XCTAssertTrue(view.playbackEnabled);
     NSArray<NSString *> *chunks = [controller valueForKey:@"chunks"];
     XCTAssertGreaterThan(chunks.firstObject.length, 200u);
+    NSString *fixture = [NSString stringWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"markline_streaming" ofType:@"md"] encoding:NSUTF8StringEncoding error:nil];
+    XCTAssertGreaterThan(fixture.length, 2000u);
+    XCTAssertEqualObjects([chunks componentsJoinedByString:@""], fixture);
+    XCTAssertTrue([fixture containsString:@"## 五、持续增长的正文"]);
     [controller togglePlaybackPause];
     XCTAssertTrue(view.playbackPaused);
     MarklineStream *stream = [controller valueForKey:@"stream"];
@@ -12405,6 +12445,42 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
     XCTAssertTrue([view.accessibilityLabel containsString:@"beta"]);
     XCTAssertFalse([view.accessibilityLabel containsString:@"gamma"]);
 }
+- (void)testPlaybackAppendKeepsTheCompletedParagraphSpacingUntilNewRowsAppear {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First paragraph.\n\n")];
+    MarklineDocument *next = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First paragraph.\n\nSecond paragraph with more words.")];
+    XCTAssertNotNil(first);
+    XCTAssertNotNil(next);
+    if (!first || !next) return;
+    MarklinePlaybackView *view = [MarklinePlaybackView new];
+    view.playbackEnabled = YES;
+    view.playbackRate = 10000;
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    [view advancePlayback:0.15];
+    XCTAssertFalse(view.isPlaying);
+    const CGFloat completedHeight = view.displayHeight;
+    XCTAssertEqualWithAccuracy(completedHeight, first.height, 0.01);
+    __block CGFloat previousHeight = completedHeight;
+    view.playbackChangeHandler = ^(BOOL playing, CGFloat height) {
+        XCTAssertGreaterThanOrEqual(height + 0.01, previousHeight);
+        previousHeight = height;
+    };
+    [view applyStreamUpdate:playbackUpdate(next, 2) replacingContent:NO];
+    XCTAssertTrue(view.isPlaying);
+    XCTAssertGreaterThanOrEqual(view.displayHeight + 0.01, completedHeight);
+    XCTAssertFalse([view.accessibilityLabel containsString:@"Second"]);
+    [view advancePlayback:0.15];
+    XCTAssertFalse(view.isPlaying);
+    XCTAssertEqualWithAccuracy(view.displayHeight, next.height, 0.01);
+    view.playbackChangeHandler = nil;
+    MarklineDocument *replacement = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"Replacement")];
+    [view applyStreamUpdate:playbackUpdate(replacement, 3) replacingContent:YES];
+    XCTAssertEqualWithAccuracy(view.displayHeight, 0, 0.01);
+    [view showAll];
+    view.playbackEnabled = NO;
+    view.playbackEnabled = YES;
+    XCTAssertEqualWithAccuracy(view.displayHeight, 0, 0.01);
+    [view releaseContent];
+}
 - (void)testDefaultIsImmediateAndEnablingIsExplicit {
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First\n\nSecond")];
     MarklinePlaybackView *view = [MarklinePlaybackView new];
@@ -12532,6 +12608,45 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
     XCTAssertNil([controller valueForKey:@"followDisplayLink"]);
     [controller beginAppearanceTransition:NO animated:NO];
     [controller endAppearanceTransition];
+    [controller.view removeFromSuperview];
+    window.hidden = YES;
+}
+
+- (void)testStreamDemoKeepsBodyAnchoredWhenDiagnosticTextChangesHeight {
+    MLPerformanceViewController *controller = [MLPerformanceViewController new];
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 393, 852)];
+    [controller loadViewIfNeeded];
+    controller.view.frame = window.bounds;
+    [window addSubview:controller.view];
+    window.hidden = NO;
+    [controller.view layoutIfNeeded];
+    [controller setValue:@NO forKey:@"followingLatestContent"];
+    UIScrollView *scroll = [controller valueForKey:@"scrollView"];
+    MarklinePlaybackView *view = [controller valueForKey:@"marklineView"];
+    NSMutableString *text = [NSMutableString string];
+    for (int index = 0; index < 60; ++index) [text appendFormat:@"Paragraph %d stays at the same viewport position.\n\n", index];
+    MarklineParam *param = [[controller valueForKey:@"param"] copy];
+    param.content = text;
+    [view bindDocument:[MarklineEngine buildDocumentWithParam:param]];
+    [view showAll];
+    UILabel *profile = [controller valueForKey:@"profileLabel"];
+    profile.text = [@"diagnostic row\n" stringByPaddingToLength:600 withString:@"diagnostic row\n" startingAtIndex:0];
+    [controller.view setNeedsLayout];
+    [controller.view layoutIfNeeded];
+    scroll.contentOffset = CGPointMake(0, CGRectGetMinY(view.frame) + 50);
+    const CGFloat anchoredY = [view convertPoint:CGPointZero toView:window].y;
+    const CGFloat oldHeight = CGRectGetHeight(profile.frame);
+    profile.text = @"short diagnostics";
+    [controller.view setNeedsLayout];
+    [controller.view layoutIfNeeded];
+    XCTAssertLessThan(CGRectGetHeight(profile.frame), oldHeight);
+    XCTAssertEqualWithAccuracy([view convertPoint:CGPointZero toView:window].y, anchoredY, 0.01);
+    profile.text = [@"more diagnostic rows\n" stringByPaddingToLength:800 withString:@"more diagnostic rows\n" startingAtIndex:0];
+    [controller.view setNeedsLayout];
+    [controller.view layoutIfNeeded];
+    XCTAssertEqualWithAccuracy([view convertPoint:CGPointZero toView:window].y, anchoredY, 0.01);
+    [(MarklineStream *)[controller valueForKey:@"stream"] cancel];
+    [view releaseContent];
     [controller.view removeFromSuperview];
     window.hidden = YES;
 }

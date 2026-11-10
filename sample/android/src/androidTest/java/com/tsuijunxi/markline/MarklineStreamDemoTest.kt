@@ -28,6 +28,167 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MarklineStreamDemoTest {
+    @Test fun followingRetargetsSmoothlyAndPreservesTheReadersPosition() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MarklineStreamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        lateinit var scroll: StreamDemoScrollView
+        lateinit var body: View
+        lateinit var profile: View
+        val positions = mutableListOf<Int>()
+        fun main(block: () -> Unit) {
+            var failure: Throwable? = null
+            instrumentation.runOnMainSync { try { block() } catch (error: Throwable) { failure = error } }
+            failure?.let { throw it }
+        }
+        fun awaitBottom() {
+            var reached = false
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (!reached && System.nanoTime() < deadline) {
+                main { reached = scroll.scrollY > 0 && scroll.scrollY == scroll.getChildAt(0).height - scroll.height }
+                if (!reached) Thread.sleep(20)
+            }
+            assertTrue("Following must settle at the latest layout's bottom", reached)
+        }
+        try {
+            main {
+                scroll = StreamDemoScrollView(activity)
+                profile = View(activity)
+                body = View(activity)
+                val column = android.widget.LinearLayout(activity).apply { orientation = android.widget.LinearLayout.VERTICAL }
+                column.addView(profile, ViewGroup.LayoutParams(300, 80))
+                column.addView(body, ViewGroup.LayoutParams(300, 3000))
+                scroll.body = body
+                scroll.addView(column)
+                scroll.setOnScrollChangeListener { _, _, y, _, _ -> positions.add(y) }
+                activity.setContentView(scroll, ViewGroup.LayoutParams(300, 400))
+            }
+            awaitBottom()
+            var previous = 0
+            main {
+                previous = scroll.scrollY
+                positions.clear()
+                body.layoutParams = body.layoutParams.apply { height += 120 }
+            }
+            Thread.sleep(40)
+            awaitBottom()
+            main {
+                assertTrue("A growing target must have intermediate scroll positions", positions.any { it > previous && it < previous + 120 })
+                val down = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 20f, 20f, 0)
+                scroll.dispatchTouchEvent(down); down.recycle()
+                scroll.scrollTo(0, scroll.scrollY - 400)
+                val cancel = android.view.MotionEvent.obtain(0, 10, android.view.MotionEvent.ACTION_CANCEL, 20f, 20f, 0)
+                scroll.dispatchTouchEvent(cancel); cancel.recycle()
+                previous = scroll.scrollY
+                body.layoutParams = body.layoutParams.apply { height += 120 }
+            }
+            Thread.sleep(250)
+            main {
+                assertEquals("Reading above the bottom must disable automatic following", previous, scroll.scrollY)
+                profile.layoutParams = profile.layoutParams.apply { height += 60 }
+            }
+            Thread.sleep(150)
+            main { assertEquals("Diagnostic height changes must preserve the body's screen position", previous + 60, scroll.scrollY) }
+        } finally {
+            main { activity.finish() }
+        }
+    }
+
+    @Test fun emojiPunctuationAndTaskMarkersCanBePublished() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        MarklineInitializer.init(context)
+        val sources = listOf("😀🎉✅。下一句", "😀，继续阅读。", "- [x] 完成\n- [ ] 待办", "👩‍💻。继续阅读")
+        for (source in sources) {
+            val param = MarklineParam(source, MLSize(320F, android.util.TypedValue.COMPLEX_UNIT_DIP), MLSize(16F, android.util.TypedValue.COMPLEX_UNIT_DIP))
+            requireNotNull(MarklineEngine.buildDocument(param)) { "Cannot publish $source" }.use { document ->
+                val query = if (source.contains("完成")) "待办" else if (source.contains("下一句")) "下一句" else "继续阅读"
+                assertTrue("Text after the symbol must remain searchable: $source", document.findText(query).isNotEmpty())
+            }
+        }
+    }
+
+    @Test fun everySharedDemoChunkAndFinalRevisionCanBePublished() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        val errors = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val listener = object : com.tsuijunxi.markline.api.OnParseErrorListener {
+            override fun onParseError(parseContent: String, errorMsg: String) { errors.add(errorMsg) }
+        }
+        MarklineEngine.addOnParseErrorListener(listener)
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MarklineStreamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            val stream = activity.javaClass.getDeclaredField("stream").apply { isAccessible = true }.get(activity) as com.tsuijunxi.markline.api.MarklineStream
+            val chunks = activity.javaClass.getDeclaredField("chunks").apply { isAccessible = true }.get(activity) as List<*>
+            for (index in 0..chunks.size) {
+                val done = java.util.concurrent.CountDownLatch(1)
+                var result: com.tsuijunxi.markline.api.MarklineStreamUpdate? = null
+                val completion: (com.tsuijunxi.markline.api.MarklineStreamUpdate) -> Unit = { result = it; done.countDown() }
+                if (index < chunks.size) stream.appendChunk(chunks[index] as String, completion) else stream.finish(completion)
+                assertTrue("Chunk ${index + 1} timed out", done.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                val update = requireNotNull(result)
+                try {
+                    assertTrue("Chunk ${index + 1}: ${update.status}, fallback=${update.profile?.fallbackReason}, errors=$errors", update.published)
+                    assertEquals(index == chunks.size, update.final)
+                } finally { update.document?.close() }
+            }
+        } finally {
+            MarklineEngine.removeOnParseErrorListener(listener)
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+    @Test fun streamingDemoLoadsSharedIOSFixture() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MarklineStreamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            val fixture = activity.assets.open("markline_streaming.md").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            instrumentation.runOnMainSync {
+                val chunks = activity.javaClass.getDeclaredField("chunks").apply { isAccessible = true }.get(activity) as List<*>
+                assertEquals(fixture, chunks.joinToString(""))
+                assertEquals(10, chunks.size)
+                assertTrue(fixture.contains("## 五、持续增长的正文"))
+                assertTrue(fixture.contains("width=\"240\" height=\"160\""))
+                val playback = activity.javaClass.getDeclaredField("marklineView").apply { isAccessible = true }.get(activity) as MarklinePlaybackView
+                val document = MarklineView::class.java.getDeclaredField("document").apply { isAccessible = true }.get(playback.contentView) as MarklineDocument
+                assertFalse("The shared Chinese demo must use LTR container defaults, matching iOS", document.param.enableSemanticContentRightToLeft)
+            }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+    @Test fun playbackReachesTheFinalParagraphWithoutShowAll() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MarklineStreamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+        try {
+            instrumentation.runOnMainSync {
+                val views = descendants(activity.window.decorView)
+                views.filterIsInstance<android.widget.Spinner>().single().setSelection(2)
+                views.filterIsInstance<Button>().single { it.text == "开始" }.performClick()
+            }
+            var complete = false
+            val deadline = System.nanoTime() + 45_000_000_000L
+            while (!complete && System.nanoTime() < deadline) {
+                instrumentation.runOnMainSync {
+                    val views = descendants(activity.window.decorView)
+                    complete = views.filterIsInstance<TextView>().any { it.text.contains("接收完成 10/10 · 播放完成") }
+                }
+                if (!complete) Thread.sleep(100)
+            }
+            assertTrue("Playback must drain the latest pending document and finish", complete)
+            instrumentation.runOnMainSync {
+                val playback = descendants(activity.window.decorView).filterIsInstance<MarklinePlaybackView>().single()
+                assertTrue(playback.isPlaybackComplete)
+                val field = MarklineView::class.java.getDeclaredField("document").apply { isAccessible = true }
+                val document = field.get(playback.contentView) as MarklineDocument
+                assertTrue(document.findText("五、持续增长的正文").isNotEmpty())
+                assertTrue(document.findText("旧内容覆盖新内容").isNotEmpty())
+            }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
     @Test fun nestedImageGalleryBuildsImagesAndTableOverflow() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         MarklineInitializer.init(context.applicationContext as Application)

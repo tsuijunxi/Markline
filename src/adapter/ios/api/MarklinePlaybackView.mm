@@ -43,6 +43,7 @@ static char MarklinePlaybackViewportContext;
 @property (nonatomic) BOOL notifiedPlaying;
 @property (nonatomic) BOOL completionNotified;
 @property (nonatomic) CGFloat paintedHeight;
+@property (nonatomic) CGFloat minimumPlaybackHeight;
 @property (nonatomic, strong) NSHashTable<UIScrollView *> *observedScrollViews;
 @end
 
@@ -70,7 +71,7 @@ static char MarklinePlaybackViewportContext;
 
 - (BOOL)isPlaybackComplete { return self.sourceFinished && !self.isPlaying && !self.pendingUpdate; }
 
-- (CGFloat)displayHeight { return self.playbackEnabled && !_playbackFrame.complete ? _playbackFrame.contentHeight : self.currentDocument.height; }
+- (CGFloat)displayHeight { return self.playbackEnabled && !_playbackFrame.complete ? MAX(_playbackFrame.contentHeight, self.minimumPlaybackHeight) : self.currentDocument.height; }
 
 - (CGSize)intrinsicContentSize { return CGSizeMake(self.currentDocument.width, self.displayHeight); }
 
@@ -79,6 +80,7 @@ static char MarklinePlaybackViewportContext;
 - (void)setPlaybackEnabled:(BOOL)enabled {
     if (!NSThread.isMainThread || _playbackEnabled == enabled) return;
     _playbackEnabled = enabled;
+    self.minimumPlaybackHeight = 0;
     [self.contentView cancelSelection];
     [self.contentView clearSearchHighlights];
     if (!enabled) [self showAll];
@@ -103,6 +105,8 @@ static char MarklinePlaybackViewportContext;
 
 - (void)installDocument:(MarklineDocument *)document resumeSource:(int)source {
     // Resume by source position so newly appended revisions do not replay visible rows.
+    // A completed prefix includes trailing block spacing that is absent from its last row.
+    self.minimumPlaybackHeight = source >= 0 && self.currentDocument ? MIN(self.displayHeight, document.height) : 0;
     self.currentDocument = document;
     self.documentWidth = std::isfinite(document.param.maxWidth) && document.param.maxWidth > 0 ? document.param.maxWidth : document.width;
     if (self.contentView) [self.contentView bindDocument:document];
@@ -119,6 +123,7 @@ static char MarklinePlaybackViewportContext;
             if (!view.currentDocument || view.currentDocument.document == rebuilt.document) return;
             view.currentDocument = rebuilt;
             view.documentWidth = rebuilt.param.maxWidth;
+            view.minimumPlaybackHeight = 0;
             view.playbackFrame = md::PlaybackFrame();
             [view updatePresentation];
         };
@@ -284,6 +289,7 @@ static char MarklinePlaybackViewportContext;
     [self.contentView removeFromSuperview];
     self.contentView = nil;
     self.currentDocument = nil;
+    self.minimumPlaybackHeight = 0;
     self.playbackFrame = md::PlaybackFrame();
     self.sourceFinished = NO;
     self.lastRevision = 0;
