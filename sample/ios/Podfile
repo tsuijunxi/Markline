@@ -5,7 +5,7 @@ source "https://cdn.cocoapods.org/"
 
 install! "cocoapods", :deterministic_uuids => false
 
-platform :ios, '12.0'
+platform :ios, '15.0'
 
 target 'Markline_Example' do
   pod 'Markline', :path => '../../', :subspecs => ['Core', 'Extension', 'TextEngine']
@@ -19,8 +19,15 @@ end
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     target.build_configurations.each do |config|
-      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '12.0'
-      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*]'] = '15.0'
+      minimum = Gem::Version.new('15.0')
+      current = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+      if current.nil? || Gem::Version.new(current) < minimum
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = minimum.to_s
+      end
+      # Resource bundles are embedded by the application and need no separate team.
+      if target.product_type == 'com.apple.product-type.bundle'
+        config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+      end
     end
   end
 end

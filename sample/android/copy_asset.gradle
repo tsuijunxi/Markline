@@ -1,9 +1,12 @@
 def generatedAssetsDir = file("$buildDir/generated/sampleAssets")
 
 task copySampleAssets(type: Sync) {
-    from(file('../resource'))
-    into(new File(generatedAssetsDir, 'plists'))
-    include 'markline_extended_grammar.plist', 'markline_production_gallery.plist'
+    into(generatedAssetsDir)
+    from(rootProject.file('../resource')) {
+        include 'markline_extended_grammar.plist', 'markline_production_gallery.plist'
+        into 'plists'
+    }
+    from(rootProject.file('../resource/markline_streaming.md'))
 }
 
 android.sourceSets.main.assets.srcDir generatedAssetsDir

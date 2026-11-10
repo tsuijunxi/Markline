@@ -44,7 +44,7 @@ renders it through platform adapters for iOS and Android applications.
   s.license          = { :type => 'MIT', :file => 'LICENSE' }
   s.author           = 'tsuijunxi'
   s.homepage         = 'https://github.com/tsuijunxi/Markline'
-  s.source           = { :git => 'https://github.com/tsuijunxi/Markline.git', :tag => s.version.to_s }
+  s.source           = { :git => 'https://github.com/tsuijunxi/Markline.git', :tag => "v#{s.version}" }
   s.preserve_paths = [
     "NOTICE",
     "src/base/thirdparty/mdc4/LICENSE",

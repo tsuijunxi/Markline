@@ -1,66 +1,53 @@
-apply plugin: 'com.android.application'
-apply plugin: 'kotlin-android'
-apply plugin: 'kotlin-kapt'
-apply from: file('copy_asset.gradle')
+import org.gradle.util.GradleVersion
 
-android {
-    compileSdkVersion 29
-    buildToolsVersion "29.0.3"
-
-    defaultConfig {
-        applicationId "com.tsuijunxi.markline"
-        testApplicationId "com.tsuijunxi.markline.sample.test"
-        minSdkVersion 21
-        targetSdkVersion 29
-        versionCode rootProject.ext.marklineVersionCode
-        versionName rootProject.ext.marklineVersion
-
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        externalNativeBuild {
-            cmake {
-                cppFlags ""
-            }
-        }
-        ndk {
-            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
-        }
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+buildscript {
+    if (GradleVersion.current() >= GradleVersion.version('7.0')) {
+        throw new GradleException('This project uses Android Gradle Plugin 3.5.3. Use the Gradle 6.1.1 wrapper with JDK 11; do not upgrade only Gradle. See sample/android/README.md.')
     }
-
-    buildTypes {
-        release {
-            minifyEnabled true
-            shrinkResources true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-        }
+    if (JavaVersion.current() > JavaVersion.VERSION_13) {
+        throw new GradleException('Select JDK 11 in Android Studio > Settings > Build Tools > Gradle > Gradle JDK. The bundled JDK 17 cannot run this project\'s Gradle 6.1.1 toolchain.')
     }
+    ext.kotlin_version = "1.4.32"
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath "com.android.tools.build:gradle:3.5.3"
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:1.4.32"
+        // NOTE: Do not place your application dependencies here; they belong
+        // in the individual module build.gradle files
 
-    afterEvaluate{
-        generateReleaseBuildConfig.enabled =false
-        generateDebugBuildConfig.enabled =false
     }
 }
 
-dependencies {
-    implementation fileTree(dir: "libs", include: ["*.jar"])
-    implementation "org.jetbrains.kotlin:kotlin-stdlib:${rootProject.ext.kotlin_version}"
-    implementation 'androidx.core:core-ktx:1.3.1'
-    implementation 'androidx.appcompat:appcompat:1.1.0'
-    implementation 'androidx.constraintlayout:constraintlayout:1.1.3'
-    implementation 'androidx.recyclerview:recyclerview:1.0.0'
-    implementation 'com.googlecode.plist:dd-plist:1.21'
-    implementation 'androidx.lifecycle:lifecycle-extensions:2.2.0'
-    implementation project(path: ':markline')
-    testImplementation 'junit:junit:4.12'
-    androidTestImplementation 'androidx.test.ext:junit:1.1.1'
-    androidTestImplementation 'androidx.test.espresso:espresso-core:3.2.0'
+def marklineVersion = rootProject.file('../../VERSION').text.trim()
+def marklineVersionParts = marklineVersion.tokenize('.-+').take(3).collect { it.toInteger() }
+ext.marklineVersion = marklineVersion
+ext.marklineVersionCode = marklineVersionParts[0] * 10000 + marklineVersionParts[1] * 100 + marklineVersionParts[2]
 
-    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.4.3"
-    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.4.3"
-    implementation "androidx.lifecycle:lifecycle-viewmodel-ktx:2.3.1"
-    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.3.1"
-    implementation "androidx.lifecycle:lifecycle-livedata-ktx:2.3.1"
-
-    implementation 'com.github.bumptech.glide:glide:4.11.0'
-    kapt 'com.github.bumptech.glide:compiler:4.11.0'
-
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
 }
+
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}
+
+def hasProject(String name) {
+    def result = false
+    getRootProject().allprojects.forEach {
+        if (it.name == name) {
+            result = true
+            return
+        }
+    }
+    return result
+}
+
+ext.hasProject = this.&hasProject

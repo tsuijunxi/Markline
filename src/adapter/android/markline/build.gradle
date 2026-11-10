@@ -5,25 +5,30 @@ apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
 apply plugin: 'kotlin-kapt'
 
+def marklineRootDir = file('../../../..')
+def marklineVersion = new File(marklineRootDir, 'VERSION').text.trim()
+def marklineVersionParts = marklineVersion.tokenize('.-+').take(3).collect { it.toInteger() }
+def marklineVersionCode = marklineVersionParts[0] * 10000 + marklineVersionParts[1] * 100 + marklineVersionParts[2]
+def marklineKotlinVersion = rootProject.ext.has('kotlin_version') ? rootProject.ext.kotlin_version : '1.4.32'
 def marklineLegalResourcesDir = file("$buildDir/generated/marklineLegalResources")
 
 task generateMarklineLegalResources(type: Sync) {
     into new File(marklineLegalResourcesDir, 'META-INF')
-    from(rootProject.file('../../../LICENSE')) { rename { 'LICENSE.markline' } }
-    from(rootProject.file('../../../NOTICE')) { rename { 'NOTICE.markline' } }
-    from(rootProject.file('../../../src/base/thirdparty/mdc4/LICENSE')) { rename { 'LICENSE.md4c' } }
-    from(rootProject.file('../../../src/base/thirdparty/libunibreak/LICENCE')) { rename { 'LICENSE.libunibreak' } }
-    from(rootProject.file('../../../src/base/thirdparty/utf8proc/LICENSE.md')) { rename { 'LICENSE.utf8proc' } }
-    from(rootProject.file('../../../src/base/thirdparty/harfbuzz/COPYING')) { rename { 'LICENSE.harfbuzz' } }
-    from(rootProject.file('../../../src/base/thirdparty/fribidi/COPYING')) { rename { 'LICENSE.fribidi' } }
-    from(rootProject.file('../../../src/base/thirdparty/treesitter/runtime/LICENSE')) { rename { 'LICENSE.tree-sitter-runtime' } }
-    from(rootProject.file('../../../src/base/thirdparty/treesitter/runtime/src/unicode/LICENSE')) { rename { 'LICENSE.tree-sitter-unicode' } }
-    from(rootProject.file('../../../src/base/thirdparty/treesitter/json/LICENSE')) { rename { 'LICENSE.tree-sitter-json' } }
-    from(rootProject.file('../../../src/base/thirdparty/treesitter/javascript/LICENSE')) { rename { 'LICENSE.tree-sitter-javascript' } }
-    from(rootProject.file('../../../src/base/thirdparty/treesitter/typescript/LICENSE')) { rename { 'LICENSE.tree-sitter-typescript' } }
-    from(rootProject.file('../../../src/base/thirdparty/treesitter/python/LICENSE')) { rename { 'LICENSE.tree-sitter-python' } }
-    from(rootProject.file('../../../src/base/thirdparty/treesitter/c/LICENSE')) { rename { 'LICENSE.tree-sitter-c' } }
-    from(rootProject.file('../../../src/base/thirdparty/treesitter/cpp/LICENSE')) { rename { 'LICENSE.tree-sitter-cpp' } }
+    from(new File(marklineRootDir, 'LICENSE')) { rename { 'LICENSE.markline' } }
+    from(new File(marklineRootDir, 'NOTICE')) { rename { 'NOTICE.markline' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/mdc4/LICENSE')) { rename { 'LICENSE.md4c' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/libunibreak/LICENCE')) { rename { 'LICENSE.libunibreak' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/utf8proc/LICENSE.md')) { rename { 'LICENSE.utf8proc' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/harfbuzz/COPYING')) { rename { 'LICENSE.harfbuzz' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/fribidi/COPYING')) { rename { 'LICENSE.fribidi' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/treesitter/runtime/LICENSE')) { rename { 'LICENSE.tree-sitter-runtime' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/treesitter/runtime/src/unicode/LICENSE')) { rename { 'LICENSE.tree-sitter-unicode' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/treesitter/json/LICENSE')) { rename { 'LICENSE.tree-sitter-json' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/treesitter/javascript/LICENSE')) { rename { 'LICENSE.tree-sitter-javascript' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/treesitter/typescript/LICENSE')) { rename { 'LICENSE.tree-sitter-typescript' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/treesitter/python/LICENSE')) { rename { 'LICENSE.tree-sitter-python' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/treesitter/c/LICENSE')) { rename { 'LICENSE.tree-sitter-c' } }
+    from(new File(marklineRootDir, 'src/base/thirdparty/treesitter/cpp/LICENSE')) { rename { 'LICENSE.tree-sitter-cpp' } }
 }
 
 android {
@@ -33,8 +38,8 @@ android {
     defaultConfig {
         minSdkVersion 21
         targetSdkVersion 29
-        versionCode rootProject.ext.marklineVersionCode
-        versionName rootProject.ext.marklineVersion
+        versionCode marklineVersionCode
+        versionName marklineVersion
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles "consumer-rules.pro"
@@ -80,7 +85,7 @@ repositories {
 
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.jar"])
-    implementation "org.jetbrains.kotlin:kotlin-stdlib:${rootProject.ext.kotlin_version}"
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:${marklineKotlinVersion}"
     implementation 'androidx.core:core-ktx:1.3.1'
     implementation 'androidx.appcompat:appcompat:1.2.0'
     implementation 'androidx.customview:customview:1.1.0'

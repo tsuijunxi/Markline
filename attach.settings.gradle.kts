@@ -1,2 +1,4 @@
+val marklineRoot = requireNotNull(buildscript.sourceFile).parentFile
+
 include(":markline")
-project(":markline").projectDir = File("./src/adapter/android/markline")
+project(":markline").projectDir = File(marklineRoot, "src/adapter/android/markline")

@@ -81,12 +81,24 @@ rows and table rows independently of parsing.
 
 ### Installation
 
-Add Markline to the application's `Podfile`. Until a tagged release is
-published to CocoaPods, point the dependency at a checkout:
+Add Markline to the application's `Podfile` directly from GitHub. This does not
+require a CocoaPods Specs release or a local source checkout:
+
+```ruby
+pod "Markline", :git => "https://github.com/tsuijunxi/Markline.git", :branch => "main"
+```
+
+Then run `pod install`. The example tracks the development branch; use a fixed
+commit when reproducible builds are required.
+
+For local development only, use a checkout instead of the Git dependency:
 
 ```ruby
 pod "Markline", :path => "../Markline"
 ```
+
+The local path is relative to the application's `Podfile`; adjust it to the
+actual checkout location. Do not add both declarations for the same pod.
 
 The default installation includes `Core`, `TextEngine`, and `Extension`.
 `TextEngine` provides HarfBuzz/FriBidi shaping and bidi support, while
@@ -144,6 +156,11 @@ The iOS demo uses CocoaPods static frameworks (`use_frameworks! :linkage => :sta
 including Markline and SDWebImage. Open `sample/ios/Markline.xcworkspace` after
 installing the pods; no manual framework embedding is required.
 
+The demo targets iOS 15.0+ for current Xcode SDKs; the SDK podspec still declares
+iOS 12.0+ support. For a device build, choose your development team on the
+`Markline_Example` app target. Pod resource bundles do not require a separate
+signing team.
+
 ```sh
 cd sample/ios
 pod install
@@ -159,12 +176,28 @@ xcodebuild \
 
 ### Installation
 
-For source integration, include Markline from the host project's
-`settings.gradle`:
+Android currently uses source integration; no Maven coordinate is advertised.
+From the host Android project's root directory, clone the SDK alongside it:
+
+```sh
+git clone https://github.com/tsuijunxi/Markline.git ../Markline
+```
+
+Include the SDK from the host project's `settings.gradle`:
 
 ```groovy
 apply from: file("../Markline/attach.settings.gradle.kts")
 ```
+
+`../Markline` is the checkout location relative to the host's settings file,
+not a fixed installation path. Adjust it if the checkout lives elsewhere.
+The attachment script resolves the library relative to its own location and
+does not include the sample app.
+
+Source integration requires the host build to provide the Android library,
+Kotlin Android and Kotlin kapt plugins, plus the Google and Maven Central
+repositories. The bundled build uses Android Gradle Plugin 3.5.3, Kotlin 1.4.32,
+and JDK 11; compatibility with newer toolchains must be checked separately.
 
 Then add the library to the application module:
 
@@ -250,17 +283,20 @@ application. If the registered image loader uses the network, declare the
 
 ### Example
 
-The Android sample lives in `sample/android` and depends on the `:markline`
-library module. Both modules share the Gradle build rooted at
-`src/adapter/android`; open that directory with Android Studio, or run:
+Open `sample/android` with Android Studio. It is a complete Gradle project with
+the `app` sample module and the `markline` library module. The library sources
+remain in `src/adapter/android/markline`. To build from the command line:
 
 ```sh
-cd src/adapter/android
+cd sample/android
 ./gradlew :markline:assembleDebug :app:assembleDebug
 ```
 
 The current Android project uses Android Gradle Plugin 3.5.3 and Kotlin 1.4.32.
 Use JDK 11 with this toolchain.
+
+The repository-root `./gradlew` and the former `src/adapter/android` entry point
+also resolve to this sample build.
 
 ## Source Manifests
 

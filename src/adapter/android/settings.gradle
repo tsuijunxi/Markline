@@ -1,4 +1,2 @@
-include ':markline'
-include ':app'
-project(':app').projectDir = file('../../../sample/android')
-apply from: file("attach.settings.gradle.kts")
+// Preserve the old entry point while keeping one sample build configuration.
+apply from: file('../../../sample/android/settings.gradle')

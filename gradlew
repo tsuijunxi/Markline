@@ -3,6 +3,6 @@
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-ANDROID_ROOT="$ROOT/src/adapter/android"
+ANDROID_ROOT="$ROOT/sample/android"
 cd "$ANDROID_ROOT"
 exec "$ANDROID_ROOT/gradlew" "$@"

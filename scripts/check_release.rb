@@ -20,17 +20,18 @@ fail_check("CHANGELOG.md has no #{version} section") unless changelog.include?("
 podspec = ROOT.join("Markline.podspec").read
 fail_check("podspec must read VERSION") unless podspec.include?('File.join(__dir__, "VERSION")')
 
-android_root_build = ROOT.join("src/adapter/android/build.gradle").read
-fail_check("Android build must read VERSION") unless android_root_build.include?("../../../VERSION")
+android_root_build = ROOT.join("sample/android/build.gradle").read
+fail_check("Android build must read VERSION") unless android_root_build.include?("../../VERSION")
 fail_check("Android versionCode must be derived from VERSION") unless android_root_build.include?("ext.marklineVersionCode")
 
 {
-  "app" => "sample/android/build.gradle",
+  "app" => "sample/android/app/build.gradle",
   "markline" => "src/adapter/android/markline/build.gradle"
 }.each do |module_name, build_file|
   module_build = ROOT.join(build_file).read
-  fail_check("Android #{module_name} versionName must use the shared version") unless module_build.include?("versionName rootProject.ext.marklineVersion")
-  fail_check("Android #{module_name} versionCode must use the shared version") unless module_build.include?("versionCode rootProject.ext.marklineVersionCode")
+  version_owner = module_name == "app" ? "rootProject.ext." : ""
+  fail_check("Android #{module_name} versionName must use the shared version") unless module_build.include?("versionName #{version_owner}marklineVersion")
+  fail_check("Android #{module_name} versionCode must use the shared version") unless module_build.include?("versionCode #{version_owner}marklineVersionCode")
 end
 
 required_release_files = %w[
@@ -47,6 +48,13 @@ required_release_files = %w[
   scripts/ci_ios.sh
   scripts/ci_android.sh
   scripts/ci_android_instrumentation.sh
+  sample/android/settings.gradle
+  sample/android/app/build.gradle
+  sample/android/gradlew
+  sample/android/gradlew.bat
+  sample/android/gradle.properties
+  sample/android/gradle/wrapper/gradle-wrapper.jar
+  sample/android/gradle/wrapper/gradle-wrapper.properties
 ]
 required_release_files.each do |path|
   fail_check("missing release file #{path}") unless ROOT.join(path).file?
@@ -57,6 +65,7 @@ end
   scripts/ci_android.sh
   scripts/ci_android_instrumentation.sh
   gradlew
+  sample/android/gradlew
 ].each do |path|
   fail_check("script is not executable: #{path}") unless ROOT.join(path).executable?
 end
@@ -132,7 +141,9 @@ end
 generated_paths = %w[
   sample/ios/Pods
   src/adapter/android/.gradle
+  sample/android/.gradle
   sample/android/build
+  sample/android/app/build
   src/adapter/android/markline/.cxx
   src/adapter/android/markline/build
 ]

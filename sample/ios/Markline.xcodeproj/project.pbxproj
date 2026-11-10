@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C01102010000000000000001 /* MLSceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = C01102010000000000000002 /* MLSceneDelegate.m */; };
 		6003F58E195388D20070C39A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58D195388D20070C39A /* Foundation.framework */; };
 		6003F590195388D20070C39A /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58F195388D20070C39A /* CoreGraphics.framework */; };
 		6003F592195388D20070C39A /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F591195388D20070C39A /* UIKit.framework */; };
@@ -28,6 +29,7 @@
 		9A490753D5FA723931C0612E /* Pods_Markline_Tests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B8CCBF56BFABC16F68CA3678 /* Pods_Markline_Tests.framework */; };
 		A1669B010000000000000001 /* MarklineRenderingXCTest.mm in Sources */ = {isa = PBXBuildFile; fileRef = A1669B010000000000000002 /* MarklineRenderingXCTest.mm */; };
 		A22200129E6AA0000552149 /* markline_production_gallery.plist in Resources */ = {isa = PBXBuildFile; fileRef = A22200029E6AA0000552149 /* markline_production_gallery.plist */; };
+		A33300129E6AA0000552149 /* markline_streaming.md in Resources */ = {isa = PBXBuildFile; fileRef = A33300029E6AA0000552149 /* markline_streaming.md */; };
 		A22200139E6AA0000552149 /* markline_code_blocks.plist in Resources */ = {isa = PBXBuildFile; fileRef = A22200039E6AA0000552149 /* markline_code_blocks.plist */; };
 		B2CE339100D86EB517D2DC8D /* Pods_Markline_Example.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3D05E12B4D383FCAC743EBA /* Pods_Markline_Example.framework */; };
 		C01101010000000000000001 /* MLSearchViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C01101010000000000000002 /* MLSearchViewController.m */; };
@@ -44,6 +46,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		C01102010000000000000002 /* MLSceneDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MLSceneDelegate.m; sourceTree = "<group>"; };
+		C01102010000000000000003 /* MLSceneDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLSceneDelegate.h; sourceTree = "<group>"; };
 		00B4030488902E015798D4EA /* Pods-Markline_Example-Markline_Tests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Example-Markline_Tests.release.xcconfig"; path = "Target Support Files/Pods-Markline_Example-Markline_Tests/Pods-Markline_Example-Markline_Tests.release.xcconfig"; sourceTree = "<group>"; };
 		27B8FDF98D9901B353FAD2BA /* Pods-Markline_Example.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Example.debug.xcconfig"; path = "Target Support Files/Pods-Markline_Example/Pods-Markline_Example.debug.xcconfig"; sourceTree = "<group>"; };
 		2EC1FF7B445DE291D661D2AD /* README.md */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = net.daringfireball.markdown; name = README.md; path = ../README.md; sourceTree = "<group>"; };
@@ -80,6 +84,7 @@
 		91E65F8129C609A300F3B92B /* MLDetailViewController.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLDetailViewController.mm; sourceTree = "<group>"; };
 		A1669B010000000000000002 /* MarklineRenderingXCTest.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MarklineRenderingXCTest.mm; sourceTree = "<group>"; };
 		A22200029E6AA0000552149 /* markline_production_gallery.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = markline_production_gallery.plist; path = ../../resource/markline_production_gallery.plist; sourceTree = "<group>"; };
+		A33300029E6AA0000552149 /* markline_streaming.md */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = net.daringfireball.markdown; name = markline_streaming.md; path = ../../resource/markline_streaming.md; sourceTree = "<group>"; };
 		A22200039E6AA0000552149 /* markline_code_blocks.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = markline_code_blocks.plist; path = ../../resource/markline_code_blocks.plist; sourceTree = "<group>"; };
 		B0C27836E2F73A7080F9BAA5 /* Pods-Markline_Example-Markline_Tests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Example-Markline_Tests.debug.xcconfig"; path = "Target Support Files/Pods-Markline_Example-Markline_Tests/Pods-Markline_Example-Markline_Tests.debug.xcconfig"; sourceTree = "<group>"; };
 		B20C3B7DD1F1889ABAA53D44 /* Pods-Markline_Tests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Tests.debug.xcconfig"; path = "Target Support Files/Pods-Markline_Tests/Pods-Markline_Tests.debug.xcconfig"; sourceTree = "<group>"; };
@@ -153,11 +158,14 @@
 			isa = PBXGroup;
 			children = (
 				A22200029E6AA0000552149 /* markline_production_gallery.plist */,
+				A33300029E6AA0000552149 /* markline_streaming.md */,
 				A22200039E6AA0000552149 /* markline_code_blocks.plist */,
 				91A9E19D29E69B7800552149 /* markline_basic_grammar.plist */,
 				91A9E19E29E69B7900552149 /* markline_extended_grammar.plist */,
 				6003F59C195388D20070C39A /* MLAppDelegate.h */,
 				6003F59D195388D20070C39A /* MLAppDelegate.m */,
+				C01102010000000000000003 /* MLSceneDelegate.h */,
+				C01102010000000000000002 /* MLSceneDelegate.m */,
 				873B8AEA1B1F5CCA007FD442 /* Main.storyboard */,
 				6003F5A5195388D20070C39A /* MLViewController.h */,
 				6003F5A6195388D20070C39A /* MLViewController.mm */,
@@ -316,6 +324,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A22200129E6AA0000552149 /* markline_production_gallery.plist in Resources */,
+				A33300129E6AA0000552149 /* markline_streaming.md in Resources */,
 				A22200139E6AA0000552149 /* markline_code_blocks.plist in Resources */,
 				91A9E19F29E69B7900552149 /* markline_basic_grammar.plist in Resources */,
 				91A9E1A029E69B7900552149 /* markline_extended_grammar.plist in Resources */,
@@ -412,6 +421,7 @@
 				91E65F8229C609A300F3B92B /* MLDetailViewController.mm in Sources */,
 				C01101010000000000000001 /* MLSearchViewController.m in Sources */,
 				6003F59E195388D20070C39A /* MLAppDelegate.m in Sources */,
+				C01102010000000000000001 /* MLSceneDelegate.m in Sources */,
 				6003F5A7195388D20070C39A /* MLViewController.mm in Sources */,
 				6003F59A195388D20070C39A /* main.m in Sources */,
 			);
@@ -489,8 +499,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
-				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*]" = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -522,8 +531,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
-				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*]" = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALIDATE_PRODUCT = YES;

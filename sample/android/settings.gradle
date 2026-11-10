@@ -1,0 +1,9 @@
+def sampleRoot = buildscript.sourceFile.parentFile
+
+rootProject.name = 'MarklineSample'
+rootProject.projectDir = sampleRoot
+
+include ':app'
+project(':app').projectDir = new File(sampleRoot, 'app')
+
+apply from: new File(sampleRoot, '../../attach.settings.gradle.kts')
