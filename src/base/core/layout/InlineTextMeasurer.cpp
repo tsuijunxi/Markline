@@ -72,7 +72,10 @@ InlineTextMeasurement InlineTextMeasurer::measure(const InlineItem& item) const 
         // Do not silently switch font providers after an injected runtime fails.
         if (!transaction) return failedMeasurement("inline-measurement-runtime-unavailable");
         if (!transaction->ready()) {
-            const std::string reason = transaction->issues.empty() ? "inline-measurement-transaction-failed" : transaction->issues.front().message;
+            std::string reason = transaction->issues.empty() ? "inline-measurement-transaction-failed" : transaction->issues.front().message;
+            for (const auto& result : transaction->textRuntimeResults) {
+                for (const auto& issue : result.issues) reason += "; " + issue;
+            }
             return failedMeasurement(reason, transaction->publicationOutcome);
         }
         result.width = transaction->paragraphFrame.width * scale;

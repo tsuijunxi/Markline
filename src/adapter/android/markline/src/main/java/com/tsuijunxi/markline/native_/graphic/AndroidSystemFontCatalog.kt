@@ -14,6 +14,16 @@ internal object AndroidSystemFontCatalog {
         addFace(faces, "Roboto", "Roboto-Regular.ttf", 400, false, true, listOf("Latn", "Cyrl", "Grek"), listOf("en"))
         addFace(faces, "Roboto", "Roboto-Bold.ttf", 700, false, false, listOf("Latn", "Cyrl", "Grek"), listOf("en"))
         addFace(faces, "Roboto", "Roboto-Italic.ttf", 400, true, false, listOf("Latn", "Cyrl", "Grek"), listOf("en"))
+        addFace(faces, "Roboto", "Roboto-BoldItalic.ttf", 700, true, false, listOf("Latn", "Cyrl", "Grek"), listOf("en"))
+        addFace(faces, "monospace", "DroidSansMono.ttf", 400, false, false, listOf("Latn", "Cyrl", "Grek"), listOf("en"))
+        // Some system images ship variable Roboto without separate bold/italic files.
+        // Keep real static faces available for style fallback, including bold italic.
+        for ((suffix, weight, italic) in listOf(
+            Triple("Regular", 400, false), Triple("Bold", 700, false),
+            Triple("Italic", 400, true), Triple("BoldItalic", 700, true)
+        )) {
+            addFace(faces, "Source Sans Pro", "SourceSansPro-$suffix.ttf", weight, italic, false, listOf("Latn", "Cyrl", "Grek"), listOf("en"))
+        }
         addFirstAvailableFace(
             faces, "Noto Sans CJK",
             listOf("NotoSansCJK-Regular.ttc", "NotoSansCJK-Regular.otf"),

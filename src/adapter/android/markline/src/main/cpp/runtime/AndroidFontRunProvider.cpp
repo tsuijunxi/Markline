@@ -91,10 +91,21 @@ AndroidFontRunProviderResult AndroidFontRunProvider::build(const InlineItem& ite
         request.locale = scriptRun->language;
         request.emoji = scriptRun->script == UnicodeScript::Emoji;
         const int32_t scalar = decodeScalar(item.text, record.utf8Start, record.utf8End);
+        const bool shapingControl = scalar == 0x200c || scalar == 0x200d ||
+            (scalar >= 0xfe00 && scalar <= 0xfe0f) || (scalar >= 0xe0100 && scalar <= 0xe01ef);
+        if (shapingControl && !result.runs.empty()) {
+            // Keep selectors and joiners with their base; they need no standalone cmap glyph.
+            auto& run = result.runs.back();
+            run.textEnd = record.utf8End;
+            run.sourceRange = offsetSourceRange(item.sourceRange, run.textStart, run.textEnd);
+            continue;
+        }
         AndroidFontFallbackResolution resolution = resolver_->resolve(request, scalar);
         if (!resolution.ready()) {
             result.failureKind = runFailureForFallback(resolution.failureKind);
-            result.issues.push_back("font fallback failed at byte " + std::to_string(record.utf8Start) + ": " + resolution.diagnostic);
+            std::ostringstream issue;
+            issue << "font fallback failed for U+" << std::hex << scalar << std::dec << " at byte " << record.utf8Start << ": " << resolution.diagnostic;
+            result.issues.push_back(issue.str());
             return result;
         }
         resolution.selectedFont.request.fontSize = options.fontSize;

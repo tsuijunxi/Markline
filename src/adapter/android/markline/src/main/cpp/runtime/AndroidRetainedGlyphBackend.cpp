@@ -40,6 +40,7 @@ AndroidRetainedGlyphPaintResult AndroidRetainedGlyphBackend::paint(const GlyphRu
     drawRequest.fontGeneration = paintRequest.fontGeneration;
     drawRequest.containsColorGlyphs = paintRequest.containsColorGlyphs;
     const GlyphRunPaintContract& contract = *paintRequest.run;
+    drawRequest.fontSize = contract.fontSize;
     drawRequest.glyphIds.reserve(contract.glyphs.size());
     drawRequest.positions.reserve(contract.glyphs.size() * 2);
     for (const GlyphPaintSpan& glyph : contract.glyphs) {

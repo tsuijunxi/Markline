@@ -119,7 +119,6 @@ AndroidFontCatalogResult AndroidFontFamilyCatalog::resolve(const AndroidFontCata
 
     std::vector<RankedFace> ranked;
     for (const AndroidFontCatalogFace& face : snapshot) {
-        if (face.emoji != request.emoji) continue;
         RankedFace item;
         item.candidate.face = face;
         item.familyRank = preferredFamilyRank(face, request.preferredFamilies);
@@ -146,6 +145,9 @@ AndroidFontCatalogResult AndroidFontFamilyCatalog::resolve(const AndroidFontCata
             item.tier = 400;
             item.candidate.reason = AndroidFontMatchReason::CatalogLastResort;
         }
+        // Script runs can include punctuation absent from their preferred font class.
+        // Keep the other class as a last resort and let cmap coverage decide.
+        if (face.emoji != request.emoji) item.tier += 500;
         ranked.push_back(std::move(item));
     }
 

@@ -320,7 +320,7 @@ class AndroidGlyphPathCanvasBackendTest {
         val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
         val graphics = Graphics2D(instrumentation.targetContext, Canvas(bitmap))
         assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
-        assertEquals(AndroidRetainedGlyphCanvasBackend.DRAWN, graphics.drawRetainedGlyphs(intArrayOf(glyphId), floatArrayOf(16f, 64f), stableId!!, generation))
+        assertEquals(AndroidRetainedGlyphCanvasBackend.DRAWN, graphics.drawRetainedGlyphs(intArrayOf(glyphId), floatArrayOf(16f, 64f), stableId!!, generation, 32f))
         assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
         var painted = false
         for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
@@ -457,7 +457,7 @@ class AndroidGlyphPathCanvasBackendTest {
         batches.forEach { batch ->
             assertEquals("${batch.script} retained glyph batch must draw",
                 AndroidRetainedGlyphCanvasBackend.DRAWN,
-                graphics.drawRetainedGlyphs(batch.glyphIds, batch.positions, batch.stableFontId, generation))
+                graphics.drawRetainedGlyphs(batch.glyphIds, batch.positions, batch.stableFontId, generation, 46f))
         }
         assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
         return RetainedScriptRender(

@@ -273,8 +273,8 @@ class Graphics2D @JvmOverloads constructor(
     }
 
     @Keep
-    fun drawRetainedGlyphs(glyphIds: IntArray, positions: FloatArray, stableFontId: String, fontGeneration: Long): Int {
-        return AndroidRetainedGlyphCanvasBackend.draw(getCanvas(), paint, glyphIds, positions, stableFontId, fontGeneration, retainedGlyphFontResolver)
+    fun drawRetainedGlyphs(glyphIds: IntArray, positions: FloatArray, stableFontId: String, fontGeneration: Long, fontSize: Float): Int {
+        return AndroidRetainedGlyphCanvasBackend.draw(getCanvas(), paint, glyphIds, positions, stableFontId, fontGeneration, retainedGlyphFontResolver, fontSize)
     }
 
     private fun setFont(font: Font) {

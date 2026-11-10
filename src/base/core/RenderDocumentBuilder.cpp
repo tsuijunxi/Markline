@@ -17,6 +17,8 @@
 #include "MLLayoutConfig.h"
 #include "Font.h"
 #include "RenderPlan.h"
+#include "ParagraphRenderNode.h"
+#include "ParagraphFragmentBuilder.h"
 
 #include <algorithm>
 #include <atomic>
@@ -238,6 +240,21 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
     if (paragraphLayoutRuntime_ && !paragraphLayoutRuntime_->fontGenerationIsCurrent()) return rejectBuild("publish", "font-generation-changed");
     std::string rejectionReason;
     if (!document->commitRenderDocument(std::move(plan), tree, &buildProfile_.metrics, &rejectionReason)) {
+        const auto collectIssues = [&](const auto& self, const RenderNode& node) -> void {
+            if (const auto* transaction = node.paragraphTransaction()) {
+                for (const auto& issue : transaction->issues) rejectionReason += "; " + issue.message;
+                for (const auto& runtime : transaction->textRuntimeResults) {
+                    for (const auto& issue : runtime.issues) rejectionReason += "; " + issue;
+                }
+            }
+            if (const auto* paragraph = dynamic_cast<const ParagraphRenderNode*>(&node)) {
+                if (const auto& projection = paragraph->fragmentProjection()) {
+                    for (const auto& issue : projection->issues) rejectionReason += "; " + issue.machineReason;
+                }
+            }
+            for (const auto& child : node.children()) self(self, *child);
+        };
+        collectIssues(collectIssues, *tree->layoutRoot());
 #if MARKLINE_DEBUG_DIAGNOSTICS && defined(MARKLINE_ENABLE_DIAGNOSTIC_LOGS) && MARKLINE_ENABLE_DIAGNOSTIC_LOGS
         std::fprintf(stderr, "[MarklineBuild] render-plan rejected: %s\n", rejectionReason.c_str());
 #endif

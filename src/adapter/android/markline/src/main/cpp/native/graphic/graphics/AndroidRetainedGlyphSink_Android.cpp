@@ -43,7 +43,7 @@ AndroidGlyphDrawSink AndroidRetainedGlyphSinkFactory::create(jobject javaGraphic
         env->SetIntArrayRegion(javaIds.get(), 0, static_cast<jsize>(ids.size()), ids.data());
         env->SetFloatArrayRegion(javaPositions.get(), 0, static_cast<jsize>(request.positions.size()), request.positions.data());
         const jint status = env->CallIntMethod(graphics->value, drawRetainedGlyphs, javaIds.get(), javaPositions.get(), javaFontId.get(),
-                                               static_cast<jlong>(request.fontGeneration));
+                                               static_cast<jlong>(request.fontGeneration), static_cast<jfloat>(request.fontSize));
         if (jniExceptionPendingAndClear(env)) {
             return AndroidGlyphSinkStatus::InvocationFailed;
         }

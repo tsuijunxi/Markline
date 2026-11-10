@@ -26,11 +26,12 @@ object AndroidRetainedGlyphCanvasBackend {
         positions: FloatArray,
         stableFontId: String,
         fontGeneration: Long,
-        resolver: FontResolver?
+        resolver: FontResolver?,
+        fontSize: Float
     ): Int {
         if (Build.VERSION.SDK_INT < 31) return API_UNAVAILABLE
         if (canvas == null) return CANVAS_UNAVAILABLE
-        if (glyphIds.isEmpty() || positions.size != glyphIds.size * 2) return INVOCATION_FAILED
+        if (glyphIds.isEmpty() || positions.size != glyphIds.size * 2 || !fontSize.isFinite() || fontSize <= 0f) return INVOCATION_FAILED
         val font = resolver?.resolve(stableFontId, fontGeneration) ?: return FONT_UNAVAILABLE
         return try {
             val fontClass = Class.forName("android.graphics.fonts.Font")
@@ -42,12 +43,18 @@ object AndroidRetainedGlyphCanvasBackend {
                 Integer.TYPE, fontClass, Paint::class.java
             )
             val previousStyle = paint.style
+            val previousSize = paint.textSize
+            val previousSkew = paint.textSkewX
             paint.style = Style.FILL
+            paint.textSize = fontSize
+            paint.textSkewX = 0f
             try {
                 method.invoke(canvas, glyphIds, 0, positions, 0, glyphIds.size, font, paint)
                 DRAWN
             } finally {
                 paint.style = previousStyle
+                paint.textSize = previousSize
+                paint.textSkewX = previousSkew
             }
         } catch (_: ReflectiveOperationException) {
             INVOCATION_FAILED

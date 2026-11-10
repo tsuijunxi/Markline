@@ -151,7 +151,7 @@ Java_com_tsuijunxi_markline_native_1_graphic_AndroidFontCatalogHost_nativeShapeF
     request.script = "Zzzz";
     request.locale = "und";
     const md::AndroidFontFallbackResolution fallback = resolver.resolve(request, 'M');
-    if (!fallback.ready() || fallback.selectedReason != AndroidFontMatchReason::DefaultSansFallback) return 0;
+    if (!fallback.ready() || fallback.selectedReason != md::AndroidFontMatchReason::DefaultSansFallback) return 0;
     md::TextShaperOptions options;
     options.fontSize = 32;
     const md::AndroidOwnedFontShapeResult shaped = md::AndroidOwnedFontShaper::shape(fallback.selectedFont, content, options, "Latn");

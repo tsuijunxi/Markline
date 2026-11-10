@@ -102,7 +102,7 @@ bool JNIRuntime::loadBindings(JNIEnv* env, JNIBindings& bindings) {
         bindings.graphics.setColor = env->GetMethodID(bindings.graphics.type, "setColor", "(I)V");
         bindings.graphics.drawStyledText = env->GetMethodID(bindings.graphics.type, "drawStyledText", "(Ljava/lang/String;FF[I[I[IZFFFF)V");
         bindings.graphics.drawGlyphPathCommands = env->GetMethodID(bindings.graphics.type, "drawGlyphPathCommands", "([I[F)I");
-        bindings.graphics.drawRetainedGlyphs = env->GetMethodID(bindings.graphics.type, "drawRetainedGlyphs", "([I[FLjava/lang/String;J)I");
+        bindings.graphics.drawRetainedGlyphs = env->GetMethodID(bindings.graphics.type, "drawRetainedGlyphs", "([I[FLjava/lang/String;JF)I");
         bindings.graphics.beginTextRenderTransaction = env->GetMethodID(bindings.graphics.type, "beginTextRenderTransaction", "()I");
         bindings.graphics.commitTextRenderTransaction = env->GetMethodID(bindings.graphics.type, "commitTextRenderTransaction", "()I");
         bindings.graphics.discardTextRenderTransaction = env->GetMethodID(bindings.graphics.type, "discardTextRenderTransaction", "()V");
