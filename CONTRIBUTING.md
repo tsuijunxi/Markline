@@ -6,6 +6,13 @@ Thanks for helping Markline move toward a mature cross-platform Markdown engine.
 
 Good first contributions usually improve documentation, release checks, parser fixtures, sample gallery coverage, or small platform adapter fixes. Larger text-layout changes should follow the boundaries in the [architecture overview](README.md#architecture) and include a focused regression test.
 
+## Source Manifests
+
+The files in `config/` are explicit source manifests shared by CocoaPods and
+Android CMake. They separate production, platform, optional dependency, and test
+support sources. Add new C++ source and header files to the relevant manifest;
+placing a file in the source directory alone does not include it in a build.
+
 ## Platform Adapter Naming
 
 Implementations of shared C++ platform interfaces use the interface name followed
