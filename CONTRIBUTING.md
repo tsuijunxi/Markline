@@ -113,6 +113,17 @@ For iOS changes, run the example test suite:
 scripts/ci_ios.sh
 ```
 
+Stream assertions distinguish received source from published text. An unfinished
+line or paragraph can remain pending until a semantic boundary or `finish`.
+Compare intermediate geometry with a fresh build using the same presentation
+boundary; compare the finished result with a complete ordinary build. Byte-based
+test chunking must stop at UTF-8 boundaries, as the public APIs accept strings.
+When a formerly final paragraph gains a sibling, its trailing spacing must be
+recomputed even if its text and shaping result are unchanged.
+Code-block checks use retained cluster source ranges rather than a fixed fragment
+count. Native measurement comparisons use fractional advances at the actual
+shaping font size, including its integer-size rounding.
+
 For Android changes, run the package checks with JDK 11. Start an emulator or
 connect a device before running the instrumentation script:
 
@@ -120,6 +131,11 @@ connect a device before running the instrumentation script:
 scripts/ci_android.sh
 scripts/ci_android_instrumentation.sh
 ```
+
+Both Android modules pin NDK `21.3.6528147`, including the app's native-library
+packaging step. Linux CI instrumentation requires a readable, writable `/dev/kvm`
+for the runner user. The workflow checks those permissions and requires hardware
+acceleration rather than falling back to a slow software emulator.
 
 The instrumentation script runs the library suite and then the sample app's
 real Glide adapter test. They use distinct test application IDs; keep filters
@@ -146,6 +162,23 @@ use injected elapsed time except for a bounded attached-view timer check.
 ## Fixtures
 
 Use synthetic Markdown, stable example domains, and small inputs. Do not add private URLs, local machine paths, credentials, or personal documents to tests, samples, docs, or diagnostics artifacts.
+
+The bounded long-document suite in `scripts/tests/render_corpus` contains 20
+original 8-16 KiB fixtures shared by both test applications. It is not included
+in either SDK. Regenerate Markdown with `ruby scripts/generate_render_corpus.rb`;
+then run `npm ci --ignore-scripts --prefix scripts/render_validation` and
+`node scripts/render_validation/build_reference.cjs`. Reference pages are
+offline markdown-it output with tables, autolinks and task-list support. Keep
+the lockfile and source hashes; never edit reference output to hide a mismatch.
+
+With both simulators available, run `ruby scripts/render_validation/run.rb
+--phase all --ios-device <UDID> --android-serial <SERIAL>`. The static stage
+compares native and WebView semantics before cross-platform comparison; only
+a successful static stage proceeds to the two-round streaming loop. Results,
+logs and viewport screenshots go under ignored `artifacts/render-corpus/`.
+Review the generated `comparison.html` as well as the JSON verdict: system
+fonts and line wrapping differ, so semantic equality is not a pixel-perfect
+visual certification. Keep UI spacing in the test host, not in the SDK.
 
 ## Pull Request Notes
 

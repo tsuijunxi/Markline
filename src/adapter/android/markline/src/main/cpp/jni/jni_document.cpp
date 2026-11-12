@@ -249,6 +249,7 @@ public:
             writer.putBoolean("interactive", node.interactive);
             writer.putString("url", node.url);
             writer.putString("label", node.label);
+            writer.putStringArray("imageResourceUrls", node.imageResourceIds);
             writer.putIntArray("children", node.children);
             std::vector<int> actions;
             actions.reserve(node.actions.size());

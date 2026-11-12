@@ -276,8 +276,9 @@ class Graphics2D @JvmOverloads constructor(
     }
 
     @Keep
-    fun drawRetainedGlyphs(glyphIds: IntArray, positions: FloatArray, stableFontId: String, fontGeneration: Long, fontSize: Float): Int {
-        return AndroidRetainedGlyphCanvasBackend.draw(getCanvas(), paint, glyphIds, positions, stableFontId, fontGeneration, retainedGlyphFontResolver, fontSize)
+    @JvmOverloads
+    fun drawRetainedGlyphs(glyphIds: IntArray, positions: FloatArray, stableFontId: String, fontGeneration: Long, fontSize: Float, boldStrokeWidth: Float = 0f): Int {
+        return AndroidRetainedGlyphCanvasBackend.draw(getCanvas(), paint, glyphIds, positions, stableFontId, fontGeneration, retainedGlyphFontResolver, fontSize, boldStrokeWidth)
     }
 
     private fun setFont(font: Font) {
@@ -377,9 +378,11 @@ class Graphics2D @JvmOverloads constructor(
     }
 
     @Keep
-    fun drawGlyphPathCommands(verbs: IntArray, points: FloatArray): Int {
+    @JvmOverloads
+    fun drawGlyphPathCommands(verbs: IntArray, points: FloatArray, boldStrokeWidth: Float = 0f): Int {
         val target = getCanvas() ?: return GLYPH_PATH_CANVAS_UNAVAILABLE
         if (verbs.isEmpty() || verbs.size > MAX_GLYPH_PATH_VERBS || points.size > MAX_GLYPH_PATH_POINTS) return GLYPH_PATH_INVALID_COMMANDS
+        if (!boldStrokeWidth.isFinite() || boldStrokeWidth < 0f) return GLYPH_PATH_INVALID_COMMANDS
         val path = android.graphics.Path()
         path.fillType = android.graphics.Path.FillType.WINDING
         var point = 0
@@ -396,10 +399,17 @@ class Graphics2D @JvmOverloads constructor(
             }
             if (point != points.size) return GLYPH_PATH_INVALID_COMMANDS
             beforeFill()
+            val previousStrokeWidth = paint.strokeWidth
+            val previousStrokeJoin = paint.strokeJoin
+            paint.style = if (boldStrokeWidth > 0f) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
+            paint.strokeWidth = boldStrokeWidth
+            paint.strokeJoin = Paint.Join.ROUND
             return try {
                 target.drawPath(path, paint)
                 GLYPH_PATH_DRAWN
             } finally {
+                paint.strokeWidth = previousStrokeWidth
+                paint.strokeJoin = previousStrokeJoin
                 afterFill()
             }
         } catch (_: RuntimeException) {

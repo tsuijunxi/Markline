@@ -1,0 +1,289 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=360,initial-scale=1"><meta name="referrer" content="no-referrer"><title>TypeScript 借阅状态的显式转换</title><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}
+body{width:360px;font:16px/1.35 -apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif;letter-spacing:0}
+article{width:100%;overflow-wrap:break-word}p{margin:0 0 12px}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:20px 0 12px}
+h1{font-size:32px}h2{font-size:24px}h3{font-size:20px}h4{font-size:18px}h5{font-size:16px}h6{font-size:14px}
+ul,ol{padding-left:24px;margin:8px 0 12px}li>p{margin-bottom:8px}blockquote{margin:12px 0;padding-left:12px;border-left:3px solid #adb5bd;color:#495057}
+a{color:#4263eb}img{display:inline-block;max-width:100%}img:not([height]){height:auto}pre{display:block;overflow:auto;white-space:pre;background:#f1f3f5;padding:12px;margin:12px 0}
+code{font-family:Menlo,monospace;font-size:14px}table{display:block;overflow:auto;width:max-content;max-width:100%;border-collapse:collapse;margin:12px 0}
+th,td{border:1px solid #dee2e6;padding:8px;text-align:left}th{background:#f1f3f5}hr{margin:16px 0;border:0;border-top:1px solid #adb5bd}
+.task-list-item{list-style-type:none}.task-list-item-checkbox{margin-right:6px}[hidden]{display:none!important}
+</style></head><body><article id="content"><p>START_17</p>
+<h1>TypeScript 借阅状态的显式转换</h1>
+<p>借阅记录有可用、借出和维修三种状态，操作不能对所有状态一视同仁。本篇用带区分字段的联合类型表达差异，再把运行时条件写进转换函数。类型帮助描述程序，却不会自动验证来自外部的数据，所以正文同时解释接口边界。</p>
+<h2>一、先列出状态</h2>
+<pre><code class="language-typescript">type Available = { kind: &quot;available&quot;; itemId: string };
+type Borrowed = { kind: &quot;borrowed&quot;; itemId: string; readerId: string };
+type Repairing = { kind: &quot;repairing&quot;; itemId: string; ticket: string };
+type ItemState = Available | Borrowed | Repairing;
+
+type Result&lt;T&gt; =
+  | { ok: true; value: T }
+  | { ok: false; message: string };
+
+function borrow(state: ItemState, readerId: string): Result&lt;Borrowed&gt; {
+  if (state.kind !== &quot;available&quot;) {
+    return { ok: false, message: &quot;item is not available&quot; };
+  }
+  if (readerId.trim() === &quot;&quot;) {
+    return { ok: false, message: &quot;reader is required&quot; };
+  }
+  return {
+    ok: true,
+    value: { kind: &quot;borrowed&quot;, itemId: state.itemId, readerId }
+  };
+}
+
+const initial: Available = { kind: &quot;available&quot;, itemId: &quot;book-017&quot; };
+const result = borrow(initial, &quot;reader-042&quot;);
+if (result.ok) {
+  console.log(result.value.readerId);
+} else {
+  console.log(result.message);
+}
+</code></pre>
+<p><code>kind</code> 说明当前状态，<code>ok</code> 说明一次操作结果。这两个字段回答不同问题。借出状态不能再次借出，空读者编号也不能进入成功结果；失败分支保留明确消息，让调用者有可处理的信息。</p>
+<h2>二、检查转换路径</h2>
+<ul class="contains-task-list">
+<li class="task-list-item"><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 可用状态与有效读者编号产生借出状态。</li>
+<li class="task-list-item"><input class="task-list-item-checkbox" disabled="" type="checkbox"> 借出状态尝试再次借出时得到失败结果。</li>
+<li class="task-list-item"><input class="task-list-item-checkbox" disabled="" type="checkbox"> 维修状态保持原样并报告失败。</li>
+<li class="task-list-item"><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 空编号在创建新状态之前被拒绝。</li>
+</ul>
+<p>任务方框在这里记录读者练习进度，不参与类型系统。正文继续解释这份示例只处理内存值，来自表单或文件的输入仍需独立验证。</p>
+<ul class="contains-task-list">
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 1. 区分字段</p>
+<ul>
+<li>核对依据
+<ul>
+<li>区分字段采用稳定字符串，让每个分支能够判断当前状态。它不只是为了缩短条件表达式，更在接口层说明哪些字段可以同时存在。教程逐个列出成员，帮助读者从实际数据理解联合，而不是先记住抽象术语。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" disabled="" type="checkbox"> 2. 成功载荷</p>
+<ul>
+<li>核对依据
+<ul>
+<li>成功结果携带新的借出状态，调用者检查成功标记后才能访问读者编号。失败结果没有伪造同样的载荷，而是给出明确原因。正文把两种结果并列，避免让一个始终存在但可能为空的对象掩盖操作是否完成。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 3. 原值保持</p>
+<ul>
+<li>核对依据
+<ul>
+<li>转换函数创建新对象，不在失败路径中修改传入状态。这样调用者可以根据返回结果决定是否替换原记录。教程说明这一约定，使审阅者能够沿每个分支检查状态变化，而不必猜测失败前是否已经修改部分字段。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" disabled="" type="checkbox"> 4. 编号检查</p>
+<ul>
+<li>核对依据
+<ul>
+<li>编号检查先去除首尾空白再判断是否为空，这只是本例最低条件。实际编号规则可能更严格，需要根据业务定义。代码展示条件发生的位置，正文则解释条件的有限范围，避免读者把教学判断直接当成完整生产规范。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 5. 维修状态</p>
+<ul>
+<li>核对依据
+<ul>
+<li>维修状态带有维修单号，但不应携带借阅读者作为当前有效信息。不同字段组合由类型显式表达，减少含糊对象。调用者仍需确认外部来源符合这项约定，不能只把原始数据强制转换后就认为字段关系真实存在。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" disabled="" type="checkbox"> 6. 调用者分支</p>
+<ul>
+<li>核对依据
+<ul>
+<li>调用者根据结果标记进入成功或失败分支，每一侧只读取允许存在的字段。代码较短，却完整展示了检查之后再访问的顺序。教程把分支与用户能看到的消息对应起来，让类型讨论始终联系可观察行为。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 7. 泛型结果</p>
+<ul>
+<li>核对依据
+<ul>
+<li>泛型让不同操作共享结果结构，但不要求所有操作共享同一种成功值。借出操作返回借出状态，其他操作可以返回自己的载荷。抽象在这里减少重复，并保留每个接口的具体含义，而不是把所有结果都装进无法解释的任意对象。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" disabled="" type="checkbox"> 8. 外部边界</p>
+<ul>
+<li>核对依据
+<ul>
+<li>来自文件的数据可能缺少字段或使用旧版本名称，类型声明不会自动修复这些问题。入口检查需要明确处理未知状态和无效编号，再交给转换函数。教程最后返回这个边界，让编译时描述与运行时验证各自承担清楚责任。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 9. 区分字段</p>
+<ul>
+<li>核对依据
+<ul>
+<li>区分字段采用稳定字符串，让每个分支能够判断当前状态。它不只是为了缩短条件表达式，更在接口层说明哪些字段可以同时存在。教程逐个列出成员，帮助读者从实际数据理解联合，而不是先记住抽象术语。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" disabled="" type="checkbox"> 10. 成功载荷</p>
+<ul>
+<li>核对依据
+<ul>
+<li>成功结果携带新的借出状态，调用者检查成功标记后才能访问读者编号。失败结果没有伪造同样的载荷，而是给出明确原因。正文把两种结果并列，避免让一个始终存在但可能为空的对象掩盖操作是否完成。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p>MIDDLE_17</p>
+<ul class="contains-task-list">
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 11. 原值保持</p>
+<ul>
+<li>核对依据
+<ul>
+<li>转换函数创建新对象，不在失败路径中修改传入状态。这样调用者可以根据返回结果决定是否替换原记录。教程说明这一约定，使审阅者能够沿每个分支检查状态变化，而不必猜测失败前是否已经修改部分字段。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" disabled="" type="checkbox"> 12. 编号检查</p>
+<ul>
+<li>核对依据
+<ul>
+<li>编号检查先去除首尾空白再判断是否为空，这只是本例最低条件。实际编号规则可能更严格，需要根据业务定义。代码展示条件发生的位置，正文则解释条件的有限范围，避免读者把教学判断直接当成完整生产规范。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 13. 维修状态</p>
+<ul>
+<li>核对依据
+<ul>
+<li>维修状态带有维修单号，但不应携带借阅读者作为当前有效信息。不同字段组合由类型显式表达，减少含糊对象。调用者仍需确认外部来源符合这项约定，不能只把原始数据强制转换后就认为字段关系真实存在。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" disabled="" type="checkbox"> 14. 调用者分支</p>
+<ul>
+<li>核对依据
+<ul>
+<li>调用者根据结果标记进入成功或失败分支，每一侧只读取允许存在的字段。代码较短，却完整展示了检查之后再访问的顺序。教程把分支与用户能看到的消息对应起来，让类型讨论始终联系可观察行为。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 15. 泛型结果</p>
+<ul>
+<li>核对依据
+<ul>
+<li>泛型让不同操作共享结果结构，但不要求所有操作共享同一种成功值。借出操作返回借出状态，其他操作可以返回自己的载荷。抽象在这里减少重复，并保留每个接口的具体含义，而不是把所有结果都装进无法解释的任意对象。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" disabled="" type="checkbox"> 16. 外部边界</p>
+<ul>
+<li>核对依据
+<ul>
+<li>来自文件的数据可能缺少字段或使用旧版本名称，类型声明不会自动修复这些问题。入口检查需要明确处理未知状态和无效编号，再交给转换函数。教程最后返回这个边界，让编译时描述与运行时验证各自承担清楚责任。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 17. 区分字段</p>
+<ul>
+<li>核对依据
+<ul>
+<li>区分字段采用稳定字符串，让每个分支能够判断当前状态。它不只是为了缩短条件表达式，更在接口层说明哪些字段可以同时存在。教程逐个列出成员，帮助读者从实际数据理解联合，而不是先记住抽象术语。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" disabled="" type="checkbox"> 18. 成功载荷</p>
+<ul>
+<li>核对依据
+<ul>
+<li>成功结果携带新的借出状态，调用者检查成功标记后才能访问读者编号。失败结果没有伪造同样的载荷，而是给出明确原因。正文把两种结果并列，避免让一个始终存在但可能为空的对象掩盖操作是否完成。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 19. 原值保持</p>
+<ul>
+<li>核对依据
+<ul>
+<li>转换函数创建新对象，不在失败路径中修改传入状态。这样调用者可以根据返回结果决定是否替换原记录。教程说明这一约定，使审阅者能够沿每个分支检查状态变化，而不必猜测失败前是否已经修改部分字段。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" disabled="" type="checkbox"> 20. 编号检查</p>
+<ul>
+<li>核对依据
+<ul>
+<li>编号检查先去除首尾空白再判断是否为空，这只是本例最低条件。实际编号规则可能更严格，需要根据业务定义。代码展示条件发生的位置，正文则解释条件的有限范围，避免读者把教学判断直接当成完整生产规范。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="task-list-item">
+<p><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> 21. 维修状态</p>
+<ul>
+<li>核对依据
+<ul>
+<li>维修状态带有维修单号，但不应携带借阅读者作为当前有效信息。不同字段组合由类型显式表达，减少含糊对象。调用者仍需确认外部来源符合这项约定，不能只把原始数据强制转换后就认为字段关系真实存在。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h2>三、把类型带回接口</h2>
+<p>外部输入首先是未知数据，只有检查过字段和取值后，才可以按状态类型处理。使用断言可以让编译器接受表达式，却不能改变实际数据。本篇因此从可验证的条件出发，避免把类型标注当成运行时事实。</p>
+<p>收尾复读联合成员、转换条件和调用者分支。三者共同表达完整约定：有哪些状态、何时允许变化，以及失败之后调用者能看到什么。泛型尖括号与字符串竖线都留在代码围栏中，后续段落恢复普通文本。</p>
+<p>END_17</p>
+</article><script>
+window.referenceReady=false;
+window.marklineReference=function(){
+ const root=document.getElementById('content');
+ const list=s=>Array.from(root.querySelectorAll(s));
+ const text=e=>e.textContent;
+ return {text:text(root),headings:list('h1,h2,h3,h4,h5,h6').map(e=>({title:text(e),level:Number(e.tagName[1])})),
+ codes:list('pre>code').map(e=>({language:(e.className.match(/language-(\S+)/)||[])[1]||'',text:text(e)})),
+ links:list('a[href]').map(e=>({text:text(e),url:e.getAttribute('href')})),
+ images:list('img').map(e=>({alt:e.alt,complete:e.complete&&e.naturalWidth>0,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height})),
+ tasks:list('input[type=checkbox]').map(e=>({checked:e.checked})),tables:list('table').length,
+ blocks:Array.from(root.children).map(e=>({tag:e.tagName.toLowerCase(),text:text(e),top:e.getBoundingClientRect().top+scrollY,bottom:e.getBoundingClientRect().bottom+scrollY})),
+ height:Math.max(root.scrollHeight,document.documentElement.scrollHeight),width:root.getBoundingClientRect().width};
+};
+Promise.all(Array.from(document.images).map(e=>e.complete?Promise.resolve():new Promise(r=>{e.onload=r;e.onerror=r})))
+ .then(()=>document.fonts.ready).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.referenceReady=true})));
+</script></body></html>

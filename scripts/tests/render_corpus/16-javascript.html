@@ -1,0 +1,78 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=360,initial-scale=1"><meta name="referrer" content="no-referrer"><title>JavaScript 事件流水的批次处理</title><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}
+body{width:360px;font:16px/1.35 -apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif;letter-spacing:0}
+article{width:100%;overflow-wrap:break-word}p{margin:0 0 12px}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:20px 0 12px}
+h1{font-size:32px}h2{font-size:24px}h3{font-size:20px}h4{font-size:18px}h5{font-size:16px}h6{font-size:14px}
+ul,ol{padding-left:24px;margin:8px 0 12px}li>p{margin-bottom:8px}blockquote{margin:12px 0;padding-left:12px;border-left:3px solid #adb5bd;color:#495057}
+a{color:#4263eb}img{display:inline-block;max-width:100%}img:not([height]){height:auto}pre{display:block;overflow:auto;white-space:pre;background:#f1f3f5;padding:12px;margin:12px 0}
+code{font-family:Menlo,monospace;font-size:14px}table{display:block;overflow:auto;width:max-content;max-width:100%;border-collapse:collapse;margin:12px 0}
+th,td{border:1px solid #dee2e6;padding:8px;text-align:left}th{background:#f1f3f5}hr{margin:16px 0;border:0;border-top:1px solid #adb5bd}
+.task-list-item{list-style-type:none}.task-list-item-checkbox{margin-right:6px}[hidden]{display:none!important}
+</style></head><body><article id="content"><p>START_16</p>
+<h1>JavaScript 事件流水的批次处理</h1>
+<p>页面事件经常成串到达，记录程序需要区分收到的顺序和处理完成的顺序。本篇使用内存数组演示一次批次归档，不访问网络、不依赖计时器精度。段落先交代数据约定，再给出短代码，最后保留一条很长的单行样本。</p>
+<h2>一、把待办移出共享数组</h2>
+<pre><code class="language-javascript">const pending = [];
+let nextSequence = 1;
+
+function record(topic, payload) {
+  pending.push({ sequence: nextSequence++, topic, payload });
+}
+
+function takeBatch(limit) {
+  if (!Number.isInteger(limit) || limit &lt; 1) {
+    throw new RangeError(&quot;limit must be a positive integer&quot;);
+  }
+  return pending.splice(0, limit);
+}
+
+record(&quot;opened&quot;, { room: &quot;north&quot; });
+record(&quot;resized&quot;, { width: 360, height: 640 });
+const batch = takeBatch(8);
+const labels = batch.map(({ sequence, topic }) =&gt; `${sequence}: ${topic}`);
+console.log(labels.join(&quot;\n&quot;));
+</code></pre>
+<p>取出批次之后，后续新增事件仍进入待办数组。示例不在遍历过程中继续修改同一批次，从而让本轮边界容易解释。模板字符串中的反引号属于围栏内部，不会结束外面的代码块。</p>
+<h2>二、长单行归档样本</h2>
+<p>下一段代码只有一条很长的源行，故意不手工拆分。它用于观察超过视口宽度的代码怎样占用空间；后面的普通段落应恢复正文宽度。数据是原创本地样本，不携带远程地址或外部状态。</p>
+<pre><code class="language-javascript">const archivedEvents = [{&quot;sequence&quot;:1,&quot;topic&quot;:&quot;window-resize-observation-001&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:2,&quot;topic&quot;:&quot;window-resize-observation-002&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:3,&quot;topic&quot;:&quot;window-resize-observation-003&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:4,&quot;topic&quot;:&quot;window-resize-observation-004&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:5,&quot;topic&quot;:&quot;window-resize-observation-005&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:6,&quot;topic&quot;:&quot;window-resize-observation-006&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:7,&quot;topic&quot;:&quot;window-resize-observation-007&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:8,&quot;topic&quot;:&quot;window-resize-observation-008&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:9,&quot;topic&quot;:&quot;window-resize-observation-009&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:10,&quot;topic&quot;:&quot;window-resize-observation-010&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:11,&quot;topic&quot;:&quot;window-resize-observation-011&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:12,&quot;topic&quot;:&quot;window-resize-observation-012&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:13,&quot;topic&quot;:&quot;window-resize-observation-013&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:14,&quot;topic&quot;:&quot;window-resize-observation-014&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:15,&quot;topic&quot;:&quot;window-resize-observation-015&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:16,&quot;topic&quot;:&quot;window-resize-observation-016&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:17,&quot;topic&quot;:&quot;window-resize-observation-017&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:18,&quot;topic&quot;:&quot;window-resize-observation-018&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:19,&quot;topic&quot;:&quot;window-resize-observation-019&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:20,&quot;topic&quot;:&quot;window-resize-observation-020&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:21,&quot;topic&quot;:&quot;window-resize-observation-021&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:22,&quot;topic&quot;:&quot;window-resize-observation-022&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:23,&quot;topic&quot;:&quot;window-resize-observation-023&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:24,&quot;topic&quot;:&quot;window-resize-observation-024&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:25,&quot;topic&quot;:&quot;window-resize-observation-025&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:26,&quot;topic&quot;:&quot;window-resize-observation-026&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:27,&quot;topic&quot;:&quot;window-resize-observation-027&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:28,&quot;topic&quot;:&quot;window-resize-observation-028&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:29,&quot;topic&quot;:&quot;window-resize-observation-029&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:30,&quot;topic&quot;:&quot;window-resize-observation-030&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:31,&quot;topic&quot;:&quot;window-resize-observation-031&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:32,&quot;topic&quot;:&quot;window-resize-observation-032&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:33,&quot;topic&quot;:&quot;window-resize-observation-033&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:34,&quot;topic&quot;:&quot;window-resize-observation-034&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:35,&quot;topic&quot;:&quot;window-resize-observation-035&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;},{&quot;sequence&quot;:36,&quot;topic&quot;:&quot;window-resize-observation-036&quot;,&quot;state&quot;:&quot;queued&quot;,&quot;source&quot;:&quot;local-caption-desk&quot;}];
+</code></pre>
+<p>到达序号 / 1. 到达序号在记录入口分配，帮助复原事件进入系统的先后。它不表示事件已经处理，也不替代业务时间字段。教程把这些含义分别写清楚，使读者看到一个递增数字时不会推断出接口没有承诺的处理顺序。</p>
+<p>批次上限 / 2. 批次上限先检查是否为正整数，再用于截取数组。失败输入在修改数组前被拒绝，便于调用者理解状态是否改变。正文用具体条件解释这一点，避免只告诉读者传一个合理的数而不说明合理的边界。</p>
+<p>对象内容 / 3. 每个事件对象包含主题与负载，二者承担不同职责。主题方便分派，负载提供该事件的具体数据。记录程序不根据主题长度估计处理成本，教程也不把对象显示为一行就当成它一定足够简单。</p>
+<p>队列边界 / 4. 取出的数组表示本轮固定范围，新事件继续进入待办区域。这样本轮遍历有清楚结束条件，不会因为不断追加而无意延长。说明文字强调这是一次同步演示，异步消费者仍需根据实际接口约定处理状态。</p>
+<p>模板字符串 / 5. 模板字符串把序号与主题组合成可读标签，插值表达式仍在代码范围内。渲染时需要保留反引号和大括号，不能把它们当成外部 Markdown 结构。正文随后恢复普通排版，说明输出标签并不是原始数据。</p>
+<p>长行内容 / 6. 长单行包含很多同结构但不同编号的对象，目的在于保留真实宽度压力。代码不能因为超出可见区域就被截断保存，水平查看与文本完整性是两个问题。读者应能在源文件中找到最后一个对象和结束分号。</p>
+<p>MIDDLE_16</p>
+<p>失败记录 / 7. 单项处理失败后，程序需要知道是否允许重试，以及重试是否会造成重复效果。示例没有假装批次取出就等于工作完成，而是在说明里明确下一层责任。接口设计从这些可观察结果开始，再决定如何组织异步代码。</p>
+<p>回读输出 / 8. 回读输出时先比较事件总数与序号范围，再抽查主题和负载是否对应。只看第一行输出容易漏掉长批次末尾的问题。教程让收尾段回到完整数据，提醒读者用边界与状态判断结果，而不是只凭页面是否显示了代码。</p>
+<p>到达序号 / 9. 到达序号在记录入口分配，帮助复原事件进入系统的先后。它不表示事件已经处理，也不替代业务时间字段。教程把这些含义分别写清楚，使读者看到一个递增数字时不会推断出接口没有承诺的处理顺序。</p>
+<p>批次上限 / 10. 批次上限先检查是否为正整数，再用于截取数组。失败输入在修改数组前被拒绝，便于调用者理解状态是否改变。正文用具体条件解释这一点，避免只告诉读者传一个合理的数而不说明合理的边界。</p>
+<p>对象内容 / 11. 每个事件对象包含主题与负载，二者承担不同职责。主题方便分派，负载提供该事件的具体数据。记录程序不根据主题长度估计处理成本，教程也不把对象显示为一行就当成它一定足够简单。</p>
+<p>队列边界 / 12. 取出的数组表示本轮固定范围，新事件继续进入待办区域。这样本轮遍历有清楚结束条件，不会因为不断追加而无意延长。说明文字强调这是一次同步演示，异步消费者仍需根据实际接口约定处理状态。</p>
+<h2>三、明确处理结果</h2>
+<p>批次被取出只说明它离开待办队列，不自动说明每个事件都已处理成功。真实接口需要记录成功、失败与重试策略。教程将这两种状态分开解释，避免用一个数组长度概括全部工作。</p>
+<ul>
+<li>输入序号用于理解到达顺序。</li>
+<li>批次边界用于确定本轮范围。</li>
+<li>处理记录用于说明每项实际结果。</li>
+</ul>
+<p>收尾再读一次短代码与长单行：它们的视觉长度不同，但都必须完整保留括号、字符串和末尾分号。正文不会为了方便截图而删掉后半段数据。</p>
+<p>END_16</p>
+</article><script>
+window.referenceReady=false;
+window.marklineReference=function(){
+ const root=document.getElementById('content');
+ const list=s=>Array.from(root.querySelectorAll(s));
+ const text=e=>e.textContent;
+ return {text:text(root),headings:list('h1,h2,h3,h4,h5,h6').map(e=>({title:text(e),level:Number(e.tagName[1])})),
+ codes:list('pre>code').map(e=>({language:(e.className.match(/language-(\S+)/)||[])[1]||'',text:text(e)})),
+ links:list('a[href]').map(e=>({text:text(e),url:e.getAttribute('href')})),
+ images:list('img').map(e=>({alt:e.alt,complete:e.complete&&e.naturalWidth>0,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height})),
+ tasks:list('input[type=checkbox]').map(e=>({checked:e.checked})),tables:list('table').length,
+ blocks:Array.from(root.children).map(e=>({tag:e.tagName.toLowerCase(),text:text(e),top:e.getBoundingClientRect().top+scrollY,bottom:e.getBoundingClientRect().bottom+scrollY})),
+ height:Math.max(root.scrollHeight,document.documentElement.scrollHeight),width:root.getBoundingClientRect().width};
+};
+Promise.all(Array.from(document.images).map(e=>e.complete?Promise.resolve():new Promise(r=>{e.onload=r;e.onerror=r})))
+ .then(()=>document.fonts.ready).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.referenceReady=true})));
+</script></body></html>

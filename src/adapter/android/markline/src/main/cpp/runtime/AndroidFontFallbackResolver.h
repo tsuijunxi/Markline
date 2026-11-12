@@ -48,6 +48,7 @@ struct AndroidFontFallbackResolution {
     AndroidFontMatchReason selectedReason = AndroidFontMatchReason::None;
     std::string diagnostic;
     AndroidFontFallbackFailureKind failureKind = AndroidFontFallbackFailureKind::None;
+    bool usedNotdefFallback = false;
 
     bool ready() const;
 };

@@ -76,7 +76,7 @@ AndroidGlyphPathSink AndroidGlyphPathSinkFactory::create(jobject javaGraphics2D)
         }
         if (!verbs.empty()) env->SetIntArrayRegion(javaVerbs.get(), 0, static_cast<jsize>(verbs.size()), verbs.data());
         if (!points.empty()) env->SetFloatArrayRegion(javaPoints.get(), 0, static_cast<jsize>(points.size()), points.data());
-        const jint status = env->CallIntMethod(graphics->value, drawGlyphPathCommands, javaVerbs.get(), javaPoints.get());
+        const jint status = env->CallIntMethod(graphics->value, drawGlyphPathCommands, javaVerbs.get(), javaPoints.get(), static_cast<jfloat>(request.boldStrokeWidth));
         if (jniExceptionPendingAndClear(env)) {
             return AndroidGlyphPathSinkStatus::InvocationFailed;
         }

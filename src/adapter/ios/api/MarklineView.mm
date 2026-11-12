@@ -983,28 +983,32 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
             if (CGRectIsNull(frame) || CGRectIsEmpty(frame)) continue;
         }
 
-        if (node.role == md::AccessibilityRole::Image) {
+        NSMutableArray<MarklineAccessibilityElement *> *imageRetries = [NSMutableArray array];
+        if (!node.imageResourceIds.empty()) {
             NSMutableArray<UIView *> *pending = [self.subviews mutableCopy];
             while (pending.count) {
                 UIView *candidate = pending.lastObject; [pending removeLastObject];
                 if ([candidate isKindOfClass:MLImageView_iOS.class]) {
                     MLImageView_iOS *image = (MLImageView_iOS *)candidate;
                     const CGRect imageFrame = [image convertRect:image.bounds toView:self];
-                    if (!image.retryButton.hidden && [image.sourceURL isEqualToString:[NSString stringWithUTF8String:node.url.c_str()]] && CGRectContainsPoint(imageFrame, CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame)))) {
-                        MarklineAccessibilityElement *retry = [self readingElementForIdentity:[NSString stringWithFormat:@"markline.retry.%d", node.id]];
+                    const std::string source = image.sourceURL.UTF8String ?: "";
+                    const bool matchesResource = std::find(node.imageResourceIds.begin(), node.imageResourceIds.end(), source) != node.imageResourceIds.end();
+                    if (!image.retryButton.hidden && matchesResource && CGRectIntersectsRect(imageFrame, frame)) {
+                        MarklineAccessibilityElement *retry = [self readingElementForIdentity:[NSString stringWithFormat:@"markline.retry.%d.%p", node.id, image]];
                         retry.nativeButton = image.retryButton;
                         retry.nativeButton.isAccessibilityElement = NO;
                         retry.accessibilityLabel = image.retryButton.accessibilityLabel;
                         retry.accessibilityTraits = UIAccessibilityTraitButton;
-                        retry.accessibilityFrameInContainerSpace = CGRectIntersection(frame, [image convertRect:CGRectMake(8, 4, MAX(0, image.bounds.size.width - 16), MAX(0, image.bounds.size.height - 8)) toView:self]);
-                        if (!CGRectIsEmpty(retry.accessibilityFrameInContainerSpace)) [elements addObject:retry];
-                        frame = CGRectZero;
-                        break;
+                        retry.accessibilityFrameInContainerSpace = CGRectIntersection(frame, [image.retryButton convertRect:image.retryButton.bounds toView:self]);
+                        if (!CGRectIsNull(retry.accessibilityFrameInContainerSpace) && !CGRectIsEmpty(retry.accessibilityFrameInContainerSpace)) [imageRetries addObject:retry];
                     }
                 }
                 [pending addObjectsFromArray:candidate.subviews];
             }
-            if (CGRectIsEmpty(frame)) continue;
+            if (node.role == md::AccessibilityRole::Image && imageRetries.count) {
+                [elements addObjectsFromArray:imageRetries];
+                continue;
+            }
         }
         MarklineAccessibilityElement *element = [self readingElementForIdentity:[NSString stringWithFormat:@"markline.node.%d", node.id]];
         element.targetIdentifier = node.targetIdentifier;
@@ -1039,7 +1043,9 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
                 break;
         }
         if (node.headingLevel > 0) element.accessibilityTraits |= UIAccessibilityTraitHeader;
+        if (!node.imageResourceIds.empty()) element.accessibilityTraits |= UIAccessibilityTraitImage;
         [elements addObject:element];
+        [elements addObjectsFromArray:imageRetries];
     }
     MarklineAccessibilityElement *toggle = [self summaryAccessibilityElement];
     if (toggle) [elements addObject:toggle];

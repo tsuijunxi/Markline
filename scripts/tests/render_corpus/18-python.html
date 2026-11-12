@@ -1,0 +1,174 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=360,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Python 巡检读数的分组报告</title><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}
+body{width:360px;font:16px/1.35 -apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif;letter-spacing:0}
+article{width:100%;overflow-wrap:break-word}p{margin:0 0 12px}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:20px 0 12px}
+h1{font-size:32px}h2{font-size:24px}h3{font-size:20px}h4{font-size:18px}h5{font-size:16px}h6{font-size:14px}
+ul,ol{padding-left:24px;margin:8px 0 12px}li>p{margin-bottom:8px}blockquote{margin:12px 0;padding-left:12px;border-left:3px solid #adb5bd;color:#495057}
+a{color:#4263eb}img{display:inline-block;max-width:100%}img:not([height]){height:auto}pre{display:block;overflow:auto;white-space:pre;background:#f1f3f5;padding:12px;margin:12px 0}
+code{font-family:Menlo,monospace;font-size:14px}table{display:block;overflow:auto;width:max-content;max-width:100%;border-collapse:collapse;margin:12px 0}
+th,td{border:1px solid #dee2e6;padding:8px;text-align:left}th{background:#f1f3f5}hr{margin:16px 0;border:0;border-top:1px solid #adb5bd}
+.task-list-item{list-style-type:none}.task-list-item-checkbox{margin-right:6px}[hidden]{display:none!important}
+</style></head><body><article id="content"><p>START_18</p>
+<h1>Python 巡检读数的分组报告</h1>
+<p>巡检记录按到达顺序排列，报告却需要按地点汇总。本篇用内存中的小样本说明分组、空输入和输出顺序之间的关系。代码不读取任何真实文件，示例数据足以让读者手工核对每个结果，再把同样的检查方法应用到更长资料。</p>
+<h2>一、收集而后计算</h2>
+<pre><code class="language-python">from collections import defaultdict
+from dataclasses import dataclass
+from statistics import mean
+
+@dataclass(frozen=True)
+class Reading:
+    location: str
+    value: float
+
+def summarize(readings):
+    groups = defaultdict(list)
+    for reading in readings:
+        if not reading.location.strip():
+            raise ValueError(&quot;location is required&quot;)
+        groups[reading.location].append(reading.value)
+
+    report = []
+    for location in sorted(groups):
+        values = groups[location]
+        report.append({
+            &quot;location&quot;: location,
+            &quot;count&quot;: len(values),
+            &quot;average&quot;: mean(values),
+            &quot;minimum&quot;: min(values),
+            &quot;maximum&quot;: max(values),
+        })
+    return report
+
+sample = [Reading(&quot;north&quot;, 18.5), Reading(&quot;south&quot;, 21.0),
+          Reading(&quot;north&quot;, 19.5), Reading(&quot;south&quot;, 20.0)]
+for row in summarize(sample):
+    print(f&quot;{row['location']}: {row['count']} / {row['average']:.2f}&quot;)
+</code></pre>
+<p>分组阶段只建立地点与读数的关系，计算阶段再逐组生成结果。排序让输出顺序明确，不依赖输入偶然先出现哪个地点。每个组至少有一个读数，所以均值、最小值与最大值在这里都有对应数据。</p>
+<h2>二、理解空输入</h2>
+<blockquote>
+<p>空输入返回空报告。
+这表示没有可汇总记录，不表示所有地点的平均值都是零。</p>
+</blockquote>
+<p>数字零可能是真实读数，不能用来替代缺少数据。说明文字把两种情形分开，调用者才知道应该显示空状态还是显示有效数值。</p>
+<ol>
+<li>
+<p><strong>地点字段</strong></p>
+<p>地点字段先检查是否为空，再作为分组键使用。大小写和别名是否合并需要单独规则，本例保持输入原样。教程把这点写进说明，让读者知道字典分组只能忠实区分字符串，不能自动判断两个名称是否指同一位置。</p>
+</li>
+<li>
+<p><strong>列表分组</strong></p>
+<p>每个地点对应一份读数列表，原始数量在计算之前得到保留。这样可以同时计算均值和范围，也容易核对某个组有多少输入。对于更大数据可以讨论其他策略，但应先理解当前实现保存了哪些信息和需要多少空间。</p>
+</li>
+<li>
+<p><strong>均值含义</strong></p>
+<p>均值描述本次样本的中心，不说明一天所有时段的完整情况。报告保留数量和极值，让读者知道均值来自怎样的范围。教程用两条读数演示计算，再提醒实际采样时间也可能影响地点之间的比较。</p>
+</li>
+<li>
+<p><strong>空报告</strong></p>
+<p>空报告没有伪造地点，也没有制造零值行，调用者可以据此显示没有记录。这个约定让正常空输入与计算错误保持可区分。正文用完整句子解释返回内容，避免阅读者看到空列表就误以为程序一定失败。</p>
+</li>
+<li>
+<p><strong>输出排序</strong></p>
+<p>输出按地点字符串排序，使相同输入集合在不同到达顺序下仍有稳定展示。排序并不改变每组读数含义，只改变报告行的排列。教程明确这个层次，帮助读者把展示需求与统计计算分开复核。</p>
+</li>
+<li>
+<p><strong>浮点展示</strong></p>
+<p>输出保留两位小数只是展示选择，不会提高原始测量精度。报告内部仍保留计算结果，调用者应根据数据来源决定如何展示。正文强调显示格式与数据质量的区别，防止整齐的小数位给人不恰当的确定感。</p>
+</li>
+<li>
+<p><strong>不变记录</strong></p>
+<p>冻结的数据记录减少示例中意外修改字段的可能，但列表和分组仍是另外的对象。教程沿对象实际使用方式说明责任，不把一个装饰器当成整个程序不可变的证明。审阅时仍需检查每个容器如何被创建和传递。</p>
+</li>
+<li>
+<p><strong>边界复查</strong></p>
+<p>复查选择空输入、单地点单读数和多个地点交错输入三种情形。每种情形都能手工写出预期结果，帮助确认数量与顺序。教程结束后读者仍有明确检查路径，而不是只有一段看起来能够运行的代码。</p>
+</li>
+<li>
+<p><strong>地点字段</strong></p>
+<p>地点字段先检查是否为空，再作为分组键使用。大小写和别名是否合并需要单独规则，本例保持输入原样。教程把这点写进说明，让读者知道字典分组只能忠实区分字符串，不能自动判断两个名称是否指同一位置。</p>
+</li>
+<li>
+<p><strong>列表分组</strong></p>
+</li>
+</ol>
+<p>每个地点对应一份读数列表，原始数量在计算之前得到保留。这样可以同时计算均值和范围，也容易核对某个组有多少输入。对于更大数据可以讨论其他策略，但应先理解当前实现保存了哪些信息和需要多少空间。</p>
+<ol start="11">
+<li><strong>均值含义</strong></li>
+</ol>
+<p>均值描述本次样本的中心，不说明一天所有时段的完整情况。报告保留数量和极值，让读者知道均值来自怎样的范围。教程用两条读数演示计算，再提醒实际采样时间也可能影响地点之间的比较。</p>
+<ol start="12">
+<li><strong>空报告</strong></li>
+</ol>
+<p>空报告没有伪造地点，也没有制造零值行，调用者可以据此显示没有记录。这个约定让正常空输入与计算错误保持可区分。正文用完整句子解释返回内容，避免阅读者看到空列表就误以为程序一定失败。</p>
+<p>MIDDLE_18</p>
+<ol start="13">
+<li><strong>输出排序</strong></li>
+</ol>
+<p>输出按地点字符串排序，使相同输入集合在不同到达顺序下仍有稳定展示。排序并不改变每组读数含义，只改变报告行的排列。教程明确这个层次，帮助读者把展示需求与统计计算分开复核。</p>
+<ol start="14">
+<li><strong>浮点展示</strong></li>
+</ol>
+<p>输出保留两位小数只是展示选择，不会提高原始测量精度。报告内部仍保留计算结果，调用者应根据数据来源决定如何展示。正文强调显示格式与数据质量的区别，防止整齐的小数位给人不恰当的确定感。</p>
+<ol start="15">
+<li><strong>不变记录</strong></li>
+</ol>
+<p>冻结的数据记录减少示例中意外修改字段的可能，但列表和分组仍是另外的对象。教程沿对象实际使用方式说明责任，不把一个装饰器当成整个程序不可变的证明。审阅时仍需检查每个容器如何被创建和传递。</p>
+<ol start="16">
+<li><strong>边界复查</strong></li>
+</ol>
+<p>复查选择空输入、单地点单读数和多个地点交错输入三种情形。每种情形都能手工写出预期结果，帮助确认数量与顺序。教程结束后读者仍有明确检查路径，而不是只有一段看起来能够运行的代码。</p>
+<ol start="17">
+<li><strong>地点字段</strong></li>
+</ol>
+<p>地点字段先检查是否为空，再作为分组键使用。大小写和别名是否合并需要单独规则，本例保持输入原样。教程把这点写进说明，让读者知道字典分组只能忠实区分字符串，不能自动判断两个名称是否指同一位置。</p>
+<ol start="18">
+<li><strong>列表分组</strong></li>
+</ol>
+<p>每个地点对应一份读数列表，原始数量在计算之前得到保留。这样可以同时计算均值和范围，也容易核对某个组有多少输入。对于更大数据可以讨论其他策略，但应先理解当前实现保存了哪些信息和需要多少空间。</p>
+<ol start="19">
+<li><strong>均值含义</strong></li>
+</ol>
+<p>均值描述本次样本的中心，不说明一天所有时段的完整情况。报告保留数量和极值，让读者知道均值来自怎样的范围。教程用两条读数演示计算，再提醒实际采样时间也可能影响地点之间的比较。</p>
+<ol start="20">
+<li><strong>空报告</strong></li>
+</ol>
+<p>空报告没有伪造地点，也没有制造零值行，调用者可以据此显示没有记录。这个约定让正常空输入与计算错误保持可区分。正文用完整句子解释返回内容，避免阅读者看到空列表就误以为程序一定失败。</p>
+<ol start="21">
+<li><strong>输出排序</strong></li>
+</ol>
+<p>输出按地点字符串排序，使相同输入集合在不同到达顺序下仍有稳定展示。排序并不改变每组读数含义，只改变报告行的排列。教程明确这个层次，帮助读者把展示需求与统计计算分开复核。</p>
+<ol start="22">
+<li><strong>浮点展示</strong></li>
+</ol>
+<p>输出保留两位小数只是展示选择，不会提高原始测量精度。报告内部仍保留计算结果，调用者应根据数据来源决定如何展示。正文强调显示格式与数据质量的区别，防止整齐的小数位给人不恰当的确定感。</p>
+<ol start="23">
+<li><strong>不变记录</strong></li>
+</ol>
+<p>冻结的数据记录减少示例中意外修改字段的可能，但列表和分组仍是另外的对象。教程沿对象实际使用方式说明责任，不把一个装饰器当成整个程序不可变的证明。审阅时仍需检查每个容器如何被创建和传递。</p>
+<ol start="24">
+<li><strong>边界复查</strong></li>
+</ol>
+<p>复查选择空输入、单地点单读数和多个地点交错输入三种情形。每种情形都能手工写出预期结果，帮助确认数量与顺序。教程结束后读者仍有明确检查路径，而不是只有一段看起来能够运行的代码。</p>
+<h2>三、在扩展前保留约定</h2>
+<p>示例假设读数已经是适合计算的有限数值。如果入口允许任意字符串、无穷大或缺失字段，需要先定义清洗与拒绝规则。把这层约定写清楚，比在均值函数外面增加一个无法解释的异常捕获更有帮助。</p>
+<p>最后检查缩进层级：分组循环、地点循环和输出循环承担不同工作。围栏结束后，普通正文不应继续呈现为代码。报告的目的不是制造更多数字，而是让每个数字都能回到原始记录与计算范围。</p>
+<p>END_18</p>
+</article><script>
+window.referenceReady=false;
+window.marklineReference=function(){
+ const root=document.getElementById('content');
+ const list=s=>Array.from(root.querySelectorAll(s));
+ const text=e=>e.textContent;
+ return {text:text(root),headings:list('h1,h2,h3,h4,h5,h6').map(e=>({title:text(e),level:Number(e.tagName[1])})),
+ codes:list('pre>code').map(e=>({language:(e.className.match(/language-(\S+)/)||[])[1]||'',text:text(e)})),
+ links:list('a[href]').map(e=>({text:text(e),url:e.getAttribute('href')})),
+ images:list('img').map(e=>({alt:e.alt,complete:e.complete&&e.naturalWidth>0,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height})),
+ tasks:list('input[type=checkbox]').map(e=>({checked:e.checked})),tables:list('table').length,
+ blocks:Array.from(root.children).map(e=>({tag:e.tagName.toLowerCase(),text:text(e),top:e.getBoundingClientRect().top+scrollY,bottom:e.getBoundingClientRect().bottom+scrollY})),
+ height:Math.max(root.scrollHeight,document.documentElement.scrollHeight),width:root.getBoundingClientRect().width};
+};
+Promise.all(Array.from(document.images).map(e=>e.complete?Promise.resolve():new Promise(r=>{e.onload=r;e.onerror=r})))
+ .then(()=>document.fonts.ready).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.referenceReady=true})));
+</script></body></html>

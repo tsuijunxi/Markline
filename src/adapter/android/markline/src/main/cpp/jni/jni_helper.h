@@ -43,6 +43,7 @@ public:
     void putBoolean(const std::string& key, bool value) const;
     void putLong(const std::string& key, jlong value) const;
     void putString(const std::string& key, const std::string& value) const;
+    void putStringArray(const std::string& key, const std::vector<std::string>& values) const;
     void putIntArray(const std::string& key, const std::vector<int>& values) const;
     void putDoubleArray(const std::string& key, const std::vector<double>& values) const;
 

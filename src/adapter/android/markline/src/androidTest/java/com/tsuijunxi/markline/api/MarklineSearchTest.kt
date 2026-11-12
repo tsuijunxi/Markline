@@ -11,6 +11,8 @@ package com.tsuijunxi.markline.api
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.text.TextPaint
 import android.util.TypedValue
 import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,14 +28,17 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class MarklineSearchTest {
-    @Test fun codeGeometryUsesTheSameGenericMonospaceFamilyAsThePainter() {
+    @Test fun codeGeometryPreservesFractionalMonospaceAdvances() {
         val body = "M".repeat(64)
-        val font = com.tsuijunxi.markline.native_.graphic.Font.create("monospace", 0, 16f)
-        val charWidth = com.tsuijunxi.markline.native_.graphic.TextLayout.getBounds("M", font).w
+        val font = com.tsuijunxi.markline.native_.graphic.Font.create("monospace", 0, kotlin.math.round(16f * 0.9f))
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG)
+        paint.typeface = font.getTypeface()
+        paint.textSize = font.getSize()
+        val measuredWidth = paint.measureText(body)
         build("```text\n$body\n```", MarklineStyle(showsCodeBlockLineNumbers = false)).use { document ->
             val block = document.getCodeBlocks().single()
-            assertEquals(charWidth * 0.9f * body.length, block.contentWidth, 0.1f)
-            assertEquals(charWidth * 0.9f * body.length, document.findText(body).single().fragments.single().width, 0.1f)
+            assertEquals(kotlin.math.ceil(measuredWidth), block.contentWidth, 0.1f)
+            assertEquals(measuredWidth, document.findText(body).single().fragments.single().width, 0.1f)
         }
     }
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()

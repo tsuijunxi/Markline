@@ -47,6 +47,7 @@ struct AndroidGlyphDrawRequest {
     std::string stableFontId;
     uint64_t fontGeneration = 0;
     int fontSize = 0;
+    int fontStyle = 0;
     std::vector<uint32_t> glyphIds;
     std::vector<float> positions;
     bool containsColorGlyphs = false;

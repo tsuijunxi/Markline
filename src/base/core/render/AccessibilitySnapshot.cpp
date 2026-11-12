@@ -117,6 +117,8 @@ static AccessibilityNode makeAccessibilityNode(const FrameRenderItem& item) {
     node.interactive = item.role != HitRegionRoleNone;
     node.url = item.url;
     node.label = item.accessibilityLabel.empty() ? item.text : item.accessibilityLabel;
+    if (!item.imageResourceId.empty()) node.imageResourceIds.push_back(item.imageResourceId);
+    else if (item.role == HitRegionRoleImage && !item.url.empty()) node.imageResourceIds.push_back(item.url);
     node.checked = item.taskMark == "x" || item.taskMark == "X";
     node.actions = actionsForNode(node);
     return node;
@@ -131,6 +133,11 @@ static FrameRect unionRect(const FrameRect& left, const FrameRect& right) {
 }
 
 static void mergeReadingNode(AccessibilityNode& target, const AccessibilityNode& fragment) {
+    for (const auto& resource : fragment.imageResourceIds) {
+        if (std::find(target.imageResourceIds.begin(), target.imageResourceIds.end(), resource) == target.imageResourceIds.end()) {
+            target.imageResourceIds.push_back(resource);
+        }
+    }
     target.rect = unionRect(target.rect, fragment.rect);
     if (target.sourceRange.isValid() && fragment.sourceRange.isValid()) {
         target.sourceRange.start = std::min(target.sourceRange.start, fragment.sourceRange.start);

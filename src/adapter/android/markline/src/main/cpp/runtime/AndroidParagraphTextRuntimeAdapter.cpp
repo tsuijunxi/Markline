@@ -23,7 +23,8 @@ FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(const Androi
         : bidi.resolve(input.item.text, input.item.sourceRange);
     result.usedFriBidi = FriBidiResolver::available();
     result.usedRealShaping = true;
-    result.completeTextCoverage = input.rangesContinuous && input.allScalarsCovered;
+    result.completeTextCoverage = input.rangesContinuous && input.allScalarsMapped;
+    result.missingGlyphCount = input.missingGlyphCount;
 
     auto validBidiRun = [&input](const BidiRun& run) {
         return run.textStart < run.textEnd && run.textEnd <= input.item.text.size() && (!input.item.sourceRange.isValid() || run.sourceRange.isValid());

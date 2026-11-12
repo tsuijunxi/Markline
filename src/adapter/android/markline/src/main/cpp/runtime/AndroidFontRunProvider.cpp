@@ -126,7 +126,7 @@ AndroidFontRunProviderResult AndroidFontRunProvider::build(const InlineItem& ite
                               result.runs.back().font.stableFontId == resolution.selectedFont.stableFontId && result.runs.back().script == scriptRun->script &&
                               result.runs.back().language == scriptRun->language && result.runs.back().direction == direction &&
                               result.runs.back().embeddingLevel == embeddingLevel;
-        if (canMerge) {
+        if (canMerge && result.runs.back().usedNotdefFallback == resolution.usedNotdefFallback) {
             result.runs.back().textEnd = record.utf8End;
             result.runs.back().sourceRange = offsetSourceRange(item.sourceRange, result.runs.back().textStart, result.runs.back().textEnd);
         } else {
@@ -139,11 +139,16 @@ AndroidFontRunProviderResult AndroidFontRunProvider::build(const InlineItem& ite
             run.embeddingLevel = embeddingLevel;
             run.language = scriptRun->language;
             run.font = resolution.selectedFont;
+            run.usedNotdefFallback = resolution.usedNotdefFallback;
             result.runs.push_back(std::move(run));
         }
     }
 
+    result.allScalarsMapped = !result.runs.empty();
     result.allScalarsCovered = !result.runs.empty();
+    for (const AndroidFontShapingRun& run : result.runs) {
+        result.allScalarsCovered = result.allScalarsCovered && !run.usedNotdefFallback;
+    }
     result.rangesContinuous = !result.runs.empty();
     size_t cursor = 0;
     result.allRunsShaped = !result.runs.empty();
@@ -157,13 +162,21 @@ AndroidFontRunProviderResult AndroidFontRunProvider::build(const InlineItem& ite
         run.shaping = AndroidOwnedFontShaper::shape(run.font, item.text.substr(run.textStart, run.textEnd - run.textStart), runOptions,
                                                UnicodeTextPreparer::scriptName(run.script), run.sourceRange);
         result.allRunsShaped = result.allRunsShaped && run.shaping.ready();
+        if (run.usedNotdefFallback) {
+            for (auto& glyph : run.shaping.shapedRun.glyphs) {
+                if (glyph.glyphId == 0) {
+                    glyph.notdefFallback = true;
+                    ++result.missingGlyphCount;
+                }
+            }
+        }
         if (!run.shaping.ready()) result.issues.push_back(run.shaping.diagnostic);
         cursor = run.textEnd;
     }
     result.rangesContinuous = result.rangesContinuous && cursor == item.text.size();
     if (!result.allRunsShaped) result.failureKind = AndroidFontRunFailureKind::ShapingFailed;
     else if (!result.rangesContinuous) result.failureKind = AndroidFontRunFailureKind::RangeDiscontinuity;
-    result.ready = result.allScalarsCovered && result.rangesContinuous && result.allRunsShaped && result.issues.empty();
+    result.ready = result.allScalarsMapped && result.rangesContinuous && result.allRunsShaped && result.issues.empty();
     return result;
 }
 

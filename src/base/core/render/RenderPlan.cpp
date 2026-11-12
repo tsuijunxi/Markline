@@ -247,6 +247,7 @@ bool FrameRenderCommand::canRenderDirectly() const {
 
 
 std::string RenderCommandFactory::resourceId(const FrameRenderItem& item) {
+    if (!item.imageResourceId.empty()) return item.imageResourceId;
     if (!item.url.empty()) return item.url;
     std::ostringstream out;
     out << "frame:" << item.id;
@@ -259,12 +260,12 @@ std::string RenderCommandFactory::resourceId(const FrameRenderItem& item) {
 ResourceSizingRequest RenderCommandFactory::resourceSizing(const FrameRenderItem& item) {
     ResourceSizingRequest request;
     request.resourceId = resourceId(item);
-    request.kind = item.role == HitRegionRoleImage ? ResourceSizingKind::Image : ResourceSizingKind::CustomView;
+    request.kind = !item.imageResourceId.empty() || item.role == HitRegionRoleImage ? ResourceSizingKind::Image : ResourceSizingKind::CustomView;
     request.placeholderSize.width = item.rect.width;
     request.placeholderSize.height = item.rect.height;
     request.placeholderSize.depth = 0.0;
     request.sourceRange = item.sourceRange;
-    request.url = item.url;
+    request.url = item.imageResourceId.empty() ? item.url : item.imageResourceId;
     return request;
 }
 

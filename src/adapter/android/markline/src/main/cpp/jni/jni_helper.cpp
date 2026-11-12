@@ -271,4 +271,16 @@ void JNIMapWriter::putIntArray(const std::string& key, const std::vector<int>& v
     putObject(key, array.get());
 }
 
+void JNIMapWriter::putStringArray(const std::string& key, const std::vector<std::string>& values) const {
+    JniScopedLocalRef<jclass> type(env_, env_->FindClass("java/lang/String"));
+    if (!type.get()) return;
+    JniScopedLocalRef<jobjectArray> array(env_, env_->NewObjectArray(static_cast<jsize>(values.size()), type.get(), nullptr));
+    if (!array.get()) return;
+    for (size_t index = 0; index < values.size(); ++index) {
+        JniScopedLocalRef<jstring> value(env_, JNIValueBridge::toJavaString(env_, values[index]));
+        env_->SetObjectArrayElement(array.get(), static_cast<jsize>(index), value.get());
+    }
+    putObject(key, array.get());
+}
+
 } // namespace md

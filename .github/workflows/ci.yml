@@ -91,10 +91,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          sudo chown "$(id -un)" /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 29
           arch: x86_64
           profile: pixel_2
+          disable-linux-hw-accel: false
           disable-animations: true
           script: JAVA_HOME="${{ steps.build-java.outputs.path }}" scripts/ci_android_instrumentation.sh

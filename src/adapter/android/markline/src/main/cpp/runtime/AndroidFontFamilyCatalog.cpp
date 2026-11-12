@@ -58,6 +58,10 @@ size_t preferredFamilyRank(const AndroidFontCatalogFace& face, const std::vector
     return preferredFamilies.size();
 }
 
+bool isGenericSans(const std::string& family) {
+    return family == "sans" || family == "sans-serif" || family == "system";
+}
+
 struct RankedFace {
     AndroidFontCatalogCandidate candidate;
     int tier = 0;
@@ -125,11 +129,29 @@ AndroidFontCatalogResult AndroidFontFamilyCatalog::resolve(const AndroidFontCata
         for (const auto& entry : facesByStableId_) snapshot.push_back(entry.second);
     }
 
+    std::string defaultSansFamily;
+    for (const AndroidFontCatalogFace& face : snapshot) {
+        if (face.defaultSans && !face.emoji && face.logicalFamily != "monospace" &&
+            (defaultSansFamily.empty() || face.logicalFamily < defaultSansFamily)) defaultSansFamily = face.logicalFamily;
+    }
+    std::vector<std::string> preferredFamilies = request.preferredFamilies;
+    bool genericSansRequested = false;
+    bool monospaceRequested = false;
+    for (std::string& family : preferredFamilies) {
+        family = normalizeFamily(family);
+        monospaceRequested = monospaceRequested || family == "monospace";
+        if (isGenericSans(family)) {
+            genericSansRequested = true;
+            if (!defaultSansFamily.empty()) family = defaultSansFamily;
+        }
+    }
+
     std::vector<RankedFace> ranked;
     for (const AndroidFontCatalogFace& face : snapshot) {
+        if (face.logicalFamily == "monospace" && !monospaceRequested) continue;
         RankedFace item;
         item.candidate.face = face;
-        item.familyRank = preferredFamilyRank(face, request.preferredFamilies);
+        item.familyRank = preferredFamilyRank(face, preferredFamilies);
         item.candidate.preferredFamilyMatch = item.familyRank < request.preferredFamilies.size();
         item.candidate.scriptMatch = containsNormalized(face.scripts, script, false);
         item.candidate.localeMatch = containsNormalized(face.locales, locale, true);
@@ -138,8 +160,14 @@ AndroidFontCatalogResult AndroidFontFamilyCatalog::resolve(const AndroidFontCata
 
         const bool explicitScriptMismatch = !script.empty() && !face.scripts.empty() && !item.candidate.scriptMatch;
         if (item.candidate.preferredFamilyMatch && !explicitScriptMismatch) {
-            item.tier = 0;
+            const bool genericMatch = isGenericSans(normalizeFamily(request.preferredFamilies[item.familyRank]));
+            item.tier = genericMatch && !item.candidate.exactStyleMatch ? 20 : 0;
             item.candidate.reason = item.candidate.exactStyleMatch ? AndroidFontMatchReason::PreferredFamilyExactStyle : AndroidFontMatchReason::PreferredFamilyNearestStyle;
+        } else if (genericSansRequested && !face.emoji && item.candidate.scriptMatch && item.candidate.exactStyleMatch) {
+            // Use an actual proportional bold/italic face before approximating
+            // a generic sans request with the default family's regular face.
+            item.tier = 10;
+            item.candidate.reason = item.candidate.localeMatch ? AndroidFontMatchReason::LocaleScriptFallback : AndroidFontMatchReason::ScriptFallback;
         } else if (item.candidate.localeMatch && (script.empty() || item.candidate.scriptMatch)) {
             item.tier = 100;
             item.candidate.reason = AndroidFontMatchReason::LocaleScriptFallback;

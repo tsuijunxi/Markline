@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C01103010000000000000007 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C01103010000000000000008 /* QuartzCore.framework */; };
+		C01103010000000000000005 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C01103010000000000000006 /* WebKit.framework */; };
+		C01103010000000000000001 /* MarklineRenderCorpusXCTest.mm in Sources */ = {isa = PBXBuildFile; fileRef = C01103010000000000000002 /* MarklineRenderCorpusXCTest.mm */; };
+		C01103010000000000000003 /* render_corpus in Resources */ = {isa = PBXBuildFile; fileRef = C01103010000000000000004 /* render_corpus */; };
 		C01102010000000000000001 /* MLSceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = C01102010000000000000002 /* MLSceneDelegate.m */; };
 		6003F58E195388D20070C39A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58D195388D20070C39A /* Foundation.framework */; };
 		6003F590195388D20070C39A /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58F195388D20070C39A /* CoreGraphics.framework */; };
@@ -46,6 +50,10 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		C01103010000000000000008 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = wrapper.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
+		C01103010000000000000006 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
+		C01103010000000000000002 /* MarklineRenderCorpusXCTest.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MarklineRenderCorpusXCTest.mm; sourceTree = "<group>"; };
+		C01103010000000000000004 /* render_corpus */ = {isa = PBXFileReference; lastKnownFileType = folder; name = render_corpus; path = ../../../scripts/tests/render_corpus; sourceTree = "<group>"; };
 		C01102010000000000000002 /* MLSceneDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MLSceneDelegate.m; sourceTree = "<group>"; };
 		C01102010000000000000003 /* MLSceneDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLSceneDelegate.h; sourceTree = "<group>"; };
 		00B4030488902E015798D4EA /* Pods-Markline_Example-Markline_Tests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Example-Markline_Tests.release.xcconfig"; path = "Target Support Files/Pods-Markline_Example-Markline_Tests/Pods-Markline_Example-Markline_Tests.release.xcconfig"; sourceTree = "<group>"; };
@@ -110,6 +118,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C01103010000000000000007 /* QuartzCore.framework in Frameworks */,
+				C01103010000000000000005 /* WebKit.framework in Frameworks */,
 				6003F5B0195388D20070C39A /* XCTest.framework in Frameworks */,
 				6003F5B2195388D20070C39A /* UIKit.framework in Frameworks */,
 				6003F5B1195388D20070C39A /* Foundation.framework in Frameworks */,
@@ -144,6 +154,8 @@
 		6003F58C195388D20070C39A /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				C01103010000000000000008 /* QuartzCore.framework */,
+				C01103010000000000000006 /* WebKit.framework */,
 				6003F58D195388D20070C39A /* Foundation.framework */,
 				6003F58F195388D20070C39A /* CoreGraphics.framework */,
 				6003F591195388D20070C39A /* UIKit.framework */,
@@ -199,6 +211,8 @@
 			isa = PBXGroup;
 			children = (
 				A1669B010000000000000002 /* MarklineRenderingXCTest.mm */,
+				C01103010000000000000002 /* MarklineRenderCorpusXCTest.mm */,
+				C01103010000000000000004 /* render_corpus */,
 				6003F5B6195388D20070C39A /* Supporting Files */,
 			);
 			path = Tests;
@@ -339,6 +353,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				6003F5BA195388D20070C39A /* InfoPlist.strings in Resources */,
+				C01103010000000000000003 /* render_corpus in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -432,6 +447,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1669B010000000000000001 /* MarklineRenderingXCTest.mm in Sources */,
+				C01103010000000000000001 /* MarklineRenderCorpusXCTest.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

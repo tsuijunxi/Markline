@@ -10,8 +10,15 @@
 
 #include "HarfBuzzTextShaper.h"
 
+#include <limits>
+#include <memory>
 #include <sstream>
 #include <utility>
+
+#ifdef MARKLINE_HAS_HARFBUZZ
+#include "hb.h"
+#include "hb-ot.h"
+#endif
 
 namespace md {
 namespace {
@@ -63,10 +70,70 @@ int unitsPerEmForFace(const std::vector<uint8_t>& bytes, unsigned int faceIndex,
     return 0;
 }
 
+bool probeCoverage(const std::vector<uint8_t>& bytes, unsigned int faceIndex, unsigned int& glyphCount, std::string& diagnostic) {
+    glyphCount = 0;
+    diagnostic = "Android font coverage probe requires real HarfBuzz";
+#ifdef MARKLINE_HAS_HARFBUZZ
+    if (bytes.size() > std::numeric_limits<unsigned int>::max()) return false;
+    using Blob = std::unique_ptr<hb_blob_t, decltype(&hb_blob_destroy)>;
+    using Face = std::unique_ptr<hb_face_t, decltype(&hb_face_destroy)>;
+    using Font = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>;
+    using Set = std::unique_ptr<hb_set_t, decltype(&hb_set_destroy)>;
+    Blob blob(hb_blob_create(reinterpret_cast<const char*>(bytes.data()), static_cast<unsigned int>(bytes.size()),
+        HB_MEMORY_MODE_READONLY, nullptr, nullptr), hb_blob_destroy);
+    Face face(hb_face_create(blob.get(), faceIndex), hb_face_destroy);
+    glyphCount = hb_face_get_glyph_count(face.get());
+    diagnostic = "Android font maxp has no usable glyph count";
+    if (glyphCount == 0) return false;
+
+    Blob maxp(hb_face_reference_table(face.get(), HB_TAG('m', 'a', 'x', 'p')), hb_blob_destroy);
+    unsigned int length = 0;
+    const auto* data = reinterpret_cast<const uint8_t*>(hb_blob_get_data(maxp.get(), &length));
+    if (!data || length < 6) return false;
+    const uint32_t version = (static_cast<uint32_t>(data[0]) << 24) | (static_cast<uint32_t>(data[1]) << 16) |
+        (static_cast<uint32_t>(data[2]) << 8) | data[3];
+    const unsigned int declaredCount = (static_cast<unsigned int>(data[4]) << 8) | data[5];
+    if ((version != 0x00005000 && version != 0x00010000) || (version == 0x00010000 && length < 32) ||
+        declaredCount != glyphCount) return false;
+
+    Blob cmap(hb_face_reference_table(face.get(), HB_TAG('c', 'm', 'a', 'p')), hb_blob_destroy);
+    diagnostic = "Android font cmap is missing, malformed or has no supported nominal mappings";
+    data = reinterpret_cast<const uint8_t*>(hb_blob_get_data(cmap.get(), &length));
+    if (!data || length < 4 || data[0] != 0 || data[1] != 0) return false;
+    const unsigned int recordCount = (static_cast<unsigned int>(data[2]) << 8) | data[3];
+    if (recordCount == 0 || recordCount > (length - 4) / 8) return false;
+
+    // Collection uses HarfBuzz's sanitized, supported nominal cmap. Non-null
+    // blob/face handles and a shaped glyph 0 do not establish usable coverage.
+    Set unicodes(hb_set_create(), hb_set_destroy);
+    hb_face_collect_unicodes(face.get(), unicodes.get());
+    if (!hb_set_allocation_successful(unicodes.get()) || hb_set_is_empty(unicodes.get())) return false;
+    Font font(hb_font_create(face.get()), hb_font_destroy);
+    hb_ot_font_set_funcs(font.get());
+    bool hasMapping = false;
+    hb_codepoint_t scalar = HB_SET_VALUE_INVALID;
+    while (hb_set_next(unicodes.get(), &scalar)) {
+        hb_codepoint_t glyph = 0;
+        if (!hb_font_get_nominal_glyph(font.get(), scalar, &glyph) || glyph == 0) continue;
+        if (glyph >= glyphCount) {
+            diagnostic = "Android font cmap references a glyph outside maxp glyph count";
+            return false;
+        }
+        hasMapping = true;
+    }
+    return hasMapping;
+#else
+    (void)bytes;
+    (void)faceIndex;
+    return false;
+#endif
+}
+
 }
 
 bool AndroidOwnedFontBlob::ready() const {
-    return status == AndroidAssetFontStatus::Ready && storage && !storage->empty() && !stableFontId.empty() && unitsPerEm > 0;
+    return status == AndroidAssetFontStatus::Ready && storage && !storage->empty() && !stableFontId.empty() && unitsPerEm > 0 &&
+        glyphCount > 0 && coverageProbeReady;
 }
 
 HarfBuzzFontBlob AndroidOwnedFontBlob::harfBuzzBlob() const {
@@ -102,6 +169,11 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
     result.unitsPerEm = unitsPerEmForFace(bytes, request.faceIndex, &result.status);
     if (result.status != AndroidAssetFontStatus::Ready) {
         result.diagnostic = "Android asset is not a usable SFNT face";
+        return result;
+    }
+    result.coverageProbeReady = probeCoverage(bytes, request.faceIndex, result.glyphCount, result.diagnostic);
+    if (!result.coverageProbeReady) {
+        result.status = AndroidAssetFontStatus::InvalidCoverage;
         return result;
     }
     {

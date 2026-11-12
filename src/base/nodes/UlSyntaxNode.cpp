@@ -30,21 +30,7 @@ SyntaxNodeType UlSyntaxNode::getNodeType() {
 }
 
 std::string UlSyntaxNode::getRawContent() {
-    std::string result;
-    for (int i = 0; i < mChildren.size(); ++i) {
-        auto& node = mChildren[i];
-        if (!node) continue;
-        result += "\n- ";
-
-        for (auto &n: node->mChildren) {
-            if (n) result += n->getName();
-        }
-
-        if (i == mChildren.size() - 1) {
-            result += "\n";
-        }
-    }
-    return result;
+    return SyntaxNode::getRawContent();
 }
 
 NodeCode UlSyntaxNode::getNodeCode() {

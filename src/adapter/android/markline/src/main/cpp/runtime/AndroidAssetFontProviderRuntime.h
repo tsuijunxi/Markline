@@ -25,7 +25,8 @@ enum class AndroidAssetFontStatus {
     ReaderUnavailable,
     ReadFailed,
     InvalidSfnt,
-    InvalidFaceIndex
+    InvalidFaceIndex,
+    InvalidCoverage
 };
 
 struct AndroidOwnedFontBlob {
@@ -35,6 +36,8 @@ struct AndroidOwnedFontBlob {
     std::shared_ptr<const std::vector<uint8_t>> storage;
     unsigned int faceIndex = 0;
     int unitsPerEm = 0;
+    unsigned int glyphCount = 0;
+    bool coverageProbeReady = false;
     bool cacheHit = false;
     std::string diagnostic;
 

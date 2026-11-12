@@ -1,0 +1,143 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=360,initial-scale=1"><meta name="referrer" content="no-referrer"><title>字符校样员的转义练习簿</title><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}
+body{width:360px;font:16px/1.35 -apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif;letter-spacing:0}
+article{width:100%;overflow-wrap:break-word}p{margin:0 0 12px}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:20px 0 12px}
+h1{font-size:32px}h2{font-size:24px}h3{font-size:20px}h4{font-size:18px}h5{font-size:16px}h6{font-size:14px}
+ul,ol{padding-left:24px;margin:8px 0 12px}li>p{margin-bottom:8px}blockquote{margin:12px 0;padding-left:12px;border-left:3px solid #adb5bd;color:#495057}
+a{color:#4263eb}img{display:inline-block;max-width:100%}img:not([height]){height:auto}pre{display:block;overflow:auto;white-space:pre;background:#f1f3f5;padding:12px;margin:12px 0}
+code{font-family:Menlo,monospace;font-size:14px}table{display:block;overflow:auto;width:max-content;max-width:100%;border-collapse:collapse;margin:12px 0}
+th,td{border:1px solid #dee2e6;padding:8px;text-align:left}th{background:#f1f3f5}hr{margin:16px 0;border:0;border-top:1px solid #adb5bd}
+.task-list-item{list-style-type:none}.task-list-item-checkbox{margin-right:6px}[hidden]{display:none!important}
+</style></head><body><article id="content"><p>START_09</p>
+<h1>字符校样员的转义练习簿</h1>
+<p>校样员每天会遇到两种看起来相同却来源不同的文本：作者想显示的字符，以及标记语言用来控制结构的字符。这本练习簿把二者放回句子，要求读者根据上下文分辨。正文中的 &amp; 表示连接符，&lt; 与 &gt; 表示尖括号，&quot;引号&quot;与 '单引号' 仍然服务于一句完整的话。</p>
+<h2>实体不是装饰</h2>
+<p>数字实体 A、B 和 中 应当形成普通可见字符。版权样本 ©、注册样本 ® 与不换行空格 A B 分别出现在解释句中。二次转义的 &amp;lt; 保留另一层含义，不能在一次渲染里被无限解码成结构标记。</p>
+<h2>标点保留原样</h2>
+<p>*这不是斜体*，_这也不是下划线强调_，# 这一段并非标题。[方括号]不会自动成为链接，&gt; 这个符号不打开引用。反斜杠本身可写作 \，而文件路径在代码中写为 <code>C:\\drafts\\proof.txt</code>，用于观察普通转义和代码内容的区别。</p>
+<p>字面 HTML 用 &lt;panel&gt;note&lt;/panel&gt; 表达，它描述一个字符串，不要求浏览器创建元素。代码跨度里则保留 <code>&lt;panel&gt;note&lt;/panel&gt;</code>，其中的尖括号不应改变段落结构。含反引号的代码使用双重分隔：<code>a `quoted` word</code>，前后仍有普通文字。</p>
+<ul>
+<li>列表内容显示竖线 a|b。</li>
+<li>列表内容显示感叹号 ! 与圆括号 (draft)。</li>
+<li>列表内容显示波浪号 ~，而 <code>&amp;amp;</code> 在代码内保留源写法。</li>
+</ul>
+<ol>
+<li>
+<p><strong>&amp; 的连接作用</strong></p>
+<p>商店名称包含连接符，资料字段也用它连接两个条件。校对者先确认作者想表达哪个名字，再检查实体解码后的可见结果。不能因为相同符号出现在不同语境里，就把所有源字符串统一替换成一种写法。</p>
+</li>
+<li>
+<p><strong>&lt; 的字面含义</strong></p>
+<p>说明书使用尖括号表示占位字段，这些字段应当作为文字展示。编辑在正文和代码跨度中分别试排，确认读者不会误认为内容消失。若需要比较源写法与显示结果，就用完整解释句交代二者关系。</p>
+</li>
+<li>
+<p><strong>B 的数字形式</strong></p>
+<p>十六进制实体用于验证字符解码，周围段落则保持自然叙述。校对者记录实体对应的字符，不把编码形式本身当作排版宽度。原始资料保存源文本，以便未来改变显示系统时仍能复查处理过程。</p>
+</li>
+<li>
+<p><strong>A B 的连接边界</strong></p>
+<p>不换行空格把两个短字段保持在一起，适合观察窄列中的行尾行为。说明文字继续提供普通断行机会，避免整段都成为不可拆分的一行。编辑比较这处连接与普通空格的差异，并保留作者原先的意图。</p>
+</li>
+<li>
+<p><strong>*字面星号*</strong></p>
+<p>星号在此属于待展示内容，不应该打开斜体。校样员读到转义字符后继续检查句末，确认样式没有延伸到下一段。源文本和显示文本分别核对，既检查符号出现，也检查它没有意外改变邻近文字。</p>
+</li>
+<li>
+<p><strong><code>&amp;amp;</code> 源串</strong></p>
+<p>代码跨度展示实体的源写法，读者应当看到包含分号的完整字符串。正文随后说明它在普通文本中的用途，让两种展示互相参照。校对不依赖搜索截图中的单个符号，而是把整句内容复制出来再次确认。</p>
+</li>
+<li>
+<p><strong>&amp;lt; 的层次</strong></p>
+<p>二次转义只应解开当前一层，让剩余内容继续作为文字存在。编辑用它说明资料经过不同导出步骤时可能出现的情况。观察结果与源文件并列保存，避免重复处理时把原本安全的示例变成结构标签。</p>
+</li>
+<li>
+<p><strong>[保留括号]</strong></p>
+<p>括号只是手写备注的一部分，后面没有链接目标。转义练习同时保留正常链接样式的对照，帮助发现误解析。长段落跨过多次折行后仍回到普通文本，段落末尾没有悬挂的标记影响后续标题。</p>
+</li>
+<li>
+<p><strong>&amp; 的连接作用</strong></p>
+<p>商店名称包含连接符，资料字段也用它连接两个条件。校对者先确认作者想表达哪个名字，再检查实体解码后的可见结果。不能因为相同符号出现在不同语境里，就把所有源字符串统一替换成一种写法。</p>
+</li>
+<li>
+<p><strong>&lt; 的字面含义</strong></p>
+</li>
+</ol>
+<p>说明书使用尖括号表示占位字段，这些字段应当作为文字展示。编辑在正文和代码跨度中分别试排，确认读者不会误认为内容消失。若需要比较源写法与显示结果，就用完整解释句交代二者关系。</p>
+<ol start="11">
+<li><strong>B 的数字形式</strong></li>
+</ol>
+<p>十六进制实体用于验证字符解码，周围段落则保持自然叙述。校对者记录实体对应的字符，不把编码形式本身当作排版宽度。原始资料保存源文本，以便未来改变显示系统时仍能复查处理过程。</p>
+<ol start="12">
+<li><strong>A B 的连接边界</strong></li>
+</ol>
+<p>不换行空格把两个短字段保持在一起，适合观察窄列中的行尾行为。说明文字继续提供普通断行机会，避免整段都成为不可拆分的一行。编辑比较这处连接与普通空格的差异，并保留作者原先的意图。</p>
+<p>MIDDLE_09</p>
+<ol start="13">
+<li><strong>*字面星号*</strong></li>
+</ol>
+<p>星号在此属于待展示内容，不应该打开斜体。校样员读到转义字符后继续检查句末，确认样式没有延伸到下一段。源文本和显示文本分别核对，既检查符号出现，也检查它没有意外改变邻近文字。</p>
+<ol start="14">
+<li><strong><code>&amp;amp;</code> 源串</strong></li>
+</ol>
+<p>代码跨度展示实体的源写法，读者应当看到包含分号的完整字符串。正文随后说明它在普通文本中的用途，让两种展示互相参照。校对不依赖搜索截图中的单个符号，而是把整句内容复制出来再次确认。</p>
+<ol start="15">
+<li><strong>&amp;lt; 的层次</strong></li>
+</ol>
+<p>二次转义只应解开当前一层，让剩余内容继续作为文字存在。编辑用它说明资料经过不同导出步骤时可能出现的情况。观察结果与源文件并列保存，避免重复处理时把原本安全的示例变成结构标签。</p>
+<ol start="16">
+<li><strong>[保留括号]</strong></li>
+</ol>
+<p>括号只是手写备注的一部分，后面没有链接目标。转义练习同时保留正常链接样式的对照，帮助发现误解析。长段落跨过多次折行后仍回到普通文本，段落末尾没有悬挂的标记影响后续标题。</p>
+<ol start="17">
+<li><strong>&amp; 的连接作用</strong></li>
+</ol>
+<p>商店名称包含连接符，资料字段也用它连接两个条件。校对者先确认作者想表达哪个名字，再检查实体解码后的可见结果。不能因为相同符号出现在不同语境里，就把所有源字符串统一替换成一种写法。</p>
+<ol start="18">
+<li><strong>&lt; 的字面含义</strong></li>
+</ol>
+<p>说明书使用尖括号表示占位字段，这些字段应当作为文字展示。编辑在正文和代码跨度中分别试排，确认读者不会误认为内容消失。若需要比较源写法与显示结果，就用完整解释句交代二者关系。</p>
+<ol start="19">
+<li><strong>B 的数字形式</strong></li>
+</ol>
+<p>十六进制实体用于验证字符解码，周围段落则保持自然叙述。校对者记录实体对应的字符，不把编码形式本身当作排版宽度。原始资料保存源文本，以便未来改变显示系统时仍能复查处理过程。</p>
+<ol start="20">
+<li><strong>A B 的连接边界</strong></li>
+</ol>
+<p>不换行空格把两个短字段保持在一起，适合观察窄列中的行尾行为。说明文字继续提供普通断行机会，避免整段都成为不可拆分的一行。编辑比较这处连接与普通空格的差异，并保留作者原先的意图。</p>
+<ol start="21">
+<li><strong>*字面星号*</strong></li>
+</ol>
+<p>星号在此属于待展示内容，不应该打开斜体。校样员读到转义字符后继续检查句末，确认样式没有延伸到下一段。源文本和显示文本分别核对，既检查符号出现，也检查它没有意外改变邻近文字。</p>
+<ol start="22">
+<li><strong><code>&amp;amp;</code> 源串</strong></li>
+</ol>
+<p>代码跨度展示实体的源写法，读者应当看到包含分号的完整字符串。正文随后说明它在普通文本中的用途，让两种展示互相参照。校对不依赖搜索截图中的单个符号，而是把整句内容复制出来再次确认。</p>
+<ol start="23">
+<li><strong>&amp;lt; 的层次</strong></li>
+</ol>
+<p>二次转义只应解开当前一层，让剩余内容继续作为文字存在。编辑用它说明资料经过不同导出步骤时可能出现的情况。观察结果与源文件并列保存，避免重复处理时把原本安全的示例变成结构标签。</p>
+<ol start="24">
+<li><strong>[保留括号]</strong></li>
+</ol>
+<p>括号只是手写备注的一部分，后面没有链接目标。转义练习同时保留正常链接样式的对照，帮助发现误解析。长段落跨过多次折行后仍回到普通文本，段落末尾没有悬挂的标记影响后续标题。</p>
+<h2>装订前的最后核对</h2>
+<p>练习簿没有把所有尖括号替换成同一种来源。作者要显示 <code>&amp;lt;</code> 这五个字符时，需要代码跨度；作者要显示一个小于号时，可以使用 &lt;。这两种要求在画面上有明确区别，校样时必须回到原句判断。</p>
+<p>结束段再次并列 &amp;、&amp;、&amp;，它们在正文中指向同一个可见符号。随后写上 *保留星号* 与 <strong>真正强调</strong>，让最后一页也有足够的邻接条件检查样式边界。</p>
+<p>END_09</p>
+</article><script>
+window.referenceReady=false;
+window.marklineReference=function(){
+ const root=document.getElementById('content');
+ const list=s=>Array.from(root.querySelectorAll(s));
+ const text=e=>e.textContent;
+ return {text:text(root),headings:list('h1,h2,h3,h4,h5,h6').map(e=>({title:text(e),level:Number(e.tagName[1])})),
+ codes:list('pre>code').map(e=>({language:(e.className.match(/language-(\S+)/)||[])[1]||'',text:text(e)})),
+ links:list('a[href]').map(e=>({text:text(e),url:e.getAttribute('href')})),
+ images:list('img').map(e=>({alt:e.alt,complete:e.complete&&e.naturalWidth>0,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height})),
+ tasks:list('input[type=checkbox]').map(e=>({checked:e.checked})),tables:list('table').length,
+ blocks:Array.from(root.children).map(e=>({tag:e.tagName.toLowerCase(),text:text(e),top:e.getBoundingClientRect().top+scrollY,bottom:e.getBoundingClientRect().bottom+scrollY})),
+ height:Math.max(root.scrollHeight,document.documentElement.scrollHeight),width:root.getBoundingClientRect().width};
+};
+Promise.all(Array.from(document.images).map(e=>e.complete?Promise.resolve():new Promise(r=>{e.onload=r;e.onerror=r})))
+ .then(()=>document.fonts.ready).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.referenceReady=true})));
+</script></body></html>

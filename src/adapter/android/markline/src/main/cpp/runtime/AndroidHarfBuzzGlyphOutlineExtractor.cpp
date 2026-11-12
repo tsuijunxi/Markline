@@ -15,6 +15,7 @@ namespace md {
 AndroidGlyphOutline AndroidHarfBuzzGlyphOutlineExtractor::extract(const AndroidOwnedFontBlob& font, uint32_t glyphId) {
     AndroidGlyphOutline result;
     result.glyphId = glyphId;
+    result.fontWeight = font.request.weight;
     if (!font.ready()) {
         result.status = AndroidGlyphOutlineStatus::InvalidOutline;
         return result;

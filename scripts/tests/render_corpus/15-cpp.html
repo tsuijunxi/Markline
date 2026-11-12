@@ -1,0 +1,128 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=360,initial-scale=1"><meta name="referrer" content="no-referrer"><title>C++ 书架目录的值与视图</title><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}
+body{width:360px;font:16px/1.35 -apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif;letter-spacing:0}
+article{width:100%;overflow-wrap:break-word}p{margin:0 0 12px}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:20px 0 12px}
+h1{font-size:32px}h2{font-size:24px}h3{font-size:20px}h4{font-size:18px}h5{font-size:16px}h6{font-size:14px}
+ul,ol{padding-left:24px;margin:8px 0 12px}li>p{margin-bottom:8px}blockquote{margin:12px 0;padding-left:12px;border-left:3px solid #adb5bd;color:#495057}
+a{color:#4263eb}img{display:inline-block;max-width:100%}img:not([height]){height:auto}pre{display:block;overflow:auto;white-space:pre;background:#f1f3f5;padding:12px;margin:12px 0}
+code{font-family:Menlo,monospace;font-size:14px}table{display:block;overflow:auto;width:max-content;max-width:100%;border-collapse:collapse;margin:12px 0}
+th,td{border:1px solid #dee2e6;padding:8px;text-align:left}th{background:#f1f3f5}hr{margin:16px 0;border:0;border-top:1px solid #adb5bd}
+.task-list-item{list-style-type:none}.task-list-item-checkbox{margin-right:6px}[hidden]{display:none!important}
+</style></head><body><article id="content"><p>START_15</p>
+<h1>C++ 书架目录的值与视图</h1>
+<p>目录程序保存书名与架位，并给出按编号查找的简单接口。本篇关注对象寿命和返回值的含义，不把容器名称本身当成正确性的保证。解释文字与含模板尖括号的 C++ 代码交替出现，读者可以从每段说明回到对应声明。</p>
+<h2>一、让目录拥有字符串</h2>
+<pre><code class="language-cpp">#include &lt;algorithm&gt;
+#include &lt;iostream&gt;
+#include &lt;optional&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+struct Entry {
+    int id;
+    std::string title;
+    std::string shelf;
+};
+
+class Catalogue {
+public:
+    explicit Catalogue(std::vector&lt;Entry&gt; entries)
+        : entries_(std::move(entries)) {}
+
+    std::optional&lt;Entry&gt; find(int id) const {
+        const auto it = std::find_if(entries_.begin(), entries_.end(),
+            [id](const Entry&amp; entry) { return entry.id == id; });
+        if (it == entries_.end()) return std::nullopt;
+        return *it;
+    }
+
+private:
+    std::vector&lt;Entry&gt; entries_;
+};
+
+int main() {
+    Catalogue catalogue({{17, &quot;Paper routes&quot;, &quot;A-03&quot;},
+                         {24, &quot;Window notes&quot;, &quot;B-11&quot;}});
+    if (const auto found = catalogue.find(17)) {
+        std::cout &lt;&lt; found-&gt;title &lt;&lt; &quot; @ &quot; &lt;&lt; found-&gt;shelf &lt;&lt; '\n';
+    }
+}
+</code></pre>
+<p><code>std::optional&lt;Entry&gt;</code> 明确表达可能找不到结果。示例返回一个值，让调用者拿到独立副本，避免把内部元素引用的有效期留成隐含条件。这个选择有复制成本，但对小型教学目录容易解释，也便于讨论接口承诺。</p>
+<h2>二、缺少结果时发生什么</h2>
+<ul>
+<li>找到编号，返回完整条目。</li>
+<li>没有找到，返回空结果。</li>
+<li>调用者先检查状态，再访问成员。</li>
+</ul>
+<p>尖括号出现在模板参数里，双冒号出现在限定名称里，箭头出现在成员访问里。它们都是代码内容，不应被解释成 HTML 或引用标记。</p>
+<h3>观察 1：条目所有权</h3>
+<p>条目中的字符串由目录条目自己保存，不依赖传入字符数组继续存在。说明所有权能帮助调用者判断哪些临时对象可以安全使用。教程把这层关系写进正文，避免只凭类型名称推测数据从哪里来、会活多久。</p>
+<h3>观察 2：构造边界</h3>
+<p>构造函数接收条目集合并建立内部状态，之后的查找以这份状态为准。调用者原先的集合怎样变化，不应影响已完成构造的目录。复核代码时沿参数进入成员的路径检查，而不是只看构造后的输出是否正确。</p>
+<h3>观察 3：可选结果</h3>
+<p>可选结果把没有找到变成正常可表达的状态，调用者需要显式判断。目录不为缺失条目随意制造空标题或零编号，因为这些值也可能有业务含义。正文解释缺失路径，帮助读者理解查找失败并非程序必然崩溃。</p>
+<h3>观察 4：条件捕获</h3>
+<p>查找条件只捕获需要的编号，比较发生在每个条目的编号字段上。明确捕获内容有助于审阅依赖，避免条件意外使用其他可变状态。教程保持表达式简短，让读者能把条件与接口参数直接对应起来。</p>
+<h3>观察 5：返回副本</h3>
+<p>返回副本使调用者不必依赖目录内部存储位置，代价是复制条目内容。这个取舍应根据使用规模评估，不能只凭某种写法更短决定。示例先选择容易说明的语义，再把性能问题留作有依据的扩展讨论。</p>
+<h3>观察 6：常量接口</h3>
+<p>查找接口声明为常量成员，表达这次查询不会修改目录的可见状态。它帮助阅读者理解操作目的，但仍需检查实现是否遵守其他生命周期条件。正文把语义和具体路径结合，避免把一个关键字当成所有正确性的证明。</p>
+<h3>观察 7：缺失编号</h3>
+<p>查询不存在的编号时，应走到明确的空结果分支。读者可以手工选择一个新编号，沿条件比较直到末尾，检查调用者没有继续访问成员。这种具体走查比只重复成功示例更能暴露接口说明中的遗漏。</p>
+<h3>观察 8：接口复读</h3>
+<p>复读先问调用者需要什么，再问目录能够承诺什么，最后才讨论实现容器。把问题按这个顺序写出来，可以减少不必要的复杂度。示例结束时仍保留简短代码，让每项承诺都能找到对应实现位置。</p>
+<h3>观察 9：条目所有权</h3>
+<p>条目中的字符串由目录条目自己保存，不依赖传入字符数组继续存在。说明所有权能帮助调用者判断哪些临时对象可以安全使用。教程把这层关系写进正文，避免只凭类型名称推测数据从哪里来、会活多久。</p>
+<h3>观察 10：构造边界</h3>
+<p>构造函数接收条目集合并建立内部状态，之后的查找以这份状态为准。调用者原先的集合怎样变化，不应影响已完成构造的目录。复核代码时沿参数进入成员的路径检查，而不是只看构造后的输出是否正确。</p>
+<h3>观察 11：可选结果</h3>
+<p>可选结果把没有找到变成正常可表达的状态，调用者需要显式判断。目录不为缺失条目随意制造空标题或零编号，因为这些值也可能有业务含义。正文解释缺失路径，帮助读者理解查找失败并非程序必然崩溃。</p>
+<h3>观察 12：条件捕获</h3>
+<p>查找条件只捕获需要的编号，比较发生在每个条目的编号字段上。明确捕获内容有助于审阅依赖，避免条件意外使用其他可变状态。教程保持表达式简短，让读者能把条件与接口参数直接对应起来。</p>
+<p>MIDDLE_15</p>
+<h3>观察 13：返回副本</h3>
+<p>返回副本使调用者不必依赖目录内部存储位置，代价是复制条目内容。这个取舍应根据使用规模评估，不能只凭某种写法更短决定。示例先选择容易说明的语义，再把性能问题留作有依据的扩展讨论。</p>
+<h3>观察 14：常量接口</h3>
+<p>查找接口声明为常量成员，表达这次查询不会修改目录的可见状态。它帮助阅读者理解操作目的，但仍需检查实现是否遵守其他生命周期条件。正文把语义和具体路径结合，避免把一个关键字当成所有正确性的证明。</p>
+<h3>观察 15：缺失编号</h3>
+<p>查询不存在的编号时，应走到明确的空结果分支。读者可以手工选择一个新编号，沿条件比较直到末尾，检查调用者没有继续访问成员。这种具体走查比只重复成功示例更能暴露接口说明中的遗漏。</p>
+<h3>观察 16：接口复读</h3>
+<p>复读先问调用者需要什么，再问目录能够承诺什么，最后才讨论实现容器。把问题按这个顺序写出来，可以减少不必要的复杂度。示例结束时仍保留简短代码，让每项承诺都能找到对应实现位置。</p>
+<h3>观察 17：条目所有权</h3>
+<p>条目中的字符串由目录条目自己保存，不依赖传入字符数组继续存在。说明所有权能帮助调用者判断哪些临时对象可以安全使用。教程把这层关系写进正文，避免只凭类型名称推测数据从哪里来、会活多久。</p>
+<h3>观察 18：构造边界</h3>
+<p>构造函数接收条目集合并建立内部状态，之后的查找以这份状态为准。调用者原先的集合怎样变化，不应影响已完成构造的目录。复核代码时沿参数进入成员的路径检查，而不是只看构造后的输出是否正确。</p>
+<h3>观察 19：可选结果</h3>
+<p>可选结果把没有找到变成正常可表达的状态，调用者需要显式判断。目录不为缺失条目随意制造空标题或零编号，因为这些值也可能有业务含义。正文解释缺失路径，帮助读者理解查找失败并非程序必然崩溃。</p>
+<h3>观察 20：条件捕获</h3>
+<p>查找条件只捕获需要的编号，比较发生在每个条目的编号字段上。明确捕获内容有助于审阅依赖，避免条件意外使用其他可变状态。教程保持表达式简短，让读者能把条件与接口参数直接对应起来。</p>
+<h3>观察 21：返回副本</h3>
+<p>返回副本使调用者不必依赖目录内部存储位置，代价是复制条目内容。这个取舍应根据使用规模评估，不能只凭某种写法更短决定。示例先选择容易说明的语义，再把性能问题留作有依据的扩展讨论。</p>
+<h3>观察 22：常量接口</h3>
+<p>查找接口声明为常量成员，表达这次查询不会修改目录的可见状态。它帮助阅读者理解操作目的，但仍需检查实现是否遵守其他生命周期条件。正文把语义和具体路径结合，避免把一个关键字当成所有正确性的证明。</p>
+<h3>观察 23：缺失编号</h3>
+<p>查询不存在的编号时，应走到明确的空结果分支。读者可以手工选择一个新编号，沿条件比较直到末尾，检查调用者没有继续访问成员。这种具体走查比只重复成功示例更能暴露接口说明中的遗漏。</p>
+<h3>观察 24：接口复读</h3>
+<p>复读先问调用者需要什么，再问目录能够承诺什么，最后才讨论实现容器。把问题按这个顺序写出来，可以减少不必要的复杂度。示例结束时仍保留简短代码，让每项承诺都能找到对应实现位置。</p>
+<h2>三、对照实际需求</h2>
+<p>如果目录规模很大，复制成本可能值得另行讨论；如果目录会修改，视图寿命更需要明确。先写清使用场景，再选择返回值、引用或其他所有权方式，能让性能讨论与正确性讨论落在同一个接口上。</p>
+<p>最后复读构造、查找和调用三处代码，确认每个字符串由谁拥有、查找失败如何表达、调用者何时可以读取结果。教程到这里结束，读者仍可以沿着具体对象的寿命检查每一步。</p>
+<p>END_15</p>
+</article><script>
+window.referenceReady=false;
+window.marklineReference=function(){
+ const root=document.getElementById('content');
+ const list=s=>Array.from(root.querySelectorAll(s));
+ const text=e=>e.textContent;
+ return {text:text(root),headings:list('h1,h2,h3,h4,h5,h6').map(e=>({title:text(e),level:Number(e.tagName[1])})),
+ codes:list('pre>code').map(e=>({language:(e.className.match(/language-(\S+)/)||[])[1]||'',text:text(e)})),
+ links:list('a[href]').map(e=>({text:text(e),url:e.getAttribute('href')})),
+ images:list('img').map(e=>({alt:e.alt,complete:e.complete&&e.naturalWidth>0,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height})),
+ tasks:list('input[type=checkbox]').map(e=>({checked:e.checked})),tables:list('table').length,
+ blocks:Array.from(root.children).map(e=>({tag:e.tagName.toLowerCase(),text:text(e),top:e.getBoundingClientRect().top+scrollY,bottom:e.getBoundingClientRect().bottom+scrollY})),
+ height:Math.max(root.scrollHeight,document.documentElement.scrollHeight),width:root.getBoundingClientRect().width};
+};
+Promise.all(Array.from(document.images).map(e=>e.complete?Promise.resolve():new Promise(r=>{e.onload=r;e.onerror=r})))
+ .then(()=>document.fonts.ready).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.referenceReady=true})));
+</script></body></html>

@@ -116,9 +116,12 @@ std::vector<InlineItem> collectInlineItems(SyntaxNode& node, InlineSemanticConte
         item.interactionOwnerId = node.stableNodeId();
         item.metadata = context.metadata;
         const auto source = node.mAttributes.find("src");
-        if (source != node.mAttributes.end() && !source->second.empty()) {
-            item.role = HitRegionRoleImage;
-            item.url = source->second;
+        const bool hasSource = source != node.mAttributes.end() && !source->second.empty();
+        if (hasSource) {
+            const bool linked = context.role == HitRegionRoleLink && !context.url.empty();
+            item.role = linked ? HitRegionRoleLink : HitRegionRoleImage;
+            item.url = linked ? context.url : source->second;
+            if (linked) item.interactionOwnerId = context.interactionOwnerId;
             item.metadata["fallback"] = "image-resource";
         } else {
             item.metadata["fallback"] = "blocked-image-resource";
@@ -128,7 +131,7 @@ std::vector<InlineItem> collectInlineItems(SyntaxNode& node, InlineSemanticConte
         const auto altAttribute = node.mAttributes.find("alt");
         if (altAttribute != node.mAttributes.end() && !altAttribute->second.empty()) alt = altAttribute->second;
         item.metadata["alt"] = alt;
-        if (item.url.empty()) {
+        if (!hasSource) {
             if (alt.empty()) return {};
             item.type = InlineItemType::TextRun;
             item.text = alt;

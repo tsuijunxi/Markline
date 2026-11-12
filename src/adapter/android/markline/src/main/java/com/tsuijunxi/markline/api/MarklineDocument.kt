@@ -107,6 +107,7 @@ data class MarklineBlockContainerSpec(
  * @property actions Actions exposed to assistive technology.
  * @property headingLevel Heading level, or zero for non-heading nodes.
  * @property checked Whether a task node is checked.
+ * @property imageResourceUrls Image resources represented by this node, independent of its activation URL.
  */
 @Keep
 data class MarklineAccessibilityNode @JvmOverloads constructor(
@@ -130,7 +131,8 @@ data class MarklineAccessibilityNode @JvmOverloads constructor(
     val children: List<Int>,
     val actions: List<MarklineAccessibilityAction>,
     val headingLevel: Int = 0,
-    val checked: Boolean = false
+    val checked: Boolean = false,
+    val imageResourceUrls: List<String> = emptyList()
 )
 
 /**
@@ -409,7 +411,8 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
                 children = (map["children"] as? IntArray)?.toList() ?: emptyList(),
                 actions = (map["actions"] as? IntArray)?.map { MarklineAccessibilityAction.fromNative(it) } ?: emptyList(),
                 headingLevel = (map["headingLevel"] as? Int) ?: 0,
-                checked = (map["checked"] as? Boolean) ?: false
+                checked = (map["checked"] as? Boolean) ?: false,
+                imageResourceUrls = (map["imageResourceUrls"] as? Array<*>)?.filterIsInstance<String>().orEmpty()
             )
         } ?: emptyList()
     }

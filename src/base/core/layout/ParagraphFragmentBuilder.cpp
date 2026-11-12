@@ -212,6 +212,10 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
                 item.interactionOwnerId = frame.item.interactionOwnerId;
                 item.role = frame.item.role;
                 item.url = frame.item.url;
+                if (frame.item.type == InlineItemType::InlineImage) {
+                    const auto source = frame.item.metadata.find("src");
+                    if (source != frame.item.metadata.end()) item.imageResourceId = source->second;
+                }
                 item.taskMark = frame.item.taskMark;
                 allSourceRangesReady = allSourceRangesReady && frame.sourceRange.isValid();
                 projection.fragments.push_back(std::move(item));
@@ -274,7 +278,10 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             item.fontGeneration = projection.fontGeneration;
             item.providerRolloverGeneration = projection.providerRolloverReceipt.generation;
             item.providerRolloverSequence = projection.providerRolloverReceipt.sequence;
-            item.containsColorGlyphs = runtimeRun->font.role == FontFallbackRole::Emoji || runtimeRun->script == UnicodeScript::Emoji;
+            const bool textNotdef = std::any_of(frame.shapedText.glyphs.begin(), frame.shapedText.glyphs.end(),
+                [](const GlyphPosition& glyph) { return glyph.notdefFallback; });
+            item.containsColorGlyphs = !textNotdef &&
+                (runtimeRun->font.role == FontFallbackRole::Emoji || runtimeRun->script == UnicodeScript::Emoji);
             item.retainedGlyphRun = glyphRun;
             projection.glyphCount += glyphRun->glyphs.size();
             ++projection.retainedRunCount;

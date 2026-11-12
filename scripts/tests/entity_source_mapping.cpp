@@ -31,6 +31,8 @@
 
 void testEntitySelection();
 void testParserConcurrency();
+void testLinkedImages();
+void testStreamTaskSourceMapping();
 
 namespace {
 void check(bool condition, const std::string& message) {
@@ -199,6 +201,51 @@ void testNestedInlineHtml() {
     std::cout << "nested inline HTML: 9 tree/style/source mapping cases passed\n";
 }
 
+void testListRawContent() {
+    struct Case { const char* name; std::string source; std::string expected; };
+    const std::vector<Case> cases = {
+        {"unordered", "- First\n- Second\n", "FirstSecond"},
+        {"nested unordered",
+            "- Outer **bold** &amp; [guide](https://example.com)\n"
+            "  - Inner *emphasis* &lt;tag&gt;\n"
+            "    - Deep `token`\n"
+            "- Last\n",
+            "Outer bold & guideInner emphasis <tag>Deep tokenLast"},
+        {"ordered", "7. Ordered **one** &amp;\n8. Ordered `two`\n", "Ordered one &Ordered two"},
+        {"ordered containing unordered",
+            "1. Outer\n   - Nested &amp; **body**\n2. Last\n", "OuterNested & bodyLast"},
+        {"unordered containing ordered",
+            "- Outer\n\n  3. Nested &lt;body&gt;\n  4. Next\n- Last\n", "OuterNested <body>NextLast"},
+        {"tasks", "- [x] Done &amp; checked\n- [ ] Pending\n", "Done & checkedPending"},
+        {"loose paragraphs and code",
+            "- Intro &amp; **bold**\n\n"
+            "  Second paragraph with [guide](https://example.com).\n\n"
+            "  ```text\n  - literal &amp;\n  ```\n\n"
+            "- Tail\n",
+            "Intro & boldSecond paragraph with guide.- literal &amp;Tail"},
+        {"empty item", "-\n", ""}
+    };
+    // Block whitespace may vary; visible text, punctuation and code must survive unchanged.
+    const auto normalize = [](const std::string& text) {
+        std::string result;
+        for (unsigned char character : text) {
+            if (character != ' ' && character != '\t' && character != '\r' && character != '\n') result += character;
+        }
+        return result;
+    };
+    for (const auto& test : cases) {
+        md::MarkdownParser parser;
+        parser.parse(test.source);
+        check(parser.rootNode() != nullptr && !parser.budgetExceeded(), std::string("list parse failed: ") + test.name);
+        const auto expected = normalize(test.expected);
+        const auto actual = normalize(parser.getRawContent());
+        check(actual == expected, std::string("list raw content (") + test.name + "): expected " + expected + ", got " + actual);
+        check(normalize(parser.rootNode()->clone()->getRawContent()) == expected,
+            std::string("cloned list raw content changed: ") + test.name);
+    }
+    std::cout << "list raw content: 8 recursive body/entity/code cases passed\n";
+}
+
 void checkTextNodes(const std::shared_ptr<md::SyntaxNode>& node) {
     if (const auto text = std::dynamic_pointer_cast<md::TextSyntaxNode>(node)) {
         const auto direct = md::buildInlineItems(*text);
@@ -262,6 +309,9 @@ void entityCase(const std::string& entity, const std::string& decoded,
 }
 
 int main() {
+    testStreamTaskSourceMapping();
+    testLinkedImages();
+    testListRawContent();
     testNestedInlineHtml();
     testColorFactory();
     testDirectTextAndCodeConstruction();

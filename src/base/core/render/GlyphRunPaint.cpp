@@ -89,7 +89,7 @@ GlyphRunPaintContract GlyphRunPaintContract::build(const ShapedTextRun& run, con
                 contract.sourceRange.end = std::max(contract.sourceRange.end, span.sourceRange.end);
             }
         }
-        if (glyph.glyphId == 0) {
+        if (glyph.glyphId == 0 && !glyph.notdefFallback) {
             allGlyphIdsResolved = false;
         }
         hasGlyph = true;

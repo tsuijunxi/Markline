@@ -8,6 +8,7 @@
 
 #include "AndroidFontFallbackResolver.h"
 
+#include <algorithm>
 #include <sstream>
 #include <utility>
 
@@ -91,9 +92,30 @@ AndroidFontFallbackResolution AndroidFontFallbackResolver::resolve(const Android
             return result;
         }
     }
-    result.failureKind = !loadedAny ? AndroidFontFallbackFailureKind::AssetLoadFailed :
-                         !identityMatchedAny ? AndroidFontFallbackFailureKind::StableIdentityMismatch :
-                                               AndroidFontFallbackFailureKind::CoverageMissing;
+    const bool allLoaded = loadedAny && std::all_of(result.attempts.begin(), result.attempts.end(),
+        [](const AndroidFontFallbackAttempt& attempt) { return attempt.loaded; });
+    const bool allIdentitiesMatched = identityMatchedAny && std::all_of(result.attempts.begin(), result.attempts.end(),
+        [](const AndroidFontFallbackAttempt& attempt) { return attempt.stableIdentityMatched; });
+    if (allLoaded && allIdentitiesMatched) {
+        // A valid uncovered scalar is content, not a broken font provider. Prefer a text
+        // face so its .notdef has visible geometry instead of an empty color-font glyph.
+        auto missingFace = std::find_if(result.attempts.begin(), result.attempts.end(),
+            [](const AndroidFontFallbackAttempt& attempt) { return attempt.candidate.face.defaultSans && !attempt.candidate.face.emoji; });
+        if (missingFace == result.attempts.end()) {
+            missingFace = std::find_if(result.attempts.begin(), result.attempts.end(),
+                [](const AndroidFontFallbackAttempt& attempt) { return !attempt.candidate.face.emoji; });
+        }
+        if (missingFace != result.attempts.end()) {
+            result.selectedFont = missingFace->font;
+            result.selectedReason = AndroidFontMatchReason::CatalogLastResort;
+            result.usedNotdefFallback = true;
+            result.diagnostic = "valid uncovered scalar uses the text font's .notdef glyph";
+            return result;
+        }
+    }
+    result.failureKind = !allLoaded ? AndroidFontFallbackFailureKind::AssetLoadFailed :
+                         !allIdentitiesMatched ? AndroidFontFallbackFailureKind::StableIdentityMismatch :
+                                                 AndroidFontFallbackFailureKind::CoverageMissing;
     result.diagnostic = "no loaded catalog font covers scalar";
     return result;
 }

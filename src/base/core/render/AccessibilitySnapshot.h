@@ -60,6 +60,7 @@ struct AccessibilityNode {
     bool interactive = false;
     std::string url;
     std::string label;
+    std::vector<std::string> imageResourceIds;
     std::vector<int> children;
     std::vector<AccessibilityAction> actions;
     int headingLevel = 0;

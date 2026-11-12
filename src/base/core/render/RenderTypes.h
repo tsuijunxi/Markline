@@ -100,6 +100,8 @@ struct FrameRenderItem {
     int paintOrder = 0;
     HitRegionRole role = HitRegionRoleNone;
     std::string url;
+    // Image resource identity is independent of the activation URL.
+    std::string imageResourceId;
     std::string taskMark;
     std::string text;
     std::vector<FrameRenderTextRun> textRuns;

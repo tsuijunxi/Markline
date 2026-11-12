@@ -26,6 +26,7 @@ public:
     std::shared_ptr<SpecNode> buildSpecNode(int listIndex, const std::string& delimiter);
 
     virtual SyntaxNodeType getNodeType() override;
+    void shiftSourceRanges(int offset) override;
     
     int index = -1;
     std::string orderDelimiter = ".";

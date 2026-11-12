@@ -103,6 +103,8 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private val blockContainers = linkedMapOf<String, BlockContainerView>()
     private val blockContainerOffsets = mutableMapOf<String, Int>()
     private val nativeAccessibilityFlags = WeakHashMap<View, Int>()
+    private val retryAccessibilityIds = WeakHashMap<RetryImageLayout, Int>()
+    private var nextRetryAccessibilityId = -2000000
     private var interactionGeneration = 0L
     private var touchStartGeneration: Long? = null
     private val selectionOverlay = MarklineSelectionOverlay(context, ::projectSelectionRect)
@@ -416,27 +418,52 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
                 if (right <= left || bottom <= top) continue
                 projected = projected.copy(x = left, y = top, width = right - left, height = bottom - top)
             }
-            if (node.role == MarklineAccessibilityRole.IMAGE && retryImageForNode(projected) != null) {
-                projected = projected.copy(role = MarklineAccessibilityRole.BUTTON, stableId = "image.retry/${node.nodeId}", label = "Retry image: ${node.label.orEmpty()}", actions = listOf(MarklineAccessibilityAction.RETRY_IMAGE), children = emptyList())
+            val retries = retryImagesForNode(projected).map { image ->
+                val id = retryAccessibilityIds.getOrPut(image) { nextRetryAccessibilityId-- }
+                val bounds = imageAccessibilityBounds(image)
+                val left = max(bounds.left / screenDensity, projected.x)
+                val top = max(bounds.top / screenDensity, projected.y)
+                val right = min(bounds.right / screenDensity, projected.x + projected.width)
+                val bottom = min(bounds.bottom / screenDensity, projected.y + projected.height)
+                projected.copy(nodeId = id, targetIdentifier = -1, role = MarklineAccessibilityRole.BUTTON,
+                    stableId = "image.retry/$id", label = "Retry image: ${image.altText.ifBlank { node.label.orEmpty() }}",
+                    actions = listOf(MarklineAccessibilityAction.RETRY_IMAGE), children = emptyList(), interactive = true,
+                    imageResourceUrls = listOf(image.sourceUrl), x = left, y = top, width = right - left, height = bottom - top)
             }
-            result.add(projected)
+            if (node.role != MarklineAccessibilityRole.IMAGE || retries.isEmpty()) result.add(projected)
+            result.addAll(retries)
         }
         result.addAll(footer)
         return result
     }
 
-    private fun retryImageForNode(node: MarklineAccessibilityNode, group: ViewGroup = this): RetryImageLayout? {
+    private fun imageAccessibilityBounds(image: RetryImageLayout): Rect {
+        val bounds = RectF(0f, 0f, image.width.toFloat(), image.height.toFloat())
+        var child: View = image
+        while (child !== this) {
+            val parent = child.parent as? View ?: return Rect()
+            child.matrix.mapRect(bounds)
+            bounds.offset((child.left - parent.scrollX).toFloat(), (child.top - parent.scrollY).toFloat())
+            child = parent
+        }
+        return Rect().also { bounds.roundOut(it) }
+    }
+
+    private fun retryImagesForNode(node: MarklineAccessibilityNode, group: ViewGroup = this): List<RetryImageLayout> {
+        if (node.imageResourceUrls.isEmpty()) return emptyList()
+        val matches = mutableListOf<RetryImageLayout>()
+        val retryId = node.nodeId.takeIf { node.actions.contains(MarklineAccessibilityAction.RETRY_IMAGE) }
+        val nodeBounds = Rect((node.x * screenDensity).toInt(), (node.y * screenDensity).toInt(),
+            ((node.x + node.width) * screenDensity).toInt(), ((node.y + node.height) * screenDensity).toInt())
         for (index in group.childCount - 1 downTo 0) {
             val child = group.getChildAt(index)
-            if (child is RetryImageLayout && child.sourceUrl == node.url && child.loadState == RetryImageLayout.LoadState.Failed) {
-                val bounds = Rect()
-                child.getDrawingRect(bounds)
-                offsetDescendantRectToMyCoords(child, bounds)
-                if (bounds.contains(((node.x + node.width / 2) * screenDensity).toInt(), ((node.y + node.height / 2) * screenDensity).toInt())) return child
+            if (child is RetryImageLayout && child.sourceUrl in node.imageResourceUrls && child.loadState == RetryImageLayout.LoadState.Failed &&
+                (retryId == null || retryAccessibilityIds[child] == retryId)) {
+                if (Rect.intersects(imageAccessibilityBounds(child), nodeBounds)) matches.add(child)
             }
-            if (child is ViewGroup) retryImageForNode(node, child)?.let { return it }
+            if (child is ViewGroup) matches.addAll(retryImagesForNode(node, child))
         }
-        return null
+        return matches
     }
 
     private fun measureWidth(): Int {
@@ -1060,7 +1087,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
             )
             if (listener?.didPerformAccessibilityAction(this, action, node, info) == true) return true
             if (action == MarklineAccessibilityAction.COPY_CODE) return node.blockContainerIdentifier?.let(::copyCodeBlock) == true
-            if (action == MarklineAccessibilityAction.RETRY_IMAGE) return retryImageForNode(node)?.performRetry() == true
+            if (action == MarklineAccessibilityAction.RETRY_IMAGE) return retryImagesForNode(node).singleOrNull()?.performRetry() == true
             if (action == MarklineAccessibilityAction.COPY && node.actions.contains(MarklineAccessibilityAction.COPY)) {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText(null, node.label.orEmpty()))

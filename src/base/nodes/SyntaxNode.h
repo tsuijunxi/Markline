@@ -87,7 +87,7 @@ public:
     const std::string& stableNodeId() const;
     // Unchanged children at the same positions retain their existing identity paths.
     void finalizeSubtreeIdentity(const std::string& path = "0", size_t stableChildPrefix = 0);
-    void shiftSourceRanges(int offset);
+    virtual void shiftSourceRanges(int offset);
     size_t subtreeNodeCount() const;
     virtual bool isCustomInline() const { return false; }
     

@@ -19,6 +19,7 @@
 #include "Font.h"
 #include "RenderPlan.h"
 #include "ParagraphRenderNode.h"
+#include "ParagraphSyntaxNode.h"
 #include "ParagraphFragmentBuilder.h"
 
 #include <algorithm>
@@ -322,6 +323,11 @@ std::unique_ptr<RenderNode> RenderDocumentBuilder::createRenderRoot() {
         if (prototype) {
             const DiagnosticTimer timer;
             reusable = prototype->supportsStructuralReuse() && prototype->stableNodeId() == node->stableNodeId() && prototype->sourceRange().start == node->getSourceRange().start && prototype->sourceRange().end == node->getSourceRange().end;
+            // A previously terminal paragraph gains spacing when a sibling appears.
+            if (reusable && dynamic_cast<ParagraphSyntaxNode*>(node.get())) {
+                const auto* paragraph = dynamic_cast<const ParagraphRenderNode*>(prototype);
+                reusable = paragraph && paragraph->hasParagraphSpacing() == (index + 1 < rootNode->mChildren.size());
+            }
             buildProfile_.reuseCheckNanoseconds += timer.elapsedNanoseconds();
         }
         if (reusable) {

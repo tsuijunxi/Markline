@@ -105,7 +105,7 @@ RenderPlanPaintResult Graphics2D_Android::paintTransaction(const std::shared_ptr
     const GenerationObserverNotification receipt = AndroidFontCatalogHost::lastRolloverNotification();
     AndroidFontOutlineProviderRegistry outlines(snapshot);
     AndroidGlyphPaintContext glyphPaint;
-    glyphPaint.glyphSink = AndroidRetainedGlyphSinkFactory::create(canvas);
+    glyphPaint.glyphSink = AndroidRetainedGlyphSinkFactory::create(canvas, snapshot);
     glyphPaint.glyphOptions.apiLevel = apiLevel_;
     glyphPaint.glyphOptions.currentFontGeneration = snapshot.generation;
     glyphPaint.glyphOptions.currentProviderRolloverGeneration = receipt.generation;

@@ -38,19 +38,27 @@ internal object AndroidSystemFontCatalog {
             listOf("Hani", "Hans", "Hant", "Hira", "Kana", "Hang"),
             listOf("zh", "ja", "ko"))
         addFirstAvailableFace(
+            faces, "Noto Sans CJK",
+            listOf("NotoSansCJK-Bold.ttc", "NotoSansCJK-Bold.otf"),
+            listOf("Hani", "Hans", "Hant", "Hira", "Kana", "Hang"),
+            listOf("zh", "ja", "ko"), weight = 700)
+        addFirstAvailableFace(
             faces, "Noto Sans Arabic",
             listOf("NotoNaskhArabic-Regular.ttf", "NotoSansArabic-Regular.ttf"),
             listOf("Arab"), listOf("ar", "fa", "ur"))
         addFace(faces, "Noto Sans Hebrew", "NotoSansHebrew-Regular.ttf", 400, false, false, listOf("Hebr"), listOf("he"))
         addFace(faces, "Noto Sans Devanagari", "NotoSansDevanagari-Regular.ttf", 400, false, false, listOf("Deva"), listOf("hi", "mr", "ne"))
         addFace(faces, "Noto Sans Thai", "NotoSansThai-Regular.ttf", 400, false, false, listOf("Thai"), listOf("th"))
-        systemFontFile("NotoColorEmoji.ttf")?.let {
-            faces += AndroidFontFaceManifest(
-                logicalFamily = "Noto Color Emoji",
-                assetPath = sourceFor(it),
-                emoji = true,
-                scripts = listOf("Zsye"),
-                locales = listOf("und"))
+        // Android can split regional indicators into a separate emoji font.
+        for (fileName in listOf("NotoColorEmoji.ttf", "NotoColorEmojiFlags.ttf")) {
+            systemFontFile(fileName)?.let {
+                faces += AndroidFontFaceManifest(
+                    logicalFamily = "Noto Color Emoji",
+                    assetPath = sourceFor(it),
+                    emoji = true,
+                    scripts = listOf("Zsye"),
+                    locales = listOf("und"))
+            }
         }
         if (faces.isEmpty()) return false
 
@@ -72,10 +80,11 @@ internal object AndroidSystemFontCatalog {
         family: String,
         fileNames: List<String>,
         scripts: List<String>,
-        locales: List<String>
+        locales: List<String>,
+        weight: Int = 400
     ) {
         val file = fileNames.asSequence().mapNotNull(::systemFontFile).firstOrNull() ?: return
-        faces += AndroidFontFaceManifest(logicalFamily = family, assetPath = sourceFor(file), scripts = scripts, locales = locales)
+        faces += AndroidFontFaceManifest(logicalFamily = family, assetPath = sourceFor(file), weight = weight, scripts = scripts, locales = locales)
     }
 
     private fun addFace(

@@ -45,6 +45,15 @@ LiSyntaxNode::LiSyntaxNode(const std::string &name, const std::map<std::string, 
     }
 }
 
+void LiSyntaxNode::shiftSourceRanges(int offset) {
+    SyntaxNode::shiftSourceRanges(offset);
+    if (offset == 0 || !isTask || !taskMarkRange.isValid()) return;
+    // Incremental tails must rebase the task target as well as the list body.
+    taskMarkRange.start += offset;
+    taskMarkRange.end += offset;
+    mAttributes["offset"] = std::to_string(taskMarkRange.start);
+}
+
 std::shared_ptr<SpecNode> LiSyntaxNode::buildSpecNode() {
     return buildSpecNode(index, orderDelimiter);
 }

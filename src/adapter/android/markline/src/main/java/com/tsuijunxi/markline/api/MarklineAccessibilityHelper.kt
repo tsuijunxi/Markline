@@ -72,7 +72,9 @@ internal class MarklineAccessibilityHelper(
             node.setBoundsInParent(Rect())
             return
         }
-        node.className = className(source.role)
+        val image = source.imageResourceUrls.isNotEmpty() && source.role != MarklineAccessibilityRole.BUTTON
+        node.className = if (image) "android.widget.ImageView" else className(source.role)
+        if (image && source.role == MarklineAccessibilityRole.LINK) node.roleDescription = "Link"
         node.contentDescription = source.label.orEmpty()
         node.isEnabled = true
         node.isFocusable = true

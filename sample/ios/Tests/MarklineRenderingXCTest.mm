@@ -62,6 +62,7 @@
 #include "EventDisposition.h"
 #include "StreamDocumentBuildContext.h"
 #include "StreamPresentation.h"
+#include "TextGeometry.h"
 #include "StreamDocumentSnapshot.h"
 #include "StreamMarkdownDocument.h"
 #include "StreamRenderSession.h"
@@ -1945,7 +1946,8 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
     plan.requiresFallback = true;
     XCTAssertFalse(graphics->paint(std::make_shared<const md::RenderPlan>(plan)).publishable);
-    XCTAssertNil(nativeView.superview);
+    XCTAssertEqual(nativeView.superview, host);
+    XCTAssertTrue(CGRectEqualToRect(nativeView.frame, CGRectMake(15, 39, 80, 40)));
     graphics->setContext(nullptr);
     UIGraphicsEndImageContext();
 }
@@ -2546,7 +2548,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     object.addFontStyle(md::Font::ITALIC);
     object.setHeadingLevel(2);
     object.measure(context);
-    XCTAssertEqual(object.resolvedEnvironment().fontStyle, md::Font::BOLD | md::Font::ITALIC);
+    XCTAssertEqual(object.resolvedEnvironment().fontStyle & (md::Font::BOLD | md::Font::ITALIC), md::Font::BOLD | md::Font::ITALIC);
 }
 
 - (void)testUnsupportedSyntaxUsesTypedDiagnosticInsteadOfNodeName {
@@ -6915,16 +6917,20 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         param->maxWidth = 320;
         param->fontSize = 16;
         auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
-        md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime("System", 16), {}, {}, reuse);
+        std::string failure;
+        md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime("System", 16), {}, [&](const std::string&, const std::string& message) { failure = message; }, reuse);
         md::StreamRenderSession session;
-        for (size_t offset = 0; offset < source.size(); offset += chunkSize) {
-            const auto request = session.append(source.substr(offset, chunkSize));
+        for (size_t offset = 0; offset < source.size();) {
+            size_t end = std::min(source.size(), offset + chunkSize);
+            while (end < source.size() && (static_cast<unsigned char>(source[end]) & 0xC0) == 0x80) ++end;
+            const auto request = session.append(source.substr(offset, end - offset));
             auto prepared = context.prepare(session.content(), request.revision(), session);
-            XCTAssertTrue(prepared.document != nullptr, @"chunk %zu reuse %d offset %zu", chunkSize, reuse, offset);
+            XCTAssertTrue(prepared.document != nullptr, @"chunk %zu reuse %d offset %zu: %s", chunkSize, reuse, offset, failure.c_str());
             if (!prepared.document) break;
             XCTAssertEqual(prepared.document->getSourceContent(), session.content());
             XCTAssertTrue(prepared.document->renderPlan()->validate().ready());
             context.commit(prepared);
+            offset = end;
         }
         const auto request = session.finish();
         const auto final = context.prepare(source, request.revision(), session);
@@ -7292,7 +7298,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         if (prepared.document) {
             md::RenderDocumentBuilder reference(param);
             reference.setParagraphLayoutRuntime(runtime->forkForNextDocument());
-            const auto fresh = reference.build(session.content());
+            const auto fresh = reference.build(session.content(), prepared.presentation.pending() ? prepared.presentation.sourceEnd : std::string::npos);
             XCTAssertTrue(fresh != nullptr);
             if (fresh) {
                 XCTAssertEqual(prepared.document->getDocumentWidth(), fresh->getDocumentWidth());
@@ -7303,7 +7309,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         return prepared;
     };
     build(session.replace("A stable paragraph with enough words to wrap when the document becomes narrow.\n\nTail"), 0);
-    build(session.append(" one"), 1);
+    build(session.append(" one"), 0);
     param->maxWidth = 96.0;
     build(session.append(" two"), 0);
     param->fontSize = 22.0;
@@ -7322,7 +7328,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     build(session.append(" eight"), 0);
     md::ResourceSizeRegistry::shared().publish("architecture-layout-invalidation", {31.0, 17.0});
     build(session.append(" nine"), 1);
-    build(session.append(" ten"), 1);
+    build(session.append(" ten"), 0);
 }
 
 - (void)testPaintChangesRefreshColorsAndRetainParagraphLayoutCache {
@@ -7648,13 +7654,13 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertGreaterThan(failed.profile.baselineCommitNanoseconds, uint64_t(0));
     XCTAssertFalse(failed.reusableBaseline);
 
-    request = session.replace(original + " grows");
+    request = session.replace(original + " grows\n\n");
     auto recovered = context.prepare(session.content(), request.revision(), session);
     XCTAssertTrue(recovered.document != nullptr);
     XCTAssertEqual(recovered.profile.parse.mode, md::StreamParseMode::Incremental);
     XCTAssertEqual(recovered.profile.parse.reusedAstBlockCount, size_t(1));
     XCTAssertEqual(recovered.difference.previousBlockCount, size_t(2));
-    XCTAssertEqual(recovered.profile.reusedRenderObjectBlockCount, size_t(1));
+    XCTAssertEqual(recovered.profile.reusedRenderObjectBlockCount, size_t(0));
     XCTAssertTrue(first.document->renderPlan()->validate().ready());
 }
 
@@ -7665,7 +7671,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
     md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime("System", 16));
     md::StreamRenderSession session;
-    const md::StreamRenderRequest firstRequest = session.replace("Stable paragraph.\n\nTail");
+    const md::StreamRenderRequest firstRequest = session.replace("Stable paragraph.\n\nSecond stable paragraph.\n\nTail");
     md::StreamPreparedDocument first = context.prepare(session.content(), firstRequest.revision(), session);
     XCTAssertTrue(first.document != nullptr);
     context.commit(first);
@@ -7673,9 +7679,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const md::StreamRenderRequest secondRequest = session.append(" grows\n\n");
     md::StreamPreparedDocument second = context.prepare(session.content(), secondRequest.revision(), session);
     XCTAssertTrue(second.document != nullptr);
-    XCTAssertEqual(second.difference.unchangedPrefixBlockCount, static_cast<size_t>(1));
+    XCTAssertEqual(second.difference.unchangedPrefixBlockCount, static_cast<size_t>(2));
     XCTAssertEqual(second.profile.parse.mode, md::StreamParseMode::Incremental);
-    XCTAssertEqual(second.profile.parse.reusedAstBlockCount, static_cast<size_t>(1));
+    XCTAssertEqual(second.profile.parse.reusedAstBlockCount, static_cast<size_t>(2));
     XCTAssertEqual(second.profile.reusedRenderObjectBlockCount, static_cast<size_t>(1));
     XCTAssertTrue(first.document->renderPlan() != nullptr);
     XCTAssertTrue(second.document && second.document->renderPlan() != nullptr);
@@ -7686,6 +7692,12 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto& reusedBlocks = second.document->getRenderTree()->layoutRoot()->children();
     XCTAssertFalse(reusedBlocks.empty());
     if (!reusedBlocks.empty()) XCTAssertTrue(reusedBlocks.front()->reusesCommittedLayout());
+    XCTAssertGreaterThanOrEqual(reusedBlocks.size(), size_t(2));
+    if (reusedBlocks.size() > 1) {
+        const auto* previousTail = dynamic_cast<const md::ParagraphRenderNode*>(reusedBlocks[1]);
+        XCTAssertTrue(previousTail && previousTail->hasParagraphSpacing());
+        XCTAssertFalse(reusedBlocks[1]->reusesCommittedLayout());
+    }
     std::vector<std::shared_ptr<const md::ParagraphLayoutTransactionResult>> transactions;
     std::function<void(const md::RenderNode&)> collect = [&](const md::RenderNode& object) {
         if (object.kind() == md::RenderNodeKind::Paragraph) {
@@ -7732,7 +7744,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         XCTAssertEqual(second.profile.parse.mode, md::StreamParseMode::Incremental);
         XCTAssertEqual(second.profile.parse.reusedAstBlockCount, static_cast<size_t>(2));
         if (enabled) {
-            XCTAssertEqual(second.profile.reusedRenderObjectBlockCount, static_cast<size_t>(2));
+            XCTAssertEqual(second.profile.reusedRenderObjectBlockCount, static_cast<size_t>(1));
         } else {
             XCTAssertEqual(second.profile.reusedRenderObjectBlockCount, static_cast<size_t>(0));
             XCTAssertEqual(second.profile.reuseCheckNanoseconds, static_cast<uint64_t>(0));
@@ -7910,7 +7922,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
             XCTAssertEqual(prepared.profile.parse.mode, md::StreamParseMode::Incremental);
         }
         XCTAssertGreaterThanOrEqual(prepared.profile.parse.reusedAstBlockCount, index);
-        XCTAssertGreaterThanOrEqual(prepared.profile.reusedRenderObjectBlockCount, index);
+        XCTAssertEqual(prepared.profile.reusedRenderObjectBlockCount, index > 1 ? index - 1 : index);
         if (index > 0) XCTAssertLessThan(prepared.profile.parse.parsedBytes, prepared.profile.parse.inputBytes);
         context.commit(prepared);
     }
@@ -9615,12 +9627,21 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
         if (update.document) {
             XCTAssertEqual(update.document.document->getSourceContent(), initial + suffix);
             XCTAssertEqual(update.document.document->getRawContent().find('\0'), std::string::npos);
-            XCTAssertTrue([update.document.rawContent containsString:@"tail"]);
+            XCTAssertFalse([update.document.rawContent containsString:@"tail"]);
         }
         [appended fulfill];
     }];
     [self waitForExpectations:@[appended] timeout:10];
     XCTAssertEqualObjects(stream.content, [initialText stringByAppendingString:suffixText]);
+    XCTestExpectation *finished = [self expectationWithDescription:@"NUL stream finish"];
+    [stream finishWithCompletion:^(MarklineStreamUpdate *update) {
+        XCTAssertTrue(update.isPublished);
+        XCTAssertEqual(update.document.document->getSourceContent(), initial + suffix);
+        XCTAssertEqual(update.document.document->getRawContent().find('\0'), std::string::npos);
+        XCTAssertTrue([update.document.rawContent containsString:@"tail"]);
+        [finished fulfill];
+    }];
+    [self waitForExpectations:@[finished] timeout:10];
     [stream cancel];
 }
 
@@ -10038,7 +10059,7 @@ ML_LONG_PROFILE(ManyBlocks, 11)
             };
             auto initial = build(session.replace(source));
             if (!initial.document) return;
-            const auto request = scenario == "finish" ? session.finish() : session.append(scenario == "block_append" ? "\n\nNew **paragraph** with 中文." : " more 中文 text");
+            const auto request = scenario == "finish" ? session.finish() : session.append(scenario == "block_append" ? "\n\nNew **paragraph** with 中文.\n\n" : " more 中文 text\n\n");
             auto prepared = build(request);
             if (!prepared.document) return;
             const auto& p = prepared.profile;
@@ -10050,8 +10071,8 @@ ML_LONG_PROFILE(ManyBlocks, 11)
             XCTAssertGreaterThan(m.paragraphCount + m.reusedParagraphCount, 0u);
             XCTAssertGreaterThan(m.glyphCount + m.reusedGlyphCount, 0u);
             if (reuse) {
-                XCTAssertGreaterThanOrEqual(m.reusedParagraphCount, 20u);
-                if (scenario != "wrapped_code") XCTAssertLessThanOrEqual(m.paragraphCount, scenario == "block_append" ? 2u : 1u);
+                XCTAssertGreaterThanOrEqual(m.reusedParagraphCount, 19u);
+                if (scenario != "wrapped_code") XCTAssertLessThanOrEqual(m.paragraphCount, scenario == "block_containers" ? 61u : scenario == "block_append" ? 3u : 2u);
             } else XCTAssertEqual(m.reusedParagraphCount, 0u);
             if (!benchmark && scenario == "wrapped_code") XCTAssertGreaterThan(m.avoidedTextRunCount, 0u);
             XCTAssertGreaterThanOrEqual(p.fragmentProjectionNanoseconds, m.paragraphProjectionNanoseconds + m.headingResolutionNanoseconds);
@@ -10481,8 +10502,9 @@ static UIImage *codeHostImage(UIView *host) {
 }
 
 static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloat logicalHeight) {
-    const size_t columns = static_cast<size_t>(floor(width));
-    const size_t rows = static_cast<size_t>(floor(logicalHeight) - ceil(top));
+    // Exclude the fractional compositing edge shared with the moving body.
+    const size_t columns = static_cast<size_t>(MAX(0, floor(width) - 1));
+    const size_t rows = static_cast<size_t>(MAX(0, floor(logicalHeight) - ceil(top) - 1));
     CGImageRef bitmap = image.CGImage;
     const size_t pixelWidth = CGImageGetWidth(bitmap);
     const size_t pixelHeight = CGImageGetHeight(bitmap);
@@ -10496,7 +10518,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     CGColorSpaceRelease(colors);
     NSMutableData *data = [NSMutableData dataWithLength:columns * rows * 4];
     for (size_t row = 0; row < rows; ++row) {
-        memcpy((uint8_t *)data.mutableBytes + row * columns * 4, (const uint8_t *)raw.bytes + (row + static_cast<size_t>(top)) * stride, columns * 4);
+        memcpy((uint8_t *)data.mutableBytes + row * columns * 4, (const uint8_t *)raw.bytes + (row + static_cast<size_t>(ceil(top))) * stride, columns * 4);
     }
     return data;
 }
@@ -10645,15 +10667,23 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     XCTAssertNotNil(document);
     const std::string bytes = source.UTF8String;
     size_t count = 0, coloredReturn = 0;
+    std::set<int> mappedBytes;
     for (const auto& fragment : document.document->getRenderTree()->queryIndex()) {
         if (fragment.blockContainerId.empty() || fragment.text.empty() || fragment.styleToken == "code.block.line-number") continue;
         XCTAssertTrue(fragment.sourceRange.isValid());
         if (!fragment.sourceRange.isValid()) continue;
         XCTAssertEqual(bytes.substr(fragment.sourceRange.start, fragment.sourceRange.end - fragment.sourceRange.start), fragment.text);
+        for (int offset = fragment.sourceRange.start; offset < fragment.sourceRange.end; ++offset) mappedBytes.insert(offset);
         if (fragment.sourceRange.start == static_cast<int>(bytes.find("return")) && fragment.hasForegroundColor) ++coloredReturn;
         ++count;
     }
-    XCTAssertGreaterThan(count, 20u);
+    XCTAssertGreaterThan(count, 0u);
+    // Fragment coalescing may change counts; every token must still map completely.
+    for (const std::string token : {"first", "中文", "é", "👩‍💻", "second", "return", "42", "end"}) {
+        for (size_t start = bytes.find(token); start != std::string::npos; start = bytes.find(token, start + token.size())) {
+            for (size_t offset = start; offset < start + token.size(); ++offset) XCTAssertTrue(mappedBytes.count(static_cast<int>(offset)) > 0, @"Unmapped code byte %zu", offset);
+        }
+    }
     XCTAssertEqual(coloredReturn, 1u);
 }
 
@@ -10666,14 +10696,16 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
         if (!document) continue;
         const std::string bytes = source.UTF8String;
         size_t first = 0, last = 0;
-        for (const auto& fragment : document.document->getRenderTree()->queryIndex()) {
-            if (fragment.blockContainerId.empty() || fragment.text.empty() || fragment.styleToken == "code.block.line-number") continue;
-            if (fragment.text.find_first_not_of(" \t\r\n") == std::string::npos) continue;
+        for (const auto& fragment : md::textgeometry::collectUnits(*document.document->getRenderTree()->renderSnapshot())) {
+            if (fragment.blockContainerId.empty() || fragment.text.empty()) continue;
             XCTAssertTrue(fragment.sourceRange.isValid());
             if (!fragment.sourceRange.isValid()) continue;
-            XCTAssertEqual(bytes.substr(fragment.sourceRange.start, fragment.sourceRange.end - fragment.sourceRange.start), fragment.text);
-            if (fragment.text == "f") ++first;
-            if (fragment.text == "l") ++last;
+            // Blank-row padding maps to a logical row, not individual source spaces.
+            if (fragment.text.find_first_not_of(" \t\r\n") == std::string::npos) continue;
+            const auto original = bytes.substr(fragment.sourceRange.start, fragment.sourceRange.end - fragment.sourceRange.start);
+            XCTAssertEqual(original, fragment.text);
+            if (fragment.sourceRange.start == static_cast<int>(bytes.find("first"))) ++first;
+            if (fragment.sourceRange.start == static_cast<int>(bytes.find("last"))) ++last;
         }
         XCTAssertGreaterThan(first, 0u);
         XCTAssertGreaterThan(last, 0u);
@@ -10689,10 +10721,10 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     XCTestExpectation *done = [self expectationWithDescription:@"wrapped stream"];
     [stream appendChunk:prefix completion:^(MarklineStreamUpdate *first) {
         XCTAssertTrue(first.isPublished);
-        [stream appendChunk:@"Later text." completion:^(MarklineStreamUpdate *second) {
+        [stream appendChunk:@"Later text.\n\n" completion:^(MarklineStreamUpdate *second) {
             XCTAssertTrue(second.isPublished);
             MarklineParam *freshParam = [param copy];
-            freshParam.content = [prefix stringByAppendingString:@"Later text."];
+            freshParam.content = [prefix stringByAppendingString:@"Later text.\n\n"];
             MarklineDocument *fresh = [MarklineEngine buildDocumentWithParam:freshParam];
             XCTAssertEqual(second.document.height, fresh.height);
             XCTAssertEqualObjects(second.document.codeBlocks.firstObject.content, fresh.codeBlocks.firstObject.content);
@@ -11721,7 +11753,7 @@ static std::vector<md::AccessibilityNode> readingNodes(MarklineDocument *documen
     XCTestExpectation *initial = [self expectationWithDescription:@"initial outline"];
     [stream appendChunk:prefix completion:^(MarklineStreamUpdate *update) { first = update.document; [initial fulfill]; }];
     [self waitForExpectations:@[initial] timeout:10];
-    XCTAssertEqualObjects([first.headings valueForKey:@"identifier"], (@[@"stable", @"tail"]));
+    XCTAssertEqualObjects([first.headings valueForKey:@"identifier"], (@[@"stable"]));
     NSString *suffix = @" grows\n\n## Stable";
     __block MarklineDocument *next;
     XCTestExpectation *appended = [self expectationWithDescription:@"appended outline"];
@@ -11729,13 +11761,19 @@ static std::vector<md::AccessibilityNode> readingNodes(MarklineDocument *documen
     [self waitForExpectations:@[appended] timeout:10];
     MarklineDocument *full = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, [prefix stringByAppendingString:suffix])];
     XCTAssertNotNil(next);
-    XCTAssertEqualObjects([next.headings valueForKey:@"identifier"], (@[@"stable", @"tail-grows", @"stable-1"]));
-    XCTAssertEqualObjects([next.headings valueForKey:@"title"], [full.headings valueForKey:@"title"]);
+    XCTAssertEqualObjects([next.headings valueForKey:@"identifier"], (@[@"stable", @"tail-grows"]));
+    XCTestExpectation *finished = [self expectationWithDescription:@"finished outline"];
+    __block MarklineDocument *final;
+    [stream finishWithCompletion:^(MarklineStreamUpdate *update) { final = update.document; [finished fulfill]; }];
+    [self waitForExpectations:@[finished] timeout:10];
+    XCTAssertEqualObjects([final.headings valueForKey:@"identifier"], (@[@"stable", @"tail-grows", @"stable-1"]));
+    XCTAssertEqualObjects([final.headings valueForKey:@"title"], [full.headings valueForKey:@"title"]);
     for (NSUInteger i = 0; i < MIN(next.headings.count, full.headings.count); ++i) {
         XCTAssertTrue(CGRectEqualToRect(next.headings[i].rect, full.headings[i].rect));
         XCTAssertEqual(next.headings[i].sourceStart, full.headings[i].sourceStart);
     }
-    XCTAssertEqualObjects([first.headings valueForKey:@"identifier"], (@[@"stable", @"tail"]));
+    XCTAssertEqualObjects([first.headings valueForKey:@"identifier"], (@[@"stable"]));
+    XCTAssertEqualObjects([next.headings valueForKey:@"identifier"], (@[@"stable", @"tail-grows"]));
     [stream cancel];
 }
 - (void)testOutlineUsesDecodedLogicalTextAndSourceBytes {

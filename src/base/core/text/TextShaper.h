@@ -31,6 +31,8 @@ struct GlyphPosition {
     double xAdvance = 0.0;
     double yAdvance = 0.0;
     SourceRange sourceRange;
+    // Only set for glyph 0 emitted by the explicit missing-character policy.
+    bool notdefFallback = false;
 };
 
 struct TextCluster {

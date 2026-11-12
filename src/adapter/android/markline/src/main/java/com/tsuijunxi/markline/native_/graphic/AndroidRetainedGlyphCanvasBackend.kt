@@ -27,6 +27,7 @@ object AndroidRetainedGlyphCanvasBackend {
     }
 
     @JvmStatic
+    @JvmOverloads
     fun draw(
         canvas: Canvas?,
         paint: Paint,
@@ -35,11 +36,13 @@ object AndroidRetainedGlyphCanvasBackend {
         stableFontId: String,
         fontGeneration: Long,
         resolver: FontResolver?,
-        fontSize: Float
+        fontSize: Float,
+        boldStrokeWidth: Float = 0f
     ): Int {
         if (Build.VERSION.SDK_INT < 31) return API_UNAVAILABLE
         if (canvas == null) return CANVAS_UNAVAILABLE
         if (glyphIds.isEmpty() || positions.size != glyphIds.size * 2 || !fontSize.isFinite() || fontSize <= 0f) return INVOCATION_FAILED
+        if (!boldStrokeWidth.isFinite() || boldStrokeWidth < 0f) return INVOCATION_FAILED
         val font = resolver?.resolve(stableFontId, fontGeneration) ?: return FONT_UNAVAILABLE
         return try {
             val fontClass = Class.forName("android.graphics.fonts.Font")
@@ -53,7 +56,13 @@ object AndroidRetainedGlyphCanvasBackend {
             val previousStyle = paint.style
             val previousSize = paint.textSize
             val previousSkew = paint.textSkewX
-            paint.style = Style.FILL
+            val previousStrokeWidth = paint.strokeWidth
+            val previousStrokeJoin = paint.strokeJoin
+            val previousFakeBold = paint.isFakeBoldText
+            paint.style = if (boldStrokeWidth > 0f) Style.FILL_AND_STROKE else Style.FILL
+            paint.strokeWidth = boldStrokeWidth
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.isFakeBoldText = false
             paint.textSize = fontSize
             paint.textSkewX = 0f
             try {
@@ -63,6 +72,9 @@ object AndroidRetainedGlyphCanvasBackend {
                 paint.style = previousStyle
                 paint.textSize = previousSize
                 paint.textSkewX = previousSkew
+                paint.strokeWidth = previousStrokeWidth
+                paint.strokeJoin = previousStrokeJoin
+                paint.isFakeBoldText = previousFakeBold
             }
         } catch (_: ReflectiveOperationException) {
             INVOCATION_FAILED

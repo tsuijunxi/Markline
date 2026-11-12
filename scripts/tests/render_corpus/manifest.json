@@ -1,0 +1,433 @@
+{
+  "schemaVersion": 1,
+  "width": 360,
+  "fontSize": 16,
+  "cases": [
+    {
+      "id": "01-latin",
+      "title": "The afternoon proof: a small-town printing journal",
+      "markdown": "01-latin.md",
+      "html": "01-latin.html",
+      "sha256": "65dd9f2cffc4cc300c3572c160bfd9c20e9a7c5f23206095aad74450bcacafcb",
+      "features": [
+        "latin",
+        "accented-latin",
+        "combining-marks",
+        "paragraphs",
+        "soft-breaks",
+        "hard-breaks",
+        "headings"
+      ],
+      "sentinels": [
+        "START_01",
+        "MIDDLE_01",
+        "END_01"
+      ]
+    },
+    {
+      "id": "02-cjk",
+      "title": "运河沿岸的三种笔记",
+      "markdown": "02-cjk.md",
+      "html": "02-cjk.html",
+      "sha256": "9bcbf0da46b151e7a6588982698122d554b1e532b5e29b5b65c6f670f6618a56",
+      "features": [
+        "cjk",
+        "chinese",
+        "japanese",
+        "korean",
+        "punctuation",
+        "mixed-latin",
+        "headings"
+      ],
+      "sentinels": [
+        "START_02",
+        "MIDDLE_02",
+        "END_02"
+      ]
+    },
+    {
+      "id": "03-graphemes",
+      "title": "A lantern festival caption desk",
+      "markdown": "03-graphemes.md",
+      "html": "03-graphemes.html",
+      "sha256": "6c81a529febf348ffd9d992f7ceb4cc9529149787848027853c18dc6521c124e",
+      "features": [
+        "emoji",
+        "grapheme-clusters",
+        "zwj",
+        "skin-tones",
+        "flags",
+        "variation-selectors",
+        "combining-marks",
+        "nested-lists"
+      ],
+      "sentinels": [
+        "START_03",
+        "MIDDLE_03",
+        "END_03"
+      ]
+    },
+    {
+      "id": "04-rtl",
+      "title": "双向文字资料室的目录工作",
+      "markdown": "04-rtl.md",
+      "html": "04-rtl.html",
+      "sha256": "00cbf57f5a1f59286564a3fb4379514fcecc946f3eee9533bbd374c7838da3c6",
+      "features": [
+        "rtl",
+        "arabic",
+        "hebrew",
+        "bidi",
+        "mixed-latin",
+        "numbers",
+        "links",
+        "blockquotes"
+      ],
+      "sentinels": [
+        "START_04",
+        "MIDDLE_04",
+        "END_04"
+      ]
+    },
+    {
+      "id": "05-headings",
+      "title": "坡地地质步行手册",
+      "markdown": "05-headings.md",
+      "html": "05-headings.html",
+      "sha256": "26e703cb2c817f77109aec26e887b0c5ceaa5f6d8019616cee7c5c8177231b1f",
+      "features": [
+        "headings",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "setext",
+        "thematic-breaks",
+        "paragraphs"
+      ],
+      "sentinels": [
+        "START_05",
+        "MIDDLE_05",
+        "END_05"
+      ]
+    },
+    {
+      "id": "06-nested-tasks",
+      "title": "温室换季的交接清单",
+      "markdown": "06-nested-tasks.md",
+      "html": "06-nested-tasks.html",
+      "sha256": "23ef3e086e421e14dbed6a813794915c9afd183c57acfeb7b779f7c9862ba64a",
+      "features": [
+        "nested-lists",
+        "task-lists",
+        "ordered-lists",
+        "unordered-lists",
+        "loose-lists",
+        "tight-lists",
+        "blockquotes"
+      ],
+      "sentinels": [
+        "START_06",
+        "MIDDLE_06",
+        "END_06"
+      ]
+    },
+    {
+      "id": "07-quotations",
+      "title": "社区电台的一次口述整理",
+      "markdown": "07-quotations.md",
+      "html": "07-quotations.html",
+      "sha256": "f139d70d7c68f4d26177e0f37b6aa6ca150a8a0a3c754b0d3259c625e2dc3bdf",
+      "features": [
+        "blockquotes",
+        "nested-blockquotes",
+        "lazy-continuation",
+        "lists-in-quotes",
+        "paragraphs",
+        "thematic-breaks"
+      ],
+      "sentinels": [
+        "START_07",
+        "MIDDLE_07",
+        "END_07"
+      ]
+    },
+    {
+      "id": "08-inline-html",
+      "title": "修复工作台的材料说明书",
+      "markdown": "08-inline-html.md",
+      "html": "08-inline-html.html",
+      "sha256": "2500b7829d834073ba927ace1db2116961c6a83a7bba6b35c0cff431ec5bb092",
+      "features": [
+        "emphasis",
+        "strong",
+        "strikethrough",
+        "inline-code",
+        "html-sub",
+        "html-sup",
+        "html-u",
+        "nested-inline"
+      ],
+      "sentinels": [
+        "START_08",
+        "MIDDLE_08",
+        "END_08"
+      ]
+    },
+    {
+      "id": "09-entities",
+      "title": "字符校样员的转义练习簿",
+      "markdown": "09-entities.md",
+      "html": "09-entities.html",
+      "sha256": "470e01e97e1d2dbe2d2aae2574250a1e2c872fa7f1da4068d3f4284b9b450119",
+      "features": [
+        "entities",
+        "numeric-entities",
+        "escapes",
+        "escaped-punctuation",
+        "literal-html",
+        "inline-code",
+        "code-spans"
+      ],
+      "sentinels": [
+        "START_09",
+        "MIDDLE_09",
+        "END_09"
+      ]
+    },
+    {
+      "id": "10-links",
+      "title": "步行档案的链接地图",
+      "markdown": "10-links.md",
+      "html": "10-links.html",
+      "sha256": "15e97d1f6fd754977408c60f2e447e44c3bae06d8a640d214892cadb3a1aa1e0",
+      "features": [
+        "links",
+        "reference-links",
+        "collapsed-reference",
+        "shortcut-reference",
+        "link-titles",
+        "autolinks",
+        "images"
+      ],
+      "sentinels": [
+        "START_10",
+        "MIDDLE_10",
+        "END_10"
+      ]
+    },
+    {
+      "id": "11-images",
+      "title": "展陈摄影的本地图片册",
+      "markdown": "11-images.md",
+      "html": "11-images.html",
+      "sha256": "9936bb6bec0b11eba8750fae6c5c3e073ee62dab545cd95d6a2eb0c3b5b986f3",
+      "features": [
+        "images",
+        "html-image",
+        "explicit-image-size",
+        "image-reference",
+        "linked-image",
+        "local-assets",
+        "captions"
+      ],
+      "sentinels": [
+        "START_11",
+        "MIDDLE_11",
+        "END_11"
+      ]
+    },
+    {
+      "id": "12-wide-table",
+      "title": "屋顶气象台的横向记录",
+      "markdown": "12-wide-table.md",
+      "html": "12-wide-table.html",
+      "sha256": "ffa10afa614a3578d39a779238d64d653f12e3fb7d47a98f5fbc5342c7ee6a2c",
+      "features": [
+        "wide-table",
+        "table-alignment",
+        "escaped-pipe",
+        "inline-code-in-table",
+        "long-cells"
+      ],
+      "sentinels": [
+        "START_12",
+        "MIDDLE_12",
+        "END_12"
+      ]
+    },
+    {
+      "id": "13-long-table",
+      "title": "资料柜的逐格盘点",
+      "markdown": "13-long-table.md",
+      "html": "13-long-table.html",
+      "sha256": "67cbcf588e89c440583c838342a54bbd40d2c4eec428bcdb3d0350854b6362fe",
+      "features": [
+        "long-table",
+        "many-rows",
+        "table-before-after",
+        "paragraphs",
+        "numeric-alignment"
+      ],
+      "sentinels": [
+        "START_13",
+        "MIDDLE_13",
+        "END_13"
+      ]
+    },
+    {
+      "id": "14-c",
+      "title": "C 缓冲区巡检教程",
+      "markdown": "14-c.md",
+      "html": "14-c.html",
+      "sha256": "4a115cd8e6b33e243e1afb8f4772c84c1f57a2901afe94ccbee5bca5f49a2c23",
+      "features": [
+        "code-c",
+        "fenced-code",
+        "indented-code",
+        "code-comments",
+        "mixed-tutorial",
+        "lists"
+      ],
+      "sentinels": [
+        "START_14",
+        "MIDDLE_14",
+        "END_14"
+      ]
+    },
+    {
+      "id": "15-cpp",
+      "title": "C++ 书架目录的值与视图",
+      "markdown": "15-cpp.md",
+      "html": "15-cpp.html",
+      "sha256": "351ad82d83962ed86789b8cec0177a7a9b6d07bfaddc0cbc3516219dbcfabf89",
+      "features": [
+        "code-cpp",
+        "templates",
+        "angle-brackets",
+        "code-strings",
+        "fenced-code",
+        "mixed-tutorial"
+      ],
+      "sentinels": [
+        "START_15",
+        "MIDDLE_15",
+        "END_15"
+      ]
+    },
+    {
+      "id": "16-javascript",
+      "title": "JavaScript 事件流水的批次处理",
+      "markdown": "16-javascript.md",
+      "html": "16-javascript.html",
+      "sha256": "17f583e90a84fc0f85036d12c412dc8efe80c42ae36efb055c08926f58434529",
+      "features": [
+        "code-javascript",
+        "long-single-line-code",
+        "json-like-objects",
+        "fenced-code",
+        "mixed-tutorial"
+      ],
+      "sentinels": [
+        "START_16",
+        "MIDDLE_16",
+        "END_16"
+      ]
+    },
+    {
+      "id": "17-typescript",
+      "title": "TypeScript 借阅状态的显式转换",
+      "markdown": "17-typescript.md",
+      "html": "17-typescript.html",
+      "sha256": "e3e55b0a1de41c371a46ac395731993d36a8acd9886e0466870a6169634995fe",
+      "features": [
+        "code-typescript",
+        "discriminated-unions",
+        "generics",
+        "fenced-code",
+        "task-lists",
+        "mixed-tutorial"
+      ],
+      "sentinels": [
+        "START_17",
+        "MIDDLE_17",
+        "END_17"
+      ]
+    },
+    {
+      "id": "18-python",
+      "title": "Python 巡检读数的分组报告",
+      "markdown": "18-python.md",
+      "html": "18-python.html",
+      "sha256": "d76b65191456bf7cb664690ac0172f498e1d391b309a8eab54d62d3e3b3919d6",
+      "features": [
+        "code-python",
+        "fenced-code",
+        "indentation",
+        "dictionaries",
+        "mixed-tutorial",
+        "blockquotes"
+      ],
+      "sentinels": [
+        "START_18",
+        "MIDDLE_18",
+        "END_18"
+      ]
+    },
+    {
+      "id": "19-json",
+      "title": "离线展览配置的逐层阅读",
+      "markdown": "19-json.md",
+      "html": "19-json.html",
+      "sha256": "62ffc070f3f8e515eddd57519c5c6f4c9f519e17d09f0d8da3e37a9f4569b3e9",
+      "features": [
+        "code-json",
+        "nested-objects",
+        "arrays",
+        "unicode-strings",
+        "json-escapes",
+        "fenced-code",
+        "mixed-tutorial"
+      ],
+      "sentinels": [
+        "START_19",
+        "MIDDLE_19",
+        "END_19"
+      ]
+    },
+    {
+      "id": "20-finish-fallback",
+      "title": "从草稿到收尾的混合教程",
+      "markdown": "20-finish-fallback.md",
+      "html": "20-finish-fallback.html",
+      "sha256": "e57af06b409677e86b3b6c2ce37cac2e3a4e13a6571799af30bfeb2bfacc0926",
+      "features": [
+        "mixed-tutorial",
+        "headings",
+        "nested-lists",
+        "task-lists",
+        "blockquotes",
+        "inline-html",
+        "entities",
+        "links",
+        "images",
+        "tables",
+        "code-json",
+        "finish-fallback",
+        "unclosed-emphasis",
+        "unclosed-code-span",
+        "unclosed-link",
+        "unclosed-image",
+        "incomplete-entity",
+        "trailing-backslash"
+      ],
+      "sentinels": [
+        "START_20",
+        "MIDDLE_20",
+        "END_20"
+      ]
+    }
+  ]
+}

@@ -199,21 +199,23 @@ class MarklineStreamTest {
             return update
         }
         try {
-            awaitUpdate { completion -> stream.appendChunk("Stable **paragraph**.\n\nTail", completion) }.document?.close()
+            awaitUpdate { completion -> stream.appendChunk("Stable **paragraph**.\n\nSecond stable paragraph.\n\nTail", completion) }.document?.close()
             val next = awaitUpdate { completion -> stream.appendChunk(" grows\n\n", completion) }
-            val metrics = requireNotNull(next.profile).buildMetrics
-            assertEquals(1L, metrics.getValue("reusedParagraphCount"))
-            assertEquals(1L, metrics.getValue("paragraphCount"))
-            assertTrue(metrics.getValue("reusedGlyphCount") > 0)
-            assertEquals(metrics.getValue("commandCount"), metrics.getValue("copiedCommandCount"))
-            assertEquals(0L, metrics.getValue("blockContainerCount"))
-            next.document?.close()
+            next.document.use {
+                val metrics = requireNotNull(next.profile).buildMetrics
+                assertEquals(1L, metrics.getValue("reusedParagraphCount"))
+                assertEquals(2L, metrics.getValue("paragraphCount"))
+                assertTrue(metrics.getValue("reusedGlyphCount") > 0)
+                assertEquals(0L, metrics.getValue("copiedCommandCount"))
+                assertEquals(0L, metrics.getValue("blockContainerCount"))
+            }
             val final = awaitUpdate { completion -> stream.finish(completion) }
-            val completed = requireNotNull(final.profile).buildMetrics
-            assertEquals(0L, completed.getValue("paragraphCount"))
-            assertEquals(0L, completed.getValue("glyphCount"))
-            assertEquals(2L, completed.getValue("reusedParagraphCount"))
-            final.document?.close()
+            final.document.use {
+                val completed = requireNotNull(final.profile).buildMetrics
+                assertEquals(0L, completed.getValue("paragraphCount"))
+                assertEquals(0L, completed.getValue("glyphCount"))
+                assertEquals(3L, completed.getValue("reusedParagraphCount"))
+            }
         } finally { stream.close() }
     }
 

@@ -1,0 +1,54 @@
+#!/usr/bin/env ruby
+require 'tmpdir'
+require 'open3'
+
+root = File.expand_path('..', __dir__)
+runtime = 'src/adapter/android/markline/src/main/cpp/runtime'
+sources = %w[
+  src/base/core/layout/InlineItem.cpp
+  src/base/core/text/TextShaper.cpp
+  src/base/core/text/UnicodePositionMap.cpp
+  src/base/core/text/UnicodeTextPreparation.cpp
+  src/base/core/text/ScriptLanguageResolver.cpp
+  src/base/core/text/HarfBuzzTextShaper.cpp
+  src/base/core/text/HarfBuzzFont.cpp
+  src/base/core/text/HarfBuzzVendor.cpp
+  src/base/core/text/PlatformFontBridge.cpp
+  src/base/core/text/FriBidiVendor.cpp
+  src/base/core/render/GlyphRunPaint.cpp
+  src/base/utils/TextBoundary.cpp
+  src/base/utils/UnicodeUtil.cpp
+  src/base/thirdparty/cpp/Unicode.cpp
+  src/base/thirdparty/cpp/LineBreak.cpp
+  src/base/thirdparty/cpp/HarfBuzz.cpp
+  src/base/thirdparty/harfbuzz/src/harfbuzz.cc
+]
+sources += %w[AndroidTypefaceBlobBridge.cpp AndroidAssetFontProviderRuntime.cpp AndroidFontFamilyCatalog.cpp
+              AndroidFontFallbackResolver.cpp AndroidFontRunProvider.cpp AndroidOwnedFontShaper.cpp
+              AndroidRetainedGlyphBackend.cpp AndroidGlyphOutlinePathBackend.cpp AndroidHarfBuzzGlyphOutlineExtractor.cpp].map { |name| "#{runtime}/#{name}" }
+includes = Dir.glob(File.join(root, 'src/base/**/*.h')).map { |file| File.dirname(file) }.uniq.sort
+flags = ['-DMARKLINE_HAS_HARFBUZZ=1'] + (includes + [File.join(root, runtime)]).flat_map { |dir| ['-I', dir] }
+run = lambda do |*command|
+  out, status = Open3.capture2e(*command, chdir: root)
+  puts out unless out.empty?
+  abort "Command failed: #{command.first} (#{status.exitstatus})" unless status.success?
+end
+Dir.mktmpdir('markline-missing-glyph-') do |build|
+  vendor = File.readlines(File.join(root, 'config/markline_production_files.txt'), chomp: true).select do |file|
+    file.end_with?('.c') && (file.include?('/libunibreak/') || file.include?('/utf8proc/'))
+  end
+  objects = vendor.each_with_index.map do |file, index|
+    object = File.join(build, "vendor-#{index}.o")
+    run.call(ENV.fetch('CC', 'cc'), '-std=c99', '-O0', *flags, '-c', File.join(root, file), '-o', object)
+    object
+  end
+  puts 'Compiling real HarfBuzz missing-character regression'
+  binary = File.join(build, 'missing-glyph')
+  run.call(ENV.fetch('CXX', 'c++'), '-std=c++14', '-O0', '-UNDEBUG', '-pthread', *flags,
+           File.join(root, 'scripts/tests/android_missing_glyph_test.cpp'), File.join(root, 'scripts/tests/android_bold_synthesis_test.cpp'), *sources.map { |file| File.join(root, file) }, *objects, '-o', binary)
+  run.call(binary, File.join(root, 'src/base/thirdparty/harfbuzz/src/wasm/sample/c/test.ttf'))
+  %W[#{runtime}/AndroidParagraphTextRuntimeAdapter.cpp src/base/core/layout/ParagraphFragmentBuilder.cpp].each do |file|
+    run.call(ENV.fetch('CXX', 'c++'), '-std=c++14', '-fsyntax-only', *flags, File.join(root, file))
+  end
+end
+puts 'Android missing-character regression passed'

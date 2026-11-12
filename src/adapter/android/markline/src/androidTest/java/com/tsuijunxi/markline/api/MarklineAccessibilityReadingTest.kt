@@ -203,4 +203,74 @@ class MarklineAccessibilityReadingTest {
             assertEquals(listOf("Diagram"), document.getAccessibilityNodes().filter { !it.label.isNullOrEmpty() }.map { it.label })
         }
     }
+
+    @Test fun linkedImagesKeepImageSemanticsAndIndependentRetriesIncludingRepeatedSources() {
+        val href = "https://example.com/image-record"
+        val firstSource = "https://example.com/first.png"
+        val previousLoader = MarklineEngine.getImageLoader()
+        try {
+            for (secondSource in listOf("https://example.com/second.png", firstSource)) {
+                val requests = mutableListOf<Pair<String, IImageLoader.ILoadResult?>>()
+                MarklineEngine.registerImageLoader(object : IImageLoader {
+                    override fun load(imageview: ImageView, url: String, result: IImageLoader.ILoadResult?) { requests.add(url to result) }
+                })
+                build("[![First]($firstSource)![Second]($secondSource)]($href)").use { document ->
+                    val link = document.getAccessibilityNodes().single { it.role == MarklineAccessibilityRole.LINK }
+                    assertEquals(listOf(firstSource, secondSource).distinct(), link.imageResourceUrls)
+                    assertEquals(href, link.url)
+                    lateinit var view: MarklineView
+                    var created = false
+                    var linkId = 0
+                    var activations = 0
+                    try {
+                        main {
+                            view = MarklineView(context)
+                            created = true
+                            view.setListener(object : MarklineViewListener {
+                                override fun onEvent(view: MarklineView, event: MarklineEvent): MarklineEventDisposition {
+                                    if (event !is MarklineActivateEvent) return MarklineEventDisposition.CONTINUE
+                                    assertEquals(href, (event as MarklineActivateEvent).target.url)
+                                    activations++
+                                    return MarklineEventDisposition.HANDLED
+                                }
+                            })
+                            view.bindMarklineDocument(document)
+                            paint(view, document)
+                            val initial = entries(view).single()
+                            linkId = initial.first
+                            assertEquals("android.widget.ImageView", initial.second.className.toString())
+                            assertEquals("Link", AccessibilityNodeInfoCompat.wrap(initial.second).roleDescription.toString())
+                            assertTrue(initial.second.isClickable)
+                        }
+                        assertEquals(2, requests.size)
+                        requests.toList().forEach { requireNotNull(it.second).onLoadFailed() }
+                        main {
+                            val failed = entries(view)
+                            val retries = failed.filter { it.second.className.toString() == "android.widget.Button" }
+                            assertEquals(3, failed.size)
+                            assertEquals(2, retries.size)
+                            assertNotEquals(retries[0].first, retries[1].first)
+                            val retryBounds = retries.map { (_, info) -> android.graphics.Rect().also { info.getBoundsInParent(it) } }
+                            assertNotEquals("Each image retry must have its own translated bounds", retryBounds[0].top, retryBounds[1].top)
+                            val provider = view.accessibilityNodeProvider
+                            assertTrue(provider.performAction(linkId, AccessibilityNodeInfo.ACTION_CLICK, null))
+                            assertEquals(1, activations)
+                            for ((id, info) in retries) {
+                                val expected = if (info.contentDescription.contains("First")) firstSource else secondSource
+                                val before = requests.size
+                                assertTrue("Retry id=$id label=${info.contentDescription} secondSource=$secondSource requests=${requests.map { it.first }}", provider.performAction(id, AccessibilityNodeInfo.ACTION_CLICK, null))
+                                assertEquals(before + 1, requests.size)
+                                assertEquals(expected, requests.last().first)
+                                assertFalse(provider.performAction(id, AccessibilityNodeInfo.ACTION_CLICK, null))
+                            }
+                            assertEquals(listOf(linkId), entries(view).map { it.first })
+                        }
+                    } finally { main { if (created) view.release() } }
+                }
+            }
+        } finally {
+            if (previousLoader != null) MarklineEngine.registerImageLoader(previousLoader)
+            else MarklineEngine::class.java.getDeclaredField("imageLoaderFactory").let { it.isAccessible = true; it.set(null, null) }
+        }
+    }
 }

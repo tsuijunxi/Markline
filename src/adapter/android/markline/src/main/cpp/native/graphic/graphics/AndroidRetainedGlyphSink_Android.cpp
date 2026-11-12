@@ -7,6 +7,7 @@
 //
 
 #include "AndroidRetainedGlyphSink_Android.h"
+#include "AndroidFontStyleSynthesis.h"
 
 #include "jni_def.h"
 #include "jni_helper.h"
@@ -32,9 +33,13 @@ struct GlobalGraphicsRef {
 
 }
 
-AndroidGlyphDrawSink AndroidRetainedGlyphSinkFactory::create(jobject javaGraphics2D) {
+AndroidGlyphDrawSink AndroidRetainedGlyphSinkFactory::create(jobject javaGraphics2D, const AndroidFontCatalogSnapshot& fonts) {
     const std::shared_ptr<GlobalGraphicsRef> graphics = std::make_shared<GlobalGraphicsRef>(javaGraphics2D);
-    return [graphics](const AndroidGlyphDrawRequest& request) {
+    return [graphics, fonts](const AndroidGlyphDrawRequest& request) {
+        if (!fonts.ownedFonts || request.fontGeneration != fonts.generation) return AndroidGlyphSinkStatus::FontUnavailable;
+        const auto font = fonts.ownedFonts->find(request.stableFontId);
+        if (font == fonts.ownedFonts->end()) return AndroidGlyphSinkStatus::FontUnavailable;
+        const float boldStrokeWidth = androidSyntheticBoldStrokeWidth(request.fontSize, request.fontStyle, font->second.request.weight, request.containsColorGlyphs);
         JNIEnv* env = JNIRuntime::environment();
         const jmethodID drawRetainedGlyphs = JNIRuntime::bindings().graphics.drawRetainedGlyphs;
         if (!env || !graphics->value || !drawRetainedGlyphs) {
@@ -51,7 +56,7 @@ AndroidGlyphDrawSink AndroidRetainedGlyphSinkFactory::create(jobject javaGraphic
         env->SetIntArrayRegion(javaIds.get(), 0, static_cast<jsize>(ids.size()), ids.data());
         env->SetFloatArrayRegion(javaPositions.get(), 0, static_cast<jsize>(request.positions.size()), request.positions.data());
         const jint status = env->CallIntMethod(graphics->value, drawRetainedGlyphs, javaIds.get(), javaPositions.get(), javaFontId.get(),
-                                               static_cast<jlong>(request.fontGeneration), static_cast<jfloat>(request.fontSize));
+                                               static_cast<jlong>(request.fontGeneration), static_cast<jfloat>(request.fontSize), static_cast<jfloat>(boldStrokeWidth));
         if (jniExceptionPendingAndClear(env)) {
             return AndroidGlyphSinkStatus::InvocationFailed;
         }

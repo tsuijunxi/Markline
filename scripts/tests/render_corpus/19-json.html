@@ -1,0 +1,176 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=360,initial-scale=1"><meta name="referrer" content="no-referrer"><title>离线展览配置的逐层阅读</title><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}
+body{width:360px;font:16px/1.35 -apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif;letter-spacing:0}
+article{width:100%;overflow-wrap:break-word}p{margin:0 0 12px}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:20px 0 12px}
+h1{font-size:32px}h2{font-size:24px}h3{font-size:20px}h4{font-size:18px}h5{font-size:16px}h6{font-size:14px}
+ul,ol{padding-left:24px;margin:8px 0 12px}li>p{margin-bottom:8px}blockquote{margin:12px 0;padding-left:12px;border-left:3px solid #adb5bd;color:#495057}
+a{color:#4263eb}img{display:inline-block;max-width:100%}img:not([height]){height:auto}pre{display:block;overflow:auto;white-space:pre;background:#f1f3f5;padding:12px;margin:12px 0}
+code{font-family:Menlo,monospace;font-size:14px}table{display:block;overflow:auto;width:max-content;max-width:100%;border-collapse:collapse;margin:12px 0}
+th,td{border:1px solid #dee2e6;padding:8px;text-align:left}th{background:#f1f3f5}hr{margin:16px 0;border:0;border-top:1px solid #adb5bd}
+.task-list-item{list-style-type:none}.task-list-item-checkbox{margin-right:6px}[hidden]{display:none!important}
+</style></head><body><article id="content"><p>START_19</p>
+<h1>离线展览配置的逐层阅读</h1>
+<p>展览终端从本地配置得到标题、顺序与资源路径。配置不是说明书的替代品：字段需要有明确含义，默认值需要有具体规则，版本变化也需要可追踪。本篇把一份完整 JSON 放在长文中，解释对象与数组如何表达不同关系。</p>
+<h2>一、顶层是一个对象</h2>
+<pre><code class="language-json">{
+  &quot;schemaVersion&quot;: 1,
+  &quot;exhibition&quot;: {
+    &quot;id&quot;: &quot;paper-window&quot;,
+    &quot;title&quot;: &quot;纸窗 / Paper window&quot;,
+    &quot;offline&quot;: true,
+    &quot;revision&quot;: 7,
+    &quot;subtitle&quot;: null
+  },
+  &quot;layout&quot;: {
+    &quot;width&quot;: 360,
+    &quot;fontSize&quot;: 16,
+    &quot;caption&quot;: &quot;A quoted label: \&quot;north wall\&quot;&quot;,
+    &quot;lineBreakSample&quot;: &quot;first line\nsecond line&quot;,
+    &quot;unicodeSample&quot;: &quot;caf\u00e9&quot;
+  },
+  &quot;panels&quot;: [
+    {
+      &quot;id&quot;: &quot;entrance&quot;,
+      &quot;order&quot;: 1,
+      &quot;title&quot;: &quot;从入口开始&quot;,
+      &quot;image&quot;: &quot;images/fixture.png&quot;,
+      &quot;alt&quot;: &quot;Fixture image&quot;,
+      &quot;tags&quot;: [&quot;local&quot;, &quot;introductory&quot;]
+    },
+    {
+      &quot;id&quot;: &quot;workbench&quot;,
+      &quot;order&quot;: 2,
+      &quot;title&quot;: &quot;工作台的细节&quot;,
+      &quot;image&quot;: &quot;images/fixture.png&quot;,
+      &quot;alt&quot;: &quot;Fixture image&quot;,
+      &quot;tags&quot;: []
+    }
+  ],
+  &quot;credits&quot;: {&quot;editor&quot;: &quot;Lin&quot;, &quot;reviewer&quot;: &quot;Ada&quot;}
+}
+</code></pre>
+<p>顶层对象组织不同类别的字段，展板数组保留顺序。字符串中的转义引号属于字段内容，换行转义表示一个字符串内部的换行信息。JSON 代码不使用注释、不保留尾逗号，使本篇示例可以被标准解析器独立读取。</p>
+<h2>二、空值与空集合</h2>
+<p><code>null</code> 表示当前约定中的无副标题，空数组表示展板没有标签。二者不能因为画面上都没有额外内容就相互替换。字段缺失又是另一种情况，需要由读取程序决定接受、默认还是报告问题。</p>
+<ul>
+<li>
+<p><strong>1. 顶层版本</strong></p>
+<p>版本字段说明读取程序应采用哪组结构约定，不与内容修订次数混用。缺少版本时需要明确处理方式，而不能随意猜测最接近的结构。教程先解释这个入口，再逐层走入对象，帮助读者理解字段不是孤立存在。</p>
+</li>
+<li>
+<p><strong>2. 字符串转义</strong></p>
+<p>字符串里的引号需要转义，否则会提前结束字段内容。代码围栏完整展示反斜杠，正文再解释显示结果与源写法的关系。解析器处理的是源文本，不应从截图里看起来相似的引号推断文件已经有效。</p>
+</li>
+<li>
+<p><strong>3. 数组顺序</strong></p>
+<p>展板数组表达展示顺序，单个对象字段的视觉排列则不应被当成同样的顺序规则。教程把这两种结构并列解释，让读者知道何时可以重排字段、何时必须保留元素位置。内容迁移前先明确这些含义。</p>
+</li>
+<li>
+<p><strong>4. 空值约定</strong></p>
+<p>空值必须由读取方和编写方共享同一解释，不能只因为界面暂时不显示就把字段删除。副标题无值与副标题为空字符串可能代表不同情况。正文提醒读者在结构之外记录语义，避免有效 JSON 携带含糊数据。</p>
+</li>
+<li>
+<p><strong>5. 本地资源</strong></p>
+<p>资源路径按配置文件使用环境解释，本例明确采用固定相对路径。编辑检查文件名、大小写和替代文字，而不把远程地址混入离线配置。图像本身由夹具提供，这份教程只讨论配置如何稳定引用它。</p>
+</li>
+<li>
+<p><strong>6. 数字字段</strong></p>
+<p>宽度和字号在配置中是数值，不是包含单位的字符串。读取程序仍需检查范围与允许值，语法解析不会自动保证数值适合布局。教程以具体字段说明这种差异，让读者避免把解析成功当成所有检查完成。</p>
+</li>
+<li>
+<p><strong>7. 内容修订</strong></p>
+<p>内容修订保留编辑过程，可以在结构版本不变时递增。修订说明记录哪块展板改变，而不是只写一个新数字。这样下一位维护者能够理解内容差异，也能判断缓存或导出结果是否需要重新生成。</p>
+</li>
+<li>
+<p><strong>8. 保存回读</strong></p>
+<p>保存后重新解析并比较关键字段，确认转义、中文标题和数组顺序没有改变。复核从源文本开始，再看终端展示。两种检查互相补充，既防止字符丢失，也避免结构完整但资源目标写错的情况。</p>
+</li>
+<li>
+<p><strong>9. 顶层版本</strong></p>
+<p>版本字段说明读取程序应采用哪组结构约定，不与内容修订次数混用。缺少版本时需要明确处理方式，而不能随意猜测最接近的结构。教程先解释这个入口，再逐层走入对象，帮助读者理解字段不是孤立存在。</p>
+</li>
+<li>
+<p><strong>10. 字符串转义</strong></p>
+<p>字符串里的引号需要转义，否则会提前结束字段内容。代码围栏完整展示反斜杠，正文再解释显示结果与源写法的关系。解析器处理的是源文本，不应从截图里看起来相似的引号推断文件已经有效。</p>
+</li>
+<li>
+<p><strong>11. 数组顺序</strong></p>
+<p>展板数组表达展示顺序，单个对象字段的视觉排列则不应被当成同样的顺序规则。教程把这两种结构并列解释，让读者知道何时可以重排字段、何时必须保留元素位置。内容迁移前先明确这些含义。</p>
+</li>
+<li>
+<p><strong>12. 空值约定</strong></p>
+<p>空值必须由读取方和编写方共享同一解释，不能只因为界面暂时不显示就把字段删除。副标题无值与副标题为空字符串可能代表不同情况。正文提醒读者在结构之外记录语义，避免有效 JSON 携带含糊数据。</p>
+</li>
+</ul>
+<p>MIDDLE_19</p>
+<ul>
+<li>
+<p><strong>13. 本地资源</strong></p>
+<p>资源路径按配置文件使用环境解释，本例明确采用固定相对路径。编辑检查文件名、大小写和替代文字，而不把远程地址混入离线配置。图像本身由夹具提供，这份教程只讨论配置如何稳定引用它。</p>
+</li>
+<li>
+<p><strong>14. 数字字段</strong></p>
+<p>宽度和字号在配置中是数值，不是包含单位的字符串。读取程序仍需检查范围与允许值，语法解析不会自动保证数值适合布局。教程以具体字段说明这种差异，让读者避免把解析成功当成所有检查完成。</p>
+</li>
+<li>
+<p><strong>15. 内容修订</strong></p>
+<p>内容修订保留编辑过程，可以在结构版本不变时递增。修订说明记录哪块展板改变，而不是只写一个新数字。这样下一位维护者能够理解内容差异，也能判断缓存或导出结果是否需要重新生成。</p>
+</li>
+<li>
+<p><strong>16. 保存回读</strong></p>
+<p>保存后重新解析并比较关键字段，确认转义、中文标题和数组顺序没有改变。复核从源文本开始，再看终端展示。两种检查互相补充，既防止字符丢失，也避免结构完整但资源目标写错的情况。</p>
+</li>
+<li>
+<p><strong>17. 顶层版本</strong></p>
+<p>版本字段说明读取程序应采用哪组结构约定，不与内容修订次数混用。缺少版本时需要明确处理方式，而不能随意猜测最接近的结构。教程先解释这个入口，再逐层走入对象，帮助读者理解字段不是孤立存在。</p>
+</li>
+<li>
+<p><strong>18. 字符串转义</strong></p>
+<p>字符串里的引号需要转义，否则会提前结束字段内容。代码围栏完整展示反斜杠，正文再解释显示结果与源写法的关系。解析器处理的是源文本，不应从截图里看起来相似的引号推断文件已经有效。</p>
+</li>
+<li>
+<p><strong>19. 数组顺序</strong></p>
+<p>展板数组表达展示顺序，单个对象字段的视觉排列则不应被当成同样的顺序规则。教程把这两种结构并列解释，让读者知道何时可以重排字段、何时必须保留元素位置。内容迁移前先明确这些含义。</p>
+</li>
+<li>
+<p><strong>20. 空值约定</strong></p>
+<p>空值必须由读取方和编写方共享同一解释，不能只因为界面暂时不显示就把字段删除。副标题无值与副标题为空字符串可能代表不同情况。正文提醒读者在结构之外记录语义，避免有效 JSON 携带含糊数据。</p>
+</li>
+<li>
+<p><strong>21. 本地资源</strong></p>
+<p>资源路径按配置文件使用环境解释，本例明确采用固定相对路径。编辑检查文件名、大小写和替代文字，而不把远程地址混入离线配置。图像本身由夹具提供，这份教程只讨论配置如何稳定引用它。</p>
+</li>
+<li>
+<p><strong>22. 数字字段</strong></p>
+<p>宽度和字号在配置中是数值，不是包含单位的字符串。读取程序仍需检查范围与允许值，语法解析不会自动保证数值适合布局。教程以具体字段说明这种差异，让读者避免把解析成功当成所有检查完成。</p>
+</li>
+<li>
+<p><strong>23. 内容修订</strong></p>
+<p>内容修订保留编辑过程，可以在结构版本不变时递增。修订说明记录哪块展板改变，而不是只写一个新数字。这样下一位维护者能够理解内容差异，也能判断缓存或导出结果是否需要重新生成。</p>
+</li>
+<li>
+<p><strong>24. 保存回读</strong></p>
+<p>保存后重新解析并比较关键字段，确认转义、中文标题和数组顺序没有改变。复核从源文本开始，再看终端展示。两种检查互相补充，既防止字符丢失，也避免结构完整但资源目标写错的情况。</p>
+</li>
+</ul>
+<h2>三、保存版本边界</h2>
+<p>配置版本说明字段规则，修订号说明内容更新，两者回答不同问题。读者检查配置时先确认版本，再核对资源路径与展板顺序。本地图片路径沿用 images/fixture.png，配置只引用资源，不在示例中生成资源文件。</p>
+<p>结束前重新读出大括号、方括号、引号与冒号之间的关系。排版必须完整保留这些字符，语法正确性仍需要实际解析确认。教程不把语法可解析误认为全部字段都符合业务要求，后者需要另外的约定与检查。</p>
+<p>END_19</p>
+</article><script>
+window.referenceReady=false;
+window.marklineReference=function(){
+ const root=document.getElementById('content');
+ const list=s=>Array.from(root.querySelectorAll(s));
+ const text=e=>e.textContent;
+ return {text:text(root),headings:list('h1,h2,h3,h4,h5,h6').map(e=>({title:text(e),level:Number(e.tagName[1])})),
+ codes:list('pre>code').map(e=>({language:(e.className.match(/language-(\S+)/)||[])[1]||'',text:text(e)})),
+ links:list('a[href]').map(e=>({text:text(e),url:e.getAttribute('href')})),
+ images:list('img').map(e=>({alt:e.alt,complete:e.complete&&e.naturalWidth>0,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height})),
+ tasks:list('input[type=checkbox]').map(e=>({checked:e.checked})),tables:list('table').length,
+ blocks:Array.from(root.children).map(e=>({tag:e.tagName.toLowerCase(),text:text(e),top:e.getBoundingClientRect().top+scrollY,bottom:e.getBoundingClientRect().bottom+scrollY})),
+ height:Math.max(root.scrollHeight,document.documentElement.scrollHeight),width:root.getBoundingClientRect().width};
+};
+Promise.all(Array.from(document.images).map(e=>e.complete?Promise.resolve():new Promise(r=>{e.onload=r;e.onerror=r})))
+ .then(()=>document.fonts.ready).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.referenceReady=true})));
+</script></body></html>

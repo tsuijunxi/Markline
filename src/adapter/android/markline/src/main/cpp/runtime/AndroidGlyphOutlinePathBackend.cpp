@@ -7,6 +7,7 @@
 //
 
 #include "AndroidGlyphOutlinePathBackend.h"
+#include "AndroidFontStyleSynthesis.h"
 
 #include <sstream>
 
@@ -107,6 +108,7 @@ AndroidGlyphPathPaintResult AndroidGlyphPathBackend::paint(const GlyphRunPaintRe
         drawRequest.stableFontId = paintRequest.stableFontId;
         drawRequest.fontGeneration = paintRequest.fontGeneration;
         drawRequest.glyphId = glyph.glyphId;
+        drawRequest.boldStrokeWidth = androidSyntheticBoldStrokeWidth(contract.fontSize, contract.fontStyle, outline.fontWeight, paintRequest.containsColorGlyphs);
         const double scale = static_cast<double>(contract.fontSize) / outline.unitsPerEm;
         const double x = paintRequest.originX + glyph.x;
         const double y = paintRequest.originY + glyph.y;

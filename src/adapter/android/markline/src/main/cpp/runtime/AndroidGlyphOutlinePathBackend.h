@@ -33,6 +33,7 @@ struct AndroidGlyphOutline {
     AndroidGlyphOutlineStatus status = AndroidGlyphOutlineStatus::MissingGlyph;
     uint32_t glyphId = 0;
     int unitsPerEm = 0;
+    int fontWeight = 400;
     std::vector<GlyphOutlineCommand> commands;
 
     bool ready() const;
@@ -58,6 +59,7 @@ struct AndroidGlyphPathDrawRequest {
     std::string stableFontId;
     uint64_t fontGeneration = 0;
     uint32_t glyphId = 0;
+    float boldStrokeWidth = 0;
     std::vector<GlyphOutlineCommand> commands;
 };
 

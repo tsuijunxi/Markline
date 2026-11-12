@@ -37,8 +37,7 @@ bool hasCombiningMark(const std::string& text) {
 bool isSelectable(const FrameRenderItem& item) {
     return (item.type == FrameTypeText || item.type == FrameTypeInline) && item.semantic != RenderSemantic::CodeLineNumber && item.semantic != RenderSemantic::ListMarker &&
            !item.text.empty() && item.sourceRange.isValid() && item.rect.height > 0.0 &&
-           (item.rect.width > 0.0 || (item.retainedGlyphRun &&
-               item.sourceRange.end - item.sourceRange.start != static_cast<int>(item.text.size()) && hasCombiningMark(item.text)));
+           (item.rect.width > 0.0 || (item.retainedGlyphRun && hasCombiningMark(item.text)));
 }
 
 double displayWeight(const std::string& text) {

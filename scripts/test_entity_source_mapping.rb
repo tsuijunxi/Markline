@@ -31,12 +31,12 @@ def run!(*command)
 end
 
 # SyntaxNode virtual projection methods also reference semantic/RenderNode
-# implementations. Include those dependencies and selection resolution, excluding
-# document publication and platform painting, which these tests never call.
+# implementations. Include streaming publication for source-range regressions,
+# but exclude platform painting, which these tests never call.
 sources = manifest.select do |path|
   path.end_with?(".cpp", ".c") &&
-    path.match?(%r{src/base/(nodes/|specs/|config/|utils/|platform/|core/(parser/|text/|layout/|render/)|thirdparty/(cpp/|mdc4/|libunibreak/|utf8proc/))}) &&
-    !%w[RenderDocument.cpp RenderTree.cpp RenderPlanPainter.cpp].include?(File.basename(path))
+    path.match?(%r{src/base/(nodes/|specs/|config/|utils/|platform/|core/(RenderDocumentBuilder\.cpp|parser/|text/|layout/|render/|event/|stream/)|thirdparty/(cpp/|mdc4/|libunibreak/|utf8proc/))}) &&
+    File.basename(path) != "RenderPlanPainter.cpp"
 end
 
 Dir.mktmpdir("markline-entity-mapping-") do |directory|
@@ -50,7 +50,9 @@ Dir.mktmpdir("markline-entity-mapping-") do |directory|
   run!(*cxx, "-std=c++14", "-O0", "-UNDEBUG", "-DDEBUG=1", "-pthread", *flags,
     "scripts/tests/entity_source_mapping.cpp", "scripts/tests/headless_factory_provider.cpp",
     "scripts/tests/parser_concurrency_test.cpp",
-    "scripts/tests/entity_selection_test.cpp", "src/base/core/event/SelectionResolver.cpp",
+    "scripts/tests/entity_selection_test.cpp",
+    "scripts/tests/linked_image_test.cpp",
+    "scripts/tests/stream_task_source_mapping_test.cpp",
     *sources.select { |path| path.end_with?(".cpp") }, *objects, "-o", binary)
   puts run!(binary)
 end

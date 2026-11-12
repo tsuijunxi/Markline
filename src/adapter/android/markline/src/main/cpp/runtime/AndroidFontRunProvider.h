@@ -41,6 +41,7 @@ struct AndroidFontShapingRun {
     std::string language;
     AndroidOwnedFontBlob font;
     AndroidOwnedFontShapeResult shaping;
+    bool usedNotdefFallback = false;
 };
 
 struct AndroidFontRunProviderResult {
@@ -50,6 +51,8 @@ struct AndroidFontRunProviderResult {
     AndroidFontRunFailureKind failureKind = AndroidFontRunFailureKind::None;
     bool rangesContinuous = false;
     bool allScalarsCovered = false;
+    bool allScalarsMapped = false;
+    size_t missingGlyphCount = 0;
     bool allRunsShaped = false;
     bool ready = false;
 };

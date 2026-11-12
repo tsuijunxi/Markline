@@ -1,0 +1,180 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=360,initial-scale=1"><meta name="referrer" content="no-referrer"><title>C 缓冲区巡检教程</title><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}
+body{width:360px;font:16px/1.35 -apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif;letter-spacing:0}
+article{width:100%;overflow-wrap:break-word}p{margin:0 0 12px}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:20px 0 12px}
+h1{font-size:32px}h2{font-size:24px}h3{font-size:20px}h4{font-size:18px}h5{font-size:16px}h6{font-size:14px}
+ul,ol{padding-left:24px;margin:8px 0 12px}li>p{margin-bottom:8px}blockquote{margin:12px 0;padding-left:12px;border-left:3px solid #adb5bd;color:#495057}
+a{color:#4263eb}img{display:inline-block;max-width:100%}img:not([height]){height:auto}pre{display:block;overflow:auto;white-space:pre;background:#f1f3f5;padding:12px;margin:12px 0}
+code{font-family:Menlo,monospace;font-size:14px}table{display:block;overflow:auto;width:max-content;max-width:100%;border-collapse:collapse;margin:12px 0}
+th,td{border:1px solid #dee2e6;padding:8px;text-align:left}th{background:#f1f3f5}hr{margin:16px 0;border:0;border-top:1px solid #adb5bd}
+.task-list-item{list-style-type:none}.task-list-item-checkbox{margin-right:6px}[hidden]{display:none!important}
+</style></head><body><article id="content"><p>START_14</p>
+<h1>C 缓冲区巡检教程</h1>
+<p>本篇从一段固定容量的读取缓冲区出发，解释边界、终止符和返回状态之间的关系。示例只处理内存中的字节，不连接设备，也不读取用户文件。教程让解释段落和代码交替出现，避免一整篇只有代码或只有概念。</p>
+<h2>一、把容量写进接口</h2>
+<pre><code class="language-c">#include &lt;stddef.h&gt;
+#include &lt;stdio.h&gt;
+
+typedef struct {
+    unsigned char bytes[64];
+    size_t used;
+} SampleBuffer;
+
+static int append_byte(SampleBuffer *buffer, unsigned char value) {
+    if (buffer == NULL || buffer-&gt;used &gt;= sizeof buffer-&gt;bytes) {
+        return 0;
+    }
+    buffer-&gt;bytes[buffer-&gt;used++] = value;
+    return 1;
+}
+
+static unsigned checksum(const SampleBuffer *buffer) {
+    unsigned sum = 0;
+    for (size_t i = 0; i &lt; buffer-&gt;used; ++i) {
+        sum = (sum + buffer-&gt;bytes[i]) &amp; 255u;
+    }
+    return sum;
+}
+
+int main(void) {
+    SampleBuffer buffer = {{0}, 0};
+    const unsigned char source[] = {17, 23, 42, 8};
+    for (size_t i = 0; i &lt; sizeof source; ++i) {
+        if (!append_byte(&amp;buffer, source[i])) return 1;
+    }
+    printf(&quot;used=%zu checksum=%u\n&quot;, buffer.used, checksum(&amp;buffer));
+    return 0;
+}
+</code></pre>
+<p>返回值表示这次追加是否成功。调用者只有在成功之后才能认为 <code>used</code> 已经增加，容量判断也必须发生在写入之前。说明中的尖括号与代码中的头文件名称处在不同语境，渲染时都要完整保留。</p>
+<h2>二、区分文本与字节</h2>
+<p>字节缓冲区不承诺末尾存在零字节，因此不能把它随意交给字符串函数。若要打印文本，应当另设容量规则并写入终止符。这里先保留最小接口，让每个分支的含义都容易检查。</p>
+<pre><code>unsigned char example[] = {0, 1, 255};
+size_t example_size = sizeof example;
+</code></pre>
+<p>上方缩进代码没有语言标签，与围栏代码形成对照。下一段恢复正常文本宽度，继续解释零字节也是有效数据，不表示所有读取过程都已经结束。</p>
+<ol>
+<li>
+<p><strong>初始化状态</strong></p>
+<p>初始化同时设置存储内容和使用长度，其中使用长度决定后续遍历范围。即使内存里已有旧字节，只要接口遵守长度字段，也不应把未使用区域当成有效输入。教程先解释这个约定，再展示任何访问表达式。</p>
+</li>
+<li>
+<p><strong>容量判断</strong></p>
+<p>写入前比较当前长度和数组容量，能够把失败路径留在修改之前。调用者看到失败返回时，缓冲区状态应与调用前一致。记录这条约定有助于复查代码，不必依靠阅读者猜测某个错误分支是否已经写入了一半。</p>
+</li>
+<li>
+<p><strong>无符号数据</strong></p>
+<p>字节使用无符号类型可以让取值范围直接对应原始输入。若参与更宽的算术运算，仍要理解整型提升和结果范围。示例校验和明确限制到八位，正文解释这一选择只是演示规则，不替代具体协议要求。</p>
+</li>
+<li>
+<p><strong>有效长度</strong></p>
+<p>有效长度表示已经成功存入的字节数，遍历条件因此采用严格小于。数组容量表示可容纳总量，不能拿它替代本次数据长度。教程把这两个概念放在相邻段落，让读者检查同一个循环时能同时看到两项约束。</p>
+</li>
+<li>
+<p><strong>失败分支</strong></p>
+<p>失败分支在写入之前返回，调用者可以选择停止或报告输入过长。示例选择停止以突出状态检查，实际系统可依据业务决定后续处理。重要的是让失败语义写在接口说明里，不把错误悄悄转成看似成功的短数据。</p>
+</li>
+<li>
+<p><strong>输出格式</strong></p>
+<p>输出长度使用对应的格式说明，校验和则按无符号结果展示。正文说明类型和格式之间的关系，避免只复制一行打印语句。输出本身不是对算法正确性的完整证明，还需要根据边界输入检查状态变化。</p>
+</li>
+<li>
+<p><strong>空输入项</strong></p>
+<p>空输入不执行追加循环，使用长度保持为零，校验和也从明确初值开始。这个路径没有特殊技巧，却常常暴露未初始化状态。教程让读者先手工走完一次空路径，再比较普通输入，理解两者共用的接口约定。</p>
+</li>
+<li>
+<p><strong>审阅顺序</strong></p>
+<p>审阅从存储定义走到写入分支，再走到调用者和输出。这样每个访问都能找到对应边界，而不是只看最终打印结果。记录疑问时指出具体条件和状态变化，让下一位读者可以用相同输入重复检查。</p>
+</li>
+<li>
+<p><strong>初始化状态</strong></p>
+<p>初始化同时设置存储内容和使用长度，其中使用长度决定后续遍历范围。即使内存里已有旧字节，只要接口遵守长度字段，也不应把未使用区域当成有效输入。教程先解释这个约定，再展示任何访问表达式。</p>
+</li>
+<li>
+<p><strong>容量判断</strong></p>
+</li>
+</ol>
+<p>写入前比较当前长度和数组容量，能够把失败路径留在修改之前。调用者看到失败返回时，缓冲区状态应与调用前一致。记录这条约定有助于复查代码，不必依靠阅读者猜测某个错误分支是否已经写入了一半。</p>
+<ol start="11">
+<li><strong>无符号数据</strong></li>
+</ol>
+<p>字节使用无符号类型可以让取值范围直接对应原始输入。若参与更宽的算术运算，仍要理解整型提升和结果范围。示例校验和明确限制到八位，正文解释这一选择只是演示规则，不替代具体协议要求。</p>
+<ol start="12">
+<li><strong>有效长度</strong></li>
+</ol>
+<p>有效长度表示已经成功存入的字节数，遍历条件因此采用严格小于。数组容量表示可容纳总量，不能拿它替代本次数据长度。教程把这两个概念放在相邻段落，让读者检查同一个循环时能同时看到两项约束。</p>
+<p>MIDDLE_14</p>
+<ol start="13">
+<li><strong>失败分支</strong></li>
+</ol>
+<p>失败分支在写入之前返回，调用者可以选择停止或报告输入过长。示例选择停止以突出状态检查，实际系统可依据业务决定后续处理。重要的是让失败语义写在接口说明里，不把错误悄悄转成看似成功的短数据。</p>
+<ol start="14">
+<li><strong>输出格式</strong></li>
+</ol>
+<p>输出长度使用对应的格式说明，校验和则按无符号结果展示。正文说明类型和格式之间的关系，避免只复制一行打印语句。输出本身不是对算法正确性的完整证明，还需要根据边界输入检查状态变化。</p>
+<ol start="15">
+<li><strong>空输入项</strong></li>
+</ol>
+<p>空输入不执行追加循环，使用长度保持为零，校验和也从明确初值开始。这个路径没有特殊技巧，却常常暴露未初始化状态。教程让读者先手工走完一次空路径，再比较普通输入，理解两者共用的接口约定。</p>
+<ol start="16">
+<li><strong>审阅顺序</strong></li>
+</ol>
+<p>审阅从存储定义走到写入分支，再走到调用者和输出。这样每个访问都能找到对应边界，而不是只看最终打印结果。记录疑问时指出具体条件和状态变化，让下一位读者可以用相同输入重复检查。</p>
+<ol start="17">
+<li><strong>初始化状态</strong></li>
+</ol>
+<p>初始化同时设置存储内容和使用长度，其中使用长度决定后续遍历范围。即使内存里已有旧字节，只要接口遵守长度字段，也不应把未使用区域当成有效输入。教程先解释这个约定，再展示任何访问表达式。</p>
+<ol start="18">
+<li><strong>容量判断</strong></li>
+</ol>
+<p>写入前比较当前长度和数组容量，能够把失败路径留在修改之前。调用者看到失败返回时，缓冲区状态应与调用前一致。记录这条约定有助于复查代码，不必依靠阅读者猜测某个错误分支是否已经写入了一半。</p>
+<ol start="19">
+<li><strong>无符号数据</strong></li>
+</ol>
+<p>字节使用无符号类型可以让取值范围直接对应原始输入。若参与更宽的算术运算，仍要理解整型提升和结果范围。示例校验和明确限制到八位，正文解释这一选择只是演示规则，不替代具体协议要求。</p>
+<ol start="20">
+<li><strong>有效长度</strong></li>
+</ol>
+<p>有效长度表示已经成功存入的字节数，遍历条件因此采用严格小于。数组容量表示可容纳总量，不能拿它替代本次数据长度。教程把这两个概念放在相邻段落，让读者检查同一个循环时能同时看到两项约束。</p>
+<ol start="21">
+<li><strong>失败分支</strong></li>
+</ol>
+<p>失败分支在写入之前返回，调用者可以选择停止或报告输入过长。示例选择停止以突出状态检查，实际系统可依据业务决定后续处理。重要的是让失败语义写在接口说明里，不把错误悄悄转成看似成功的短数据。</p>
+<ol start="22">
+<li><strong>输出格式</strong></li>
+</ol>
+<p>输出长度使用对应的格式说明，校验和则按无符号结果展示。正文说明类型和格式之间的关系，避免只复制一行打印语句。输出本身不是对算法正确性的完整证明，还需要根据边界输入检查状态变化。</p>
+<ol start="23">
+<li><strong>空输入项</strong></li>
+</ol>
+<p>空输入不执行追加循环，使用长度保持为零，校验和也从明确初值开始。这个路径没有特殊技巧，却常常暴露未初始化状态。教程让读者先手工走完一次空路径，再比较普通输入，理解两者共用的接口约定。</p>
+<ol start="24">
+<li><strong>审阅顺序</strong></li>
+</ol>
+<p>审阅从存储定义走到写入分支，再走到调用者和输出。这样每个访问都能找到对应边界，而不是只看最终打印结果。记录疑问时指出具体条件和状态变化，让下一位读者可以用相同输入重复检查。</p>
+<h2>三、复读调用者</h2>
+<ol>
+<li>先初始化结构体。</li>
+<li>再逐个追加字节。</li>
+<li>每次检查返回状态。</li>
+<li>最后只遍历已经使用的区域。</li>
+</ol>
+<p>教程没有用复杂抽象隐藏边界条件。读者可以从结构体定义开始，沿每一次读写走完示例。测试空缓冲区、容量恰好用尽和再次追加三种情形，便能理解这个接口承诺了什么，以及哪些行为仍由调用者负责。</p>
+<p>END_14</p>
+</article><script>
+window.referenceReady=false;
+window.marklineReference=function(){
+ const root=document.getElementById('content');
+ const list=s=>Array.from(root.querySelectorAll(s));
+ const text=e=>e.textContent;
+ return {text:text(root),headings:list('h1,h2,h3,h4,h5,h6').map(e=>({title:text(e),level:Number(e.tagName[1])})),
+ codes:list('pre>code').map(e=>({language:(e.className.match(/language-(\S+)/)||[])[1]||'',text:text(e)})),
+ links:list('a[href]').map(e=>({text:text(e),url:e.getAttribute('href')})),
+ images:list('img').map(e=>({alt:e.alt,complete:e.complete&&e.naturalWidth>0,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height})),
+ tasks:list('input[type=checkbox]').map(e=>({checked:e.checked})),tables:list('table').length,
+ blocks:Array.from(root.children).map(e=>({tag:e.tagName.toLowerCase(),text:text(e),top:e.getBoundingClientRect().top+scrollY,bottom:e.getBoundingClientRect().bottom+scrollY})),
+ height:Math.max(root.scrollHeight,document.documentElement.scrollHeight),width:root.getBoundingClientRect().width};
+};
+Promise.all(Array.from(document.images).map(e=>e.complete?Promise.resolve():new Promise(r=>{e.onload=r;e.onerror=r})))
+ .then(()=>document.fonts.ready).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.referenceReady=true})));
+</script></body></html>

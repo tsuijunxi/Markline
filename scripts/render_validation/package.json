@@ -1,0 +1,6 @@
+{
+  "name": "markline-render-reference",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": { "markdown-it": "15.0.3", "markdown-it-task-lists": "2.1.1" }
+}

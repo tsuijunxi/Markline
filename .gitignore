@@ -62,6 +62,7 @@ compile_commands.json
 *~
 
 # Generated verification artifacts
+scripts/render_validation/node_modules/
 .markline-stage/
 artifacts/
 *.log

@@ -1,0 +1,140 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=360,initial-scale=1"><meta name="referrer" content="no-referrer"><title>步行档案的链接地图</title><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}
+body{width:360px;font:16px/1.35 -apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif;letter-spacing:0}
+article{width:100%;overflow-wrap:break-word}p{margin:0 0 12px}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:20px 0 12px}
+h1{font-size:32px}h2{font-size:24px}h3{font-size:20px}h4{font-size:18px}h5{font-size:16px}h6{font-size:14px}
+ul,ol{padding-left:24px;margin:8px 0 12px}li>p{margin-bottom:8px}blockquote{margin:12px 0;padding-left:12px;border-left:3px solid #adb5bd;color:#495057}
+a{color:#4263eb}img{display:inline-block;max-width:100%}img:not([height]){height:auto}pre{display:block;overflow:auto;white-space:pre;background:#f1f3f5;padding:12px;margin:12px 0}
+code{font-family:Menlo,monospace;font-size:14px}table{display:block;overflow:auto;width:max-content;max-width:100%;border-collapse:collapse;margin:12px 0}
+th,td{border:1px solid #dee2e6;padding:8px;text-align:left}th{background:#f1f3f5}hr{margin:16px 0;border:0;border-top:1px solid #adb5bd}
+.task-list-item{list-style-type:none}.task-list-item-checkbox{margin-right:6px}[hidden]{display:none!important}
+</style></head><body><article id="content"><p>START_10</p>
+<h1>步行档案的链接地图</h1>
+<p>一份路线档案同时需要当前位置和资料来源。链接把读者带到另一处材料，链接文字则要先解释那里有什么。档案员使用保留域名作为离线排版样本，测试不依赖外网响应，也不要求下载网页内容。</p>
+<h2>从入口开始</h2>
+<p><a href="https://example.org/walk/entry" title="入口与开放时间">入口登记</a> 使用行内目标；<a href="https://example.org/maps/old?sheet=27&amp;scale=1" title="Old map sheet 27">旧地图</a> 使用引用目标；<a href="https://example.org/notes/survey" title="Survey notes">survey notes</a> 使用折叠引用；<a href="https://example.org/catalogue">catalogue</a> 使用快捷引用。四种写法出现在同一段落，让读者通过文字理解目的，而不是通过源文本形式判断重要程度。</p>
+<p>一个较长的链接文字是<a href="https://example.org/walk/north?edition=3&amp;view=compact">沿着北岸缓慢前行并在第二座桥前核对街道名称</a>。后面继续普通说明，检验链接在多行之间的边界。另一个目标含有括号：<a href="https://example.org/archive/edition(2026)">archive edition</a>，其尖括号限定的是地址，不应被当作正文显示。</p>
+<p>自动链接 <a href="https://example.org/walk/index">https://example.org/walk/index</a> 和邮件样本 <a href="mailto:reader@example.org">reader@example.org</a> 旁边都有正常标点。引用名称使用大小写不同的 <a href="https://example.org/maps/old?sheet=27&amp;scale=1" title="Old map sheet 27">OLD MAP</a>，仍指向同一份定义。目录的链接目标在文末给出，便于逐段读取时观察后定义的解析。</p>
+<p><img src="images/fixture.png" alt="Fixture image"><span hidden data-reference-image-alt>Fixture image</span></p>
+<p>图片只引用本地夹具，显示文字固定为 Fixture image。这一页不写网络图片地址，也不在生成过程中创建图片，资源由并行的参考页面工作提供。</p>
+<ul>
+<li>
+<p><strong>1. <a href="https://example.org/maps/old?sheet=27&amp;scale=1" title="Old map sheet 27">路口记录</a></strong></p>
+<p>路口记录同时指向旧地图与现场说明，编辑先确认读者需要哪一种材料，再选择具体标签。引用定义集中在文末，正文仍然保持自然阅读顺序。链接换行之后，后续标点和普通文字应当继续留在所属段落中。</p>
+</li>
+<li>
+<p><strong>2. <a href="https://example.org/catalogue">桥梁索引</a></strong></p>
+<p>桥梁名称经历过变更，目录保留旧名与现名的关系。链接文字写明索引用途，目标则指向对应资料页。校对者按名称查回来源编号，避免把同名桥梁当作同一对象，也避免在复制时丢掉查询参数。</p>
+</li>
+<li>
+<p><strong>3. <a href="https://example.org/notes/survey" title="Survey notes">调查笔记</a></strong></p>
+<p>调查笔记不是最终结论，里面包含待核实问题与现场草图。正文明确交代材料性质，让读者在打开链接之前就理解其限制。页面标题与链接标题可以不同，但都应准确描述这份材料包含的内容。</p>
+</li>
+<li>
+<p><strong>4. <a href="https://example.org/walk/south">南岸转角</a></strong></p>
+<p>南岸转角在现场有两个相近入口，链接说明因此增加参照建筑。编辑不靠地址字符串的长短判断信息质量，而是核对具体对象。窄屏上较长的链接文字可以折成多行，读者仍应能看出它覆盖了哪段叙述。</p>
+</li>
+<li>
+<p><strong>5. <a href="https://example.org/time?site=walk&amp;day=6">开放时间</a></strong></p>
+<p>时间信息可能更新，静态档案只记录本次查看时的版本。样本地址用于验证排版和实体处理，并不承担实时查询。正文给出完整日期和来源描述，让未来的读者不会把一份历史记录误当成当前公告。</p>
+</li>
+<li>
+<p><strong>6. <a href="https://example.org/catalogue">材料清单</a></strong></p>
+<p>材料清单包含纸图、访谈和测量表，链接文字不应笼统写成点击这里。编辑根据读者此刻的问题选择具体名词，正文再解释各项材料的关系。引用目标只定义一次，减少不同段落中重复输入地址造成的差异。</p>
+</li>
+<li>
+<p><strong>7. <a href="https://example.org/maps/old?sheet=27&amp;scale=1" title="Old map sheet 27">回程路线</a></strong></p>
+<p>回程路线与来程方向相反，地图上的同一编号仍指向同一位置。编辑保留编号并改写方向说明，让读者能够来回核对。链接文字包含必要背景，避免只凭页面里一条无说明的箭头推测该走向哪里。</p>
+</li>
+<li>
+<p><strong>8. <a href="https://example.org/catalogue">档案入口</a></strong></p>
+<p>档案入口列出版本和修订时间，正文说明本次采用哪一版。即使离线查看无法打开目标，读者也能根据标签理解材料来源。收尾时再次核对引用定义，保证没有拼写差异让原本有效的标签退回字面文本。</p>
+</li>
+<li>
+<p><strong>9. <a href="https://example.org/maps/old?sheet=27&amp;scale=1" title="Old map sheet 27">路口记录</a></strong></p>
+<p>路口记录同时指向旧地图与现场说明，编辑先确认读者需要哪一种材料，再选择具体标签。引用定义集中在文末，正文仍然保持自然阅读顺序。链接换行之后，后续标点和普通文字应当继续留在所属段落中。</p>
+</li>
+<li>
+<p><strong>10. <a href="https://example.org/catalogue">桥梁索引</a></strong></p>
+<p>桥梁名称经历过变更，目录保留旧名与现名的关系。链接文字写明索引用途，目标则指向对应资料页。校对者按名称查回来源编号，避免把同名桥梁当作同一对象，也避免在复制时丢掉查询参数。</p>
+</li>
+<li>
+<p><strong>11. <a href="https://example.org/notes/survey" title="Survey notes">调查笔记</a></strong></p>
+<p>调查笔记不是最终结论，里面包含待核实问题与现场草图。正文明确交代材料性质，让读者在打开链接之前就理解其限制。页面标题与链接标题可以不同，但都应准确描述这份材料包含的内容。</p>
+</li>
+<li>
+<p><strong>12. <a href="https://example.org/walk/south">南岸转角</a></strong></p>
+<p>南岸转角在现场有两个相近入口，链接说明因此增加参照建筑。编辑不靠地址字符串的长短判断信息质量，而是核对具体对象。窄屏上较长的链接文字可以折成多行，读者仍应能看出它覆盖了哪段叙述。</p>
+</li>
+</ul>
+<p>MIDDLE_10</p>
+<ul>
+<li>
+<p><strong>13. <a href="https://example.org/time?site=walk&amp;day=6">开放时间</a></strong></p>
+<p>时间信息可能更新，静态档案只记录本次查看时的版本。样本地址用于验证排版和实体处理，并不承担实时查询。正文给出完整日期和来源描述，让未来的读者不会把一份历史记录误当成当前公告。</p>
+</li>
+<li>
+<p><strong>14. <a href="https://example.org/catalogue">材料清单</a></strong></p>
+<p>材料清单包含纸图、访谈和测量表，链接文字不应笼统写成点击这里。编辑根据读者此刻的问题选择具体名词，正文再解释各项材料的关系。引用目标只定义一次，减少不同段落中重复输入地址造成的差异。</p>
+</li>
+<li>
+<p><strong>15. <a href="https://example.org/maps/old?sheet=27&amp;scale=1" title="Old map sheet 27">回程路线</a></strong></p>
+<p>回程路线与来程方向相反，地图上的同一编号仍指向同一位置。编辑保留编号并改写方向说明，让读者能够来回核对。链接文字包含必要背景，避免只凭页面里一条无说明的箭头推测该走向哪里。</p>
+</li>
+<li>
+<p><strong>16. <a href="https://example.org/catalogue">档案入口</a></strong></p>
+<p>档案入口列出版本和修订时间，正文说明本次采用哪一版。即使离线查看无法打开目标，读者也能根据标签理解材料来源。收尾时再次核对引用定义，保证没有拼写差异让原本有效的标签退回字面文本。</p>
+</li>
+<li>
+<p><strong>17. <a href="https://example.org/maps/old?sheet=27&amp;scale=1" title="Old map sheet 27">路口记录</a></strong></p>
+<p>路口记录同时指向旧地图与现场说明，编辑先确认读者需要哪一种材料，再选择具体标签。引用定义集中在文末，正文仍然保持自然阅读顺序。链接换行之后，后续标点和普通文字应当继续留在所属段落中。</p>
+</li>
+<li>
+<p><strong>18. <a href="https://example.org/catalogue">桥梁索引</a></strong></p>
+<p>桥梁名称经历过变更，目录保留旧名与现名的关系。链接文字写明索引用途，目标则指向对应资料页。校对者按名称查回来源编号，避免把同名桥梁当作同一对象，也避免在复制时丢掉查询参数。</p>
+</li>
+<li>
+<p><strong>19. <a href="https://example.org/notes/survey" title="Survey notes">调查笔记</a></strong></p>
+<p>调查笔记不是最终结论，里面包含待核实问题与现场草图。正文明确交代材料性质，让读者在打开链接之前就理解其限制。页面标题与链接标题可以不同，但都应准确描述这份材料包含的内容。</p>
+</li>
+<li>
+<p><strong>20. <a href="https://example.org/walk/south">南岸转角</a></strong></p>
+<p>南岸转角在现场有两个相近入口，链接说明因此增加参照建筑。编辑不靠地址字符串的长短判断信息质量，而是核对具体对象。窄屏上较长的链接文字可以折成多行，读者仍应能看出它覆盖了哪段叙述。</p>
+</li>
+<li>
+<p><strong>21. <a href="https://example.org/time?site=walk&amp;day=6">开放时间</a></strong></p>
+<p>时间信息可能更新，静态档案只记录本次查看时的版本。样本地址用于验证排版和实体处理，并不承担实时查询。正文给出完整日期和来源描述，让未来的读者不会把一份历史记录误当成当前公告。</p>
+</li>
+<li>
+<p><strong>22. <a href="https://example.org/catalogue">材料清单</a></strong></p>
+<p>材料清单包含纸图、访谈和测量表，链接文字不应笼统写成点击这里。编辑根据读者此刻的问题选择具体名词，正文再解释各项材料的关系。引用目标只定义一次，减少不同段落中重复输入地址造成的差异。</p>
+</li>
+<li>
+<p><strong>23. <a href="https://example.org/maps/old?sheet=27&amp;scale=1" title="Old map sheet 27">回程路线</a></strong></p>
+<p>回程路线与来程方向相反，地图上的同一编号仍指向同一位置。编辑保留编号并改写方向说明，让读者能够来回核对。链接文字包含必要背景，避免只凭页面里一条无说明的箭头推测该走向哪里。</p>
+</li>
+<li>
+<p><strong>24. <a href="https://example.org/catalogue">档案入口</a></strong></p>
+<p>档案入口列出版本和修订时间，正文说明本次采用哪一版。即使离线查看无法打开目标，读者也能根据标签理解材料来源。收尾时再次核对引用定义，保证没有拼写差异让原本有效的标签退回字面文本。</p>
+</li>
+</ul>
+<h2>回到资料来源</h2>
+<p>路线说明中的每个链接都附着在一段可读叙述上。即便没有点击，读者也能知道档案对象与使用目的。编辑复核时比较链接文字、地址和标题，防止漂亮的标签遮住指错目标的问题。</p>
+<p>END_10</p>
+</article><script>
+window.referenceReady=false;
+window.marklineReference=function(){
+ const root=document.getElementById('content');
+ const list=s=>Array.from(root.querySelectorAll(s));
+ const text=e=>e.textContent;
+ return {text:text(root),headings:list('h1,h2,h3,h4,h5,h6').map(e=>({title:text(e),level:Number(e.tagName[1])})),
+ codes:list('pre>code').map(e=>({language:(e.className.match(/language-(\S+)/)||[])[1]||'',text:text(e)})),
+ links:list('a[href]').map(e=>({text:text(e),url:e.getAttribute('href')})),
+ images:list('img').map(e=>({alt:e.alt,complete:e.complete&&e.naturalWidth>0,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height})),
+ tasks:list('input[type=checkbox]').map(e=>({checked:e.checked})),tables:list('table').length,
+ blocks:Array.from(root.children).map(e=>({tag:e.tagName.toLowerCase(),text:text(e),top:e.getBoundingClientRect().top+scrollY,bottom:e.getBoundingClientRect().bottom+scrollY})),
+ height:Math.max(root.scrollHeight,document.documentElement.scrollHeight),width:root.getBoundingClientRect().width};
+};
+Promise.all(Array.from(document.images).map(e=>e.complete?Promise.resolve():new Promise(r=>{e.onload=r;e.onerror=r})))
+ .then(()=>document.fonts.ready).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.referenceReady=true})));
+</script></body></html>
