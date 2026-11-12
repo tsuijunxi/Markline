@@ -1,11 +1,7 @@
 # Markline
 
 [![CI](https://github.com/tsuijunxi/Markline/actions/workflows/ci.yml/badge.svg)](https://github.com/tsuijunxi/Markline/actions/workflows/ci.yml)
-
-Markline renders Markdown in native iOS and Android applications, including
-streaming responses. A shared C++ core handles parsing, text layout, and
-interaction geometry. Platform adapters draw the result and host images and
-custom native views, without a WebView.
+Markline is a dynamic, cross-platform, and embeddable Markdown rendering library for displaying rich text, including streaming responses. Its shared C++ core handles Markdown parsing, text layout, streaming updates, search, hit testing, and text selection while its platform adapters provide fonts, drawing, native views, and user interaction. The library can be embedded in applications on various platforms (iOS, Android, Flutter, Windows, Linux...). As far, we have implemented the interface declared in base/platform for iOS and Android. The support for the other platforms such as Flutter、Windows、Linux is under planning.
 
 [iOS](#ios-quick-start) | [Android](#android-quick-start) |
 [Samples](#run-the-samples) | [Architecture](#architecture)
@@ -59,13 +55,6 @@ Add Markline to your application's `Podfile`, then run `pod install`:
 pod "Markline", :git => "https://github.com/tsuijunxi/Markline.git", :branch => "main"
 ```
 
-Use a fixed commit for reproducible builds. For local development, replace the
-Git declaration with a path relative to the application's `Podfile`:
-
-```ruby
-pod "Markline", :path => "../Markline"
-```
-
 The default subspecs are `Core`, `TextEngine`, and `Extension`. They include the
 shared text pipeline and the SDWebImage-backed image downloader. Applications
 with their own image pipeline can select `Core` and `TextEngine` and register an
@@ -77,7 +66,7 @@ with their own image pipeline can select `Core` and `TextEngine` and register an
 
 ### Build and Display
 
-Import `<Markline/Markline.h>`. In a view controller, keep the mounted view in a
+Import `<Markline/Markline.h> `In a view controller, keep the mounted view in a
 strong `MarklineView *marklineView` property. Call this method on main after the
 container has its final width:
 
@@ -88,18 +77,12 @@ container has its final width:
     param.maxWidth = CGRectGetWidth(self.view.bounds);
     param.fontSize = 16.0;
 
-    __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
         dispatch_async(dispatch_get_main_queue(), ^{
-            typeof(self) controller = weakSelf;
-            if (!controller || !document) return;
             MarklineView *view = [[MarklineView alloc] initWithDocument:document];
-            if (!view) return;
             view.frame = CGRectMake(0, 0, document.width, document.height);
-            [controller.marklineView removeFromSuperview];
-            controller.marklineView = view;
-            [controller.view addSubview:view];
+            [self.view addSubview:view];
         });
     });
 }
@@ -297,38 +280,6 @@ MarklineEngine.registerFont(
 
 Paths are relative to `src/main/assets`. Use `registerFontFaces` for italic faces,
 TTC face indices, and script, locale, or emoji font metadata.
-
-## Run the Samples
-
-Both samples include a content gallery and streaming controls for receiving,
-playback, speed, and RenderNode reuse. Streaming input comes from the shared
-[`markline_streaming.md`](sample/resource/markline_streaming.md) resource and
-includes images, a native status label, nested lists, tables, and code.
-
-### iOS
-
-```sh
-cd sample/ios
-pod install
-open Markline.xcworkspace
-```
-
-Run the `Markline-Example` scheme. The sample targets iOS 15.0+ and uses CocoaPods
-static frameworks. For a device build, choose your team on the `Markline_Example`
-app target; Pod resource bundles need no separate signing team.
-
-### Android
-
-Open `sample/android` directly in Android Studio and select JDK 11 as its Gradle
-JDK. Run the `app` configuration, or build from the command line:
-
-```sh
-cd sample/android
-./gradlew :markline:assembleDebug :app:assembleDebug
-```
-
-The repository-root `./gradlew` also points to this build. See the
-[Android sample setup](sample/android/README.md) for toolchain troubleshooting.
 
 ## Architecture
 
