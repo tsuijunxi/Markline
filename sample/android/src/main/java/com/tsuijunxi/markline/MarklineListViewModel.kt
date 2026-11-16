@@ -62,9 +62,8 @@ class MarklineListViewModel : ViewModel() {
             backgroundColor = Color.TRANSPARENT,
             alignment = TexAlignment.NATURAL,
             enableSemanticContentRightToLeft = false,
+            customViews = mapOf("markline-input" to inputCustomView()),
         )
-        return MarklineDocumentBuilder(param).apply {
-            registerViewGenerator("markline-input", InputViewGenerator())
-        }.build()
+        return MarklineDocumentBuilder(param).build()
     }
 }

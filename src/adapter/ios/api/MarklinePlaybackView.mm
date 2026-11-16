@@ -21,7 +21,6 @@ static char MarklinePlaybackViewportContext;
 @end
 
 @interface MarklineView (PlaybackObservation)
-@property (nonatomic, copy) void (^willRebuildHandler)(void);
 @property (nonatomic, copy) void (^documentBoundHandler)(MarklineDocument *);
 @end
 
@@ -122,17 +121,17 @@ static char MarklinePlaybackViewportContext;
         self.contentView = [[MarklineView alloc] initWithDocument:document];
         [self addSubview:self.contentView];
         __weak MarklinePlaybackView *weakSelf = self;
-        self.contentView.willRebuildHandler = ^{
-            MarklinePlaybackView *view = weakSelf;
-            if (view.isPlaying || view.pendingUpdate) [view showAll];
-        };
         self.contentView.documentBoundHandler = ^(MarklineDocument *rebuilt) {
             MarklinePlaybackView *view = weakSelf;
             if (!view.currentDocument || view.currentDocument.document == rebuilt.document) return;
+            // Resource/appearance relayout must not reveal the pending stream revision.
+            const BOOL wasPlaying = view.isPlaying;
+            const int source = view->_playbackFrame.sourceEnd;
+            const CGFloat visibleHeight = view.displayHeight;
             view.currentDocument = rebuilt;
             view.documentWidth = rebuilt.param.maxWidth;
-            view.minimumPlaybackHeight = 0;
-            view.playbackFrame = md::PlaybackFrame();
+            view.minimumPlaybackHeight = wasPlaying ? MIN(visibleHeight, rebuilt.height) : 0;
+            view.playbackFrame = rebuilt.document->playbackFrame(view.playbackEnabled && wasPlaying ? 0 : INFINITY, wasPlaying ? source : -1);
             [view updatePresentation];
         };
     }

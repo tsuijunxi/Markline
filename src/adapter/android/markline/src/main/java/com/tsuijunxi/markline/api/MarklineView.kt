@@ -516,6 +516,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         if (source == null) { completion?.invoke(false); return }
         val logicalWidth = if (width > 0) width.toDouble() / screenDensity else source.param.logicalMaxWidth()
         val nextParam = param.withContent(source.param.content)
+            .withCustomViews(source.param.customViews)
             .withLayoutStyle(param.layoutStyle ?: source.param.layoutStyle ?: MarklineConfig.snapshot())
             .withMaxWidth(MLSize(logicalWidth.toFloat(), TypedValue.COMPLEX_UNIT_DIP))
         pendingAppearance = nextParam
@@ -529,7 +530,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         val logicalWidth = nextParam.logicalMaxWidth()
         val interaction = interactionGeneration
         val handler = relayoutHandler
-        val request = relayoutCoordinator.request(logicalWidth, source.hasHostDefinedCustomViews(), handler != null)
+        val request = relayoutCoordinator.request(logicalWidth, source.requiresCustomRelayoutHandler(), handler != null)
         var completed = false
         val adopt: (MarklineDocument?) -> Unit = { rebuilt ->
             mainHandler.post {

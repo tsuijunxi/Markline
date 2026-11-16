@@ -118,6 +118,8 @@ task marklinePublishDryRun {
             'com/tsuijunxi/markline/api/IImageLoader.class',
             'com/tsuijunxi/markline/api/IImageLoader$Cancellable.class',
             'com/tsuijunxi/markline/api/MLSize.class',
+            'com/tsuijunxi/markline/api/CustomViewParam.class',
+            'com/tsuijunxi/markline/api/CustomViewSize.class',
             'com/tsuijunxi/markline/api/MarklineInsets.class',
             'com/tsuijunxi/markline/api/MarklineStyle.class',
             'com/tsuijunxi/markline/api/MarklineSelectionAction.class',

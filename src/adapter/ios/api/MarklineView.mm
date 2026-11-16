@@ -92,7 +92,6 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 
 @interface MarklineView () <MarklineSelectViewDelegate, BlockContainerViewDelegate>
 @property (nonatomic, strong) MarklineParam *param;
-@property (nonatomic, copy) void (^willRebuildHandler)(void);
 @property (nonatomic, copy) void (^documentBoundHandler)(MarklineDocument *);
 @property std::shared_ptr<md::RenderDocument> document;
 @property std::shared_ptr<md::Graphics2D_iOS> graphics;
@@ -538,10 +537,6 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (void)rebuildWithParam:(MarklineParam *)param completion:(void (^)(BOOL))completion {
-    if (self.willRebuildHandler) {
-        self.willRebuildHandler();
-    }
-    
     if (!_document) {
         if (completion) completion(NO);
         return;

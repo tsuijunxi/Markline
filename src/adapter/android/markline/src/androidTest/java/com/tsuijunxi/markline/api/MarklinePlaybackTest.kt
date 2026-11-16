@@ -220,16 +220,46 @@ class MarklinePlaybackTest {
     }
     @Test fun codeBlankRowsAndTableRowsAreAtomic() {
         build("```text\nalpha\n\nomega\n```").use { code ->
-            assertTrue(code.playbackFrame(3.0).clips.isEmpty())
-            val first = code.playbackFrame(4.0)
+            assertTrue(code.playbackFrame(14.0).clips.isEmpty())
+            val first = code.playbackFrame(15.0)
             assertTrue(first.text.contains("alpha")); assertFalse(first.text.contains("omega"))
-            assertTrue(code.playbackFrame(8.0).height > first.height)
-            assertEquals(12.0, code.playbackFrame(Double.POSITIVE_INFINITY).total, 0.01)
+            assertTrue(code.playbackFrame(30.0).height > first.height)
+            assertEquals(45.0, code.playbackFrame(Double.POSITIVE_INFINITY).total, 0.01)
         }
         build("| A | B |\n|---|---|\n| C | D |\n| E | F |").use { table ->
-            val row = table.playbackFrame(4.0)
+            val row = table.playbackFrame(15.0)
             assertTrue(row.text.contains("A")); assertTrue(row.text.contains("B")); assertFalse(row.text.contains("C")); assertFalse(row.complete)
         }
+    }
+    @Test fun defaultCodeAndTablePlaybackRevealsFourRowsPerSecond() {
+        for (source in listOf("```text\nalpha\n\nomega\n```", "| A | B |\n|---|---|\n| C | D |\n| E | F |\n")) {
+            build(source).use { document -> main {
+                val view = MarklinePlaybackView(context)
+                view.playbackEnabled = true
+                view.bindDocument(document)
+                assertEquals(60.0, view.playbackRate, 0.0)
+                repeat(4) { view.advancePlayback(0.05) }
+                assertEquals(0f, view.displayHeight, 0.0f)
+                view.advancePlayback(0.05)
+                val firstHeight = view.displayHeight
+                val firstText = view.contentDescription
+                assertTrue(firstHeight > 0f)
+                repeat(4) { view.advancePlayback(0.05) }
+                assertEquals(firstHeight, view.displayHeight, 0.01f)
+                assertEquals(firstText, view.contentDescription)
+                view.advancePlayback(0.05)
+                assertTrue(view.displayHeight > firstHeight)
+                view.bindDocument(document)
+                view.playbackRate = 120.0
+                view.advancePlayback(0.1)
+                assertEquals(0f, view.displayHeight, 0.0f)
+                view.advancePlayback(0.05)
+                assertTrue(view.displayHeight > 0f)
+                view.release()
+            } }
+        }
+        build("ABC").use { assertEquals(3.0, it.playbackFrame(Double.POSITIVE_INFINITY).total, 0.0) }
+        build("![Image](https://example.com/row-pacing.png)").use { assertEquals(4.0, it.playbackFrame(Double.POSITIVE_INFINITY).total, 0.0) }
     }
     @Test fun disabledByDefaultAndHostOwnedDocumentsRemainOpen() {
         build("First\n\nSecond").use { document -> main {

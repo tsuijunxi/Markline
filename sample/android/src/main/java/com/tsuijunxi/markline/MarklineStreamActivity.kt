@@ -11,7 +11,6 @@ package com.tsuijunxi.markline
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
-import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -35,9 +34,8 @@ import com.tsuijunxi.markline.api.MarklineStream
 import com.tsuijunxi.markline.api.MarklineStreamUpdate
 import com.tsuijunxi.markline.api.MarklinePlaybackView
 import com.tsuijunxi.markline.api.TexAlignment
-import com.tsuijunxi.markline.native_.plugin.CustomBaseView
-import com.tsuijunxi.markline.native_.plugin.ICustomViewGenerator
-import com.tsuijunxi.markline.native_.utils.IView
+import com.tsuijunxi.markline.api.CustomViewParam
+import com.tsuijunxi.markline.api.CustomViewSize
 import com.tsuijunxi.markline.native_.utils.screenDensity
 import java.text.BreakIterator
 import java.util.Locale
@@ -174,9 +172,9 @@ class MarklineStreamActivity : ComponentActivity() {
         comparisonSummaries.remove(reuseSwitch.isChecked)
         chunks = chunksForSource(streamingSource(), 240)
         val widthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 32F
-        val param = MarklineParam(content = "流式输出准备中…", maxWidth = MLSize(widthDp, TypedValue.COMPLEX_UNIT_DIP), fontSize = MLSize(16F, TypedValue.COMPLEX_UNIT_SP), alignment = TexAlignment.NATURAL)
+        val param = MarklineParam(content = "流式输出准备中…", maxWidth = MLSize(widthDp, TypedValue.COMPLEX_UNIT_DIP), fontSize = MLSize(16F, TypedValue.COMPLEX_UNIT_SP), alignment = TexAlignment.NATURAL,
+            customViews = mapOf("stream-badge" to streamBadge()))
         stream = MarklineStream(param, renderObjectReuseEnabled = reuseSwitch.isChecked)
-        stream.registerViewGenerator("stream-badge", StreamBadgeGenerator())
         val document = MarklineEngine.buildDocument(param) ?: return
         if (::marklineView.isInitialized) {
             parent?.removeView(marklineView)
@@ -317,21 +315,17 @@ class MarklineStreamActivity : ComponentActivity() {
     }
 }
 
-private class StreamBadgeGenerator : ICustomViewGenerator {
-    private val baseline: Float = run {
+private fun streamBadge() = CustomViewParam(
+    layoutFunc = {
         val metrics = Paint().apply {
             textSize = MarklineParam.getSize(MLSize(13F, TypedValue.COMPLEX_UNIT_SP)) * screenDensity
         }.fontMetricsInt
         val height = (24F * screenDensity).roundToInt()
-        ((height - (metrics.descent - metrics.ascent)) / 2 - metrics.ascent) / screenDensity
-    }
-
-    override fun layoutView(name: String, attribute: Map<String, String>): FloatArray = floatArrayOf(104F, baseline, 24F - baseline)
-
-    override fun createView(name: String, attribute: Map<String, String>): IView = object : CustomBaseView(
-        MLSize(104F, TypedValue.COMPLEX_UNIT_DIP), MLSize(baseline, TypedValue.COMPLEX_UNIT_DIP), MLSize(24F - baseline, TypedValue.COMPLEX_UNIT_DIP)
-    ) {
-        override fun createAndroidView(context: Context): View = TextView(context).apply {
+        val baseline = ((height - (metrics.descent - metrics.ascent)) / 2 - metrics.ascent) / screenDensity
+        CustomViewSize(104.0, baseline.toDouble(), (24F - baseline).toDouble())
+    },
+    renderFunc = { context, attribute, _, _, _ ->
+        TextView(context).apply {
             text = attribute["content"] ?: "原生状态标签"
             tag = "stream-demo-badge"
             textSize = 13F
@@ -345,4 +339,4 @@ private class StreamBadgeGenerator : ICustomViewGenerator {
             }
         }
     }
-}
+)

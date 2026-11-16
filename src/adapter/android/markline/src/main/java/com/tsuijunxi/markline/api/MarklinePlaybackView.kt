@@ -75,7 +75,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     /** Pauses the reveal clock only; input and document construction may continue. */
     var playbackPaused = false
         set(value) { requireMainThread(); field = value; updateClock() }
-    /** Weighted units per second, default 60. Text clusters cost 1; code/table rows and attachments cost 4. */
+    /** Weighted units per second, default 60. Text clusters cost 1, code/table rows 15, attachments 4. */
     var playbackRate = 60.0
         set(value) { requireMainThread(); field = if (value.isFinite() && value > 0) min(value, 10000.0) else 60.0 }
     /** True while current content is not fully revealed, including while paused. */

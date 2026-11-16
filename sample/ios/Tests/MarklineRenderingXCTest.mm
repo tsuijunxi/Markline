@@ -12031,6 +12031,15 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView;
 @end
 
+@interface MarklineColdImagePlaybackDemo : MLPerformanceViewController
+@property (nonatomic, copy) NSString *imageURL;
+@end
+@implementation MarklineColdImagePlaybackDemo
+- (NSString *)streamingSource {
+    return [[super streamingSource] stringByReplacingOccurrencesOfString:@"https://www.markdownguide.org/assets/images/san-juan-mountains.jpg" withString:self.imageURL];
+}
+@end
+
 @interface MLSearchViewController (SearchDemoTest)
 - (void)searchDocument;
 - (void)scheduleSearch;
@@ -12322,20 +12331,26 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
     XCTAssertFalse(reset.playbackPaused);
     XCTAssertFalse([((UILabel *)[controller valueForKey:@"playbackStatus"]).text containsString:@"接收完成"]);
 }
-- (void)testIndependentRelayoutFlushesPendingAndRefreshesContainerHeight {
+- (void)testIndependentRelayoutPreservesPendingAndRefreshesRevealedGeometry {
     MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First")];
     MarklineDocument *latest = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First latest content repeated long enough to occupy several lines before the end.")];
     MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)]; view.playbackEnabled = YES;
     [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO]; [view layoutIfNeeded];
     [view applyStreamUpdate:playbackUpdate(latest, 2, YES) replacingContent:NO];
+    [view advancePlayback:0.05];
+    NSString *visible = view.accessibilityLabel;
+    CGFloat previousHeight = view.displayHeight;
     MarklineParam *param = [first.param copy]; param.fontSize = 30;
-    XCTestExpectation *done = [self expectationWithDescription:@"playback relayout latest source"];
+    XCTestExpectation *done = [self expectationWithDescription:@"playback relayout current source"];
     [view.contentView updateAppearanceWithParam:param completion:^(BOOL adopted) { XCTAssertTrue(adopted); [done fulfill]; }];
     [self waitForExpectations:@[done] timeout:10];
-    XCTAssertFalse(view.isPlaying); XCTAssertTrue(view.isPlaybackComplete); XCTAssertNil(view.contentView.layer.mask);
-    XCTAssertEqual(view.contentView.document->getSourceContent(), latest.document->getSourceContent());
-    XCTAssertEqualWithAccuracy(view.displayHeight, view.contentView.document->getDocumentHeight(), 0.01);
-    XCTAssertGreaterThan(view.displayHeight, latest.height);
+    XCTAssertTrue(view.isPlaying); XCTAssertFalse(view.isPlaybackComplete); XCTAssertNotNil(view.contentView.layer.mask);
+    XCTAssertEqual(view.contentView.document->getSourceContent(), first.document->getSourceContent());
+    XCTAssertEqualObjects(view.accessibilityLabel, visible);
+    XCTAssertGreaterThan(view.displayHeight, previousHeight);
+    [view showAll];
+    XCTAssertTrue(view.isPlaybackComplete);
+    XCTAssertEqual(view.contentView.document, latest.document);
 }
 - (void)testFinalCompletionIsSeparateFromNetworkAndFiresOnlyOnce {
     MarklinePlaybackView *view = [MarklinePlaybackView new]; view.playbackEnabled = YES;
@@ -12422,12 +12437,12 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
 }
 - (void)testCodeAndTableUseAtomicRowsInsteadOfWholeBlocks {
     MarklineDocument *code = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"```text\nalpha\n\nomega\n```")];
-    auto early = code.document->playbackFrame(3), first = code.document->playbackFrame(4), blank = code.document->playbackFrame(8);
+    auto early = code.document->playbackFrame(14), first = code.document->playbackFrame(15), blank = code.document->playbackFrame(30);
     XCTAssertTrue(early.clips.empty()); XCTAssertNotEqual(first.text.find("alpha"), std::string::npos);
     XCTAssertEqual(first.text.find("omega"), std::string::npos); XCTAssertGreaterThan(blank.contentHeight, first.contentHeight);
-    XCTAssertEqualWithAccuracy(code.document->playbackFrame(INFINITY).total, 12, 0.01);
+    XCTAssertEqualWithAccuracy(code.document->playbackFrame(INFINITY).total, 45, 0.01);
     MarklineDocument *table = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"| A | B |\n|---|---|\n| C | D |\n| E | F |")];
-    auto row = table.document->playbackFrame(4);
+    auto row = table.document->playbackFrame(15);
     XCTAssertNotEqual(row.text.find("A"), std::string::npos); XCTAssertNotEqual(row.text.find("B"), std::string::npos);
     XCTAssertEqual(row.text.find("C"), std::string::npos); XCTAssertFalse(row.complete);
 }
@@ -12439,7 +12454,7 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
         MarklineDocument *next = [MarklineEngine buildDocumentWithParam:instanceStyleParam(style, @"```text\nalpha\nbeta\ngamma\n```\n\nAfter code.")];
         XCTAssertTrue(first.document && next.document);
         if (!first.document || !next.document) return;
-        for (double progress : {4.0, 8.0}) {
+        for (double progress : {15.0, 30.0}) {
             const auto shown = first.document->playbackFrame(progress);
             const auto resumed = next.document->playbackFrame(0, shown.sourceEnd);
             XCTAssertEqual(resumed.text, shown.text);
@@ -12448,6 +12463,36 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
             XCTAssertEqual(resumed.text.find("gamma"), std::string::npos);
         }
     }
+}
+- (void)testDefaultCodeAndTablePlaybackRevealsFourRowsPerSecond {
+    for (NSString *source in @[@"```text\nalpha\n\nomega\n```", @"| A | B |\n|---|---|\n| C | D |\n| E | F |\n"]) {
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
+        MarklinePlaybackView *view = [MarklinePlaybackView new];
+        view.playbackEnabled = YES;
+        [view bindDocument:document];
+        XCTAssertEqual(view.playbackRate, 60.0);
+        for (int tick = 0; tick < 4; ++tick) [view advancePlayback:0.05];
+        XCTAssertEqual(view.displayHeight, 0.0);
+        [view advancePlayback:0.05];
+        CGFloat firstHeight = view.displayHeight;
+        XCTAssertGreaterThan(firstHeight, 0.0);
+        NSString *firstText = view.accessibilityLabel;
+        for (int tick = 0; tick < 4; ++tick) [view advancePlayback:0.05];
+        XCTAssertEqualWithAccuracy(view.displayHeight, firstHeight, 0.01);
+        XCTAssertEqualObjects(view.accessibilityLabel, firstText);
+        [view advancePlayback:0.05];
+        XCTAssertGreaterThan(view.displayHeight, firstHeight);
+        [view bindDocument:document];
+        view.playbackRate = 120.0;
+        [view advancePlayback:0.1];
+        XCTAssertEqual(view.displayHeight, 0.0);
+        [view advancePlayback:0.05];
+        XCTAssertGreaterThan(view.displayHeight, 0.0);
+    }
+    MarklineDocument *text = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABC")];
+    XCTAssertEqual(text.document->playbackFrame(INFINITY).total, 3.0);
+    MarklineDocument *image = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"![Image](https://example.com/row-pacing.png)")];
+    XCTAssertEqual(image.document->playbackFrame(INFINITY).total, 4.0);
 }
 - (void)testCodePlaybackKeepsAnAlreadyVisibleGrowingLastRow {
     MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"```text\nalpha\nbet")];
@@ -12597,6 +12642,162 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
     MarklinePlaybackView *view = [MarklinePlaybackView new]; view.playbackEnabled = YES; [view bindDocument:document];
     view.frame = CGRectMake(0, 0, 90, 200); [view layoutIfNeeded];
     XCTAssertFalse(view.isPlaying); XCTAssertNil(view.contentView.layer.mask);
+}
+- (void)testImageSizeNotificationDoesNotFlushPlaybackWhenCustomRelayoutIsUnavailable {
+    NSString *url = @"https://example.com/playback-cold-image.png";
+    NSString *source = [NSString stringWithFormat:@"First paragraph still typing.\n\n![Image](%@)\n\nHidden tail", url];
+    MarklineParam *param = instanceStyleParam(nil, source);
+    param.generatefunc = ^CustomViewParam *(NSString *, NSDictionary<NSString *, NSString *> *) { return nil; };
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:param];
+    param.content = [source stringByAppendingString:@"\n\nLatest pending paragraph"];
+    MarklineDocument *latest = [MarklineEngine buildDocumentWithParam:param];
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
+    view.playbackEnabled = YES;
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    [view advancePlayback:0.05];
+    [view applyStreamUpdate:playbackUpdate(latest, 2, YES) replacingContent:NO];
+    [view layoutIfNeeded];
+    NSString *visible = view.accessibilityLabel;
+    CGFloat height = view.displayHeight;
+    [NSNotificationCenter.defaultCenter postNotificationName:MarklineImageIntrinsicSizeDidChangeNotification object:url];
+    XCTestExpectation *settled = [self expectationWithDescription:@"rejected image relayout settled"];
+    dispatch_async(dispatch_get_main_queue(), ^{ [settled fulfill]; });
+    [self waitForExpectations:@[settled] timeout:5];
+    XCTAssertTrue(view.isPlaying);
+    XCTAssertFalse(view.isPlaybackComplete);
+    XCTAssertEqual(view.contentView.document, first.document);
+    XCTAssertEqualObjects(view.accessibilityLabel, visible);
+    XCTAssertEqualWithAccuracy(view.displayHeight, height, 0.01);
+    XCTAssertNotNil(view.contentView.layer.mask);
+    [view showAll];
+    XCTAssertEqual(view.contentView.document, latest.document);
+    XCTAssertTrue(view.isPlaybackComplete);
+}
+- (void)testSameWidthRelayoutPreservesPlaybackPositionPauseAndLatestPendingUpdate {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First paragraph still typing.\n\nHidden tail")];
+    MarklineDocument *latest = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First paragraph still typing.\n\nHidden tail\n\nLatest pending paragraph")];
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
+    view.playbackEnabled = YES;
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    [view advancePlayback:0.05];
+    [view applyStreamUpdate:playbackUpdate(latest, 2, YES) replacingContent:NO];
+    view.playbackPaused = YES;
+    [view layoutIfNeeded];
+    NSString *visible = view.accessibilityLabel;
+    __block MarklineDocument *rebuilt;
+    view.contentView.relayoutHandler = ^(MarklineParam *request, MarklineRelayoutCompletion completion) {
+        XCTAssertEqualObjects(request.content, first.param.content);
+        rebuilt = [MarklineEngine buildDocumentWithParam:request];
+        completion(rebuilt);
+    };
+    XCTestExpectation *adopted = [self expectationWithDescription:@"same-width rebuild adopted"];
+    [view.contentView updateAppearanceWithParam:first.param completion:^(BOOL success) {
+        XCTAssertTrue(success);
+        [adopted fulfill];
+    }];
+    [self waitForExpectations:@[adopted] timeout:5];
+    XCTAssertEqual(view.contentView.document, rebuilt.document);
+    XCTAssertTrue(view.isPlaying);
+    XCTAssertTrue(view.playbackPaused);
+    XCTAssertFalse(view.isPlaybackComplete);
+    XCTAssertEqualObjects(view.accessibilityLabel, visible);
+    XCTAssertNotNil(view.contentView.layer.mask);
+    [view advancePlayback:0.15];
+    XCTAssertEqualObjects(view.accessibilityLabel, visible);
+    view.playbackPaused = NO;
+    [view advancePlayback:0.05];
+    XCTAssertGreaterThan(view.accessibilityLabel.length, visible.length);
+    [view showAll];
+    XCTAssertEqual(view.contentView.document, latest.document);
+    XCTAssertTrue(view.isPlaybackComplete);
+}
+- (void)testFailedRelayoutLeavesPlaybackAndPendingUpdateUntouched {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First paragraph still typing.")];
+    MarklineDocument *latest = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First paragraph still typing.\n\nLatest pending paragraph")];
+    MarklinePlaybackView *view = [MarklinePlaybackView new];
+    view.playbackEnabled = YES;
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    [view advancePlayback:0.05];
+    [view applyStreamUpdate:playbackUpdate(latest, 2, YES) replacingContent:NO];
+    NSString *visible = view.accessibilityLabel;
+    view.contentView.relayoutHandler = ^(MarklineParam *, MarklineRelayoutCompletion completion) { completion(nil); };
+    XCTestExpectation *failed = [self expectationWithDescription:@"failed rebuild settled"];
+    [view.contentView updateAppearanceWithParam:first.param completion:^(BOOL success) {
+        XCTAssertFalse(success);
+        [failed fulfill];
+    }];
+    [self waitForExpectations:@[failed] timeout:5];
+    XCTAssertTrue(view.isPlaying);
+    XCTAssertEqual(view.contentView.document, first.document);
+    XCTAssertEqualObjects(view.accessibilityLabel, visible);
+    [view showAll];
+    XCTAssertEqual(view.contentView.document, latest.document);
+}
+- (void)testStreamDemoColdImageCompletionDoesNotSkipPendingTextOrMoveTheScrollTarget {
+    id<ImageDownloaderDelegate> previous = MarklineParam.imageDownloaderDelegate;
+    for (NSUInteger round = 0; round < 3; ++round) {
+        MarklineDeferredImageDownloader *loader = [MarklineDeferredImageDownloader new];
+        [MarklineEngine registerImageDownloader:loader];
+        MarklineColdImagePlaybackDemo *controller = [MarklineColdImagePlaybackDemo new];
+        controller.imageURL = [NSString stringWithFormat:@"https://example.com/%@.png", NSUUID.UUID.UUIDString];
+        @try {
+            [controller loadViewIfNeeded];
+            controller.view.frame = CGRectMake(0, 0, 393, 852);
+            [controller resetStreaming];
+            MarklineStream *stream = [controller valueForKey:@"stream"];
+            NSArray<NSString *> *chunks = [controller valueForKey:@"chunks"];
+            MarklinePlaybackView *view = [controller valueForKey:@"marklineView"];
+            for (NSUInteger index = 0; index < chunks.count; ++index) {
+                XCTestExpectation *built = [self expectationWithDescription:@"cold image demo chunk"];
+                [stream appendChunk:chunks[index] completion:^(MarklineStreamUpdate *update) {
+                    XCTAssertTrue(update.isPublished);
+                    [controller consumeUpdate:update fromStream:stream];
+                    [built fulfill];
+                }];
+                [self waitForExpectations:@[built] timeout:10];
+                if (index == 4) {
+                    for (int tick = 0; tick < 500 && !view.contentView.document->usesResource(controller.imageURL.UTF8String); ++tick) [view advancePlayback:0.05];
+                    XCTAssertTrue(view.contentView.document->usesResource(controller.imageURL.UTF8String));
+                    view.playbackPaused = YES;
+                }
+            }
+            [controller.view layoutIfNeeded];
+            codeHostImage(view.contentView);
+            XCTAssertGreaterThan(loader.completions.count, 0u);
+            const auto document = view.contentView.document;
+            NSString *visible = view.accessibilityLabel;
+            CGFloat height = view.displayHeight;
+            UIScrollView *scroll = [controller valueForKey:@"scrollView"];
+            CGFloat target = [controller latestContentOffsetY];
+            CGSize contentSize = scroll.contentSize;
+            UIGraphicsBeginImageContextWithOptions(CGSizeMake(80, 40), YES, 1);
+            [UIColor.greenColor setFill];
+            UIRectFill(CGRectMake(0, 0, 80, 40));
+            UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+            UIGraphicsEndImageContext();
+            for (MarklineImageTestCompletion completion in [loader.completions copy]) completion(image, nil);
+            XCTestExpectation *settled = [self expectationWithDescription:@"cold image delivery and relayout settled"];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                dispatch_async(dispatch_get_main_queue(), ^{ [settled fulfill]; });
+            });
+            [self waitForExpectations:@[settled] timeout:5];
+            [controller.view layoutIfNeeded];
+            XCTAssertTrue(view.isPlaying);
+            XCTAssertTrue(view.playbackPaused);
+            XCTAssertEqual(view.contentView.document, document);
+            XCTAssertEqualObjects(view.accessibilityLabel, visible);
+            XCTAssertEqualWithAccuracy(view.displayHeight, height, 0.01);
+            XCTAssertEqualWithAccuracy([controller latestContentOffsetY], target, 0.01);
+            XCTAssertTrue(CGSizeEqualToSize(scroll.contentSize, contentSize));
+            XCTAssertGreaterThan(md::ResourceSizeRegistry::shared().intrinsicSize(controller.imageURL.UTF8String).width, 0.0);
+            [controller showAllPlayback];
+            XCTAssertTrue(view.contentView.document->getSourceContent().find("五、持续增长的正文") != std::string::npos);
+        } @finally {
+            [(MarklineStream *)[controller valueForKey:@"stream"] cancel];
+            [(MarklinePlaybackView *)[controller valueForKey:@"marklineView"] releaseContent];
+            [MarklineEngine registerImageDownloader:previous];
+        }
+    }
 }
 - (void)testDisplayLinkStopsOnPauseDetachAndRelease {
     UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 240, 300)]; window.hidden = NO;

@@ -1,6 +1,7 @@
 # Markline
 
 [![CI](https://github.com/tsuijunxi/Markline/actions/workflows/ci.yml/badge.svg)](https://github.com/tsuijunxi/Markline/actions/workflows/ci.yml)
+
 Markline is a dynamic, cross-platform, and embeddable Markdown rendering library for displaying rich text, including streaming responses. Its shared C++ core handles Markdown parsing, text layout, streaming updates, search, hit testing, and text selection while its platform adapters provide fonts, drawing, native views, and user interaction. The library can be embedded in applications on various platforms (iOS, Android, Flutter, Windows, Linux...). As far, we have implemented the interface declared in base/platform for iOS and Android. The support for the other platforms such as Flutter、Windows、Linux is under planning.
 
 [iOS](#ios-quick-start) | [Android](#android-quick-start) |
@@ -222,6 +223,17 @@ hosts issuing repeated requests should also reject superseded results.
 `bindMarklineDocument` stays owned by the caller. Release the view before closing
 that document. If a build finishes after the screen is disposed, close its unused
 result as shown above.
+
+### Custom Native Views
+
+Register tag callbacks through `MarklineParam.customViews`, for example
+`customViews = mapOf("badge" to CustomViewParam(layoutFunc, renderFunc))`.
+`layoutFunc` runs on the build thread and returns `CustomViewSize` in dp:
+width, height above the baseline, and depth below it. `renderFunc` receives the
+normalized dimensions and creates an unattached Android View on main when needed.
+The document retains these callbacks for streaming and background width or
+appearance rebuilds. The legacy `registerViewGenerator()` API remains supported;
+its attachments still require a host relayout handler.
 
 ### Stream Input
 

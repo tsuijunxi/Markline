@@ -22,10 +22,10 @@ class MarklineDocumentBuilder(private val param: MarklineParam) : Closeable {
 
     init {
         MarklineEngine.requireInitialized()
-        customViewGenerator = CustomViewGeneratorManager()
+        customViewGenerator = CustomViewGeneratorManager(param.customViews)
     }
 
-    /** Register before build(); generators execute on the calling build thread. */
+    /** Legacy wrapper API; register before build(). Prefer MarklineParam.customViews for main-thread View creation and automatic rebuilds. */
     @Synchronized fun registerViewGenerator(name: String, generator: ICustomViewGenerator) {
         check(!closed && nDocumentBuilder == 0L) { "View generators must be registered before build()" }
         customViewGenerator.registerViewGenerator(name, generator)

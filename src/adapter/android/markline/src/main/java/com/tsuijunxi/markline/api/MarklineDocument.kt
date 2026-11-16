@@ -208,6 +208,11 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
 
     internal fun hasHostDefinedCustomViews(): Boolean = customViewList.any { it !is CustomImageView }
 
+    /** Legacy attachments lack parameter-carried factories and still require a host rebuild hook. */
+    internal fun requiresCustomRelayoutHandler(): Boolean = customViewList.any {
+        it !is CustomImageView && it !is DeferredCustomView
+    }
+
     /** Heading geometry is in document logical units; source offsets are UTF-8 bytes. */
     @Synchronized fun getHeadings(): List<MarklineHeading> {
         if (nativePtr == 0L) return emptyList()

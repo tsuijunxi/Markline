@@ -33,7 +33,7 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
         unit.text = item.accessibilityLabel;
         textUnits.push_back(std::move(unit));
     }
-    struct Row { FrameRect rect; bool atomic = false; std::vector<TextGeometryUnit> text; int sourceEnd = 0; std::vector<FrameRect> decorations; };
+    struct Row { FrameRect rect; bool atomic = false; std::vector<TextGeometryUnit> text; int sourceEnd = 0; double cost = 4.0; std::vector<FrameRect> decorations; };
     std::vector<Row> rows;
     for (const auto& item : layout.fragments()) {
         // Line numbers reveal with their code row but must not anchor progress to the whole block.
@@ -43,7 +43,8 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
         const bool code = (item.type == FrameTypeText || item.type == FrameTypeInline || item.type == FrameTypeLine) && item.semantic == RenderSemantic::CodeBlock;
         const bool rule = item.type == FrameTypeRule && item.semantic == RenderSemantic::HorizontalRule;
         if ((!isSelectable(item) && !tableCell && !attachment && !code && !rule) || item.rect.height <= 0.0) continue;
-        rows.push_back({item.rect, tableCell || attachment || code || rule, {}, std::max(0, item.sourceRange.end)});
+        // At the default 60 units/second, code/table rows pause for 250 ms.
+        rows.push_back({item.rect, tableCell || attachment || code || rule, {}, std::max(0, item.sourceRange.end), code || tableCell ? 15.0 : 4.0});
     }
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.rect.y < b.rect.y; });
     std::vector<Row> bands;
@@ -53,6 +54,7 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
             const double bottom = std::max(band.rect.y + band.rect.height, row.rect.y + row.rect.height);
             band.rect.height = bottom - band.rect.y;
             band.atomic = band.atomic || row.atomic;
+            band.cost = std::max(band.cost, row.cost);
             band.sourceEnd = std::max(band.sourceEnd, row.sourceEnd);
         } else bands.push_back(std::move(row));
     }
@@ -87,7 +89,7 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
                 if (unit.sourceRange.isValid()) sourceStart = std::min(sourceStart, unit.sourceRange.start);
             }
             sourceEnd = std::max(sourceEnd, band.sourceEnd);
-            cost += 4.0;
+            cost += band.cost;
             plan.units_.push_back({{0, band.rect.y, plan.width_, band.rect.height}, band.rect.y, band.rect.y + band.rect.height, cost, sourceEnd, plan.text_.size(), rowStart, true, sourceStart});
         } else {
             for (const auto& unit : band.text) {

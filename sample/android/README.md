@@ -23,6 +23,12 @@ Both platforms load the streaming demo from `../resource/markline_streaming.md`.
 They send chunks of approximately 240 UTF-16 code units every 0.8 seconds;
 playback rates are 30, 60 and 180 units per second. Edit the shared resource to
 update both demos; the native badge is implemented separately on each platform.
+The Android badge and input field use `MarklineParam.customViews` with paired
+`CustomViewParam` callbacks. `layoutFunc` computes dp width and baseline metrics
+on the build thread; `renderFunc` creates the native View on main when displayed.
+The document retains these callbacks for background width and appearance rebuilds.
+Ordinary `buildDocument()` stays synchronous; run it on a worker thread. Streams
+already build on their own worker queue.
 Build failures stop input and show the failed batch while retaining the last
 published content. Reset the demo before retrying. The streaming instrumentation
 tests cover all ten chunks and final publication, automatic playback completion,

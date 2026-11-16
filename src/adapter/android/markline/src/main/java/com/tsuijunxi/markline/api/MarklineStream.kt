@@ -100,11 +100,11 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
         MarklineEngine.requireInitialized()
         layoutStyle = baseParam.layoutStyle ?: MarklineConfig.snapshot()
         this.baseParam = baseParam.withLayoutStyle(layoutStyle)
-        customViewGenerator = CustomViewGeneratorManager()
+        customViewGenerator = CustomViewGeneratorManager(this.baseParam.customViews)
         nativePtr = nCreate(this.baseParam, customViewGenerator.nPtr, renderObjectReuseEnabled)
     }
 
-    /** Register custom tags before the first append, replace, or finish request. */
+    /** Legacy wrapper API; register before input starts. Prefer baseParam.customViews to retain callbacks across rebuilds. */
     @Synchronized fun registerViewGenerator(name: String, generator: ICustomViewGenerator) {
         check(!closed && nativePtr != 0L && !nClosed(nativePtr)) { "MarklineStream is closed" }
         check(!requestsStarted) { "View generators must be registered before the first stream request" }

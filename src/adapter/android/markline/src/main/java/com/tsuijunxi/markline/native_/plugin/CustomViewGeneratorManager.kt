@@ -8,7 +8,7 @@
 
 package com.tsuijunxi.markline.native_.plugin
 
-import com.tsuijunxi.markline.api.MarklineParam
+import com.tsuijunxi.markline.api.CustomViewParam
 import com.tsuijunxi.markline.native_.utils.IView
 import java.util.*
 import java.io.Closeable
@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 
 
-open class CustomViewGeneratorManager() : ICustomViewGenerator, Closeable {
+open class CustomViewGeneratorManager(customViews: Map<String, CustomViewParam> = emptyMap()) : ICustomViewGenerator, Closeable {
 
     private val creatorMap = ConcurrentHashMap<String, ICustomViewGenerator>()
     private val customViewList = LinkedList<IView>()
@@ -40,8 +40,18 @@ open class CustomViewGeneratorManager() : ICustomViewGenerator, Closeable {
     var nPtr : Long = 0L
 
     init {
+        customViews.keys.forEach { name ->
+            val normalized = name.trim().toLowerCase(Locale.ROOT)
+            require(CUSTOM_TAG_NAME.matches(normalized) && normalized != "img") { "Invalid custom HTML tag name: $name" }
+        }
         nPtr = nCreate(this)
-        registerViewGenerator("img", CustomImageViewGenerator())
+        try {
+            registerViewGenerator("img", CustomImageViewGenerator())
+            customViews.forEach { (name, callbacks) -> registerViewGenerator(name, callbacks.asGenerator()) }
+        } catch (error: Throwable) {
+            close()
+            throw error
+        }
     }
 
     fun interceptTag(name: String): Boolean {

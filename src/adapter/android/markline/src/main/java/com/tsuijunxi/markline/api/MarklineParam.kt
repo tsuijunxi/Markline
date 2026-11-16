@@ -14,6 +14,7 @@ import androidx.annotation.Keep
 import com.tsuijunxi.markline.native_.graphic.FontStyle
 import com.tsuijunxi.markline.native_.utils.scaledDensity
 import com.tsuijunxi.markline.native_.utils.screenDensity
+import java.util.Collections
 
 /**
  * Build input; do not mutate shared state while an associated request is running.
@@ -28,6 +29,8 @@ import com.tsuijunxi.markline.native_.utils.screenDensity
  * @property backgroundColor Document background as packed ARGB; transparent by default.
  * @property enableSemanticContentRightToLeft Requests an RTL base direction and container defaults.
  * @property layoutStyle Immutable request-local style; null captures global defaults during construction.
+ * @property customViews Tag-to-callback definitions captured for ordinary builds, streaming and relayout.
+ * The map is copied; measurement runs on the build thread and native Views are created on main.
  */
 
 @Keep
@@ -42,8 +45,12 @@ open class MarklineParam (
     val foregroundColor: Int = Color.BLACK,
     val backgroundColor: Int = Color.TRANSPARENT,
     var enableSemanticContentRightToLeft : Boolean = false,
-    val layoutStyle: MarklineStyle? = null
+    val layoutStyle: MarklineStyle? = null,
+    customViews: Map<String, CustomViewParam> = emptyMap()
 ) {
+    /** Immutable snapshot of custom attachment callbacks, retained by parameter copies. */
+    val customViews: Map<String, CustomViewParam> = Collections.unmodifiableMap(LinkedHashMap(customViews))
+
     // Internal UTF-8 boundary carried only by streaming-document rebuilds.
     internal var presentationSourceEnd: Long = -1L
 
@@ -63,7 +70,8 @@ open class MarklineParam (
         foregroundColor = foregroundColor,
         backgroundColor = backgroundColor,
         enableSemanticContentRightToLeft = enableSemanticContentRightToLeft,
-        layoutStyle = layoutStyle
+        layoutStyle = layoutStyle,
+        customViews = customViews
     ).also { it.presentationSourceEnd = presentationSourceEnd }
 
     /** Returns a parameter copy with new source; clears the old source's presentation boundary. */
@@ -78,13 +86,20 @@ open class MarklineParam (
         foregroundColor = foregroundColor,
         backgroundColor = backgroundColor,
         enableSemanticContentRightToLeft = enableSemanticContentRightToLeft,
-        layoutStyle = layoutStyle
+        layoutStyle = layoutStyle,
+        customViews = customViews
     )
 
     /** Returns a parameter copy with this immutable style and the same source/display boundary. */
     open fun withLayoutStyle(style: MarklineStyle): MarklineParam = MarklineParam(
         content, maxWidth, fontSize, fontName, fontStyle, lineHeightMultiple, alignment,
-        foregroundColor, backgroundColor, enableSemanticContentRightToLeft, style
+        foregroundColor, backgroundColor, enableSemanticContentRightToLeft, style, customViews
+    ).also { it.presentationSourceEnd = presentationSourceEnd }
+
+    /** Appearance requests retain the bound document's attachment factories. */
+    internal fun withCustomViews(value: Map<String, CustomViewParam>): MarklineParam = MarklineParam(
+        content, maxWidth, fontSize, fontName, fontStyle, lineHeightMultiple, alignment,
+        foregroundColor, backgroundColor, enableSemanticContentRightToLeft, layoutStyle, value
     ).also { it.presentationSourceEnd = presentationSourceEnd }
 
     /** Returns normalized layout width in logical dp units, clamped to the engine's supported range. */

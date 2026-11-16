@@ -8,21 +8,18 @@
 
 package com.tsuijunxi.markline
 
-import android.content.Context
 import android.graphics.Color
-import android.view.View
 import android.widget.EditText
-import android.widget.LinearLayout
-import com.tsuijunxi.markline.api.MLSize
-import com.tsuijunxi.markline.native_.plugin.CustomBaseView
-import com.tsuijunxi.markline.native_.utils.screenWidth
+import com.tsuijunxi.markline.api.CustomViewParam
+import com.tsuijunxi.markline.api.CustomViewSize
 
-class InputCustomView(width: MLSize, height: MLSize, depth: MLSize) : CustomBaseView(width, height, depth) {
-    override fun createAndroidView(context: Context): View {
-        var editView = EditText(context)
-        editView.textSize = 12F
-        editView.setBackgroundColor(Color.YELLOW)
-        editView.setPadding(0,0,0,0)
-        return editView
+internal fun inputCustomView() = CustomViewParam(
+    layoutFunc = { CustomViewSize(130.0, 16.0) },
+    renderFunc = { context, _, _, _, _ ->
+        EditText(context).apply {
+            textSize = 12F
+            setBackgroundColor(Color.YELLOW)
+            setPadding(0, 0, 0, 0)
+        }
     }
-}
+)
