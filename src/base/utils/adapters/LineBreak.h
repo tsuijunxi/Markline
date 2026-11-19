@@ -4,7 +4,7 @@
 
 #include <vector>
 
-namespace md { namespace thirdparty {
+namespace md { namespace adapters {
 
 std::vector<TextBoundaryStrength> breakOpportunities(const std::string& text, TextBoundaryKind kind, const char* language = nullptr);
 

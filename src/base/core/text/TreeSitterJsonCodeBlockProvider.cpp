@@ -24,7 +24,7 @@ const char kJsonHighlightQuery[] =
 }
 
 std::vector<CodeBlockSyntaxCapture> TreeSitterJsonCodeBlockProvider::captures(const std::string& code) {
-    return thirdparty::parseSyntax(thirdparty::SyntaxLanguage::Json, code, kJsonHighlightQuery);
+    return adapters::parseSyntax(adapters::SyntaxLanguage::Json, code, kJsonHighlightQuery);
 }
 
 }

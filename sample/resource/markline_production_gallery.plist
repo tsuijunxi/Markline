@@ -323,5 +323,23 @@ This line is intentionally long enough to exercise horizontal overflow and soft-
 | &lt;img src=&quot;https://www.markdownguide.org/assets/images/san-juan-mountains.jpg&quot; alt=&quot;表格大图&quot; width=&quot;960&quot; height=&quot;640&quot; /&gt; | 大图占用完整图片列 |
 | 普通文字 | 表格内容宽度可以超过视窗 |</string>
 	<string>&lt;b&gt;123&lt;i&gt;456&lt;/i&gt;&lt;/b&gt;789</string>
+	<string>$$
+\begin{align*}
+1400+1500 - 45a&amp;=2000\\
+2900 - 45a&amp;=2000\\
+- 45a&amp;=2000 - 2900\\
+- 45a&amp;=- 900\\
+a&amp;=20
+\end{align*}
+$$</string>
+	<string>$$
+\begin{align*}
+1400+1500 - 45a&amp;=2000\\
+2900 - 45a&amp;=2000\\
+45a&amp;=2000 - 2900\\
+45a&amp;=- 900\\
+a&amp;=20
+\end{align*}
+$$</string>
 </array>
 </plist>

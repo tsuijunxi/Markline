@@ -9,7 +9,7 @@
 #include "fribidi.h"
 #endif
 
-namespace md { namespace thirdparty {
+namespace md { namespace adapters {
 
 bool resolveBidi(const std::string& text, BidiResult& result) {
     result = {};

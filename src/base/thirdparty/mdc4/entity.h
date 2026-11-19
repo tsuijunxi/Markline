@@ -1,8 +1,8 @@
 /*
  * MD4C: Markdown parser for C
- * (http://github.com/mity/md4c)
+ * (https://github.com/mity/md4c)
  *
- * Copyright (c) 2016-2019 Martin Mitas
+ * Copyright (c) 2016-2026 Martin Mitáš
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -31,19 +31,13 @@
 
 /* Most entities are formed by single Unicode codepoint, few by two codepoints.
  * Single-codepoint entities have codepoints[1] set to zero. */
-struct entity {
+typedef struct ENTITY_tag ENTITY;
+struct ENTITY_tag {
     const char* name;
     unsigned codepoints[2];
 };
 
-#if defined(__cplusplus)
-extern "C" {
-#endif
+const ENTITY* entity_lookup(const char* name, size_t name_size);
 
-const struct entity* entity_lookup(const char* name, size_t name_size);
-
-#if defined(__cplusplus)
-}
-#endif
 
 #endif  /* MD4C_ENTITY_H */

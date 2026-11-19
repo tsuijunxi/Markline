@@ -2,7 +2,7 @@
 #include "../utf8proc/utf8proc.h"
 #include <cstdlib>
 
-namespace md { namespace thirdparty {
+namespace md { namespace adapters {
 
 std::string normalizeUtf8(const std::string& text, bool compatibility, bool foldCase) {
     if (text.empty()) return {};

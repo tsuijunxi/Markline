@@ -176,8 +176,8 @@ const char kCppHighlightQuery[] =
 }
 
 std::vector<CodeBlockSyntaxCapture> TreeSitterCCodeBlockProvider::captures(const std::string& language, const std::string& code) {
-    if (language == "c") return thirdparty::parseSyntax(thirdparty::SyntaxLanguage::C, code, kCHighlightQuery);
-    if (language == "cpp") return thirdparty::parseSyntax(thirdparty::SyntaxLanguage::Cpp, code, kCppHighlightQuery);
+    if (language == "c") return adapters::parseSyntax(adapters::SyntaxLanguage::C, code, kCHighlightQuery);
+    if (language == "cpp") return adapters::parseSyntax(adapters::SyntaxLanguage::Cpp, code, kCppHighlightQuery);
     return {};
 }
 

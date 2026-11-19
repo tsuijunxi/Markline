@@ -16,8 +16,8 @@ namespace md {
 
 namespace {
 
-thirdparty::HarfBuzzShapeOptions makeOptions(const TextShaperOptions& options, const std::string& script) {
-    thirdparty::HarfBuzzShapeOptions result;
+adapters::HarfBuzzShapeOptions makeOptions(const TextShaperOptions& options, const std::string& script) {
+    adapters::HarfBuzzShapeOptions result;
     result.fontSize = options.fontSize;
     result.direction = options.direction;
     result.language = options.language;
@@ -28,7 +28,7 @@ thirdparty::HarfBuzzShapeOptions makeOptions(const TextShaperOptions& options, c
 }
 
 std::vector<GlyphRecord> shapeRecords(const std::string& text, const uint8_t* fontData, size_t fontDataSize, unsigned int faceIndex, const TextShaperOptions& options, const std::string& script, TextVerticalMetrics& metrics) {
-    return thirdparty::shapeHarfBuzzText(text, fontData, fontDataSize, faceIndex, makeOptions(options, script), &metrics);
+    return adapters::shapeHarfBuzzText(text, fontData, fontDataSize, faceIndex, makeOptions(options, script), &metrics);
 }
 
 }
@@ -118,11 +118,11 @@ ShapedTextRun HarfBuzzTextShaper::shapeCachedFontFace(
 }
 
 bool HarfBuzzTextShaper::fontCoversCodePoint(const uint8_t* fontData, size_t fontDataSize, int32_t codePoint, unsigned int faceIndex) {
-    return thirdparty::harfBuzzFontCoversCodePoint(fontData, fontDataSize, codePoint, faceIndex);
+    return adapters::harfBuzzFontCoversCodePoint(fontData, fontDataSize, codePoint, faceIndex);
 }
 
 bool HarfBuzzTextShaper::available() {
-    return thirdparty::harfBuzzAvailable();
+    return adapters::harfBuzzAvailable();
 }
 
 HarfBuzzTextShaper::HarfBuzzTextShaper(GlyphAdvanceFunc fallbackAdvanceFunc) : fallbackAdvanceFunc(std::move(fallbackAdvanceFunc)) {}

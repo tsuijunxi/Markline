@@ -81,6 +81,7 @@ struct ResolvedMarkdownExtensions {
 };
 
 struct MarkdownExtensionOptions {
+    // GitHub presets enable math delimiters; CommonMark leaves them disabled. Overrides take precedence.
     MarkdownExtensionPreset preset = MarkdownExtensionPreset::GitHubSafe;
     std::vector<MarkdownExtensionState> overrides;
     std::vector<std::string> allowedCustomHtmlTags;

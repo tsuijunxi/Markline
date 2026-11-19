@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace md { namespace thirdparty {
+namespace md { namespace adapters {
 
 struct HarfBuzzShapeOptions {
     int fontSize = 10;

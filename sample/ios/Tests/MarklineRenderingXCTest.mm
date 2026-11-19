@@ -1150,8 +1150,8 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
 - (void)testSyntaxHighlightingRecoversAfterEmptyDocument {
     const std::string query = "(string) @string\n[(true) (false)] @constant.builtin";
-    md::thirdparty::SyntaxTree incremental(md::thirdparty::SyntaxLanguage::Json);
-    md::thirdparty::SyntaxTree fresh(md::thirdparty::SyntaxLanguage::Json);
+    md::adapters::SyntaxTree incremental(md::adapters::SyntaxLanguage::Json);
+    md::adapters::SyntaxTree fresh(md::adapters::SyntaxLanguage::Json);
     for (const std::string& source : std::vector<std::string>{"", "{\"ok\": true}", "", "{\"ok\": false}"}) {
         const auto actual = incremental.update(source, query);
         const auto expected = fresh.parse(source, query);

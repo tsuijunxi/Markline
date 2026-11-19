@@ -35,7 +35,7 @@ public:
 
 private:
     std::string language_;
-    std::unique_ptr<thirdparty::SyntaxTree> syntaxTree_;
+    std::unique_ptr<adapters::SyntaxTree> syntaxTree_;
     bool reusedPreviousTree_ = false;
     size_t parseCount_ = 0;
 };

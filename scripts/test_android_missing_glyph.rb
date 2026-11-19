@@ -18,9 +18,9 @@ sources = %w[
   src/base/core/render/GlyphRunPaint.cpp
   src/base/utils/TextBoundary.cpp
   src/base/utils/UnicodeUtil.cpp
-  src/base/thirdparty/cpp/Unicode.cpp
-  src/base/thirdparty/cpp/LineBreak.cpp
-  src/base/thirdparty/cpp/HarfBuzz.cpp
+  src/base/utils/adapters/Unicode.cpp
+  src/base/utils/adapters/LineBreak.cpp
+  src/base/utils/adapters/HarfBuzz.cpp
   src/base/thirdparty/harfbuzz/src/harfbuzz.cc
 ]
 sources += %w[AndroidTypefaceBlobBridge.cpp AndroidAssetFontProviderRuntime.cpp AndroidFontFamilyCatalog.cpp

@@ -35,7 +35,7 @@ end
 # but exclude platform painting, which these tests never call.
 sources = manifest.select do |path|
   path.end_with?(".cpp", ".c") &&
-    path.match?(%r{src/base/(nodes/|specs/|config/|utils/|platform/|core/(RenderDocumentBuilder\.cpp|parser/|text/|layout/|render/|event/|stream/)|thirdparty/(cpp/|mdc4/|libunibreak/|utf8proc/))}) &&
+    path.match?(%r{src/base/(nodes/|specs/|config/|utils/|platform/|core/(RenderDocumentBuilder\.cpp|parser/|text/|layout/|render/|event/|stream/)|thirdparty/(mdc4/|libunibreak/|utf8proc/))}) &&
     File.basename(path) != "RenderPlanPainter.cpp"
 end
 

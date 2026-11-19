@@ -58,9 +58,9 @@ Dir.mktmpdir("markline-core-boundaries-") do |directory|
     src/base/core/text/HarfBuzzVendor.cpp
     src/base/utils/TextBoundary.cpp
     src/base/utils/UnicodeUtil.cpp
-    src/base/thirdparty/cpp/Unicode.cpp
-    src/base/thirdparty/cpp/LineBreak.cpp
-    src/base/thirdparty/cpp/HarfBuzz.cpp
+    src/base/utils/adapters/Unicode.cpp
+    src/base/utils/adapters/LineBreak.cpp
+    src/base/utils/adapters/HarfBuzz.cpp
     src/base/thirdparty/harfbuzz/src/harfbuzz.cc
   ]
   binary = File.join(directory, "core-boundaries-test")

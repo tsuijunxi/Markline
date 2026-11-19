@@ -47,6 +47,10 @@ renders it through platform adapters for iOS and Android applications.
   s.source           = { :git => 'https://github.com/tsuijunxi/Markline.git', :tag => "v#{s.version}" }
   s.preserve_paths = [
     "NOTICE",
+    "src/base/thirdparty/VERSIONS.md",
+    "src/base/thirdparty/**/VERSION.txt",
+    "src/base/thirdparty/**/README_MARKLINE_VENDOR.md",
+    "src/base/thirdparty/mdc4/markline.patch",
     "src/base/thirdparty/mdc4/LICENSE",
     "src/base/thirdparty/libunibreak/LICENCE",
     "src/base/thirdparty/utf8proc/LICENSE.md",

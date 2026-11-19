@@ -325,6 +325,8 @@ See also the [changelog](CHANGELOG.md), [release checklist](RELEASING.md), and
 
 ## License
 
+Vendored source versions are listed in [the dependency inventory](src/base/thirdparty/VERSIONS.md).
+
 Markline is available under the [MIT license](LICENSE). It includes md4c,
 libunibreak, utf8proc, FriBidi, HarfBuzz, and Tree-sitter components; see
 [NOTICE](NOTICE) for third-party licenses and attribution.

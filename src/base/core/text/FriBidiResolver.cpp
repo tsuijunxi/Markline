@@ -16,11 +16,11 @@
 
 namespace md {
 struct FriBidiResolver::PreparedParagraph::Analysis {
-    thirdparty::BidiResult bidi;
+    adapters::BidiResult bidi;
 };
 namespace {
 
-BidiParagraph resolveWithFriBidi(SourceRange sourceRange, const thirdparty::BidiResult& resolved) {
+BidiParagraph resolveWithFriBidi(SourceRange sourceRange, const adapters::BidiResult& resolved) {
     BidiParagraph paragraph;
     paragraph.baseDirection = resolved.rightToLeft ? TextDirection::RightToLeft : TextDirection::LeftToRight;
     std::vector<size_t> logicalRunForCharacter(resolved.codePoints.size());
@@ -66,7 +66,7 @@ BidiParagraph FriBidiResolver::resolve(const std::string& text, SourceRange sour
 FriBidiResolver::PreparedParagraph FriBidiResolver::prepare(const std::string& text, SourceRange sourceRange) const {
     PreparedParagraph prepared;
     auto analysis = std::make_shared<PreparedParagraph::Analysis>();
-    if (thirdparty::resolveBidi(text, analysis->bidi)) {
+    if (adapters::resolveBidi(text, analysis->bidi)) {
         prepared.paragraph = resolveWithFriBidi(sourceRange, analysis->bidi);
         prepared.analysis = std::move(analysis);
     } else {
@@ -77,7 +77,7 @@ FriBidiResolver::PreparedParagraph FriBidiResolver::prepare(const std::string& t
 
 bool FriBidiResolver::PreparedParagraph::reorderLine(size_t textStart, size_t textEnd, std::vector<size_t>& visualTextOffsets) const {
     if (!analysis) { visualTextOffsets.clear(); return false; }
-    return thirdparty::reorderBidiLine(analysis->bidi, textStart, textEnd, visualTextOffsets);
+    return adapters::reorderBidiLine(analysis->bidi, textStart, textEnd, visualTextOffsets);
 }
 
 bool FriBidiResolver::reorderLine(const std::string& paragraphText, size_t textStart, size_t textEnd, std::vector<size_t>& visualTextOffsets) const {

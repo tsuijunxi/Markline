@@ -17,7 +17,7 @@ class DependencyCheck
   def initialize(root)
     @root = Pathname.new(root).expand_path
     @files = Dir[@root.join("src/{base,adapter}/**/*").to_s].select do |path|
-      File.file?(path) && SOURCE.match?(path) && (!path.include?("/thirdparty/") || path.include?("/thirdparty/cpp/"))
+      File.file?(path) && SOURCE.match?(path) && !path.include?("/thirdparty/")
     end.map { |path| Pathname.new(path) }
     manifests = Dir[@root.join("config/*files.txt").to_s].sort
     @include_dirs = manifests.flat_map do |manifest|

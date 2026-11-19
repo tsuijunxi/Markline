@@ -21,10 +21,10 @@ AndroidGlyphOutline AndroidHarfBuzzGlyphOutlineExtractor::extract(const AndroidO
         return result;
     }
 
-    auto extracted = thirdparty::extractHarfBuzzGlyphOutline(font.storage->data(), font.storage->size(), font.faceIndex, glyphId);
+    auto extracted = adapters::extractHarfBuzzGlyphOutline(font.storage->data(), font.storage->size(), font.faceIndex, glyphId);
     result.unitsPerEm = extracted.unitsPerEm;
     result.commands = std::move(extracted.commands);
-    if (!thirdparty::harfBuzzAvailable() || !extracted.formatSupported) {
+    if (!adapters::harfBuzzAvailable() || !extracted.formatSupported) {
         result.status = AndroidGlyphOutlineStatus::UnsupportedOutlineFormat;
     } else if (!extracted.ready) {
         result.status = AndroidGlyphOutlineStatus::MissingGlyph;

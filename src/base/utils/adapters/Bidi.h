@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-namespace md { namespace thirdparty {
+namespace md { namespace adapters {
 
 struct BidiResult {
     std::vector<int32_t> codePoints;

@@ -7,6 +7,8 @@
 //
 
 #include "MarkdownParser.h"
+#include "StreamMarkdownDocument.h"
+#include "RenderDocumentBuilder.h"
 #include "InlineContent.h"
 #include "TextSyntaxNode.h"
 #include "ParagraphLayoutTransaction.h"
@@ -46,6 +48,198 @@ void rangeIs(md::SourceRange range, int start, int end, const std::string& label
     check(range.start == start && range.end == end,
           label + ": expected [" + std::to_string(start) + "," + std::to_string(end) +
           "), got [" + std::to_string(range.start) + "," + std::to_string(range.end) + ")");
+}
+
+void testDefaultMathParsing() {
+    const auto mathNodes = [](const std::shared_ptr<md::SyntaxNode>& root) {
+        std::vector<std::pair<std::string, std::string>> result;
+        std::function<void(const std::shared_ptr<md::SyntaxNode>&)> visit;
+        visit = [&](const std::shared_ptr<md::SyntaxNode>& node) {
+            if (!node) return;
+            if (node->getName() == "latex-math" || node->getName() == "latex-math-display") {
+                result.emplace_back(node->getName(), node->getRawContent());
+            }
+            for (const auto& child : node->mChildren) visit(child);
+        };
+        visit(root);
+        return result;
+    };
+    const std::string source = R"($\alpha + a_1$ and $$\begin{align*}a&=1\\b&=2\end{align*}$$)";
+    const std::vector<std::pair<std::string, std::string>> expected = {
+        {"latex-math", R"(\alpha + a_1)"},
+        {"latex-math-display", R"(\begin{align*}a&=1\\b&=2\end{align*})"}
+    };
+    md::MarkdownParser parser;
+    parser.parse(source);
+    check(mathNodes(parser.rootNode()) == expected, "default parser did not preserve inline/display math contents");
+    for (const auto preset : {md::MarkdownExtensionPreset::GitHub, md::MarkdownExtensionPreset::GitHubSafe}) {
+        md::MarkdownExtensionOptions options;
+        options.preset = preset;
+        parser.setExtensionOptions(options);
+        parser.parse(source);
+        check(mathNodes(parser.rootNode()) == expected, "GitHub preset did not enable math parsing");
+        options.overrides.push_back({md::MarkdownExtensionId::LatexMathSpans, false});
+        parser.setExtensionOptions(options);
+        parser.parse("$x$ and $$y$$");
+        check(mathNodes(parser.rootNode()).empty() && parser.getRawContent() == "$x$ and $$y$$",
+              "explicit math disable did not preserve literal dollars");
+    }
+    md::MarkdownExtensionOptions commonmark;
+    commonmark.preset = md::MarkdownExtensionPreset::CommonMark;
+    parser.setExtensionOptions(commonmark);
+    parser.parse("$x$ and $$y$$");
+    check(mathNodes(parser.rootNode()).empty() && parser.getRawContent() == "$x$ and $$y$$",
+          "CommonMark unexpectedly enabled math parsing");
+    parser.setExtensionOptions(md::MarkdownExtensionOptions());
+    parser.parse("`$x$` and `$$y$$`\n\n```math\n$z$\n```");
+    check(mathNodes(parser.rootNode()).empty(), "math parsing escaped code boundaries");
+    parser.parse(R"(\$x\$)");
+    check(mathNodes(parser.rootNode()).empty() && parser.getRawContent() == "$x$", "escaped dollars became math");
+    std::cout << "default math parsing regressions passed\n";
+}
+
+// Compare structure as well as visible text: a fallback must not swallow a
+// list, change emphasis, or lose a reference definition outside the formula.
+std::string syntaxSignature(const std::shared_ptr<md::SyntaxNode>& node) {
+    if (!node) return "null";
+    std::string result = "(" + node->getName() + ":" + node->getRawContent();
+    const auto range = node->getSourceRange();
+    result += ":" + std::to_string(range.start) + ":" + std::to_string(range.end);
+    for (const auto& attribute : node->mAttributes) result += attribute.first + "=" + attribute.second + ";";
+    for (const auto& child : node->mChildren) result += syntaxSignature(child);
+    return result + ")";
+}
+
+void testMathDelimiters() {
+    md::MarkdownParser parser;
+    const auto findMath = [](const std::shared_ptr<md::SyntaxNode>& root) {
+        std::vector<std::shared_ptr<md::SyntaxNode>> nodes;
+        std::function<void(const std::shared_ptr<md::SyntaxNode>&)> walk;
+        walk = [&](const std::shared_ptr<md::SyntaxNode>& node) {
+            if (node->getName() == "latex-math" || node->getName() == "latex-math-display") nodes.push_back(node);
+            for (const auto& child : node->mChildren) walk(child);
+        };
+        walk(root);
+        return nodes;
+    };
+    const std::vector<std::pair<std::string, std::string>> delimiters = {
+        {"$", "$"}, {"$$", "$$"}, {R"(\()", R"(\))"}, {R"(\[)", R"(\])"}
+    };
+    const std::vector<std::string> bodies = {
+        "x+y", R"(a_1* b&=\frac{1}{2}\\z)", u8"中文 + α", "a < b > c", "[label](url)",
+        "x ` y", "a &amp; b", R"(a\\)b)", ""
+    };
+    size_t cases = 0;
+    for (const auto& delimiter : delimiters) {
+        for (const auto& body : bodies) {
+            if (body.empty() && delimiter.first[0] == '$') continue; // $$$$ is deliberately not a delimiter pair.
+            const std::string source = "before " + delimiter.first + body + delimiter.second + " **after**";
+            parser.parse(source);
+            const auto nodes = findMath(parser.rootNode());
+            check(nodes.size() == 1 && nodes.front()->getRawContent() == body, "math body changed: " + source);
+            check(parser.rootNode()->getRawContent() == "before " + body + " after", "Markdown after math changed: " + source);
+            check(syntaxSignature(parser.rootNode()->clone()) == syntaxSignature(parser.rootNode()), "math clone changed");
+            ++cases;
+        }
+    }
+    const std::string formula = R"(
+\begin{align*}
+1400+1500 - 45a&=2000\\
+2900 - 45a&=2000\\
+- 45a&=2000 - 2900\\
+- 45a&=- 900\\
+a&=20
+\end{align*}
+)";
+    for (const auto& delimiter : {delimiters[1], delimiters[3]}) {
+        for (const std::string prefix : {"", "> ", "> > ", "  "}) {
+            std::string source = prefix + delimiter.first;
+            for (const char ch : formula) { source += ch; if (ch == '\n') source += prefix; }
+            source += delimiter.second + "\n\n**after**";
+            parser.parse(source);
+            auto nodes = findMath(parser.rootNode());
+            check(nodes.size() == 1, "display block split: " + source);
+            // Two leading spaces at top level are formula indentation, not a quote prefix.
+            if (prefix != "  ") check(nodes.front()->getRawContent() == formula, "display math rewrote input: " + source);
+            check(nodes.front()->getNodeType() == md::SyntaxNodeType::SyntaxNodeTypeBlock, "display math is not a block");
+            const auto range = nodes.front()->getSourceRange();
+            check(source.substr(range.start, 2) == delimiter.first && source.substr(range.end-2, 2) == delimiter.second,
+                  "display source range lost delimiters");
+            ++cases;
+        }
+    }
+    parser.parse("- item\n\n  $$\n  a_1\n  - 2\n  $$\n\n- after");
+    check(findMath(parser.rootNode()).size() == 1 && findMath(parser.rootNode())[0]->getRawContent() == "\na_1\n- 2\n",
+          "math inside list lost container scope");
+    parser.parse("$$\r\n\t a_1  \r\n- b\r\n$$");
+    check(findMath(parser.rootNode()).size() == 1 && findMath(parser.rootNode())[0]->getRawContent() == "\r\n\t a_1  \r\n- b\r\n",
+          "display math changed CRLF/tabs/trailing whitespace");
+    for (const auto& prefix : {"", "> previous\n\n", "- previous\n\n"}) {
+        for (const auto& delimiter : {delimiters[1], delimiters[3]}) {
+            const std::string body = "a_1\n- 2\nx";
+            const std::string source = std::string(prefix) + delimiter.first + body + delimiter.second;
+            parser.parse(source);
+            const auto nodes = findMath(parser.rootNode());
+            check(nodes.size() == 1 && nodes.front()->getRawContent() == body, "math after container changed: " + source);
+            ++cases;
+        }
+    }
+    parser.parse("before \\(\na+1\n\\) after");
+    check(findMath(parser.rootNode()).size() == 1 && findMath(parser.rootNode())[0]->getRawContent() == "\na+1\n",
+          "inline math lost line endings adjacent to delimiters");
+    md::MarkdownExtensionOptions disabled;
+    disabled.overrides.push_back({md::MarkdownExtensionId::LatexMathSpans, false});
+    md::MarkdownParser ordinary;
+    ordinary.setExtensionOptions(disabled);
+    const std::vector<std::string> markdown = {
+        "# heading\n\n**bold** and _italic_\n\n- one\n- two", "[link][ref]\n\n[ref]: /docs",
+        "| one | two |\n|---|---|\n| 1 | 2 |", R"(\(unclosed **bold** [link](/docs))",
+        "\\[\n- list\n\n# Heading", "$$\n- list\n\n# Heading", R"(\\(literal\\) and \\[literal\\])",
+        "> $$\n> x\n\n$$", "- $$\n  x\n- $$", "$$$\nx\n$$$", R"(\[x\))",
+        "![image](/image.png)", "    \\[code\\]", "---\n\n> quote"
+    };
+    for (const auto& text : markdown) {
+        for (const auto& wrap : std::vector<std::pair<std::string,std::string>>{
+                 {"", ""}, {"`", "`"}, {"```\n", "\n```"}, {"~~~\n", "\n~~~"}}) {
+            const std::string source = wrap.first + text + wrap.second;
+            parser.parse(source);
+            ordinary.parse(source);
+            check(syntaxSignature(parser.rootNode()) == syntaxSignature(ordinary.rootNode()), "math damaged ordinary Markdown: " + source);
+            ++cases;
+        }
+    }
+    md::MarkdownExtensionOptions html;
+    html.preset = md::MarkdownExtensionPreset::GitHub;
+    parser.setExtensionOptions(html);
+    html.overrides.push_back({md::MarkdownExtensionId::LatexMathSpans, false});
+    ordinary.setExtensionOptions(html);
+    const std::string rawHtml = "<div>\n\\(literal\\)\n$$\n- inside HTML\n$$\n</div>";
+    parser.parse(rawHtml);
+    ordinary.parse(rawHtml);
+    check(syntaxSignature(parser.rootNode()) == syntaxSignature(ordinary.rootNode()), "math escaped raw HTML block boundaries");
+    parser.setExtensionOptions(md::MarkdownExtensionOptions());
+    // Every ASCII byte boundary, including half a delimiter and list-like
+    // formula rows, must agree with a fresh full parse at that revision.
+    auto param = std::make_shared<md::MLBuildParam>();
+    param->maxWidth = 360;
+    md::RenderDocumentBuilder builder(param);
+    for (const auto& delimiter : {delimiters[1], delimiters[2], delimiters[3]}) {
+        const std::string body = delimiter.first == R"(\()" ? "a_1 + 2" : formula;
+        const std::string source = "# Heading\n\nstable\n\n" + delimiter.first + body + delimiter.second + "\n\n- after";
+        md::StreamMarkdownDocument stream;
+        for (size_t length = 1; length <= source.size(); ++length) {
+            const std::string content = source.substr(0, length);
+            auto prepared = stream.prepare(content, builder);
+            parser.parse(content);
+            check(prepared.ready() && syntaxSignature(prepared.root) == syntaxSignature(parser.rootNode()),
+                  "stream/full math mismatch at byte " + std::to_string(length) + ": " + content);
+            const bool committed = stream.commit(prepared);
+            // A partial empty heading/marker can have no reusable source range.
+            if (length == source.size()) check(committed, "completed math stream baseline commit failed");
+            ++cases;
+        }
+    }
+    std::cout << "math delimiter/block/fallback/stream regressions passed: " << cases << " inputs\n";
 }
 
 void testColorFactory() {
@@ -309,6 +503,8 @@ void entityCase(const std::string& entity, const std::string& decoded,
 }
 
 int main() {
+    testDefaultMathParsing();
+    testMathDelimiters();
     testStreamTaskSourceMapping();
     testLinkedImages();
     testListRawContent();

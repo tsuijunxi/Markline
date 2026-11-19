@@ -14,19 +14,19 @@ namespace md {
 
 std::string normalizeUtf8(const std::string& input, UnicodeNormalizationForm form) {
     if (form == UnicodeNormalizationForm::None) return input;
-    return thirdparty::normalizeUtf8(input, form == UnicodeNormalizationForm::NFKC);
+    return adapters::normalizeUtf8(input, form == UnicodeNormalizationForm::NFKC);
 }
 
 std::string caseFoldUtf8(const std::string& input) {
-    return thirdparty::normalizeUtf8(input, false, true);
+    return adapters::normalizeUtf8(input, false, true);
 }
 
 std::vector<UnicodeCodePoint> decodeUtf8(const std::string& input) {
-    return thirdparty::decodeUtf8(input);
+    return adapters::decodeUtf8(input);
 }
 
 bool appendUtf8(int32_t codePoint, std::string& output) {
-    return thirdparty::encodeUtf8(codePoint, output);
+    return adapters::encodeUtf8(codePoint, output);
 }
 
 std::string encodeUtf8(int32_t codePoint) {
@@ -35,15 +35,15 @@ std::string encodeUtf8(int32_t codePoint) {
     return output;
 }
 
-bool isValidCodePoint(int32_t codePoint) { return thirdparty::validCodePoint(codePoint); }
-int charWidth(int32_t codePoint) { return thirdparty::charWidth(codePoint); }
-bool isGraphemeBreak(int32_t left, int32_t right) { return thirdparty::graphemeBreak(left, right); }
+bool isValidCodePoint(int32_t codePoint) { return adapters::validCodePoint(codePoint); }
+int charWidth(int32_t codePoint) { return adapters::charWidth(codePoint); }
+bool isGraphemeBreak(int32_t left, int32_t right) { return adapters::graphemeBreak(left, right); }
 
 std::string unicodeCategory(int32_t codePoint) {
-    return thirdparty::category(codePoint);
+    return adapters::category(codePoint);
 }
 
-const char* utf8procVersion() { return thirdparty::version(); }
-const char* unicodeDataVersion() { return thirdparty::unicodeVersion(); }
+const char* utf8procVersion() { return adapters::version(); }
+const char* unicodeDataVersion() { return adapters::unicodeVersion(); }
 
 }

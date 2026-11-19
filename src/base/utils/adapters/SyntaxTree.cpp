@@ -14,7 +14,7 @@
 #include <array>
 #include <cstring>
 
-namespace md { namespace thirdparty {
+namespace md { namespace adapters {
 
 struct SyntaxTree::Impl {
 #ifdef MARKLINE_HAS_TREE_SITTER

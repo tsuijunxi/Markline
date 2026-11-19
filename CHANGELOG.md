@@ -6,6 +6,8 @@ All notable Markline changes are documented here.
 
 ### Added
 
+- Recorded bundled dependency versions, upstream references and MD4C's local patch.
+
 - Added an asynchronous image and an inline native status badge to both streaming demos.
 
 - Added detailed stream build metrics for paragraph projection, node/interaction indexes,
@@ -65,6 +67,12 @@ All notable Markline changes are documented here.
   release metadata and third-party license validation.
 
 ### Changed
+
+- Moved Markline-owned library wrappers to `utils/adapters` and renamed their
+  internal namespace to `md::adapters`.
+
+- Upgraded MD4C to 0.6.0 while preserving source-range callbacks and math parsing.
+  Newly available upstream extensions remain disabled until Markline supports them.
 
 - Unified block container naming across core render plans, iOS/Android views, JNI,
   selection/accessibility identifiers, and build metrics. `BlockContainerView` replaces

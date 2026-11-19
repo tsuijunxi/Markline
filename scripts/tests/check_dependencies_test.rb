@@ -68,7 +68,7 @@ class DependencyCheckTest < Minitest::Test
     assert_empty scan("src/base/core/text/Good.h", code,
                       "src/base/core/text/CoreTextFontBlobBridge.h" => "",
                       "src/base/thirdparty/vendor/Native.h" => "#include <windows.h>\n")
-    errors = scan("src/base/thirdparty/cpp/Native.h", "#include <jni.h>\n")
+    errors = scan("src/base/utils/adapters/Native.h", "#include <jni.h>\n")
     assert_match "platform SDK", errors.fetch(0)
   end
 end

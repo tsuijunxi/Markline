@@ -52,7 +52,7 @@ std::vector<MarkdownExtensionDescriptor> MarkdownExtensionCatalog::descriptors()
         {MarkdownExtensionId::NoHtmlBlocks, MarkdownExtensionGroup::HtmlPolicy, true, false, "disable raw HTML block parsing"},
         {MarkdownExtensionId::NoHtmlSpans, MarkdownExtensionGroup::HtmlPolicy, true, false, "disable raw HTML span parsing"},
         {MarkdownExtensionId::NoIndentedCodeBlocks, MarkdownExtensionGroup::Core, true, false, "disable indented code blocks"},
-        {MarkdownExtensionId::LatexMathSpans, MarkdownExtensionGroup::CustomSyntax, true, true, "LaTeX math spans"},
+        {MarkdownExtensionId::LatexMathSpans, MarkdownExtensionGroup::CustomSyntax, true, true, "LaTeX inline and display math"},
         {MarkdownExtensionId::WikiLinks, MarkdownExtensionGroup::CustomSyntax, true, true, "wiki-style links"},
         {MarkdownExtensionId::Underline, MarkdownExtensionGroup::CustomSyntax, true, true, "underline spans"}};
 }
@@ -83,6 +83,7 @@ MarkdownExtensionRegistry MarkdownExtensionCatalog::registryForPreset(MarkdownEx
             registry.setEnabled(MarkdownExtensionId::Table, true);
             registry.setEnabled(MarkdownExtensionId::Strikethrough, true);
             registry.setEnabled(MarkdownExtensionId::TaskList, true);
+            registry.setEnabled(MarkdownExtensionId::LatexMathSpans, true);
             registry.setEnabled(MarkdownExtensionId::PermissiveUrlAutolink, true);
             registry.setEnabled(MarkdownExtensionId::PermissiveEmailAutolink, true);
             registry.setEnabled(MarkdownExtensionId::PermissiveWwwAutolink, true);

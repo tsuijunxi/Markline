@@ -31,7 +31,7 @@ const char kPythonHighlightQuery[] =
 }
 
 std::vector<CodeBlockSyntaxCapture> TreeSitterPythonCodeBlockProvider::captures(const std::string& code) {
-    return thirdparty::parseSyntax(thirdparty::SyntaxLanguage::Python, code, kPythonHighlightQuery);
+    return adapters::parseSyntax(adapters::SyntaxLanguage::Python, code, kPythonHighlightQuery);
 }
 
 }

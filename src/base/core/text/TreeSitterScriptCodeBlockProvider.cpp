@@ -50,18 +50,18 @@ const char kTypeScriptHighlightQuery[] =
 
 std::vector<CodeBlockSyntaxCapture> TreeSitterScriptCodeBlockProvider::captures(const std::string& language, const std::string& code) {
     if (language == "javascript") {
-        return thirdparty::parseSyntax(thirdparty::SyntaxLanguage::JavaScript, code, kJavaScriptHighlightQuery);
+        return adapters::parseSyntax(adapters::SyntaxLanguage::JavaScript, code, kJavaScriptHighlightQuery);
     }
     if (language == "typescript") {
-        return thirdparty::parseSyntax(thirdparty::SyntaxLanguage::TypeScript, code, kTypeScriptHighlightQuery);
+        return adapters::parseSyntax(adapters::SyntaxLanguage::TypeScript, code, kTypeScriptHighlightQuery);
     }
     return {};
 }
 
 
 TreeSitterScriptSession::TreeSitterScriptSession(const std::string& language) : language_(language) {
-    const auto syntaxLanguage = language == "typescript" ? thirdparty::SyntaxLanguage::TypeScript : thirdparty::SyntaxLanguage::JavaScript;
-    syntaxTree_ = std::make_unique<thirdparty::SyntaxTree>(syntaxLanguage);
+    const auto syntaxLanguage = language == "typescript" ? adapters::SyntaxLanguage::TypeScript : adapters::SyntaxLanguage::JavaScript;
+    syntaxTree_ = std::make_unique<adapters::SyntaxTree>(syntaxLanguage);
 }
 
 TreeSitterScriptSession::~TreeSitterScriptSession() = default;

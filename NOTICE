@@ -4,7 +4,10 @@ Copyright © 2026 tsuijunxi
 This project includes third-party software:
 
 MD4C
-Copyright (c) 2016-2020 Martin Mitas
+Version: 0.6.0 (with Markline patches)
+Source: https://github.com/mity/md4c/tree/v0.6.0
+Archive SHA-256: 4d151298125a81da3b2efa2e0eed8bdb7a9318569804e4fa4d7a2375ab83ef70
+Copyright (c) 2016-2026 Martin Mitáš
 License: MIT
 
 The MD4C source files are located under src/base/thirdparty/mdc4 and retain
@@ -12,6 +15,8 @@ their original copyright headers and LICENSE file.
 
 
 libunibreak
+Version: 7.0
+Source: https://github.com/adah1972/libunibreak/tree/libunibreak_7_0
 Copyright (C) Wu Yongwei and contributors
 License: zlib/libpng style license
 
@@ -20,6 +25,8 @@ and include the original LICENCE file.
 
 
 utf8proc
+Version: 2.11.3
+Source: https://github.com/JuliaStrings/utf8proc/tree/v2.11.3
 Copyright (c) 2014-2021 Steven G. Johnson, Jiahao Chen, Tony Kelman,
 Jonas Fonseca, and other contributors.
 License: MIT/expat, with Unicode data license terms for bundled Unicode data.
@@ -47,6 +54,9 @@ only by the opt-in TextEngine package. The upstream license is preserved as COPY
 Distributors of TextEngine binaries must complete the LGPL linking and relinking review.
 
 Tree-sitter runtime and grammars
+Versions: runtime 0.26.13; JSON 0.24.8; JavaScript 0.25.0;
+TypeScript 0.23.2; Python 0.25.0; C 0.24.2; C++ 0.23.4.
+Sources: see src/base/thirdparty/VERSIONS.md.
 Copyright (c) Max Brunsfeld and contributors
 License: MIT
 
@@ -57,6 +67,7 @@ component retains its upstream LICENSE file.
 The Tree-sitter runtime also contains a small subset of ICU Unicode headers
 under src/base/thirdparty/treesitter/runtime/src/unicode. Those files are
 distributed under the Unicode/ICU terms preserved in that directory's LICENSE.
+Upstream ICU commit: 552b01f61127d30d6589aa4bf99468224979b661.
 
 Roboto 2.137 sample font
 Copyright 2011 Google Inc.

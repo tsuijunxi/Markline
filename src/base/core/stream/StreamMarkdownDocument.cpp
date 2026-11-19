@@ -260,6 +260,13 @@ bool StreamMarkdownDocument::canParseIncrementally(const std::string& content, c
         reason = "no-stable-block-prefix";
         return false;
     }
+    // A newly arrived display-math closer can absorb preceding Markdown
+    // blocks, including lists and blank lines. Reparse these documents until
+    // parser-confirmed unresolved delimiter ranges can bound the mutable tail.
+    if (content.find("$$") != std::string::npos || content.find("\\[") != std::string::npos) {
+        reason = "cross-block-math-delimiter";
+        return false;
+    }
     if (containsReferenceDefinition(content)) {
         reason = "cross-block-reference-definition";
         return false;

@@ -45,19 +45,19 @@ std::vector<TextBoundary> collectUtf8Boundaries(const std::string& text, TextBou
 
 std::vector<TextBoundary> collectLineBreaksUtf8(const std::string& text, const char* lang) {
     if (text.empty()) return {};
-    const auto raw = thirdparty::breakOpportunities(text, TextBoundaryKind::Line, lang);
+    const auto raw = adapters::breakOpportunities(text, TextBoundaryKind::Line, lang);
     return collectUtf8Boundaries(text, TextBoundaryKind::Line, raw);
 }
 
 std::vector<TextBoundary> collectWordBreaksUtf8(const std::string& text, const char* lang) {
     if (text.empty()) return {};
-    const auto raw = thirdparty::breakOpportunities(text, TextBoundaryKind::Word, lang);
+    const auto raw = adapters::breakOpportunities(text, TextBoundaryKind::Word, lang);
     return collectUtf8Boundaries(text, TextBoundaryKind::Word, raw);
 }
 
 std::vector<TextBoundary> collectGraphemeBreaksUtf8(const std::string& text, const char* lang) {
     if (text.empty()) return {};
-    const auto raw = thirdparty::breakOpportunities(text, TextBoundaryKind::Grapheme, lang);
+    const auto raw = adapters::breakOpportunities(text, TextBoundaryKind::Grapheme, lang);
     return collectUtf8Boundaries(text, TextBoundaryKind::Grapheme, raw);
 }
 

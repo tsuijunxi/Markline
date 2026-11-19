@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace md { namespace thirdparty {
+namespace md { namespace adapters {
 
 std::vector<UnicodeCodePoint> decodeUtf8(const std::string& text);
 std::string normalizeUtf8(const std::string& text, bool compatibility, bool foldCase = false);

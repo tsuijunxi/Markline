@@ -8,7 +8,9 @@
 
 #include "MarkdownParser.h"
 #include "md4c.h"
+extern "C" {
 #include "entity.h"
+}
 #include <cstdint>
 #include <algorithm>
 #include <cctype>
@@ -191,7 +193,7 @@ std::string MarkdownParser::decodeEntity(const MD_CHAR* text, MD_SIZE size) {
         return encodeUtf8(static_cast<unsigned>(codepoint));
     }
 
-    if (const entity* value = entity_lookup(text, size)) {
+    if (const auto* value = entity_lookup(text, size)) {
         std::string decoded = encodeUtf8(value->codepoints[0]);
         if (value->codepoints[1]) {
             decoded += encodeUtf8(value->codepoints[1]);
@@ -401,6 +403,16 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
             node = std::make_shared<FenceCodeSyntaxNode>("fence_code", attributes);
             break;
         }
+        case MD_BLOCK_LATEXMATH: {
+            const auto* info = static_cast<const MD_BLOCK_LATEXMATH_DETAIL*>(detail);
+            node = std::make_shared<ParagraphSyntaxNode>("latex-math-display", std::map<std::string, std::string>{
+                {"extension", "latex-math-display"}, {"fallback", "parse-as-text"}
+            });
+            node->setSourceRange({static_cast<int>(info->source_beg), static_cast<int>(info->source_end)});
+            parser->recordDiagnostic(ParserDiagnostic::create(ParserDiagnosticSeverity::Warning,
+                ParserDiagnosticKind::UnsupportedBlock, "math block preserved with text fallback", "latex-math-display"));
+            break;
+        }
         case MD_BLOCK_HTML: {
             parser->recordDiagnostic(ParserDiagnostic::create(ParserDiagnosticSeverity::Warning, ParserDiagnosticKind::UnsupportedBlock, "raw HTML block skipped", "html"));
             break;
@@ -440,6 +452,9 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
             node = std::make_shared<TdSyntaxNode>("td", std::map<std::string, std::string>{{"align", std::to_string(align)}});
             break;
         }
+        default:
+            // New upstream extensions need an explicit Markline AST adapter.
+            return 1;
     }
     
     if (!node) return 0;
@@ -465,6 +480,7 @@ int MarkdownParser::leaveBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
             break;
         }
         case MD_BLOCK_CODE: name = "fence_code"; break;
+        case MD_BLOCK_LATEXMATH: name = "latex-math-display"; break;
         case MD_BLOCK_HTML: /* not support */ break;
         case MD_BLOCK_P: name = "p"; break;
         case MD_BLOCK_TABLE: name = "table"; break;
@@ -473,6 +489,7 @@ int MarkdownParser::leaveBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
         case MD_BLOCK_TR:name = "tr"; break;
         case MD_BLOCK_TH:name = "th"; break;
         case MD_BLOCK_TD:name = "td"; break;
+        default: return 1;
     }
     std::shared_ptr<SyntaxNode> node = nullptr;
     MarkdownParser* parser = static_cast<MarkdownParser*>(userdata);
@@ -568,6 +585,9 @@ int MarkdownParser::enterSpan(MD_SPANTYPE type, void* detail, void* userdata) {
             parser->recordDiagnostic(ParserDiagnostic::create(ParserDiagnosticSeverity::Warning, ParserDiagnosticKind::UnsupportedSpan, "extension preserved with text fallback", "wiki-link"));
             break;
         }
+        default:
+            // Kept disabled until both parsing and presentation are supported.
+            return 1;
     }
     
     if (node) {

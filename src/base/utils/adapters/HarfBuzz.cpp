@@ -8,7 +8,7 @@
 #include "hb-ot.h"
 #endif
 
-namespace md { namespace thirdparty {
+namespace md { namespace adapters {
 
 #ifdef MARKLINE_HAS_HARFBUZZ
 namespace {
