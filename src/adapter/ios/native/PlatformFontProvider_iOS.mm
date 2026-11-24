@@ -7,7 +7,6 @@
 //
 
 #include "PlatformFontProvider_iOS.h"
-#include "DiagnosticTimer.h"
 #include "GenerationObserverRegistry.h"
 #include "Font.h"
 #include "HarfBuzz.h"
@@ -261,15 +260,15 @@ public:
         NSString *key = fontDataCacheKey(request);
         MarklineSharedFontData *entry = [fontDataCache_ objectForKey:key];
         if (entry) {
-            MARKLINE_DIAGNOSTIC(fontDataCacheHits_.fetch_add(1, std::memory_order_relaxed));
+            fontDiagnostics_.dataHit();
         } else {
-            MARKLINE_DIAGNOSTIC(fontDataCacheMisses_.fetch_add(1, std::memory_order_relaxed));
+            fontDiagnostics_.dataMiss();
             const std::shared_ptr<const std::vector<uint8_t>> data = CoreTextFontFaceData::extract(font);
             if (data && !data->empty()) {
                 entry = [[MarklineSharedFontData alloc] init];
                 entry->bytes = data;
-                MARKLINE_DIAGNOSTIC(fontDataCacheLoads_.fetch_add(1, std::memory_order_relaxed));
-                MARKLINE_DIAGNOSTIC(fontDataCacheLoadedBytes_.fetch_add(data->size(), std::memory_order_relaxed));
+                fontDiagnostics_.dataLoaded();
+                fontDiagnostics_.bytesLoaded(data->size());
             }
         }
         if (entry && entry->bytes && !entry->bytes->empty()) {
@@ -314,7 +313,7 @@ public:
         NSString *key = fontCoverageCacheKey(request);
         NSString *cached = [fontCoverageCache_ objectForKey:key];
         if (cached) {
-            MARKLINE_DIAGNOSTIC(fontCoverageCacheHits_.fetch_add(1, std::memory_order_relaxed));
+            fontDiagnostics_.coverageHit();
             result.covered = cached.length > 0;
             if (result.covered) {
                 result.resolvedFamilyName = cached.UTF8String ? std::string(cached.UTF8String) : std::string();
@@ -323,7 +322,7 @@ public:
             return result;
         }
 
-        MARKLINE_DIAGNOSTIC(fontCoverageCacheMisses_.fetch_add(1, std::memory_order_relaxed));
+        fontDiagnostics_.coverageMiss();
         CTFontRef font = createFont(request.font);
         if (!font) {
             result.diagnostic = "CoreText font unavailable";
@@ -357,24 +356,16 @@ public:
         result.diagnostic = result.covered ? "CoreText concrete font resolved" : "CoreText cmap miss";
         NSString *resolvedName = result.resolvedFamilyName.empty() ? @"" : [NSString stringWithUTF8String:result.resolvedFamilyName.c_str()];
         [fontCoverageCache_ setObject:(resolvedName ?: @"") forKey:key];
-        MARKLINE_DIAGNOSTIC(fontCoverageEvaluations_.fetch_add(1, std::memory_order_relaxed));
+        fontDiagnostics_.coverageEvaluated();
         CFRelease(font);
         return result;
     }
 
     CoreTextFontDataCacheStats cacheStats() const {
-        CoreTextFontDataCacheStats stats;
-        stats.hits = fontDataCacheHits_.load(std::memory_order_relaxed);
-        stats.misses = fontDataCacheMisses_.load(std::memory_order_relaxed);
-        stats.loads = fontDataCacheLoads_.load(std::memory_order_relaxed);
-        stats.loadedBytes = fontDataCacheLoadedBytes_.load(std::memory_order_relaxed);
+        CoreTextFontDataCacheStats stats = fontDiagnostics_.snapshot();
         stats.maxEntries = kFontDataCacheMaxEntries;
         stats.maxBytes = kFontDataCacheMaxBytes;
-        stats.coverageHits = fontCoverageCacheHits_.load(std::memory_order_relaxed);
-        stats.coverageMisses = fontCoverageCacheMisses_.load(std::memory_order_relaxed);
-        stats.coverageEvaluations = fontCoverageEvaluations_.load(std::memory_order_relaxed);
         stats.maxCoverageEntries = kFontCoverageCacheMaxEntries;
-        stats.memoryPressurePurges = memoryPressurePurges_.load(std::memory_order_relaxed);
         const GenerationObserverNotification last = generationObservers_.lastNotification();
         stats.lastRolloverGeneration = last.generation;
         stats.rolloverNotificationSequence = last.sequence;
@@ -387,7 +378,7 @@ public:
     void purgeForMemoryPressure() {
         clearCaches(false);
         rolloverFontCatalog(false);
-        MARKLINE_DIAGNOSTIC(memoryPressurePurges_.fetch_add(1, std::memory_order_relaxed));
+        fontDiagnostics_.memoryPurged();
     }
 
     uint64_t generation() const {
@@ -656,16 +647,7 @@ private:
             std::lock_guard<std::mutex> lock(shapingFontsMutex_);
             [shapingFontDescriptors_ removeAllObjects];
         }
-        fontDataCacheHits_.store(0, std::memory_order_relaxed);
-        fontDataCacheMisses_.store(0, std::memory_order_relaxed);
-        fontDataCacheLoads_.store(0, std::memory_order_relaxed);
-        fontDataCacheLoadedBytes_.store(0, std::memory_order_relaxed);
-        fontCoverageCacheHits_.store(0, std::memory_order_relaxed);
-        fontCoverageCacheMisses_.store(0, std::memory_order_relaxed);
-        fontCoverageEvaluations_.store(0, std::memory_order_relaxed);
-        if (resetPurgeCount) {
-            memoryPressurePurges_.store(0, std::memory_order_relaxed);
-        }
+        fontDiagnostics_.clear(resetPurgeCount);
     }
 
     NSCache<NSString *, MarklineSharedFontData *> *fontDataCache_;
@@ -680,14 +662,7 @@ private:
     std::mutex sharedRuntimeMutex_;
     std::shared_ptr<FontFallbackRuntime> sharedRuntime_;
     GenerationObserverRegistry generationObservers_;
-    std::atomic<size_t> fontDataCacheHits_{0};
-    std::atomic<size_t> fontDataCacheMisses_{0};
-    std::atomic<size_t> fontDataCacheLoads_{0};
-    std::atomic<size_t> fontDataCacheLoadedBytes_{0};
-    std::atomic<size_t> fontCoverageCacheHits_{0};
-    std::atomic<size_t> fontCoverageCacheMisses_{0};
-    std::atomic<size_t> fontCoverageEvaluations_{0};
-    std::atomic<size_t> memoryPressurePurges_{0};
+    FontCacheDiagnostics fontDiagnostics_;
     std::atomic<uint64_t> generation_{1};
 };
 

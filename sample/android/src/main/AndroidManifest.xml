@@ -22,6 +22,7 @@
         </activity>
         <activity android:name=".MarklineListActivity" />
         <activity android:name=".MarklineStreamActivity" />
+        <activity android:name=".MarklineChatActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MarklineSearchActivity" android:windowSoftInputMode="adjustResize" />
     </application>
 

@@ -20,9 +20,8 @@ struct MLBuildParam;
 enum class StreamPresentationWait {
     None,
     Line,
-    Paragraph,
     TableHeader,
-    Reference
+    Inline
 };
 
 struct StreamPresentationBoundary final {
@@ -32,8 +31,8 @@ struct StreamPresentationBoundary final {
     bool pending() const { return wait != StreamPresentationWait::None; }
 };
 
-// Publishes parser-confirmed semantic units, never repaired or synthetic Markdown.
-// Paragraphs wait for a block boundary; headings, table rows and code advance by line.
+// Publishes the current parse, including growing paragraphs and unresolved references.
+// Incomplete link destinations and atomic code/table rows wait for their boundary.
 class StreamPresentation final {
 public:
     static StreamPresentationBoundary analyze(const std::string& source, const std::shared_ptr<SyntaxNode>& root);

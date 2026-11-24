@@ -10,6 +10,7 @@
 #include "StreamPresentation.h"
 #include "BuildAccessGuard.h"
 #include "DiagnosticTimer.h"
+#include "DiagnosticTrace.h"
 #include "DocumentSpecNode.h"
 #include "RenderDocument.h"
 #include "RenderNode.h"
@@ -25,7 +26,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <cstdio>
 #include <utility>
 #include <tuple>
 #include <vector>
@@ -257,9 +257,7 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
             for (const auto& child : node.children()) self(self, *child);
         };
         collectIssues(collectIssues, *tree->layoutRoot());
-#if MARKLINE_DEBUG_DIAGNOSTICS && defined(MARKLINE_ENABLE_DIAGNOSTIC_LOGS) && MARKLINE_ENABLE_DIAGNOSTIC_LOGS
-        std::fprintf(stderr, "[MarklineBuild] render-plan rejected: %s\n", rejectionReason.c_str());
-#endif
+        diagnostics::renderPlanRejected(rejectionReason);
         return rejectBuild("publish", rejectionReason);
     }
     return document;

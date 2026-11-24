@@ -7,61 +7,30 @@
 //
 
 #include "CodeBlockSpecNode.h"
-#include "DiagnosticTimer.h"
+#include "DiagnosticTrace.h"
 
 #include "CodeSyntaxHighlighter.h"
 #include "CodeBlockRenderNode.h"
 #include "LeafRenderNode.h"
 
 #include <algorithm>
-#include <cstdio>
 
 namespace md {
-namespace {
-
-class CodeBlockPerformanceTrace final {
-public:
-    static void write(const std::string& language, size_t sourceBytes, size_t lineCount, size_t tokenCount, uint64_t highlightNanoseconds, uint64_t totalNanoseconds) {
-#if MARKLINE_DEBUG_DIAGNOSTICS && defined(MARKLINE_ENABLE_DIAGNOSTIC_LOGS) && MARKLINE_ENABLE_DIAGNOSTIC_LOGS
-        std::fprintf(stderr, "[MarklineCode] language=%s bytes=%zu lines=%zu tokens=%zu highlight=%.2fms build=%.2fms\n", language.empty() ? "plain" : language.c_str(), sourceBytes, lineCount, tokenCount, milliseconds(highlightNanoseconds), milliseconds(totalNanoseconds));
-        std::fflush(stderr);
-#else
-        (void)language;
-        (void)sourceBytes;
-        (void)lineCount;
-        (void)tokenCount;
-        (void)highlightNanoseconds;
-        (void)totalNanoseconds;
-#endif
-    }
-
-private:
-    static double milliseconds(uint64_t nanoseconds) { return static_cast<double>(nanoseconds) / 1000000.0; }
-};
-
-} // namespace
-
 CodeBlockSpecNode::CodeBlockSpecNode(std::string source, std::string language, int sourceOffset, std::vector<SourceRange> textSourceRanges)
     : source_(std::move(source)), language_(std::move(language)), sourceOffset_(sourceOffset), textSourceRanges_(std::move(textSourceRanges)) {}
 
 
 std::unique_ptr<RenderNode> CodeBlockSpecNode::buildRenderNode(const RenderNodeMetadata& overrides) const {
-    const DiagnosticTimer buildTimer;
+    diagnostics::CodeBlockTrace trace;
     std::unique_ptr<CodeBlockRenderNode> code = std::make_unique<CodeBlockRenderNode>(renderMetadata(overrides));
     code->setLanguage(language_);
     code->setCodeText(source_);
     code->setStyleToken("code.block");
 
-    const DiagnosticTimer highlightTimer;
     const std::vector<CodeTokenInput> tokens = CodeSyntaxHighlighter::tokens(language_, source_);
-#if MARKLINE_DEBUG_DIAGNOSTICS
-    const uint64_t highlightNanoseconds = highlightTimer.elapsedNanoseconds();
-#endif
+    trace.highlighted();
     size_t lineStart = 0;
     size_t lineIndex = 0;
-#if MARKLINE_DEBUG_DIAGNOSTICS
-    size_t lineCount = 0;
-#endif
     size_t tokenIndex = 0;
     do {
         const size_t newline = source_.find('\n', lineStart);
@@ -95,13 +64,13 @@ std::unique_ptr<RenderNode> CodeBlockSpecNode::buildRenderNode(const RenderNodeM
         }
         line->setTextRuns(std::move(runs));
         code->appendChild(std::move(line));
-        MARKLINE_DIAGNOSTIC(++lineCount);
+        trace.lineCompleted();
 
         if (newline == std::string::npos) break;
         lineStart = newline + 1;
         ++lineIndex;
     } while (lineStart < source_.size());
-    MARKLINE_DIAGNOSTIC(CodeBlockPerformanceTrace::write(language_, source_.size(), lineCount, tokens.size(), highlightNanoseconds, buildTimer.elapsedNanoseconds()));
+    trace.finish(language_, source_.size(), tokens.size());
     return code;
 }
 

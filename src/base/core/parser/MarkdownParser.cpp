@@ -214,6 +214,7 @@ MarkdownParser::MarkdownParser(const std::shared_ptr<MLBuildParam>& param) : mBu
 
 void MarkdownParser::parse(const std::string& content) {
     mSourceContent = content;
+    mPendingHtmlTag.clear(); mPendingHtmlRange = {};
     const char *input = content.c_str();
     const size_t contentSize = content.size();
     mDiagnostics.clear();
@@ -709,7 +710,27 @@ int MarkdownParser::foundText(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE siz
     return parser->addChildNode(node) ? 0 : 1;
 }
 
-void MarkdownParser::parseHtmlTag(const std::string& html, SourceRange sourceRange) {
+void MarkdownParser::parseHtmlTag(const std::string& fragment, SourceRange sourceRange) {
+    std::string html = std::move(mPendingHtmlTag);
+    mPendingHtmlTag.clear();
+    if (!html.empty()) {
+        const int end = sourceRange.isValid() ? sourceRange.end : mPendingHtmlRange.end;
+        sourceRange = {mPendingHtmlRange.start, end};
+    }
+    html += fragment;
+    // Inline tag callbacks may be split at a newline, including inside src.
+    // Preserve the original bytes/range and parse attributes only once complete.
+    if (html.size() > 1 && html.front() == '<' &&
+        (std::isalpha(static_cast<unsigned char>(html[1])) || html[1] == '/')) {
+        char quote = 0; bool complete = false;
+        for (size_t index = 1; index < html.size(); ++index) {
+            const char ch = html[index];
+            if (quote) { if (ch == quote) quote = 0; }
+            else if (ch == '\'' || ch == '"') quote = ch;
+            else if (ch == '>') { complete = true; break; }
+        }
+        if (!complete) { mPendingHtmlTag = std::move(html); mPendingHtmlRange = sourceRange; return; }
+    }
     std::shared_ptr<HtmlTagBaseNode> node = nullptr;
     if (html == "\n") {
         node = std::make_shared<BrSyntaxNode>("br");

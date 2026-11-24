@@ -51,6 +51,8 @@ src/adapter/android/markline/src/main/cpp/jni/jni_document.cpp
 src/adapter/android/markline/src/main/cpp/jni/jni_documentbuilder.cpp
 src/adapter/android/markline/src/main/cpp/jni/jni_log.h
 src/adapter/android/markline/src/main/cpp/jni/jni_stream.cpp
+src/adapter/android/markline/src/main/cpp/jni/AndroidStreamProfileBridge.h
+src/adapter/android/markline/src/main/cpp/jni/AndroidStreamProfileBridge.cpp
 src/adapter/android/markline/src/main/cpp/native/graphic/FactoryProvider_Android.cpp
 src/adapter/android/markline/src/main/cpp/native/graphic/FactoryProvider_Android.h
 src/adapter/android/markline/src/main/cpp/native/graphic/font/AndroidFontAssetProvider_Android.cpp

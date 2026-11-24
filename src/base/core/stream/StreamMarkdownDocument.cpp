@@ -8,12 +8,12 @@
 
 #include "StreamMarkdownDocument.h"
 #include "DiagnosticTimer.h"
+#include "DiagnosticTrace.h"
 
 #include "SyntaxNode.h"
 #include "RenderDocumentBuilder.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <utility>
 #include <vector>
 
@@ -33,9 +33,7 @@ bool containsReferenceDefinition(const std::string& content) {
 bool orderedTopLevelBlocks(const std::shared_ptr<SyntaxNode>& root, size_t contentSize, std::string& reason) {
     if (!root || root->mChildren.empty()) {
         reason = "non-reusable-top-level-ast:empty-root";
-#if MARKLINE_DEBUG_DIAGNOSTICS && defined(MARKLINE_ENABLE_DIAGNOSTIC_LOGS) && MARKLINE_ENABLE_DIAGNOSTIC_LOGS
-        std::fprintf(stderr, "[MarklineStream] astReuseRejected reason=empty-root\n");
-#endif
+        diagnostics::astReuseRejected(reason);
         return false;
     }
     int previousEnd = -1;
@@ -43,18 +41,13 @@ bool orderedTopLevelBlocks(const std::shared_ptr<SyntaxNode>& root, size_t conte
         const auto& child = root->mChildren[index];
         if (!child) {
             reason = "non-reusable-top-level-ast:null-child-" + std::to_string(index);
-#if MARKLINE_DEBUG_DIAGNOSTICS && defined(MARKLINE_ENABLE_DIAGNOSTIC_LOGS) && MARKLINE_ENABLE_DIAGNOSTIC_LOGS
-            std::fprintf(stderr, "[MarklineStream] astReuseRejected reason=null-child index=%zu\n", index);
-#endif
+            diagnostics::astReuseRejected(reason);
             return false;
         }
         const SourceRange range = child->getSourceRange();
         if (!range.isValid() || range.start < previousEnd || static_cast<size_t>(range.end) > contentSize) {
             reason = "non-reusable-top-level-ast:invalid-range-" + child->getName() + "-" + std::to_string(index) + "-" + std::to_string(range.start) + ":" + std::to_string(range.end) + "-of-" + std::to_string(contentSize);
-#if MARKLINE_DEBUG_DIAGNOSTICS && defined(MARKLINE_ENABLE_DIAGNOSTIC_LOGS) && MARKLINE_ENABLE_DIAGNOSTIC_LOGS
-            std::fprintf(stderr, "[MarklineStream] astReuseRejected reason=invalid-range index=%zu name=%s start=%d end=%d previousEnd=%d contentBytes=%zu\n", index, child->getName().c_str(), range.start, range.end, previousEnd, contentSize);
-            std::fflush(stderr);
-#endif
+            diagnostics::astReuseRejected(reason);
             return false;
         }
         previousEnd = range.end;

@@ -39,7 +39,7 @@ IntrinsicSize QuoteRenderNode::measure(const MeasureContext& context) {
         const IntrinsicSize size = child->measure(childContext);
         intrinsicSize_.minContentWidth = std::max(intrinsicSize_.minContentWidth, size.minContentWidth + chrome);
         intrinsicSize_.maxContentWidth = std::max(intrinsicSize_.maxContentWidth, size.maxContentWidth + chrome);
-        intrinsicSize_.height += RenderNodeLayoutSupport::headingSpacingBefore(*child, previous, childContext) + size.height;
+        intrinsicSize_.height += RenderNodeLayoutSupport::blockSpacingBefore(*child, previous, childContext) + size.height;
         if (firstChild) {
             intrinsicSize_.ascent = insets.top + size.ascent;
             firstChild = false;
@@ -67,7 +67,7 @@ void QuoteRenderNode::layout(const LayoutContext& context) {
     const RenderNode* previous = nullptr;
 
     for (const auto& child : children_) {
-        y += RenderNodeLayoutSupport::headingSpacingBefore(*child, previous, childContext);
+        y += RenderNodeLayoutSupport::blockSpacingBefore(*child, previous, childContext);
         child->layout(childContext);
         FrameRect childRect = child->rect();
         childRect.x = contentX;

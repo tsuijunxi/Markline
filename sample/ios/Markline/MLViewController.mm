@@ -9,6 +9,7 @@
 #import "MLViewController.h"
 #import "MLDetailViewController.h"
 #import "MLPerformanceViewController.h"
+#import "MLChatViewController.h"
 #import <Markline/Markline.h>
 #include <string>
 
@@ -24,7 +25,7 @@
     [super viewDidLoad];
     self.title = @"Markline Demo (Objective-C)";
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"UITableViewCell"];
-    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染"].mutableCopy;
+    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天"].mutableCopy;
     
 }
 
@@ -69,6 +70,10 @@
             break;
         }
             
+        case 3: {
+            [self.navigationController pushViewController:[MLChatViewController new] animated:YES];
+            break;
+        }
         default:
             break;
     }

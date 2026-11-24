@@ -10,6 +10,7 @@
 #include "SyntaxNode.h"
 #include "BuildAccessGuard.h"
 #include "DiagnosticTimer.h"
+#include "DiagnosticTrace.h"
 
 #include "RenderDocumentBuilder.h"
 #include "RenderDocument.h"
@@ -19,43 +20,10 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdio>
 #include <utility>
 
 namespace md {
 namespace {
-
-class StreamPerformanceTrace final {
-public:
-    static void write(uint64_t revision, const StreamBuildProfile& profile, bool ready, bool current) {
-#if MARKLINE_DEBUG_DIAGNOSTICS && defined(MARKLINE_ENABLE_DIAGNOSTIC_LOGS) && MARKLINE_ENABLE_DIAGNOSTIC_LOGS
-        const StreamParseProfile& parse = profile.parse;
-        const char* fallback = parse.fallbackReason.empty() ? "none" : parse.fallbackReason.c_str();
-        std::fprintf(stderr, "[MarklineParse] rev=%llu parser=%.3fms astClone=%.3fms snapshot=%.3fms parse=%.3fms\n", static_cast<unsigned long long>(revision), milliseconds(parse.parserNanoseconds), milliseconds(parse.astCloneNanoseconds), milliseconds(parse.snapshotNanoseconds), milliseconds(parse.parseNanoseconds));
-        std::fprintf(stderr, "[MarklineStream] rev=%llu bytes=%zu parse=%s parsed=%zu blocks=%zu astReuse=%zu fallback=%s parseTime=%.2fms buildLayout=%.2fms prepare=%.2fms roCache=%s roCheck=%.3fms roClone=%.3fms roBuild=%.3fms measureLayout=%.3fms publish=%.3fms roReuse=%zu ready=%d current=%d\n", static_cast<unsigned long long>(revision), parse.inputBytes, modeName(parse.mode), parse.parsedBytes, parse.blockCount, parse.reusedAstBlockCount, fallback, milliseconds(parse.parseNanoseconds), milliseconds(profile.layoutNanoseconds), milliseconds(profile.totalNanoseconds), profile.renderObjectReuseEnabled ? "on" : "off", milliseconds(profile.reuseCheckNanoseconds), milliseconds(profile.cloneNanoseconds), milliseconds(profile.renderObjectBuildNanoseconds), milliseconds(profile.measureLayoutNanoseconds), milliseconds(profile.publicationNanoseconds), profile.reusedRenderObjectBlockCount, ready ? 1 : 0, current ? 1 : 0);
-        std::fprintf(stderr, "[MarklineLayout] rev=%llu setup=%.3fms measure=%.3fms place=%.3fms identity=%.3fms fragments=%.3fms index=%.3fms total=%.3fms\n", static_cast<unsigned long long>(revision), milliseconds(profile.layoutSetupNanoseconds), milliseconds(profile.measureNanoseconds), milliseconds(profile.placementNanoseconds), milliseconds(profile.nodeIdentityNanoseconds), milliseconds(profile.fragmentProjectionNanoseconds), milliseconds(profile.interactionIndexNanoseconds), milliseconds(profile.measureLayoutNanoseconds));
-        std::fflush(stderr);
-#else
-        (void)revision;
-        (void)profile;
-        (void)ready;
-        (void)current;
-#endif
-    }
-
-private:
-    static const char* modeName(StreamParseMode mode) {
-        switch (mode) {
-            case StreamParseMode::Full: return "FULL";
-            case StreamParseMode::Incremental: return "INCREMENTAL";
-            case StreamParseMode::Reused: return "REUSED";
-            case StreamParseMode::FullFallback: return "FULL_FALLBACK";
-        }
-        return "UNKNOWN";
-    }
-
-    static double milliseconds(uint64_t nanoseconds) { return static_cast<double>(nanoseconds) / 1000000.0; }
-};
 
 uint64_t elapsedNanoseconds(std::chrono::steady_clock::time_point start) {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
@@ -101,7 +69,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     if (!parsedReady || !currentAfterParse) {
         prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
         prepared.profile.prepareNanoseconds = prepared.profile.totalNanoseconds;
-        MARKLINE_DIAGNOSTIC(StreamPerformanceTrace::write(revision, prepared.profile, parsedReady, currentAfterParse));
+        MARKLINE_DIAGNOSTIC(diagnostics::streamBuild(revision, prepared.profile, parsedReady, currentAfterParse));
         return prepared;
     }
     prepared.presentation.sourceEnd = content.size();
@@ -156,7 +124,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     prepared.profile.metrics = build.metrics;
     prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
     prepared.profile.prepareNanoseconds = prepared.profile.totalNanoseconds;
-    MARKLINE_DIAGNOSTIC(StreamPerformanceTrace::write(revision, prepared.profile, prepared.document != nullptr, session.isCurrentRevision(revision)));
+    MARKLINE_DIAGNOSTIC(diagnostics::streamBuild(revision, prepared.profile, prepared.document != nullptr, session.isCurrentRevision(revision)));
     return prepared;
 }
 
@@ -186,9 +154,7 @@ bool StreamDocumentBuildContext::commit(StreamPreparedDocument& prepared) {
     }
     prepared.profile.baselineCommitNanoseconds = elapsedNanoseconds(start);
     prepared.profile.totalNanoseconds = prepared.profile.prepareNanoseconds + prepared.profile.baselineCommitNanoseconds;
-#if MARKLINE_DEBUG_DIAGNOSTICS && defined(MARKLINE_ENABLE_DIAGNOSTIC_LOGS) && MARKLINE_ENABLE_DIAGNOSTIC_LOGS
-    std::fprintf(stderr, "[MarklineStreamBaseline] rev=%llu commit=%.3fms total=%.3fms\n", static_cast<unsigned long long>(prepared.revision), prepared.profile.baselineCommitNanoseconds / 1000000.0, prepared.profile.totalNanoseconds / 1000000.0);
-#endif
+    diagnostics::streamCommit(prepared.revision, prepared.profile);
     if (failed) {
         try {
             if (parseErrorHandler_) parseErrorHandler_(prepared.parsedDocument.content, "baseline: commit-failed");

@@ -8,31 +8,14 @@
 
 #include "StreamRenderSession.h"
 #include "DiagnosticTimer.h"
+#include "DiagnosticTrace.h"
 
 #include "RenderDocument.h"
 
-#include <cstdio>
 #include <chrono>
 #include <algorithm>
 
 namespace md {
-namespace {
-
-class StreamPublicationTrace final {
-public:
-    static void write(uint64_t revision, const char* status) {
-#if MARKLINE_DEBUG_DIAGNOSTICS && defined(MARKLINE_ENABLE_DIAGNOSTIC_LOGS) && MARKLINE_ENABLE_DIAGNOSTIC_LOGS
-        std::fprintf(stderr, "[MarklineStream] rev=%llu result=%s\n", static_cast<unsigned long long>(revision), status);
-        std::fflush(stderr);
-#else
-        (void)revision;
-        (void)status;
-#endif
-    }
-};
-
-} // namespace
-
 StreamRenderRequest StreamRenderSession::append(const std::string& chunk) {
     return update(StreamUpdateKind::Append, chunk, false);
 }
@@ -74,7 +57,7 @@ StreamRenderResult StreamRenderSession::render(const StreamRenderRequest& reques
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (request.revision() != revision_) {
-            StreamPublicationTrace::write(request.revision(), "STALE_BEFORE_BUILD");
+            diagnostics::streamPublication(request.revision(), "STALE_BEFORE_BUILD");
             return StreamRenderResult(StreamRenderStatus::Stale, request.revision(), request.finalUpdate(), {});
         }
         content = content_;
@@ -88,7 +71,7 @@ StreamRenderResult StreamRenderSession::render(const StreamRenderRequest& reques
         std::lock_guard<std::mutex> lock(mutex_);
         lastBuildNanoseconds_ = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - buildStart).count());
         const StreamRenderStatus status = request.revision() == revision_ ? StreamRenderStatus::BuildFailed : StreamRenderStatus::Stale;
-        StreamPublicationTrace::write(request.revision(), status == StreamRenderStatus::BuildFailed ? "BUILD_EXCEPTION" : "STALE_DURING_EXCEPTION");
+        diagnostics::streamPublication(request.revision(), status == StreamRenderStatus::BuildFailed ? "BUILD_EXCEPTION" : "STALE_DURING_EXCEPTION");
         return StreamRenderResult(status, request.revision(), request.finalUpdate(), {});
     }
     const uint64_t buildNanoseconds = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - buildStart).count());
@@ -96,19 +79,19 @@ StreamRenderResult StreamRenderSession::render(const StreamRenderRequest& reques
         std::lock_guard<std::mutex> lock(mutex_);
         lastBuildNanoseconds_ = buildNanoseconds;
         const StreamRenderStatus status = request.revision() == revision_ ? StreamRenderStatus::BuildFailed : StreamRenderStatus::Stale;
-        StreamPublicationTrace::write(request.revision(), status == StreamRenderStatus::BuildFailed ? "BUILD_FAILED" : "STALE_DURING_BUILD");
+        diagnostics::streamPublication(request.revision(), status == StreamRenderStatus::BuildFailed ? "BUILD_FAILED" : "STALE_DURING_BUILD");
         return StreamRenderResult(status, request.revision(), request.finalUpdate(), {});
     }
     std::lock_guard<std::mutex> lock(mutex_);
     lastBuildNanoseconds_ = buildNanoseconds;
     // Appends preserve the built prefix; replacement and cancellation invalidate it.
     if (request.revision() <= invalidatedRevision_ || request.revision() <= publishedRevision_) {
-        StreamPublicationTrace::write(request.revision(), "STALE_AFTER_BUILD");
+        diagnostics::streamPublication(request.revision(), "STALE_AFTER_BUILD");
         return StreamRenderResult(StreamRenderStatus::Stale, request.revision(), request.finalUpdate(), {});
     }
     publishedDocument_ = document;
     publishedRevision_ = request.revision();
-    StreamPublicationTrace::write(request.revision(), "PUBLISHED");
+    diagnostics::streamPublication(request.revision(), "PUBLISHED");
     return StreamRenderResult(StreamRenderStatus::Published, request.revision(), request.finalUpdate(), std::move(document));
 }
 

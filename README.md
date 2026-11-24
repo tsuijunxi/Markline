@@ -293,6 +293,13 @@ MarklineEngine.registerFont(
 Paths are relative to `src/main/assets`. Use `registerFontFaces` for italic faces,
 TTC face indices, and script, locale, or emoji font metadata.
 
+## Run the Samples
+
+Open `sample/ios/Markline.xcworkspace` after `pod install`, or open
+`sample/android` in Android Studio. Both apps include **Markline QA 聊天**, a
+local conversation demo with reusable message rows, streaming answers, stop,
+retry and reset controls. See [the chat scenario guide](sample/CHAT_DEMO.md).
+
 ## Architecture
 
 ```text

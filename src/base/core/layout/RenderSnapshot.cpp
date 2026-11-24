@@ -306,22 +306,6 @@ std::string headingIdentifier(const std::string& title) {
 
 } // namespace
 
-std::unordered_map<std::string, uint64_t> RenderBuildMetrics::values() const {
-#if MARKLINE_DEBUG_DIAGNOSTICS
-    return {
-        {"paragraphProjectionNanoseconds", paragraphProjectionNanoseconds}, {"headingResolutionNanoseconds", headingResolutionNanoseconds},
-        {"nodeCollectionNanoseconds", nodeCollectionNanoseconds}, {"nodeLookupNanoseconds", nodeLookupNanoseconds}, {"interactionRegionNanoseconds", interactionRegionNanoseconds},
-        {"commandBuildNanoseconds", commandBuildNanoseconds}, {"planValidationNanoseconds", planValidationNanoseconds}, {"planFreezeNanoseconds", planFreezeNanoseconds},
-        {"blockContainerSplitNanoseconds", blockContainerSplitNanoseconds}, {"publicationSwapNanoseconds", publicationSwapNanoseconds}, {"sourceCopyNanoseconds", sourceCopyNanoseconds},
-        {"paragraphCount", paragraphCount}, {"reusedParagraphCount", reusedParagraphCount}, {"reusedFragmentCount", reusedFragmentCount}, {"reusedGlyphCount", reusedGlyphCount},
-        {"fragmentCount", fragmentCount}, {"glyphCount", glyphCount}, {"nodeCount", nodeCount},
-        {"interactionRegionCount", interactionRegionCount}, {"commandCount", commandCount}, {"blockContainerCount", blockContainerCount}, {"copiedCommandCount", copiedCommandCount}, {"avoidedTextRunCount", avoidedTextRunCount}
-    };
-#else
-    return {};
-#endif
-}
-
 std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& root, BuildProfile* profile) {
     if (profile) *profile = BuildProfile();
 #if !MARKLINE_DEBUG_DIAGNOSTICS

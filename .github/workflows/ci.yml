@@ -21,6 +21,7 @@ jobs:
       - run: ruby scripts/check_dependencies.rb
       - run: ruby scripts/tests/check_dependencies_test.rb
       - run: ruby scripts/test_core_boundaries.rb
+      - run: ruby scripts/test_diagnostics.rb
       - run: ruby scripts/test_entity_source_mapping.rb
       - run: ruby -c Markline.podspec
 

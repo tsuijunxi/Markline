@@ -1,6 +1,10 @@
 src/base/specs/SpecNode.cpp
 src/base/core/BuildAccessGuard.h
 src/base/core/DiagnosticTimer.h
+src/base/core/diagnostics/DiagnosticConfig.h
+src/base/core/diagnostics/DiagnosticTrace.h
+src/base/core/diagnostics/DiagnosticTrace.cpp
+src/base/core/diagnostics/RenderBuildMetrics.cpp
 src/base/specs/SpecNode.h
 src/base/specs/InlineContent.cpp
 src/base/specs/InlineContent.h

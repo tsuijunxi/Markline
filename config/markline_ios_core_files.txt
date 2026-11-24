@@ -17,6 +17,8 @@ src/adapter/ios/api/MarklineSelectView.h
 src/adapter/ios/api/MarklineSelectView.mm
 src/adapter/ios/api/MarklineStream.h
 src/adapter/ios/api/MarklineStream.mm
+src/adapter/ios/api/MarklineStreamProfileInternal.h
+src/adapter/ios/api/MarklineStreamProfile.mm
 src/adapter/ios/api/MarklineView.h
 src/adapter/ios/api/MarklineView.mm
 src/adapter/ios/api/MarklinePlaybackView.h
@@ -57,3 +59,5 @@ src/adapter/ios/native/plugin/MLImageView_iOS.h
 src/adapter/ios/native/plugin/MLImageView_iOS.mm
 src/adapter/ios/native/plugin/MLValueBridge.h
 src/adapter/ios/native/plugin/MLValueBridge.mm
+src/adapter/ios/native/diagnostics/FontCacheDiagnostics.h
+src/adapter/ios/native/diagnostics/FontCacheDiagnostics.cpp

@@ -42,7 +42,7 @@ IntrinsicSize ListItemRenderNode::measure(const MeasureContext& context) {
         } else {
             intrinsicSize_.minContentWidth = std::max(intrinsicSize_.minContentWidth, leftPadding + markerWidth + size.minContentWidth);
             intrinsicSize_.maxContentWidth = std::max(intrinsicSize_.maxContentWidth, leftPadding + markerWidth + size.maxContentWidth);
-            intrinsicSize_.height += RenderNodeLayoutSupport::headingSpacingBefore(*children_[index], index > 1 ? children_[index - 1].get() : nullptr, childContext) + size.height;
+            intrinsicSize_.height += RenderNodeLayoutSupport::blockSpacingBefore(*children_[index], index > 1 ? children_[index - 1].get() : nullptr, childContext) + size.height;
         }
     }
     return intrinsicSize_;
@@ -80,7 +80,7 @@ void ListItemRenderNode::layout(const LayoutContext& context) {
             childRect.y = std::max(0.0, baseline_ - child.baseline());
             y = std::max(markerRect.y + markerRect.height, childRect.y + childRect.height);
         } else {
-            y += RenderNodeLayoutSupport::headingSpacingBefore(child, index > 1 ? children_[index - 1].get() : nullptr, childContext);
+            y += RenderNodeLayoutSupport::blockSpacingBefore(child, index > 1 ? children_[index - 1].get() : nullptr, childContext);
             childRect.y = y;
             y += childRect.height;
         }

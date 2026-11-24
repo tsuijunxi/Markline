@@ -7,6 +7,7 @@
 //
 
 #include "MarkdownParser.h"
+#include "HtmlTagParser.h"
 #include "StreamMarkdownDocument.h"
 #include "RenderDocumentBuilder.h"
 #include "InlineContent.h"
@@ -35,6 +36,7 @@ void testEntitySelection();
 void testParserConcurrency();
 void testLinkedImages();
 void testStreamTaskSourceMapping();
+void testBlockSpacing();
 
 namespace {
 void check(bool condition, const std::string& message) {
@@ -355,6 +357,25 @@ void testRenderNodeConstruction() {
 }
 
 void testNestedInlineHtml() {
+    const std::string imageTag = "<IMG alt='a > b'\nsrc='https://example.com/mountain.jpg' width='240' height='160'>";
+    md::HtmlTagParser tag(imageTag);
+    check(tag.tagName() == "img" && tag.attributes().at("alt") == "a > b" &&
+          tag.attributes().at("src") == "https://example.com/mountain.jpg", "quoted > truncated HTML attributes");
+    md::MarkdownParser multiline;
+    multiline.parse("Before " + imageTag + " after.");
+    bool foundImage = false;
+    const std::function<void(const std::shared_ptr<md::SyntaxNode>&)> inspectImage = [&](const std::shared_ptr<md::SyntaxNode>& node) {
+        if (node->getName() == "img") {
+            foundImage = true;
+            check(node->mAttributes.at("src") == "https://example.com/mountain.jpg", "multiline callback lost image source");
+            const auto range = node->getSourceRange();
+            check(range.start == 7 && range.end == 7 + static_cast<int>(imageTag.size()), "multiline image source range incomplete");
+        }
+        for (const auto& child : node->mChildren) inspectImage(child);
+    };
+    inspectImage(multiline.rootNode());
+    check(foundImage, "multiline HTML image missing from AST");
+
     struct Run { std::string text; bool bold; bool italic; };
     struct Case { std::string source; std::vector<Run> expected; };
     const std::vector<Case> cases = {
@@ -503,6 +524,7 @@ void entityCase(const std::string& entity, const std::string& decoded,
 }
 
 int main() {
+    testBlockSpacing();
     testDefaultMathParsing();
     testMathDelimiters();
     testStreamTaskSourceMapping();

@@ -18,7 +18,7 @@ public:
     static double lineHeight(const MeasureContext& context);
     static bool isWhitespaceOnlyText(const RenderNode& object);
     static double paragraphSpacing(const LayoutEnvironment& environment);
-    static double headingSpacingBefore(const RenderNode& child, const RenderNode* previous, const LayoutEnvironment& environment);
+    static double blockSpacingBefore(const RenderNode& child, const RenderNode* previous, const LayoutEnvironment& environment);
     static double visibleListMarkerWidth(const RenderNode& marker, const LayoutEnvironment& environment);
     static bool resolvesRightToLeft(const RenderNode& object, const LayoutEnvironment& environment);
     static LayoutEnvironment codeTextEnvironment(LayoutEnvironment environment, const MarkdownLayoutStyle& style);

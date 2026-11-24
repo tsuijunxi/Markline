@@ -4,7 +4,31 @@ All notable Markline changes are documented here.
 
 ## 0.2.0 - Unreleased
 
+### Changed
+
+- Separated iOS/Android stream profile conversion from session lifecycle code.
+  Release updates reuse an empty metrics map and Android skips its detailed-metrics
+  JNI call. Font-cache diagnostic counters now have independent Debug-only storage;
+  cache limits, font generations and scheduling profiles keep their existing behavior.
+
+- Isolated debug trace formatting and metric export from rendering/streaming code,
+  with compile-time no-ops when disabled. Android JNI debug/info logs are Debug-only;
+  runtime scheduling durations and failure reporting remain available in Release.
+
+- Streaming paragraphs and reference labels now display their current parse;
+  late definitions update earlier links without holding all following content.
+  Incomplete inline destinations (including HTML image tags) and atomic code/table
+  rows retain display boundaries. Multiline inline HTML callbacks are assembled
+  before parsing attributes, preserving image sources and original source ranges.
+- The iOS QA chat sample now uses progressive playback, sizes rows to revealed
+  height, follows the bottom smoothly, and waits for playback before the next turn.
+  Row insertion and height updates are coordinated to avoid delayed offset resets.
+
 ### Added
+
+- Added matching iOS/Android QA chat samples with shared fixtures, reusable rows,
+  background document builds, streamed answers, stop/retry/reset controls and
+  scroll anchoring, plus lifecycle regressions.
 
 - Recorded bundled dependency versions, upstream references and MD4C's local patch.
 
@@ -67,6 +91,9 @@ All notable Markline changes are documented here.
   release metadata and third-party license validation.
 
 ### Changed
+
+- Applied paragraph spacing after tables and code blocks, merging it with heading
+  margins while keeping the gap outside block backgrounds and scroll viewports.
 
 - Moved Markline-owned library wrappers to `utils/adapters` and renamed their
   internal namespace to `md::adapters`.

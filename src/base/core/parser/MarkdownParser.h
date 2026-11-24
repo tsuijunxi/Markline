@@ -125,6 +125,9 @@ private:
     std::vector<ParserDiagnostic> mDiagnostics;
     const char *mInputBegin = nullptr;
     size_t mInputSize = 0;
+    // MD4C may deliver a single multiline inline tag in several HTML callbacks.
+    std::string mPendingHtmlTag;
+    SourceRange mPendingHtmlRange;
     ParserLimits mLimits;
     ResolvedMarkdownExtensions mExtensionRegistry = MarkdownExtensionCatalog::resolve();
     ParserUrlPolicy mUrlPolicy;

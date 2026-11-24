@@ -28,7 +28,7 @@ IntrinsicSize ContainerRenderNode::measure(const MeasureContext& context) {
         const IntrinsicSize size = child->reusesCommittedLayout() ? child->intrinsicSize() : child->measure(childContext);
         intrinsicSize_.minContentWidth = std::max(intrinsicSize_.minContentWidth, size.minContentWidth);
         intrinsicSize_.maxContentWidth = std::max(intrinsicSize_.maxContentWidth, size.maxContentWidth);
-        intrinsicSize_.height += RenderNodeLayoutSupport::headingSpacingBefore(*child, previous, childContext) + size.height;
+        intrinsicSize_.height += RenderNodeLayoutSupport::blockSpacingBefore(*child, previous, childContext) + size.height;
         if (firstChild) {
             intrinsicSize_.ascent = size.ascent;
             firstChild = false;
@@ -46,7 +46,7 @@ void ContainerRenderNode::layout(const LayoutContext& context) {
     baseline_ = 0.0;
     const RenderNode* previous = nullptr;
     for (const auto& child : children_) {
-        y += RenderNodeLayoutSupport::headingSpacingBefore(*child, previous, childContext);
+        y += RenderNodeLayoutSupport::blockSpacingBefore(*child, previous, childContext);
         childContext.constraints = {0.0, width, 0.0, 0.0};
         if (!child->reusesCommittedLayout()) child->layout(childContext);
         FrameRect childRect = child->rect();

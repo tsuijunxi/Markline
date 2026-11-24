@@ -12,6 +12,7 @@
 #include "PlatformFontBridge.h"
 #include "FontFallbackRuntime.h"
 #include "GenerationObserverRegistry.h"
+#include "FontCacheDiagnostics.h"
 
 #include <CoreText/CoreText.h>
 #include <cstddef>
@@ -32,22 +33,6 @@ struct ResolvedGlyphFont {
 
 using GlyphFontCreateResolver = std::function<ResolvedGlyphFont(const std::string& stableFontId, int fontSize, uint64_t fontGeneration)>;
 
-struct CoreTextFontDataCacheStats {
-    size_t hits = 0;
-    size_t misses = 0;
-    size_t loads = 0;
-    size_t loadedBytes = 0;
-    size_t maxEntries = 0;
-    size_t maxBytes = 0;
-    size_t coverageHits = 0;
-    size_t coverageMisses = 0;
-    size_t coverageEvaluations = 0;
-    size_t maxCoverageEntries = 0;
-    size_t memoryPressurePurges = 0;
-    uint64_t lastRolloverGeneration = 0;
-    uint64_t rolloverNotificationSequence = 0;
-    size_t rolloverObserverCount = 0;
-};
 
 class PlatformFontProvider final {
 public:

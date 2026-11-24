@@ -43,15 +43,20 @@ double RenderNodeLayoutSupport::paragraphSpacing(const LayoutEnvironment& enviro
     return naturalLineHeight * std::max(0.0, style(environment).typography.paragraphSpacingFactor);
 }
 
-double RenderNodeLayoutSupport::headingSpacingBefore(const RenderNode& child, const RenderNode* previous, const LayoutEnvironment& environment) {
-    if (!previous || child.headingLevel() == 0) return 0.0;
-    const double spacing = lineHeight(environment) * std::max(0.0, style(environment).typography.headingSpacingBeforeFactor);
+double RenderNodeLayoutSupport::blockSpacingBefore(const RenderNode& child, const RenderNode* previous, const LayoutEnvironment& environment) {
+    if (!previous) return 0.0;
+    double spacing = child.headingLevel() > 0
+        ? lineHeight(environment) * std::max(0.0, style(environment).typography.headingSpacingBeforeFactor)
+        : 0.0;
+    if (previous->kind() == RenderNodeKind::Table || previous->kind() == RenderNodeKind::CodeBlock) {
+        spacing = std::max(spacing, paragraphSpacing(environment));
+    }
     double previousSpacing = 0.0;
     if (previous->kind() == RenderNodeKind::Paragraph) {
         const auto& paragraph = static_cast<const ParagraphRenderNode&>(*previous);
         previousSpacing = paragraph.trailingSpacing(previous->hasResolvedEnvironment() ? previous->resolvedEnvironment() : environment);
     }
-    // The previous paragraph already owns its trailing space; only add the difference.
+    // Merge neighboring margins; paragraph boxes already include their trailing space.
     return std::max(0.0, spacing - previousSpacing);
 }
 

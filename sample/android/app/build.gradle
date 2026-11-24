@@ -81,6 +81,7 @@ task verifySampleApk {
     doLast {
         def apk = zipTree(file("$buildDir/outputs/apk/debug/app-debug.apk"))
         [
+            'assets/markline_chat.json',
             'assets/plists/markline_extended_grammar.plist',
             'assets/plists/markline_production_gallery.plist',
             'assets/markline_streaming.md',

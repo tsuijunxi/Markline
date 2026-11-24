@@ -11,11 +11,15 @@
 
 #include <jni.h>
 #include <android/log.h>
-#define __JNI_DEBUG
+#include "DiagnosticConfig.h"
 #define LOG_TAG "marklineNative"
 
 #ifndef LOGD
+#if MARKLINE_DEBUG_DIAGNOSTICS
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, LOG_TAG, __VA_ARGS__)
+#else
+#define LOGD(...) do {} while (false)
+#endif
 #endif
 
 #ifndef LOGE
@@ -23,7 +27,11 @@
 #endif
 
 #ifndef LOGI
+#if MARKLINE_DEBUG_DIAGNOSTICS
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#else
+#define LOGI(...) do {} while (false)
+#endif
 #endif
 
 #endif //MARKDOWN_JNI_LOG_H

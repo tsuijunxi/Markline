@@ -6,6 +6,7 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
+#import "MarklineStreamProfileInternal.h"
 #import <XCTest/XCTest.h>
 #import "MarklineEngine.h"
 #import "MarklineEngineInternal.h"
@@ -6813,15 +6814,15 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     }
 }
 
-- (void)testStreamPresentationPublishesOnlyConfirmedSemanticUnits {
+- (void)testStreamPresentationPublishesGrowingTextAndKeepsAtomicRows {
     const std::vector<std::pair<std::string, std::string>> cases = {
-        {"Before **nested *text", ""},
-        {"Before **nested *text***.\n", ""},
+        {"Before **nested *text", "Before **nested *text"},
+        {"Before **nested *text***.\n", "Before **nested *text***.\n"},
         {"Before **nested *text***.\n\n", "Before **nested *text***.\n\n"},
-        {"Paragraph\nwith another line\n", ""},
-        {"Paragraph\n---", ""},
+        {"Paragraph\nwith another line\n", "Paragraph\nwith another line\n"},
+        {"Paragraph\n---", "Paragraph\n---"},
         {"Paragraph\n---\n", "Paragraph\n---\n"},
-        {"# Heading &am", ""},
+        {"# Heading &am", "# Heading &am"},
         {"# Heading &amp; `code`\n", "# Heading &amp; `code`\n"},
         {"# Stable\n\nBefore ![photo](https://example.com/a", "# Stable\n\n"},
         {"# Stable\n\nBefore ![photo](https://example.com/a(b).png \"caption )\")\n\n", "# Stable\n\nBefore ![photo](https://example.com/a(b).png \"caption )\")\n\n"},
@@ -6829,6 +6830,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         {"- [x] Done\n- [", "- [x] Done\n"},
         {"| A | B |\n| --- | ---", ""},
         {"| A | B |\n| --- | --- |\n| unfinished", "| A | B |\n| --- | --- |\n"},
+        {"# Stable\n\n| A | B |\n| --- | --- |\n| [name](https://", "# Stable\n\n| A | B |\n| --- | --- |\n"},
         {"```cpp", ""},
         {"```cpp\nint a;\nint b", "```cpp\nint a;\n"},
         {"```cpp\nint a;\n``", "```cpp\nint a;\n"},
@@ -6837,7 +6839,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         {"Before \\!\\[photo\\](https://example.com/a\n\n", "Before \\!\\[photo\\](https://example.com/a\n\n"},
         {"`![photo](https://example.com/a`\n\n", "`![photo](https://example.com/a`\n\n"},
         {"> Before <sup>2</sup> and ~~deleted~~\n\n", "> Before <sup>2</sup> and ~~deleted~~\n\n"},
-        {"# Stable\r\n\r\nPartial &am", "# Stable\r\n\r\n"},
+        {"# Stable\r\n\r\nPartial &am", "# Stable\r\n\r\nPartial &am"},
         {"# Stable\r\n\r\nComplete.\r\n\r\n", "# Stable\r\n\r\nComplete.\r\n\r\n"}
     };
     for (const auto& item : cases) {
@@ -6867,7 +6869,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(root->getSourceRange().end, static_cast<int>(source.size()));
 }
 
-- (void)testStreamPresentationDefersDocumentScopedReferencesUntilFinish {
+- (void)testStreamPresentationReferencesDoNotBlockFollowingContent {
     const std::vector<std::string> cases = {
         "# Stable\n\n[label]\n\nAfter.\n\n",
         "# Stable\n\n[label]\n\n[label]: https://example.com\n",
@@ -6878,8 +6880,8 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         md::MarkdownParser parser;
         parser.parse(source);
         const auto boundary = md::StreamPresentation::analyze(source, parser.rootNode());
-        XCTAssertEqual(boundary.wait, md::StreamPresentationWait::Reference);
-        XCTAssertEqual(source.substr(0, boundary.sourceEnd), std::string("# Stable\n\n"));
+        XCTAssertFalse(boundary.pending());
+        XCTAssertEqual(boundary.sourceEnd, source.size());
     }
 }
 
@@ -7002,16 +7004,85 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         XCTAssertEqual(prepared.document->getSourceContent(), source);
         XCTAssertEqual(prepared.parsedDocument.content, source);
         XCTAssertTrue(prepared.document->getRawContent().find("https://") == std::string::npos);
-        if (index + 1 < image.size()) {
+        const bool imageParsed = prepared.parsedDocument.root->getRawContent().find("https://") == std::string::npos && index >= image.find(")\n");
+        if (index > 0 && !imageParsed) {
             XCTAssertTrue(prepared.presentation.pending());
             XCTAssertTrue(prepared.document->getRawContent().find("![") == std::string::npos);
-        } else {
+        } else if (imageParsed) {
             XCTAssertFalse(prepared.presentation.pending());
             const auto& fragments = prepared.document->getRenderTree()->queryIndex();
             XCTAssertTrue(std::any_of(fragments.begin(), fragments.end(), [](const md::FrameRenderItem& item) { return item.role == md::HitRegionRoleImage; }));
         }
         XCTAssertTrue(context.commit(prepared));
     }
+}
+
+- (void)testStreamHTMLImageDoesNotExposeAttributeURLAtAnyChunkBoundary {
+    const std::vector<std::string> images = {
+        "<img src=\"https://example.com/mountain.jpg\" alt=\"photo\" width=\"240\" height=\"160\" />",
+        "<IMG alt='a > b'\nsrc='https://example.com/mountain.jpg' width='240' height='160'>"
+    };
+    for (const auto& image : images) {
+        auto param = std::make_shared<md::MLBuildParam>(); param->maxWidth = 320; param->fontSize = 16;
+        auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
+        configureIOSBuilder(*builder, param);
+        builder->setCustomNodeFactory([param](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
+            return name == "img" ? std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, param) : nullptr;
+        });
+        md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime("System", 16));
+        md::StreamRenderSession session;
+        std::string source = "# Stable\n\nBefore image.\n\n";
+        for (size_t index = 0; index < image.size(); ++index) {
+            const std::string chunk = index == 0 ? source + image.substr(0, 1) : image.substr(index, 1);
+            source += image[index];
+            const auto request = session.append(chunk);
+            auto prepared = context.prepare(source, request.revision(), session);
+            XCTAssertTrue(prepared.document != nullptr, @"HTML image byte %zu", index);
+            if (!prepared.document) return;
+            const auto raw = prepared.document->getRawContent();
+            XCTAssertTrue(raw.find("https://") == std::string::npos, @"byte %zu leaked: %s", index, raw.c_str());
+            XCTAssertTrue(raw.find("<img") == std::string::npos && raw.find("<IMG") == std::string::npos, @"byte %zu exposed unfinished HTML: %s", index, raw.c_str());
+            XCTAssertTrue(context.commit(prepared));
+        }
+        const auto full = builder->build(source);
+        XCTAssertTrue(full != nullptr);
+        if (!full) return;
+        const auto& fragments = full->getRenderTree()->queryIndex();
+        XCTAssertTrue(std::any_of(fragments.begin(), fragments.end(), [](const md::FrameRenderItem& item) { return item.role == md::HitRegionRoleImage; }), @"image: %s; raw: %s", image.c_str(), full->getRawContent().c_str());
+    }
+}
+
+- (void)testStreamHTMLImageProtectionPreservesLiteralTextAndFinishFallback {
+    const std::vector<std::string> literal = {
+        "`<img src=\"https://example.com/a\">`",
+        "```html\n<img src=\"https://example.com/a\">\n",
+        "\\<img src=\"https://example.com/a\">",
+        "&lt;img src=\"https://example.com/a\">",
+        "<image-example src=\"https://example.com/a"
+    };
+    for (const auto& source : literal) {
+        auto param = std::make_shared<md::MLBuildParam>(); param->maxWidth = 320;
+        auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
+        md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime()); md::StreamRenderSession session;
+        const auto request = session.append(source);
+        const auto prepared = context.prepare(source, request.revision(), session);
+        const auto full = builder->build(source);
+        XCTAssertTrue(prepared.document && full);
+        if (prepared.document && full) XCTAssertEqual(prepared.document->getRawContent(), full->getRawContent());
+    }
+    auto param = std::make_shared<md::MLBuildParam>(); param->maxWidth = 320;
+    auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
+    md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime()); md::StreamRenderSession session;
+    const std::string source = "Before\n\n<img src=\"https://example.com/a";
+    auto request = session.append(source);
+    auto pending = context.prepare(source, request.revision(), session);
+    XCTAssertTrue(pending.document && pending.presentation.pending());
+    XCTAssertTrue(context.commit(pending));
+    request = session.finish();
+    const auto finished = context.prepare(source, request.revision(), session);
+    const auto full = builder->build(source);
+    XCTAssertTrue(finished.document && full);
+    if (finished.document && full) XCTAssertEqual(finished.document->getRawContent(), full->getRawContent());
 }
 
 - (void)testIOSStreamPresentationParamCopyRetainsBoundaryForEngineRebuild {
@@ -7525,6 +7596,30 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto second = builder.buildParsed();
     XCTAssertTrue(second != nullptr);
     XCTAssertEqual(builder.reusedBlockRenderObjectCount(), static_cast<size_t>(0));
+}
+
+- (void)testStreamProfileBridgePreservesRuntimeFieldsAndReleaseDefaults {
+    md::StreamBuildProfile value;
+    value.parse.mode = md::StreamParseMode::FullFallback;
+    value.parse.inputBytes = 512; value.parse.parsedBytes = 200; value.parse.blockCount = 3;
+    value.parse.fallbackReason = "reference-definition";
+    value.prepareNanoseconds = 20000000; value.baselineCommitNanoseconds = 5000000; value.totalNanoseconds = 25000000;
+    value.cloneNanoseconds = 1000000; value.metrics.commandCount = 17;
+    MarklineStreamProfile *profile = MLMakeStreamProfile(value);
+    XCTAssertEqual(profile.parseMode, MarklineStreamParseModeFullFallback);
+    XCTAssertEqual(profile.inputBytes, NSUInteger(512)); XCTAssertEqual(profile.blockCount, NSUInteger(3));
+    XCTAssertEqualObjects(profile.fallbackReason, @"reference-definition");
+    XCTAssertEqualWithAccuracy(profile.prepareDuration, 0.020, 0.000001);
+    XCTAssertEqualWithAccuracy(profile.baselineCommitDuration, 0.005, 0.000001);
+    XCTAssertEqualWithAccuracy(profile.totalDuration, 0.025, 0.000001);
+#if MARKLINE_DEBUG_DIAGNOSTICS
+    XCTAssertEqualWithAccuracy(profile.cloneDuration, 0.001, 0.000001);
+    XCTAssertEqualObjects(profile.buildMetrics[@"commandCount"], @17);
+#else
+    XCTAssertEqual(profile.cloneDuration, NSTimeInterval(0));
+    XCTAssertEqualObjects(profile.buildMetrics, @{});
+    XCTAssertEqual(profile.buildMetrics, MLMakeStreamProfile(value).buildMetrics);
+#endif
 }
 
 - (void)testStreamProfileIncludesBaselineCommitExactlyOnce {

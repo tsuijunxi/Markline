@@ -2,6 +2,10 @@
 #include "MarkdownParser.h"
 #include "ParagraphLayoutRuntime.h"
 #include "RenderDocument.h"
+#include "RenderNode.h"
+#include "RenderTree.h"
+#include <cmath>
+#include <functional>
 #include "RenderDocumentBuilder.h"
 #include "StreamDocumentBuildContext.h"
 #include "StreamRenderSession.h"
@@ -193,7 +197,45 @@ void shiftedCloneCase() {
 }
 }
 
+void testStreamPresentationProgress() {
+    for (bool reuse : {false, true}) {
+        auto build = builder();
+        md::StreamRenderSession session;
+        md::StreamDocumentBuildContext context(build, build->paragraphLayoutRuntime(), {}, {}, reuse);
+        std::shared_ptr<md::RenderDocument> last;
+        for (const std::string chunk : {"# Answer\n\nGrowing", " paragraph", " with [manual][guide].\n\nFollowing text", " keeps growing.\n\n[guide]: https://example.com\n"}) {
+            const auto request = session.append(chunk);
+            md::StreamPreparedDocument prepared;
+            const auto result = session.render(request, [&](const std::string& source, uint64_t revision) {
+                prepared = context.prepare(source, revision, session);
+                return prepared.document;
+            });
+            require(result.published(), "growing paragraph publication failed");
+            require(!prepared.presentation.pending(), "ordinary text/reference blocked following content");
+            const auto full = builder()->build(session.content());
+            require(full && result.document()->getRawContent() == full->getRawContent(), "current visible text differs from ordinary parse");
+            require(std::abs(result.document()->getRenderTree()->layoutRoot()->rect().height - full->getRenderTree()->layoutRoot()->rect().height) < 0.001, "growing paragraph height differs from full build");
+            require(context.commit(prepared), "growing paragraph commit failed");
+            last = result.document();
+        }
+        const auto& items = last->getRenderTree()->queryIndex();
+        require(std::any_of(items.begin(), items.end(), [](const md::FrameRenderItem& item) { return item.role == md::HitRegionRoleLink; }), "late reference definition did not update prior link");
+    }
+    for (const std::string ending : {"\n\n", "\r\n \r\n", "\r\r"}) {
+        const std::string source = "Literal [unfinished" + ending + "Following paragraph";
+        auto build = builder();
+        md::StreamRenderSession session;
+        md::StreamDocumentBuildContext context(build, build->paragraphLayoutRuntime());
+        const auto request = session.append(source);
+        const auto prepared = context.prepare(source, request.revision(), session);
+        require(prepared.document && !prepared.presentation.pending(), "literal bracket blocked a subsequent paragraph");
+        require(prepared.document->getRawContent().find("Following paragraph") != std::string::npos, "later paragraph hidden behind literal bracket");
+    }
+    std::cout << "stream presentation: growing paragraphs and late references pass with reuse on/off\n";
+}
+
 void testStreamTaskSourceMapping() {
+    testStreamPresentationProgress();
     size_t failed = 0;
     for (const auto& name : {"06-nested-tasks", "17-typescript"}) {
         std::ifstream file(std::string("scripts/tests/render_corpus/") + name + ".md", std::ios::binary);
@@ -206,4 +248,67 @@ void testStreamTaskSourceMapping() {
     require(failed == 0, std::to_string(failed) + " corpus chunk/reuse combinations differ from full");
     shiftedCloneCase();
     std::cout << "stream task: 8 real streaming/full comparisons and clone/source-offset regressions passed\n";
+}
+
+void testBlockSpacing() {
+    const auto pair = [](const md::RenderNode& root, md::RenderNodeKind kind) {
+        std::pair<const md::RenderNode*, const md::RenderNode*> result;
+        std::function<void(const md::RenderNode&)> visit;
+        visit = [&](const md::RenderNode& node) {
+            const auto children = node.children();
+            for (size_t index = 1; index < children.size(); ++index) {
+                if (children[index-1]->kind() == kind && children[index]->kind() == md::RenderNodeKind::Paragraph) {
+                    result = {children[index-1], children[index]};
+                    return;
+                }
+            }
+            for (const auto* child : children) if (!result.first) visit(*child);
+        };
+        visit(root);
+        return result;
+    };
+    size_t cases = 0;
+    for (const auto kind : {md::RenderNodeKind::Table, md::RenderNodeKind::CodeBlock}) {
+        const std::string block = kind == md::RenderNodeKind::Table
+            ? "| A | B |\n| --- | --- |\n| 1 | 2 |" : "```cpp\nint x = 1;\n```";
+        for (const std::string container : {"", "> ", "  "}) {
+            for (double factor : {0.0, 0.65, 1.0, 1.5}) {
+                for (bool heading : {false, true}) {
+                    const std::string plain = block + "\n\n" + (heading ? "## Following" : "Following text");
+                    std::string source = container == "  " ? "- item\n\n" : "";
+                    source += container;
+                    for (char ch : plain) {
+                        source += ch;
+                        if (ch == '\n') source += container;
+                    }
+                    auto build = builder();
+                    md::MarkdownLayoutStyle style;
+                    style.typography.paragraphSpacingFactor = factor;
+                    build->setLayoutStyle(style);
+                    const auto document = build->build(source);
+                    require(document != nullptr, "block spacing publication failed");
+                    const auto root = document->getRenderTree()->layoutRoot();
+                    const auto nodes = pair(*root, kind);
+                    require(nodes.first && nodes.second, "block/following paragraph missing from render tree");
+                    const auto before = nodes.first->rect(), after = nodes.second->rect();
+                    const double natural = 16.0 * 18.0 / 14.0;
+                    const double expected = heading ? std::max(16.0 * 1.35, natural * factor) : natural * factor;
+                    const double actual = after.y - before.y - before.height;
+                    require(std::abs(actual - expected) < 0.001,
+                            "block spacing mismatch: kind=" + std::to_string(static_cast<int>(kind)) +
+                            " container='" + container + "' factor=" + std::to_string(factor) +
+                            " heading=" + std::to_string(heading) + " actual=" + std::to_string(actual) +
+                            " expected=" + std::to_string(expected));
+                    if (container.empty() && !heading) {
+                        const auto standalone = build->build(block);
+                        const auto single = standalone->getRenderTree()->layoutRoot();
+                        require(std::abs(single->rect().height - before.height) < 0.001,
+                                "block trailing margin inflated standalone height/background");
+                    }
+                    ++cases;
+                }
+            }
+        }
+    }
+    std::cout << "block spacing: " << cases << " table/code, style, heading and nested-container cases passed\n";
 }

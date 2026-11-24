@@ -37,6 +37,9 @@
 		A22200139E6AA0000552149 /* markline_code_blocks.plist in Resources */ = {isa = PBXBuildFile; fileRef = A22200039E6AA0000552149 /* markline_code_blocks.plist */; };
 		B2CE339100D86EB517D2DC8D /* Pods_Markline_Example.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3D05E12B4D383FCAC743EBA /* Pods_Markline_Example.framework */; };
 		C01101010000000000000001 /* MLSearchViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C01101010000000000000002 /* MLSearchViewController.m */; };
+		98FBF36879FFF23DB833605C /* markline_chat.json in Resources */ = {isa = PBXBuildFile; fileRef = A7E14C1F1464F9EE56886250 /* markline_chat.json */; };
+		A6AB017BE386E113A3B68AF8 /* MLChatViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 00ED99011E428C32A89944B2 /* MLChatViewController.m */; };
+		F8C8A95F8BCF67E5E7DE5E77 /* MarklineChatDemoXCTest.m in Sources */ = {isa = PBXBuildFile; fileRef = DCF15A683C6B63CF75E281E7 /* MarklineChatDemoXCTest.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -100,6 +103,10 @@
 		B8CCBF56BFABC16F68CA3678 /* Pods_Markline_Tests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Markline_Tests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		C01101010000000000000002 /* MLSearchViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MLSearchViewController.m; sourceTree = "<group>"; };
 		C01101010000000000000003 /* MLSearchViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLSearchViewController.h; sourceTree = "<group>"; };
+		00ED99011E428C32A89944B2 /* MLChatViewController.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MLChatViewController.m; sourceTree = "<group>"; };
+		37F6A80DDCB57A589BD4A689 /* MLChatViewController.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MLChatViewController.h; sourceTree = "<group>"; };
+		A7E14C1F1464F9EE56886250 /* markline_chat.json */ = {isa = PBXFileReference; includeInIndex = 1; name = markline_chat.json; path = ../../resource/markline_chat.json; sourceTree = "<group>"; };
+		DCF15A683C6B63CF75E281E7 /* MarklineChatDemoXCTest.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MarklineChatDemoXCTest.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -190,6 +197,9 @@
 				91A9E1AA29E8091900552149 /* MLPerformanceViewController.h */,
 				91A9E1AB29E8091900552149 /* MLPerformanceViewController.m */,
 				6003F5A8195388D20070C39A /* Images.xcassets */,
+				37F6A80DDCB57A589BD4A689 /* MLChatViewController.h */,
+				00ED99011E428C32A89944B2 /* MLChatViewController.m */,
+				A7E14C1F1464F9EE56886250 /* markline_chat.json */,
 				6003F594195388D20070C39A /* Supporting Files */,
 			);
 			name = "Example for Markline";
@@ -214,6 +224,7 @@
 				C01103010000000000000002 /* MarklineRenderCorpusXCTest.mm */,
 				C01103010000000000000004 /* render_corpus */,
 				6003F5B6195388D20070C39A /* Supporting Files */,
+				DCF15A683C6B63CF75E281E7 /* MarklineChatDemoXCTest.m */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -303,7 +314,6 @@
 				ORGANIZATIONNAME = tsuijunxi;
 				TargetAttributes = {
 					6003F589195388D20070C39A = {
-						DevelopmentTeam = 9SVZ7H279U;
 						LastSwiftMigration = 1510;
 						ProvisioningStyle = Automatic;
 					};
@@ -345,6 +355,7 @@
 				873B8AEB1B1F5CCA007FD442 /* Main.storyboard in Resources */,
 				6003F5A9195388D20070C39A /* Images.xcassets in Resources */,
 				6003F598195388D20070C39A /* InfoPlist.strings in Resources */,
+				98FBF36879FFF23DB833605C /* markline_chat.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -439,6 +450,7 @@
 				C01102010000000000000001 /* MLSceneDelegate.m in Sources */,
 				6003F5A7195388D20070C39A /* MLViewController.mm in Sources */,
 				6003F59A195388D20070C39A /* main.m in Sources */,
+				A6AB017BE386E113A3B68AF8 /* MLChatViewController.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -448,6 +460,7 @@
 			files = (
 				A1669B010000000000000001 /* MarklineRenderingXCTest.mm in Sources */,
 				C01103010000000000000001 /* MarklineRenderCorpusXCTest.mm in Sources */,
+				F8C8A95F8BCF67E5E7DE5E77 /* MarklineChatDemoXCTest.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

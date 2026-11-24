@@ -27,6 +27,11 @@ class MainActivity : AppCompatActivity() {
         MarklineInitializer.init(application)
         initPlists()
         addStreamItem()
+        linearLayout.addView(TextView(this).apply {
+            text = "Markline QA 聊天"; textSize = 14f; setTextColor(Color.BLACK)
+            setPadding(20, 20.dp2px(), 20, 20.dp2px())
+            setOnClickListener { startActivity(Intent(this@MainActivity, MarklineChatActivity::class.java)) }
+        }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     private fun addStreamItem() {

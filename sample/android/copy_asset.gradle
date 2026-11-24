@@ -7,6 +7,7 @@ task copySampleAssets(type: Sync) {
         into 'plists'
     }
     from(rootProject.file('../resource/markline_streaming.md'))
+    from(rootProject.file('../resource/markline_chat.json'))
 }
 
 android.sourceSets.main.assets.srcDir generatedAssetsDir

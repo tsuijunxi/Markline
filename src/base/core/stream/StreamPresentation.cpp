@@ -18,6 +18,7 @@
 #include "LiSyntaxNode.h"
 
 #include <algorithm>
+#include <cctype>
 
 namespace md {
 namespace {
@@ -35,30 +36,14 @@ size_t nextLine(const std::string& source, size_t offset) {
     return newline;
 }
 
-bool escaped(const std::string& source, size_t offset) {
-    size_t slashes = 0;
-    while (offset > 0 && source[--offset] == '\\') ++slashes;
-    return slashes % 2 != 0;
-}
-
-bool blankLineAfter(const std::string& source, size_t offset) {
-    const size_t next = nextLine(source, offset);
-    if (next == std::string::npos) return false;
-    size_t cursor = next;
-    while (cursor < source.size() && (source[cursor] == ' ' || source[cursor] == '\t')) ++cursor;
-    return cursor < source.size() && (source[cursor] == '\r' || source[cursor] == '\n');
-}
-
-bool setextCandidate(const std::string& source, size_t start) {
-    char marker = 0;
-    for (size_t cursor = start; cursor < source.size(); ++cursor) {
-        const char byte = source[cursor];
-        if (byte == ' ' || byte == '\t' || (marker == 0 && byte == '>')) continue;
-        if (byte != '=' && byte != '-') return false;
-        if (marker != 0 && byte != marker) return false;
-        marker = byte;
+size_t blankLine(const std::string& source, size_t offset) {
+    size_t line = nextLine(source, offset);
+    while (line != std::string::npos && line < source.size()) {
+        size_t cursor = source.find_first_not_of(" \t", line);
+        if (cursor != std::string::npos && (source[cursor] == '\r' || source[cursor] == '\n')) return line;
+        line = nextLine(source, line);
     }
-    return marker != 0;
+    return std::string::npos;
 }
 
 void defer(StreamPresentationBoundary& boundary, size_t offset, StreamPresentationWait reason) {
@@ -72,73 +57,79 @@ bool verbatim(SyntaxNode& node) {
     return node.getNodeCode() == NodeCode::Code || dynamic_cast<FenceCodeSyntaxNode*>(&node);
 }
 
-// The parser has already consumed resolved links. A remaining nonempty bracketed
-// label may still become a shortcut reference when a later definition arrives.
-bool unresolvedReference(const std::string& source, size_t start, size_t end) {
-    bool content = false;
-    for (size_t cursor = start + 1; cursor < end; ++cursor) {
-        const char byte = source[cursor];
-        if (byte == '\\' && cursor + 1 < end) { ++cursor; content = true; continue; }
-        if ((byte == '\r' || byte == '\n') && blankLineAfter(source, cursor)) return false;
-        if (byte == ']') return content;
-        if (byte != ' ' && byte != '\t' && byte != '\r' && byte != '\n') content = true;
+// HTML image syntax can span chunks inside a quoted src attribute. A '>' in
+// an attribute value is not the end of the tag. Complete tags stay with MD4C.
+bool incompleteImageTag(const std::string& source, size_t start) {
+    size_t cursor = start + 1;
+    for (char expected : std::string("img")) {
+        if (cursor == source.size()) return true;
+        if (std::tolower(static_cast<unsigned char>(source[cursor++])) != expected) return false;
     }
-    return false;
+    if (cursor == source.size()) return true;
+    if (!std::isspace(static_cast<unsigned char>(source[cursor])) && source[cursor] != '/' && source[cursor] != '>') return false;
+    char quote = 0;
+    for (; cursor < source.size(); ++cursor) {
+        const char ch = source[cursor];
+        if (quote) { if (ch == quote) quote = 0; }
+        else if (ch == '\'' || ch == '"') quote = ch;
+        else if (ch == '>') return false;
+    }
+    return true;
 }
 
-void references(const std::string& source, SyntaxNode& node, size_t unitStart, size_t unitEnd, StreamPresentationBoundary& boundary) {
-    if (verbatim(node) || node.getNodeCode() == NodeCode::Extension) return;
+// Ordinary text may be reclassified by a later chunk. Show the current parse
+// instead of holding every following block behind a document-scoped reference.
+// Only incomplete inline link/image syntax is withheld, to avoid flashing URLs.
+void pendingInline(const std::string& source, SyntaxNode& node, size_t unitStart, StreamPresentationBoundary& boundary) {
+    if (verbatim(node) || node.getNodeCode() == NodeCode::Extension ||
+        node.getNodeCode() == NodeCode::Link || dynamic_cast<ImageSyntaxNode*>(&node)) return;
     const SourceRange range = node.getSourceRange();
-    if (node.getNodeCode() == NodeCode::Link || dynamic_cast<ImageSyntaxNode*>(&node)) {
-        // Reference definitions are document-scoped and may lie beyond the visible
-        // prefix. Keep these elements pending until finish, including resolved ones.
-        if (range.isValid() && range.end > range.start && static_cast<size_t>(range.end) <= source.size() && source[range.start] != '<' && source[range.end - 1] == ']') defer(boundary, unitStart, StreamPresentationWait::Reference);
-        return;
-    }
-    if (range.isValid() && (dynamic_cast<ParagraphSyntaxNode*>(&node) || dynamic_cast<HxxSyntaxNode*>(&node) || dynamic_cast<TrSyntaxNode*>(&node) || dynamic_cast<LiSyntaxNode*>(&node))) {
+    if (range.isValid() && (dynamic_cast<ParagraphSyntaxNode*>(&node) || dynamic_cast<HxxSyntaxNode*>(&node) || dynamic_cast<TrSyntaxNode*>(&node) || dynamic_cast<LiSyntaxNode*>(&node)))
         unitStart = lineStart(source, static_cast<size_t>(range.start));
-        unitEnd = std::min(source.size(), static_cast<size_t>(range.end));
-    }
-    if (unitStart >= boundary.sourceEnd) return;
     if (node.getNodeCode() == NodeCode::Text && !node.textSourceIsAtomic() && range.isValid()) {
         const size_t end = std::min(source.size(), static_cast<size_t>(range.end));
-        size_t close = source.find(']', static_cast<size_t>(range.start));
-        while (close != std::string::npos && close < unitEnd && escaped(source, close)) close = source.find(']', close + 1);
-        if (close == std::string::npos || close >= unitEnd) return;
         for (size_t cursor = static_cast<size_t>(range.start); cursor < end; ++cursor) {
-            if (source[cursor] == '[' && !escaped(source, cursor) && unresolvedReference(source, cursor, unitEnd)) {
-                defer(boundary, unitStart, StreamPresentationWait::Reference);
+            if (source[cursor] == '\\') { ++cursor; continue; }
+            if (source[cursor] == '<' && incompleteImageTag(source, cursor)) {
+                defer(boundary, unitStart, StreamPresentationWait::Inline);
+                return;
+            }
+            if (source[cursor] != '[') continue;
+            const size_t close = source.find(']', cursor + 1);
+            // A blank line terminates an unfinished inline construct; publish its
+            // ordinary literal interpretation rather than blocking later paragraphs.
+            const size_t blank = blankLine(source, cursor);
+            if (blank != std::string::npos && (close == std::string::npos || blank < close)) continue;
+            // A closed reference is readable even before its definition arrives.
+            // An explicit destination still present in a Text node is incomplete.
+            if (close == std::string::npos ||
+                (close + 1 == source.size() && cursor > 0 && source[cursor - 1] == '!') ||
+                (close + 1 < source.size() && source[close + 1] == '(' && blank == std::string::npos)) {
+                defer(boundary, unitStart, StreamPresentationWait::Inline);
                 return;
             }
         }
     }
-    for (const auto& child : node.mChildren) if (child) references(source, *child, unitStart, unitEnd, boundary);
+    for (const auto& child : node.mChildren) if (child) pendingInline(source, *child, unitStart, boundary);
 }
 
-void openBlocks(const std::string& source, SyntaxNode& node, bool open, StreamPresentationBoundary& boundary) {
+void atomicRows(const std::string& source, SyntaxNode& node, StreamPresentationBoundary& boundary) {
     const SourceRange range = node.getSourceRange();
-    const bool inlineListItem = dynamic_cast<LiSyntaxNode*>(&node) && std::any_of(node.mChildren.begin(), node.mChildren.end(), [](const std::shared_ptr<SyntaxNode>& child) {
-        return child && child->getNodeType() != SyntaxNodeType::SyntaxNodeTypeBlock && !verbatim(*child) && !dynamic_cast<TableSyntaxNode*>(child.get());
-    });
-    if (open && range.isValid() && (dynamic_cast<ParagraphSyntaxNode*>(&node) || inlineListItem) && !blankLineAfter(source, static_cast<size_t>(range.end))) {
-        // Even a multiline paragraph can become a Setext heading on the next line.
-        defer(boundary, lineStart(source, static_cast<size_t>(range.start)), StreamPresentationWait::Paragraph);
+    const bool table = dynamic_cast<TableSyntaxNode*>(&node);
+    const bool code = dynamic_cast<FenceCodeSyntaxNode*>(&node);
+    if (range.isValid() && (table || code)) {
+        const size_t tail = lineStart(source, source.size());
+        if (tail < source.size() && static_cast<size_t>(range.end) > tail)
+            defer(boundary, tail, StreamPresentationWait::Line);
+        if (table) {
+            const size_t start = lineStart(source, static_cast<size_t>(range.start));
+            const size_t delimiter = nextLine(source, start);
+            if (delimiter == std::string::npos || nextLine(source, delimiter) == std::string::npos)
+                defer(boundary, start, StreamPresentationWait::TableHeader);
+        }
+        return;
     }
-    if (open && range.isValid() && dynamic_cast<HxxSyntaxNode*>(&node)) {
-        const size_t delimiter = nextLine(source, static_cast<size_t>(range.end));
-        if (delimiter != std::string::npos && delimiter < source.size() && nextLine(source, delimiter) == std::string::npos && setextCandidate(source, delimiter)) defer(boundary, lineStart(source, static_cast<size_t>(range.start)), StreamPresentationWait::Line);
-    }
-    if (dynamic_cast<TableSyntaxNode*>(&node) && range.isValid()) {
-        const size_t start = lineStart(source, static_cast<size_t>(range.start));
-        const size_t delimiter = nextLine(source, start);
-        if (delimiter == std::string::npos || nextLine(source, delimiter) == std::string::npos) defer(boundary, start, StreamPresentationWait::TableHeader);
-    }
-    if (verbatim(node) || node.getNodeCode() == NodeCode::Link || dynamic_cast<ImageSyntaxNode*>(&node)) return;
-    size_t last = node.mChildren.size();
-    while (last > 0 && (!node.mChildren[last - 1] || node.mChildren[last - 1]->getNodeCode() == NodeCode::Extension)) --last;
-    for (size_t index = 0; index < last; ++index) {
-        if (node.mChildren[index]) openBlocks(source, *node.mChildren[index], open && index + 1 == last, boundary);
-    }
+    for (const auto& child : node.mChildren) if (child) atomicRows(source, *child, boundary);
 }
 
 bool trimPrefix(SyntaxNode& node, int end) {
@@ -164,12 +155,12 @@ StreamPresentationBoundary StreamPresentation::analyze(const std::string& source
     StreamPresentationBoundary boundary;
     boundary.sourceEnd = source.size();
     if (!root || source.empty()) return boundary;
-    // A partial line may still be an opener, closing fence, task marker, table
-    // delimiter, HTML token, entity or escape. Let the existing parser decide it.
     const size_t tail = lineStart(source, source.size());
-    if (tail < source.size()) defer(boundary, tail, StreamPresentationWait::Line);
-    openBlocks(source, *root, true, boundary);
-    references(source, *root, 0, source.size(), boundary);
+    const size_t marker = source.find_first_not_of(" \t", tail);
+    if (marker != std::string::npos && (source.compare(marker, 3, "```") == 0 || source.compare(marker, 3, "~~~") == 0))
+        defer(boundary, tail, StreamPresentationWait::Line);
+    atomicRows(source, *root, boundary);
+    pendingInline(source, *root, 0, boundary);
     return boundary;
 }
 

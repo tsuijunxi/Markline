@@ -104,7 +104,7 @@ void HtmlTagParser::parseAttributes()  {
             if (cursor < mText.size() && (mText[cursor] == '"' || mText[cursor] == '\'')) {
                 const char quote = mText[cursor++];
                 const size_t valueStart = cursor;
-                while (cursor < mText.size() && mText[cursor] != quote && mText[cursor] != '>') ++cursor;
+                while (cursor < mText.size() && mText[cursor] != quote) ++cursor;
                 value = mText.substr(valueStart, cursor - valueStart);
                 if (cursor < mText.size() && mText[cursor] == quote) ++cursor;
             } else {
