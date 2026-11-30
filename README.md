@@ -246,17 +246,6 @@ hosts issuing repeated requests should also reject superseded results.
 that document. If a build finishes after the screen is disposed, close its unused
 result as shown above.
 
-### Custom Native Views
-
-Register tag callbacks through `MarklineParam.customViews`, for example
-`customViews = mapOf("badge" to CustomViewParam(layoutFunc, renderFunc))`.
-`layoutFunc` runs on the build thread and returns `CustomViewSize` in dp:
-width, height above the baseline, and depth below it. `renderFunc` receives the
-normalized dimensions and creates an unattached Android View on main when needed.
-The document retains these callbacks for streaming and background width or
-appearance rebuilds. The legacy `registerViewGenerator()` API remains supported;
-its attachments still require a host relayout handler.
-
 ### Stream Input
 
 Create one stream for a response and append its incoming chunks. Callbacks run on
@@ -285,35 +274,6 @@ stream?.finish { update ->
 `finish()` ends input; it does not release the stream. Keep the `close()` and
 `release()` calls in the screen's cleanup path, as in the Activity example.
 Use `MarklinePlaybackView` instead of `MarklineView` when paced reveal is desired.
-
-### Images and Fonts
-
-Register an `IImageLoader` before building documents that contain images:
-
-```kotlin
-MarklineEngine.registerImageLoader(imageLoader)
-```
-
-Report decoded dimensions through `onLoadSuccess(width, height)` so affected
-documents can relayout with the correct aspect ratio. The no-argument callback
-remains supported. Loaders receive a request-local measured view; use
-`IImageLoader.Cancellable` to clear cancelled requests. Network loaders need the
-host application to declare `INTERNET` permission.
-
-Register bundled fonts before building, then select the family in
-`MarklineParam.fontName`:
-
-```kotlin
-MarklineEngine.registerFont(
-    family = "AppSans",
-    regularAssetPath = "fonts/AppSans-Regular.ttf",
-    semiBoldAssetPath = "fonts/AppSans-SemiBold.ttf",
-    boldAssetPath = "fonts/AppSans-Bold.ttf"
-)
-```
-
-Paths are relative to `src/main/assets`. Use `registerFontFaces` for italic faces,
-TTC face indices, and script, locale, or emoji font metadata.
 
 
 ## Contributing
