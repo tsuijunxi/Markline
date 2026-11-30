@@ -315,36 +315,6 @@ MarklineEngine.registerFont(
 Paths are relative to `src/main/assets`. Use `registerFontFaces` for italic faces,
 TTC face indices, and script, locale, or emoji font metadata.
 
-## Run the Samples
-
-Open `sample/ios/Markline.xcworkspace` after `pod install`, or open
-`sample/android` in Android Studio. Both apps include **Markline QA 聊天**, a
-local conversation demo with reusable message rows, streaming answers, stop,
-retry and reset controls. See [the chat scenario guide](sample/CHAT_DEMO.md).
-
-## Architecture
-
-```text
-Markdown + build parameters
-    -> SyntaxNode: parsed structure and source ranges
-    -> SpecNode: layout construction and style configuration
-    -> RenderNode: measurement and layout
-         ParagraphLayoutTransaction: text shaping and line breaking
-    -> RenderTree / RenderSnapshot: published geometry and interaction data
-    -> RenderPlan: platform-neutral drawing commands
-    -> MarklineDocument: document exposed to the host application
-    -> iOS / Android views and drawing backends
-```
-
-Paragraph layout runs during RenderNode measurement/layout, before the render
-snapshot is produced. A published document bundles the tree, render plan, source
-text, and related query data. Drawing and hit testing use that same result.
-
-Streaming reuses eligible syntax blocks, RenderNodes, and paragraph results while
-building the next document. Views accept complete results; paced reveal is a
-separate presentation step and does not rebuild the input for every displayed
-character. Per-document styles use `MarklineParam.layoutStyle`; global defaults
-can be captured through `MarklineConfig.snapshot()`.
 
 ## Contributing
 
