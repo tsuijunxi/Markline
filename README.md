@@ -46,6 +46,28 @@ Markline is a dynamic, cross-platform, and embeddable Markdown rendering library
 | Shared core | C++14 |
 | Bundled Android build | JDK 11, Gradle 6.1.1, Android Gradle Plugin 3.5.3, Kotlin 1.4.32 |
 
+## Article
+
+### EN
+
+1. [How Markline Works (1): Design Goals and Architecture](https://tsuijunxi.github.io/en/markline-principles/architecture/)
+2. [How Markline Works (2): Syntax Tree](https://tsuijunxi.github.io/en/markline-principles/semantic-tree/)
+3. [How Markline Works (3): Render Objects and Block Layout](https://tsuijunxi.github.io/en/markline-principles/render-object/)
+4. [How Markline Works (4): Cross-Platform Text Layout](https://tsuijunxi.github.io/en/markline-principles/text-layout/)
+5. [How Markline Works (5): Render Plans and Platform Integration](https://tsuijunxi.github.io/en/markline-principles/painting/)
+6. [How Markline Works (6): Hit Testing and Interaction](https://tsuijunxi.github.io/en/markline-principles/interaction/)
+7. [How Markline Works (7): Streaming Rendering](https://tsuijunxi.github.io/en/markline-principles/streaming/)
+
+### CN
+
+1. [Markline 原理（一）：设计目标与整体架构](https://tsuijunxi.github.io/markline-principles/architecture/)
+2. [Markline 原理（二）：语法树](https://tsuijunxi.github.io/markline-principles/semantic-tree/)
+3. [Markline 原理（三）：布局对象与块级排版](https://tsuijunxi.github.io/markline-principles/render-object/)
+4. [Markline 原理（四）：跨平台文本排版系统](https://tsuijunxi.github.io/markline-principles/text-layout/)
+5. [Markline 原理（五）：绘制计划与平台适配](https://tsuijunxi.github.io/markline-principles/painting/)
+6. [Markline 原理（六）：事件交互](https://tsuijunxi.github.io/markline-principles/interaction/)
+7. [Markline 原理（七）：流式渲染](https://tsuijunxi.github.io/markline-principles/streaming/)
+
 ## iOS Quick Start
 
 ### Install
