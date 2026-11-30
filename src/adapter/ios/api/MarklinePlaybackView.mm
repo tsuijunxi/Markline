@@ -91,7 +91,7 @@ static char MarklinePlaybackViewportContext;
     [self.contentView cancelSelection];
     [self.contentView clearSearchHighlights];
     if (!enabled) [self showAll];
-    else if (self.currentDocument) { self.playbackFrame = self.currentDocument.document->playbackFrame(0); [self updatePresentation]; }
+    else if (self.currentDocument) { self.playbackFrame = self.currentDocument.document->playbackFrame(0, -1, false); [self updatePresentation]; }
 }
 
 - (void)setPlaybackPaused:(BOOL)paused {
@@ -131,12 +131,12 @@ static char MarklinePlaybackViewportContext;
             view.currentDocument = rebuilt;
             view.documentWidth = rebuilt.param.maxWidth;
             view.minimumPlaybackHeight = wasPlaying ? MIN(visibleHeight, rebuilt.height) : 0;
-            view.playbackFrame = rebuilt.document->playbackFrame(view.playbackEnabled && wasPlaying ? 0 : INFINITY, wasPlaying ? source : -1);
+            view.playbackFrame = rebuilt.document->playbackFrame(view.playbackEnabled && wasPlaying ? 0 : INFINITY, wasPlaying ? source : -1, false);
             [view updatePresentation];
         };
     }
     self.contentView.summaryLineLimit = 0;
-    self.playbackFrame = document.document->playbackFrame(self.playbackEnabled ? 0 : INFINITY, source);
+    self.playbackFrame = document.document->playbackFrame(self.playbackEnabled ? 0 : INFINITY, source, false);
     [self updatePresentation];
 }
 
@@ -145,9 +145,7 @@ static char MarklinePlaybackViewportContext;
     self.lastRevision = update.revision;
     self.completionNotified = NO;
     self.sourceFinished = update.isFinal;
-    const std::string previous = self.currentDocument ? self.currentDocument.document->getSourceContent() : std::string();
-    const std::string next = update.document.document->getSourceContent();
-    const BOOL append = next.size() >= previous.size() && next.compare(0, previous.size(), previous) == 0;
+    const BOOL append = self.currentDocument && update.document.document->sourceExtends(*self.currentDocument.document);
     if (replacing || !append || !self.currentDocument) {
         self.pendingUpdate = nil;
         [self installDocument:update.document resumeSource:-1];
@@ -163,7 +161,9 @@ static char MarklinePlaybackViewportContext;
 
 - (void)advancePlayback:(NSTimeInterval)elapsed {
     if (!NSThread.isMainThread || !self.playbackEnabled || self.playbackPaused || !self.isPlaying || !std::isfinite(elapsed) || elapsed <= 0) return;
-    self.playbackFrame = self.currentDocument.document->playbackFrame(_playbackFrame.progress + MIN(elapsed, 0.15) * self.playbackRate);
+    const double progress = _playbackFrame.progress + MIN(elapsed, 0.15) * self.playbackRate;
+    if (progress < _playbackFrame.nextProgress) { _playbackFrame.progress = progress; return; }
+    self.playbackFrame = self.currentDocument.document->playbackFrame(progress, -1, false);
     if (_playbackFrame.complete && self.pendingUpdate) {
         MarklineDocument *next = self.pendingUpdate.document;
         const int offset = _playbackFrame.sourceEnd;
@@ -181,8 +181,14 @@ static char MarklinePlaybackViewportContext;
         [self installDocument:next resumeSource:INT_MAX];
         return;
     }
-    if (self.currentDocument) self.playbackFrame = self.currentDocument.document->playbackFrame(INFINITY);
+    if (self.currentDocument) self.playbackFrame = self.currentDocument.document->playbackFrame(INFINITY, -1, false);
     [self updatePresentation];
+}
+
+- (NSString *)accessibilityLabel {
+    if (!self.playbackEnabled || !self.isPlaying) return nil;
+    const auto frame = self.currentDocument.document->playbackFrame(_playbackFrame.progress);
+    return [[NSString alloc] initWithBytes:frame.text.data() length:frame.text.size() encoding:NSUTF8StringEncoding] ?: @"";
 }
 
 - (void)updatePresentation {
@@ -191,7 +197,7 @@ static char MarklinePlaybackViewportContext;
     self.contentView.userInteractionEnabled = !revealing;
     self.contentView.accessibilityElementsHidden = revealing;
     self.isAccessibilityElement = revealing;
-    self.accessibilityLabel = revealing ? ([[NSString alloc] initWithBytes:_playbackFrame.text.data() length:_playbackFrame.text.size() encoding:NSUTF8StringEncoding] ?: @"") : nil;
+
     if (revealing) {
         if (!self.revealMask) self.revealMask = [CAShapeLayer layer];
         CGMutablePathRef path = CGPathCreateMutable();

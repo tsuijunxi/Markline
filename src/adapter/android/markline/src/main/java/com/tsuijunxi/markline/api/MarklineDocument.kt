@@ -170,9 +170,9 @@ data class MarklineHeading(
 @Keep
 data class MarklineSummary(val text: String, val contentHeight: Float, val lineCount: Int, val truncated: Boolean)
 
-internal data class MarklinePlaybackFrame(val progress: Double = 0.0, val total: Double = 0.0,
+internal data class MarklinePlaybackFrame(var progress: Double = 0.0, val total: Double = 0.0,
     val height: Float = 0f, val sourceEnd: Int = 0, val complete: Boolean = true,
-    val text: String = "", val clips: DoubleArray = doubleArrayOf(), val rowTop: Float = 0f)
+    val text: String = "", val clips: DoubleArray = doubleArrayOf(), val rowTop: Float = 0f, val nextProgress: Double = Double.POSITIVE_INFINITY)
 
 /**
  * Owns a native publication until close(). Native access is serialized against close().
@@ -238,16 +238,19 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
     /** Optional worker-thread index preparation; does not parse or relayout. */
     @Synchronized fun preparePlayback(): Boolean = nativePtr != 0L && nPreparePlayback(nativePtr)
 
+    @Synchronized internal fun isSourceAppendOf(previous: MarklineDocument): Boolean =
+        nativePtr != 0L && nSourceExtends(nativePtr, previous.nativePtr)
+
     @Synchronized internal fun sourceContent(): String = if (nativePtr != 0L) nGetSourceContent(nativePtr).orEmpty() else ""
 
     @Synchronized internal fun presentationSourceEnd(): Long = if (nativePtr != 0L) nGetPresentationSourceEnd(nativePtr) else -1L
 
-    @Synchronized internal fun playbackFrame(progress: Double, resumeSource: Int = -1): MarklinePlaybackFrame {
-        val map = if (nativePtr != 0L) nGetPlaybackFrame(nativePtr, progress, resumeSource) else null
+    @Synchronized internal fun playbackFrame(progress: Double, resumeSource: Int = -1, includeText: Boolean = true): MarklinePlaybackFrame {
+        val map = if (nativePtr != 0L) nGetPlaybackFrame(nativePtr, progress, resumeSource, includeText) else null
         return MarklinePlaybackFrame((map?.get("progress") as? Double) ?: 0.0, (map?.get("total") as? Double) ?: 0.0,
             (map?.get("height") as? Float) ?: 0f, (map?.get("sourceEnd") as? Int) ?: 0,
             (map?.get("complete") as? Boolean) ?: true, (map?.get("text") as? String).orEmpty(),
-            (map?.get("clips") as? DoubleArray) ?: doubleArrayOf(), (map?.get("rowTop") as? Float) ?: 0f)
+            (map?.get("clips") as? DoubleArray) ?: doubleArrayOf(), (map?.get("rowTop") as? Float) ?: 0f, (map?.get("nextProgress") as? Double) ?: Double.POSITIVE_INFINITY)
     }
 
     @Synchronized internal fun paintDamageFrom(previous: MarklineDocument?): RectF? {
@@ -477,7 +480,8 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
 
         private external fun nGetSummary(ptr: Long, lineLimit: Int): HashMap<String, Any>?
 
-        private external fun nGetPlaybackFrame(ptr: Long, progress: Double, resumeSource: Int): HashMap<String, Any>?
+        private external fun nSourceExtends(ptr: Long, previous: Long): Boolean
+        private external fun nGetPlaybackFrame(ptr: Long, progress: Double, resumeSource: Int, includeText: Boolean): HashMap<String, Any>?
 
         private external fun nPreparePlayback(ptr: Long): Boolean
 

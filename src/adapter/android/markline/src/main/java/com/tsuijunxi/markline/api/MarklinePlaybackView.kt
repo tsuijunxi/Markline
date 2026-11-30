@@ -20,6 +20,7 @@ import android.view.MotionEvent
 import android.view.Choreographer
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.native_.utils.screenDensity
@@ -68,7 +69,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
             contentView.cancelSelection()
             contentView.clearSearchHighlights()
             if (!value) showAll() else {
-                frame = current?.playbackFrame(0.0) ?: MarklinePlaybackFrame()
+                frame = current?.playbackFrame(0.0, includeText = false) ?: MarklinePlaybackFrame()
                 updatePresentation()
             }
         }
@@ -92,16 +93,19 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     init {
         clipChildren = true
         addView(contentView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        contentView.willRebuildHandler = { if (isPlaying || pending != null) showAll() }
         contentView.documentBoundHandler = { rebuilt ->
             val previous = current
             if (previous != null && previous !== rebuilt) {
+                val wasPlaying = isPlaying
+                val source = frame.sourceEnd
+                val visibleHeight = displayHeight
                 val owned = currentOwned
                 current = rebuilt
                 currentOwned = false // The inner view owns its accepted relayout result.
                 if (owned) previous.close()
-                frame = MarklinePlaybackFrame()
-                minimumPlaybackHeight = 0f
+                minimumPlaybackHeight = if (wasPlaying) min(visibleHeight, rebuilt.getHeight().toFloat()) else 0f
+                frame = rebuilt.playbackFrame(if (playbackEnabled && wasPlaying) 0.0 else Double.POSITIVE_INFINITY,
+                    if (wasPlaying) source else -1, false)
                 updatePresentation()
             }
         }
@@ -130,7 +134,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         lastRevision = update.revision
         completionNotified = false
         sourceFinished = update.final
-        val append = current?.let { next.sourceContent().startsWith(it.sourceContent()) } ?: false
+        val append = current?.let { next.isSourceAppendOf(it) } ?: false
         if (replacingContent || !append || current == null) {
             discardPending(next)
             installDocument(next, true)
@@ -156,7 +160,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         contentView.summaryLineLimit = 0
         contentView.bindMarklineDocument(document)
         if (previous !== document && previousOwned) previous?.close()
-        frame = document.playbackFrame(if (playbackEnabled) 0.0 else Double.POSITIVE_INFINITY, source)
+        frame = document.playbackFrame(if (playbackEnabled) 0.0 else Double.POSITIVE_INFINITY, source, false)
         updatePresentation()
     }
 
@@ -168,7 +172,9 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     internal fun advancePlayback(elapsed: Double) {
         requireMainThread()
         if (!playbackEnabled || playbackPaused || !isPlaying || !elapsed.isFinite() || elapsed <= 0) { updateClock(); return }
-        frame = current?.playbackFrame(frame.progress + min(elapsed, 0.15) * playbackRate) ?: MarklinePlaybackFrame()
+        val progress = frame.progress + min(elapsed, 0.15) * playbackRate
+        if (progress < frame.nextProgress) { frame.progress = progress; updateClock(); return }
+        frame = current?.playbackFrame(progress, includeText = false) ?: MarklinePlaybackFrame()
         val next = pending?.document
         if (frame.complete && next != null) {
             val offset = frame.sourceEnd
@@ -182,16 +188,19 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         requireMainThread()
         stopClock()
         pending?.document?.let { pending = null; installDocument(it, true, Int.MAX_VALUE); return }
-        frame = current?.playbackFrame(Double.POSITIVE_INFINITY) ?: MarklinePlaybackFrame()
+        frame = current?.playbackFrame(Double.POSITIVE_INFINITY, includeText = false) ?: MarklinePlaybackFrame()
         updatePresentation()
     }
+
+    override fun getContentDescription(): CharSequence? =
+        if (playbackEnabled && isPlaying) current?.playbackFrame(frame.progress)?.text else null
 
     private fun updatePresentation() {
         val revealing = playbackEnabled && isPlaying
         contentView.isEnabled = !revealing
         contentView.importantForAccessibility = if (revealing) IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else IMPORTANT_FOR_ACCESSIBILITY_AUTO
         importantForAccessibility = if (revealing) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
-        contentDescription = if (revealing) frame.text else null
+        if (revealing) sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         revealPath.reset()
         val clips = frame.clips
         for (i in clips.indices step 4) revealPath.addRect((clips[i] * screenDensity).toFloat(), (clips[i + 1] * screenDensity).toFloat(),

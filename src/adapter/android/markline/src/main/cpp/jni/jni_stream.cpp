@@ -94,7 +94,9 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineSt
 }
 extern "C" JNIEXPORT jstring JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nDocumentContent(JNIEnv* env, jobject, jlong handle) {
     const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
-    return md::JNIValueBridge::toJavaString(env, document ? document->getSourceContent() : std::string());
+    const auto publication = document ? document->publicationSnapshot() : nullptr;
+    const std::string emptySource;
+    return md::JNIValueBridge::toJavaString(env, publication ? publication->sourceContent : emptySource);
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nRecommendedCoalescingDelayMilliseconds(JNIEnv*, jobject, jlong handle) {
     const std::shared_ptr<md::AndroidStreamRenderState> stream = md::AndroidStreamHandleRegistry::acquire(handle);

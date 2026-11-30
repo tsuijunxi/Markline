@@ -103,7 +103,7 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
     return plan;
 }
 
-PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource) const {
+PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includeText) const {
     PlaybackFrame result;
     result.total = units_.empty() ? 0.0 : units_.back().end;
     if (!std::isfinite(progress)) progress = progress > 0 ? result.total : 0.0;
@@ -117,17 +117,18 @@ PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource) const {
     result.complete = result.progress >= result.total;
     if (result.complete) {
         result.contentHeight = height_;
-        result.text = text_;
+        if (includeText) result.text = text_;
         result.sourceEnd = units_.empty() ? 0 : units_.back().sourceEnd;
         result.clips.push_back({0, 0, width_, height_});
         return result;
     }
     const auto next = std::upper_bound(units_.begin(), units_.end(), result.progress, [](double value, const Unit& unit) { return value < unit.end; });
+    result.nextProgress = next == units_.end() ? result.total : next->end;
     if (next == units_.begin()) return result;
     const auto& last = *(next - 1);
     result.sourceEnd = last.sourceEnd;
     result.rowTop = last.rowTop;
-    result.text = text_.substr(0, last.textEnd);
+    if (includeText) result.text = text_.substr(0, last.textEnd);
     result.contentHeight = last.rowBottom;
     if (next == units_.end() || next->rowStart != last.rowStart || last.wholeRow) {
         result.clips.push_back({0, 0, width_, result.contentHeight});

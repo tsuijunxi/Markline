@@ -100,29 +100,34 @@ class MarklinePlaybackTest {
             }
         }
     }
-    @Test fun independentRelayoutFlushesPendingAndTracksTheNewHeight() {
+    @Test fun independentRelayoutPreservesProgressAndPendingRevision() {
         val first = build("First")
         val latest = build("First latest content repeated long enough to occupy several lines before the end.")
-        val oldHeight = latest.getHeight().toFloat()
         lateinit var view: MarklinePlaybackView
         val done = java.util.concurrent.CountDownLatch(1)
         var adopted = false
         main {
             view = MarklinePlaybackView(context); view.playbackEnabled = true
             view.applyStreamUpdate(update(first, 1)); paint(view)
+            view.advancePlayback(0.02)
             view.applyStreamUpdate(update(latest, 2, true))
             val param = MarklineParam("ignored", MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(30f, TypedValue.COMPLEX_UNIT_DIP))
             view.contentView.updateAppearance(param) { adopted = it; done.countDown() }
         }
         assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS)); assertTrue(adopted)
         main {
-            assertFalse(view.isPlaying); assertTrue(view.isPlaybackComplete); assertTrue(view.displayHeight > oldHeight)
-            assertEquals(0L, first.getDocumentGeneration()); assertEquals(0L, latest.getDocumentGeneration())
+            assertTrue(view.isPlaying); assertFalse(view.isPlaybackComplete)
+            assertEquals(0L, first.getDocumentGeneration())
+            assertTrue(latest.getDocumentGeneration() != 0L)
             val field = MarklineView::class.java.getDeclaredField("document").apply { isAccessible = true }
             val rebuilt = field.get(view.contentView) as MarklineDocument
-            assertEquals(view.displayHeight, rebuilt.getHeight().toFloat(), 0.01f)
-            assertTrue(rebuilt.sourceContent().contains("latest content"))
-            view.release(); assertEquals(0L, rebuilt.getDocumentGeneration())
+            assertEquals("First", rebuilt.sourceContent())
+            assertEquals("F", view.contentDescription.toString())
+            repeat(200) { view.advancePlayback(0.15) }
+            assertTrue(view.isPlaybackComplete)
+            assertEquals(latest.getHeight().toFloat(), view.displayHeight, 0.01f)
+            view.release()
+            assertEquals(0L, rebuilt.getDocumentGeneration()); assertEquals(0L, latest.getDocumentGeneration())
         }
     }
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()

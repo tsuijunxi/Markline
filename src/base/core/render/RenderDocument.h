@@ -33,16 +33,24 @@ namespace md {
 class RenderDocument final {
 public:
     struct PublishedRenderDocument {
+    private:
+        friend class RenderDocument;
+        std::shared_ptr<const std::string> rawStorage_;
+        std::shared_ptr<const std::string> sourceStorage_;
+    public:
+        PublishedRenderDocument(std::shared_ptr<const RenderTree> tree, std::shared_ptr<const RenderPlan> plan,
+            std::shared_ptr<const BlockContainerRenderPlanSplit> containers, std::shared_ptr<const std::string> raw,
+            std::shared_ptr<const std::string> source, size_t sourceEnd);
         /// Read-only layout tree used to derive all geometry in this publication.
         std::shared_ptr<const RenderTree> tree;
         /// Complete drawing commands from the same tree.
         std::shared_ptr<const RenderPlan> plan;
         /// Optional main/overflow/pinned drawing split; null when no hosts are needed.
         std::shared_ptr<const BlockContainerRenderPlanSplit> blockContainers;
-        /// Published visible text without Markdown delimiters.
-        std::string rawContent;
-        /// Full original Markdown, including any suffix held back from display.
-        std::string sourceContent;
+        /// Published visible text without Markdown delimiters; retain this snapshot while borrowing.
+        const std::string& rawContent;
+        /// Full original Markdown, including any suffix held back from display; owned by this snapshot.
+        const std::string& sourceContent;
         /// Exclusive UTF-8 display boundary; npos means unrestricted source.
         size_t presentationSourceEnd = std::string::npos;
     };
@@ -65,8 +73,8 @@ private:
     mutable std::shared_ptr<const SelectionResolver> selectionResolver_;
     std::shared_ptr<const SelectionResolver> selectionResolverFor(const std::shared_ptr<const PublishedRenderDocument>& publication) const;
     bool publishRenderDocument(const std::shared_ptr<const RenderPlan>& plan, const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics, std::string* rejectionReason);
-    std::string pendingRawContent_;
-    std::string pendingSourceContent_;
+    std::shared_ptr<const std::string> pendingRawContent_;
+    std::shared_ptr<const std::string> pendingSourceContent_;
     size_t pendingPresentationSourceEnd_ = std::string::npos;
     mutable EventDispatcher eventDispatcher_;
     mutable SelectionController selectionController_;
@@ -84,6 +92,8 @@ public:
     std::string getRawContent() const;
     /// Original Markdown source, including any suffix not yet published as visible content.
     std::string getSourceContent() const;
+    // Compares retained source snapshots without materializing either full string.
+    bool sourceExtends(const RenderDocument& previous) const;
     // -1 means the full source is visible. Otherwise this is a UTF-8 byte boundary.
     int64_t getPresentationSourceEnd() const;
     /// Visible headings and anchors from the captured publication.
@@ -92,8 +102,8 @@ public:
     std::vector<SelectionSnapshot> findText(const std::string& query, bool caseSensitive = true, size_t limit = 1000) const;
     /// Computes an attachment-aware preview; zero lineLimit leaves the document untruncated.
     TextSummary summarize(size_t lineLimit) const;
-    /// Queries immutable reveal geometry at weighted progress; resumeSource is a UTF-8 source byte offset.
-    PlaybackFrame playbackFrame(double progress, int resumeSource = -1) const;
+    /// Queries immutable reveal geometry; resumeSource is a UTF-8 byte offset, includeText=false skips prefix copying.
+    PlaybackFrame playbackFrame(double progress, int resumeSource = -1, bool includeText = true) const;
     
     // Stage text for the next commit; existing publications remain unchanged.
     void setRawContent(const std::string&);

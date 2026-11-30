@@ -19,6 +19,7 @@
 #include "ResourceSizing.h"
 #include "TextPublicationOutcome.h"
 
+#include <functional>
 #include <string>
 #include <memory>
 #include <cstdint>
@@ -155,6 +156,9 @@ struct RenderPlan {
     bool usesRenderTree = false;
     bool requiresFallback = false;
     RenderPlanValidationResult validate() const;
+    // Immutable publications cache validation and bounds; mutable copies fall back to scanning.
+    RenderPlanValidationResult validationForPaint() const;
+    size_t visitVisibleCommands(const FrameRect& clip, const std::function<void(const FrameRenderCommand&)>& visitor) const;
     bool empty() const;
     size_t commandCount() const;
     RenderPlanGlyphSummary retainedGlyphSummary() const;
@@ -168,6 +172,12 @@ struct RenderPlan {
     FramePublicationReceipt publicationReceipt;
     // Retained source identity for publishing paint and interaction data together.
     std::shared_ptr<const RenderSnapshot> sourceRenderSnapshot;
+private:
+    friend class RenderDocument;
+    struct PaintIndex;
+    mutable std::shared_ptr<const PaintIndex> paintIndex_;
+    void prepareForPainting(const RenderPlanValidationResult& validation) const;
+
 };
 
 class RenderCommandFactory final {

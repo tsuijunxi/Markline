@@ -175,6 +175,77 @@ RenderPlanValidationResult RenderPlan::validate() const {
     return {RenderPlanValidationStatus::Ready, "ready"};
 }
 
+// Built before publication, then read without mutation by drawing threads. The
+// owner address prevents a copied/mutated public RenderPlan from reusing this cache.
+struct RenderPlan::PaintIndex {
+    struct Node { FrameRect bounds; size_t begin = 0, end = 0, left = 0, right = 0; bool native = false; };
+    const RenderPlan* owner = nullptr;
+    RenderPlanValidationResult validation;
+    RenderPlanGlyphSummary glyphSummary;
+    std::vector<Node> nodes;
+};
+
+void RenderPlan::prepareForPainting(const RenderPlanValidationResult& validation) const {
+    if (!validation.ready()) return;
+    auto index = std::make_shared<PaintIndex>();
+    index->owner = this;
+    index->validation = validation;
+    index->glyphSummary = retainedGlyphSummary();
+    index->nodes.reserve((commands.size() + 7) / 8 * 4);
+    const auto build = [&](const auto& self, size_t begin, size_t end) -> size_t {
+        const size_t slot = index->nodes.size();
+        index->nodes.push_back({});
+        PaintIndex::Node node;
+        node.begin = begin; node.end = end;
+        if (end - begin <= 8) {
+            for (size_t i = begin; i < end; ++i) {
+                node.bounds = united(node.bounds, commands[i].paintBounds());
+                node.native = node.native || commands[i].type == FrameRenderCommandType::DrawCustomView;
+            }
+        } else {
+            const size_t middle = begin + (end - begin) / 2;
+            node.left = self(self, begin, middle); node.right = self(self, middle, end);
+            node.bounds = united(index->nodes[node.left].bounds, index->nodes[node.right].bounds);
+            node.native = index->nodes[node.left].native || index->nodes[node.right].native;
+        }
+        index->nodes[slot] = node;
+        return slot;
+    };
+    if (!commands.empty()) build(build, 0, commands.size());
+    paintIndex_ = std::move(index);
+}
+
+RenderPlanValidationResult RenderPlan::validationForPaint() const {
+    return paintIndex_ && paintIndex_->owner == this ? paintIndex_->validation : validate();
+}
+
+size_t RenderPlan::visitVisibleCommands(const FrameRect& clip, const std::function<void(const FrameRenderCommand&)>& visitor) const {
+    const auto intersects = [&](const FrameRect& rect) {
+        return clip.width > 0 && clip.height > 0 && rect.width > 0 && rect.height > 0 &&
+            rect.x < clip.x + clip.width && clip.x < rect.x + rect.width &&
+            rect.y < clip.y + clip.height && clip.y < rect.y + rect.height;
+    };
+    size_t visited = 0;
+    if (!paintIndex_ || paintIndex_->owner != this) {
+        for (const auto& command : commands) if (command.type == FrameRenderCommandType::DrawCustomView || intersects(command.paintBounds())) { visitor(command); ++visited; }
+        return visited;
+    }
+    const auto visit = [&](const auto& self, size_t slot) -> void {
+        const auto& node = paintIndex_->nodes[slot];
+        if (!node.native && !intersects(node.bounds)) return;
+        if (node.end - node.begin <= 8) {
+            for (size_t i = node.begin; i < node.end; ++i) {
+                const auto& command = commands[i];
+                if (command.type == FrameRenderCommandType::DrawCustomView || intersects(command.paintBounds())) { visitor(command); ++visited; }
+            }
+            return;
+        }
+        self(self, node.left); self(self, node.right);
+    };
+    if (!paintIndex_->nodes.empty()) visit(visit, 0);
+    return visited;
+}
+
 bool RenderPlan::empty() const {
     return commands.empty();
 }
@@ -184,6 +255,7 @@ size_t RenderPlan::commandCount() const {
 }
 
 RenderPlanGlyphSummary RenderPlan::retainedGlyphSummary() const {
+    if (paintIndex_ && paintIndex_->owner == this) return paintIndex_->glyphSummary;
     RenderPlanGlyphSummary summary;
     for (const FrameRenderCommand& command : commands) {
         if (!command.payload.hasRetainedGlyphPayload()) continue;

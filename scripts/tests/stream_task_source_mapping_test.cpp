@@ -5,6 +5,8 @@
 #include "RenderNode.h"
 #include "RenderTree.h"
 #include <cmath>
+#include <chrono>
+#include "RenderPlan.h"
 #include <functional>
 #include "RenderDocumentBuilder.h"
 #include "StreamDocumentBuildContext.h"
@@ -234,7 +236,95 @@ void testStreamPresentationProgress() {
     std::cout << "stream presentation: growing paragraphs and late references pass with reuse on/off\n";
 }
 
+
+void testRenderHotPaths() {
+    auto build = builder();
+    std::string source;
+    for (int i = 0; i < 180; ++i) source += "Paragraph **fi** mixed text for viewport and playback checks.\n\n";
+    auto document = build->build(source);
+    require(document != nullptr, "hot-path document missing");
+    document->setSourceContent(source + "![", source.size());
+    require(document->commitRenderDocument(document->renderPlan(), document->getRenderTree()), "republication failed");
+    const auto snapshot = document->publicationSnapshot();
+    const auto plan = snapshot->plan;
+    md::RenderPlan scan = *plan; // Copies must discard the frozen owner's fast path.
+    const auto visible = [](const md::RenderPlan& value, const md::FrameRect& clip) {
+        std::vector<size_t> indices;
+        value.visitVisibleCommands(clip, [&](const md::FrameRenderCommand& command) {
+            indices.push_back(static_cast<size_t>(&command - value.commands.data()));
+        });
+        return indices;
+    };
+    for (double y : {-50., 0., 80., 400., 2000., 100000.}) {
+        for (double height : {0., 1., 300.}) {
+            const md::FrameRect clip{0, y, 320, height};
+            require(visible(*plan, clip) == visible(scan, clip), "indexed painting changed command order/overhang clipping");
+        }
+    }
+    require(scan.retainedGlyphSummary().glyphCount == plan->retainedGlyphSummary().glyphCount, "cached glyph summary differs");
+    scan.commands.clear();
+    require(scan.retainedGlyphSummary().commandCount == 0, "copied mutable plan trusted frozen glyph summary");
+    scan = *plan;
+    scan.commands.front().payload.fontSize = NAN;
+    require(!scan.validationForPaint().ready(), "copied mutable plan trusted frozen validation");
+    auto specialPlan = std::make_shared<md::RenderPlan>(*plan);
+    md::FrameRenderCommand native;
+    native.type = md::FrameRenderCommandType::DrawCustomView;
+    native.payload.rect = native.payload.visibleRect = {0, 1000000, 40, 40};
+    specialPlan->commands.insert(specialPlan->commands.begin() + 1, native);
+    specialPlan->commands.push_back(specialPlan->commands.front()); // Overlapping paint at the end must retain its order.
+    md::RenderDocument special;
+    require(special.commitRenderDocument(specialPlan, snapshot->tree), "special paint publication failed");
+    md::RenderPlan specialScan = *special.renderPlan();
+    for (const md::FrameRect testClip : {md::FrameRect{0, 0, 320, 300}, md::FrameRect{0, 0, 0, 0}}) {
+        const auto indexed = visible(*special.renderPlan(), testClip);
+        require(indexed == visible(specialScan, testClip), "native or overlapping paint order changed");
+        require(std::find(indexed.begin(), indexed.end(), 1) != indexed.end(), "offscreen native mounting command was culled");
+    }
+    scan = *plan;
+    const md::FrameRect clip{0, 2000, 320, 400};
+    volatile size_t sink = 0;
+    const auto measure = [&](const md::RenderPlan& value) {
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < 400; ++i) {
+            sink += value.validationForPaint().ready();
+            sink += value.retainedGlyphSummary().commandCount;
+            sink += value.visitVisibleCommands(clip, [&](const md::FrameRenderCommand&) { ++sink; });
+        }
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    const double fullMs = measure(scan), indexedMs = measure(*plan);
+    auto pending = document->withPendingSource(source + "![pending", source.size());
+    require(pending && pending->sourceExtends(*document) && !document->sourceExtends(*pending), "source append comparison incorrect");
+    const auto retained = pending->publicationSnapshot();
+    require(&retained->rawContent == &snapshot->rawContent, "source-only publication duplicated visible text");
+    document.reset(); pending.reset();
+    require(retained->sourceContent == source + "![pending" && snapshot->sourceContent == source + "![", "text backing lifetime lost");
+    auto playback = build->build("Read **fi** é 👨‍👩‍👧.\n\n```cpp\nint x = 1;\n```\n");
+    double progress = 0;
+    size_t units = 0;
+    while (true) {
+        const auto textFrame = playback->playbackFrame(progress);
+        const auto geometry = playback->playbackFrame(progress, -1, false);
+        require(geometry.text.empty() && geometry.sourceEnd == textFrame.sourceEnd &&
+            geometry.contentHeight == textFrame.contentHeight && geometry.clips.size() == textFrame.clips.size(), "geometry-only playback changed presentation");
+        for (size_t i = 0; i < geometry.clips.size(); ++i) {
+            const auto a = geometry.clips[i], b = textFrame.clips[i];
+            require(a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height, "playback clip differs");
+        }
+        if (geometry.complete) break;
+        require(geometry.nextProgress > progress, "playback boundary did not advance");
+        const auto idle = playback->playbackFrame((progress + geometry.nextProgress) / 2, -1, false);
+        require(idle.sourceEnd == geometry.sourceEnd && idle.clips.size() == geometry.clips.size(), "idle playback tick changed visible units");
+        progress = geometry.nextProgress;
+        require(++units < 1000, "playback did not terminate");
+    }
+    std::cout << "render hot paths: " << plan->commands.size() << " commands, 400 viewport queries: scan " << fullMs
+              << " ms / index " << indexedMs << " ms; shared text lifetime and " << units << " playback boundaries passed\n";
+}
+
 void testStreamTaskSourceMapping() {
+    testRenderHotPaths();
     testStreamPresentationProgress();
     size_t failed = 0;
     for (const auto& name : {"06-nested-tasks", "17-typescript"}) {

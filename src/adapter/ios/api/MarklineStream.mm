@@ -203,7 +203,8 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
             if (result.published()) {
                 MarklineDocument *document = [[MarklineDocument alloc] init];
                 document.document = result.document();
-                MarklineParam *param = copyParam(_baseParam, StreamValueBridge::string(result.document()->getSourceContent()));
+                const auto publication = result.document()->publicationSnapshot();
+                MarklineParam *param = copyParam(_baseParam, publication ? StreamValueBridge::string(publication->sourceContent) : @"");
                 param.presentationSourceEnd = result.document()->getPresentationSourceEnd();
                 document.param = param;
                 update.document = document;

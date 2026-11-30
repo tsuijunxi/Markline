@@ -20,6 +20,20 @@
 
 namespace md {
 
+namespace {
+std::shared_ptr<const std::string> emptyDocumentText() {
+    static const auto empty = std::make_shared<const std::string>();
+    return empty;
+}
+}
+
+RenderDocument::PublishedRenderDocument::PublishedRenderDocument(std::shared_ptr<const RenderTree> nextTree,
+    std::shared_ptr<const RenderPlan> nextPlan, std::shared_ptr<const BlockContainerRenderPlanSplit> containers,
+    std::shared_ptr<const std::string> raw, std::shared_ptr<const std::string> source, size_t sourceEnd)
+    : rawStorage_(raw ? std::move(raw) : emptyDocumentText()), sourceStorage_(source ? std::move(source) : emptyDocumentText()),
+      tree(std::move(nextTree)), plan(std::move(nextPlan)), blockContainers(std::move(containers)),
+      rawContent(*rawStorage_), sourceContent(*sourceStorage_), presentationSourceEnd(sourceEnd) {}
+
 bool RenderDocument::directPlanGeometry(const std::shared_ptr<const RenderPlan>& plan, double& width, double& height) {
     if (!plan || !plan->validate().ready()) return false;
     width = 0.0;
@@ -74,9 +88,9 @@ std::shared_ptr<RenderDocument> RenderDocument::withPendingSource(const std::str
         presentationSourceEnd >= source.size() || publication->sourceContent.size() < presentationSourceEnd ||
         source.compare(0, presentationSourceEnd, publication->sourceContent, 0, presentationSourceEnd) != 0) return {};
     auto document = std::make_shared<RenderDocument>();
-    document->publishedDocument = std::make_shared<const PublishedRenderDocument>(PublishedRenderDocument{publication->tree, publication->plan, publication->blockContainers, publication->rawContent, source, presentationSourceEnd});
-    document->pendingRawContent_ = publication->rawContent;
-    document->pendingSourceContent_ = source;
+    document->publishedDocument = std::make_shared<const PublishedRenderDocument>(PublishedRenderDocument{publication->tree, publication->plan, publication->blockContainers, publication->rawStorage_, std::make_shared<const std::string>(source), presentationSourceEnd});
+    document->pendingRawContent_ = document->publishedDocument->rawStorage_;
+    document->pendingSourceContent_ = document->publishedDocument->sourceStorage_;
     document->pendingPresentationSourceEnd_ = presentationSourceEnd;
     return document;
 }
@@ -134,12 +148,20 @@ bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPla
     if (!publishedPlan) return reject("render-plan-missing");
     const DiagnosticTimer validationTimer;
     const RenderPlanValidationResult validation = publishedPlan->validate();
+    if (validation.ready()) publishedPlan->prepareForPainting(validation);
     if (metrics) metrics->planValidationNanoseconds += validationTimer.elapsedNanoseconds();
-    const DiagnosticTimer blockContainerTimer;
     if (!validation.ready()) return reject(validation.machineReason);
+    const DiagnosticTimer blockContainerTimer;
 
     std::shared_ptr<const BlockContainerRenderPlanSplit> publishedBlockContainers;
-    if (!publishedPlan->blockContainerPlacements.empty()) publishedBlockContainers = std::make_shared<const BlockContainerRenderPlanSplit>(BlockContainerPlanner::split(*publishedPlan));
+    if (!publishedPlan->blockContainerPlacements.empty()) {
+        publishedBlockContainers = std::make_shared<const BlockContainerRenderPlanSplit>(BlockContainerPlanner::split(*publishedPlan));
+        publishedBlockContainers->mainPlan.prepareForPainting(publishedBlockContainers->mainPlan.validate());
+        for (const auto& host : publishedBlockContainers->containers) {
+            host.renderPlan.prepareForPainting(host.renderPlan.validate());
+            host.pinnedPlan.prepareForPainting(host.pinnedPlan.validate());
+        }
+    }
 
     const DiagnosticTimer swapTimer;
     if (metrics) {
@@ -255,12 +277,21 @@ DefaultActionDecision RenderDocument::completeActivateEvent(const ActivateEvent&
 
 std::string RenderDocument::getRawContent() const {
     std::lock_guard<std::mutex> lock(publicationMutex);
-    return publishedDocument ? publishedDocument->rawContent : pendingRawContent_;
+    return publishedDocument ? publishedDocument->rawContent : (pendingRawContent_ ? *pendingRawContent_ : std::string());
 }
 
 std::string RenderDocument::getSourceContent() const {
     std::lock_guard<std::mutex> lock(publicationMutex);
-    return publishedDocument ? publishedDocument->sourceContent : pendingSourceContent_;
+    return publishedDocument ? publishedDocument->sourceContent : (pendingSourceContent_ ? *pendingSourceContent_ : std::string());
+}
+
+bool RenderDocument::sourceExtends(const RenderDocument& previous) const {
+    const auto before = previous.publicationSnapshot();
+    const auto next = publicationSnapshot();
+    if (!before || !next) return false;
+    const auto& source = next->sourceContent;
+    const auto& prefix = before->sourceContent;
+    return source.size() >= prefix.size() && source.compare(0, prefix.size(), prefix) == 0;
 }
 
 int64_t RenderDocument::getPresentationSourceEnd() const {
@@ -271,12 +302,12 @@ int64_t RenderDocument::getPresentationSourceEnd() const {
 
 void RenderDocument::setRawContent(const std::string& content) {
     std::lock_guard<std::mutex> lock(publicationMutex);
-    pendingRawContent_ = content;
+    pendingRawContent_ = std::make_shared<const std::string>(content);
 }
 
 void RenderDocument::setSourceContent(const std::string& content, size_t presentationSourceEnd) {
     std::lock_guard<std::mutex> lock(publicationMutex);
-    pendingSourceContent_ = content;
+    pendingSourceContent_ = std::make_shared<const std::string>(content);
     pendingPresentationSourceEnd_ = presentationSourceEnd < content.size() ? presentationSourceEnd : std::string::npos;
 }
 
@@ -302,7 +333,7 @@ TextSummary RenderDocument::summarize(size_t lineLimit) const {
     return publication && publication->tree ? SelectionResolver::summarize(*publication->tree->renderSnapshot(), publication->sourceContent, lineLimit) : TextSummary();
 }
 
-PlaybackFrame RenderDocument::playbackFrame(double progress, int resumeSource) const {
+PlaybackFrame RenderDocument::playbackFrame(double progress, int resumeSource, bool includeText) const {
     const auto publication = publicationSnapshot();
     if (!publication || !publication->tree) return {};
     std::lock_guard<std::mutex> lock(playbackMutex_);
@@ -310,7 +341,7 @@ PlaybackFrame RenderDocument::playbackFrame(double progress, int resumeSource) c
         playbackPlan_ = PlaybackPlan::build(*publication->tree->renderSnapshot());
         playbackPublication_ = publication;
     }
-    return playbackPlan_.frame(progress, resumeSource);
+    return playbackPlan_.frame(progress, resumeSource, includeText);
 }
 
 AccessibilitySnapshot RenderDocument::getAccessibilitySnapshot() const {

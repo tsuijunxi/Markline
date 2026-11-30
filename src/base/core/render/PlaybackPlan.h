@@ -11,6 +11,7 @@
 #include "RenderTypes.h"
 
 #include <string>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -21,6 +22,8 @@ class RenderSnapshot;
 struct PlaybackFrame {
     double progress = 0.0;
     double total = 0.0;
+    // Progress of the next visible unit; infinity once complete.
+    double nextProgress = std::numeric_limits<double>::infinity();
     double contentHeight = 0.0;
     double rowTop = 0.0;
     int sourceEnd = 0;
@@ -33,7 +36,8 @@ struct PlaybackFrame {
 class PlaybackPlan final {
 public:
     static PlaybackPlan build(const RenderSnapshot& layout);
-    PlaybackFrame frame(double progress, int resumeSource = -1) const;
+    // Geometry-only queries skip the visible-prefix string allocation.
+    PlaybackFrame frame(double progress, int resumeSource = -1, bool includeText = true) const;
 private:
     struct Unit {
         FrameRect rect;

@@ -466,7 +466,9 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     _document = document.document;
     [self clearSearchHighlights];
     const auto nextPlan = _document->getMainRenderPlan();
-    const std::string source = _document->getSourceContent();
+    const auto publication = _document->publicationSnapshot();
+    const std::string emptySource;
+    const std::string& source = publication ? publication->sourceContent : emptySource;
     nextParam.content = [[NSString alloc] initWithBytes:source.data() length:source.size() encoding:NSUTF8StringEncoding] ?: @"";
     nextParam.presentationSourceEnd = _document->getPresentationSourceEnd();
     _param = nextParam;
@@ -547,7 +549,9 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     self.requestedRelayoutWidth = width;
     const std::shared_ptr<md::RenderDocument> sourceDocument = _document;
     MarklineParam *nextParam = [param copy];
-    const std::string source = sourceDocument->getSourceContent();
+    const auto publication = sourceDocument->publicationSnapshot();
+    const std::string emptySource;
+    const std::string& source = publication ? publication->sourceContent : emptySource;
     nextParam.content = [[NSString alloc] initWithBytes:source.data() length:source.size() encoding:NSUTF8StringEncoding] ?: self.param.content;
     nextParam.presentationSourceEnd = sourceDocument->getPresentationSourceEnd();
     __weak MarklineView *weakSelf = self;

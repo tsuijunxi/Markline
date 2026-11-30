@@ -417,15 +417,16 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
     return md::AndroidEventBridge::findText(env, handle, query, caseSensitive == JNI_TRUE, limit);
 }
 
-extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPlaybackFrame(JNIEnv* env, jobject, jlong handle, jdouble progress, jint resumeSource) {
+extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPlaybackFrame(JNIEnv* env, jobject, jlong handle, jdouble progress, jint resumeSource, jboolean includeText) {
     const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
-    const auto frame = document ? document->playbackFrame(progress, resumeSource) : md::PlaybackFrame();
+    const auto frame = document ? document->playbackFrame(progress, resumeSource, includeText == JNI_TRUE) : md::PlaybackFrame();
     const auto& bindings = md::JNIRuntime::bindings().map;
     md::JniScopedLocalRef<jobject> map(env, env->NewObject(bindings.type, bindings.construct));
     if (!map.get()) return nullptr;
     const md::JNIMapWriter writer(env, map.get());
     writer.putDouble("progress", frame.progress);
     writer.putDouble("total", frame.total);
+    writer.putDouble("nextProgress", frame.nextProgress);
     writer.putFloat("height", static_cast<float>(frame.contentHeight));
     writer.putFloat("rowTop", static_cast<float>(frame.rowTop));
     writer.putInt("sourceEnd", frame.sourceEnd);
@@ -444,9 +445,17 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineDo
     return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nSourceExtends(JNIEnv*, jobject, jlong handle, jlong previousHandle) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    const auto previous = md::AndroidDocumentHandleRegistry::acquire(previousHandle);
+    return document && previous && document->sourceExtends(*previous) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetSourceContent(JNIEnv* env, jobject, jlong handle) {
     const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
-    return md::JNIValueBridge::toJavaString(env, document ? document->getSourceContent() : std::string());
+    const auto publication = document ? document->publicationSnapshot() : nullptr;
+    const std::string emptySource;
+    return md::JNIValueBridge::toJavaString(env, publication ? publication->sourceContent : emptySource);
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPresentationSourceEnd(JNIEnv*, jobject, jlong handle) {

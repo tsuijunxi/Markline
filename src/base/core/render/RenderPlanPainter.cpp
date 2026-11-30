@@ -321,7 +321,7 @@ RenderPlanPaintResult RenderPlanPainter::paint() {
     result_ = {};
     result_.mode = mode_;
     result_.totalCommands = plan_.commands.size();
-    const RenderPlanValidationResult validation = plan_.validate();
+    const RenderPlanValidationResult validation = plan_.validationForPaint();
     result_.usedFallback = validation.status == RenderPlanValidationStatus::FallbackRequired || plan_.publicationOutcome == TextPublicationOutcome::Fallback;
     result_.publicationOutcome = plan_.publicationOutcome;
     result_.stableLineReady = validation.ready();
@@ -333,18 +333,11 @@ RenderPlanPaintResult RenderPlanPainter::paint() {
         return result_;
     }
     
-    for (const FrameRenderCommand& command : plan_.commands) {
-        // Mounting native children is a document transaction, not a pixel update.
-        if (hasClip_ && command.type != FrameRenderCommandType::DrawCustomView) {
-            const FrameRect bounds = command.paintBounds();
-            if (clip_.width <= 0.0 || clip_.height <= 0.0 || bounds.width <= 0.0 || bounds.height <= 0.0 ||
-                bounds.x + bounds.width <= clip_.x || clip_.x + clip_.width <= bounds.x ||
-                bounds.y + bounds.height <= clip_.y || clip_.y + clip_.height <= bounds.y) {
-                ++result_.culledCommands;
-                continue;
-            }
-        }
-        paintCommand(command);
+    if (hasClip_) {
+        const size_t visible = plan_.visitVisibleCommands(clip_, [this](const FrameRenderCommand& command) { paintCommand(command); });
+        result_.culledCommands = plan_.commands.size() - visible;
+    } else {
+        for (const FrameRenderCommand& command : plan_.commands) paintCommand(command);
     }
     return result_;
 }
