@@ -30,9 +30,9 @@ Select across this paragraph from plain text into [an inline link](https://examp
 The goal is not full editing yet; the sample exists so selection handles, accessibility actions, and copied ranges can be inspected manually.</string>
 	<string>## Image And Resource Fixture
 
-Below is an image with alt text and a stable example URL. It should produce an image payload, placeholder sizing, async resource scheduling, and fallback behavior if loading fails.
+Below is a small Markdown icon with alt text and a working HTTPS image URL. It exercises placeholder sizing and asynchronous image loading.
 
-![Markline sample image](https://example.com/assets/markline-sample.png)
+![Markdown icon](https://raw.githubusercontent.com/github/explore/main/topics/markdown/markdown.png)
 
 The renderer should preserve surrounding text layout before and after the image resolves.</string>
 	<string>## Table Fixture
@@ -111,9 +111,9 @@ Thai line break fixture: ภาษาไทยภาษาไทยภาษา�
 Emoji and variation selectors: text ❤️ emoji, keycap 1️⃣, family 👨‍👩‍👧‍👦, flags 🇨🇳 🇺🇸, skin tone 👍🏽.</string>
 	<string>## Resource Failure And Retry Fixture
 
-This image intentionally uses a stable example URL so host apps can simulate success, timeout, retry, cancellation, and fallback behavior without private data.
+This small Tux image should load successfully. Host apps can still simulate timeout, retry, cancellation, and fallback by replacing the sample image loader.
 
-![Retry fixture image](https://example.com/assets/retry-fixture.png)
+![Tux image](https://www.markdownguide.org/assets/images/tux.png)
 
 Expected behavior:
 
@@ -197,16 +197,16 @@ Start at the default width, scroll halfway, then change width and font scale rep
 
 While the page is rebuilding, trigger the image resource below several times. A newer document generation must win; stale layout, selection, accessibility, and resource callbacks must not repaint the old frame.
 
-![Generation race fixture](https://example.com/assets/generation-race.png)
+![Markdown Guide preview](https://www.markdownguide.org/assets/images/markdown-guide-og.jpg)
 
 Check hit testing, caret rectangles, selection rectangles, event delivery count, accessibility order, and scroll position after each resize.</string>
 	<string>## Interaction: Resource And Recovery Soak
 
-This page combines successful and intentionally failing resources.
+This page combines two working image resources. To inspect failure and recovery, simulate an error in the host image loader, then retry the same image.
 
-![Successful resource](https://example.com/assets/success.png)
+![Markdown Guide preview](https://www.markdownguide.org/assets/images/markdown-guide-og.jpg)
 
-![Retry resource](https://example.com/assets/retry.png)
+![Tux retry image](https://www.markdownguide.org/assets/images/tux.png)
 
 The surrounding paragraphs must remain visible while resources load, fail, retry, cancel, and resolve out of order. Repeat navigation into this page and back to exercise lifecycle release, cache invalidation, and renderer fallback without leaked handles or duplicate events.</string>
 	<string>## Code Block Corpus
@@ -289,30 +289,30 @@ This line is intentionally long enough to exercise horizontal overflow and soft-
 </string>
 	<string>## 图片嵌套：正文与引用
 
-同一张大图分别放在正文、一级引用和二级引用中。当前按文档宽度计算图片尺寸；观察引用缩进后，图片右边缘是否超过正文边界。
+同一张 Markdown Guide 预览图分别放在正文、一级引用和二级引用中，均声明为 960 × 640；观察引用缩进后，图片右边缘是否超过正文边界。
 
 ### 文档正文
 
-&lt;img src=&quot;https://www.markdownguide.org/assets/images/san-juan-mountains.jpg&quot; alt=&quot;正文山景&quot; width=&quot;960&quot; height=&quot;640&quot; /&gt;
+&lt;img src=&quot;https://www.markdownguide.org/assets/images/markdown-guide-og.jpg&quot; alt=&quot;正文预览图&quot; width=&quot;960&quot; height=&quot;640&quot; /&gt;
 
 ### 一级引用
 
 &gt; 引用中的大图：
 &gt;
-&gt; &lt;img src=&quot;https://www.markdownguide.org/assets/images/san-juan-mountains.jpg&quot; alt=&quot;一级引用山景&quot; width=&quot;960&quot; height=&quot;640&quot; /&gt;
+&gt; &lt;img src=&quot;https://www.markdownguide.org/assets/images/markdown-guide-og.jpg&quot; alt=&quot;一级引用预览图&quot; width=&quot;960&quot; height=&quot;640&quot; /&gt;
 
 ### 二级引用
 
 &gt; &gt; 再增加一层缩进：
 &gt; &gt;
-&gt; &gt; &lt;img src=&quot;https://www.markdownguide.org/assets/images/san-juan-mountains.jpg&quot; alt=&quot;二级引用山景&quot; width=&quot;960&quot; height=&quot;640&quot; /&gt;</string>
+&gt; &gt; &lt;img src=&quot;https://www.markdownguide.org/assets/images/markdown-guide-og.jpg&quot; alt=&quot;二级引用预览图&quot; width=&quot;960&quot; height=&quot;640&quot; /&gt;</string>
 	<string>## 图片嵌套：表格缩略图
 
 图片明确声明为 90 × 60。它应保留缩略图尺寸，不因为单元格有剩余空间就自动放大。
 
 | 图片 | 说明 |
 | --- | --- |
-| &lt;img src=&quot;https://www.markdownguide.org/assets/images/san-juan-mountains.jpg&quot; alt=&quot;表格山景缩略图&quot; width=&quot;90&quot; height=&quot;60&quot; /&gt; | 山景缩略图 |
+| &lt;img src=&quot;https://www.markdownguide.org/assets/images/markdown-guide-og.jpg&quot; alt=&quot;表格预览缩略图&quot; width=&quot;90&quot; height=&quot;60&quot; /&gt; | 预览缩略图 |
 | 普通文字 | 对照行高和单元格边界 |</string>
 	<string>## 图片嵌套：表格大图
 
@@ -320,7 +320,7 @@ This line is intentionally long enough to exercise horizontal overflow and soft-
 
 | 图片 | 说明 |
 | --- | --- |
-| &lt;img src=&quot;https://www.markdownguide.org/assets/images/san-juan-mountains.jpg&quot; alt=&quot;表格大图&quot; width=&quot;960&quot; height=&quot;640&quot; /&gt; | 大图占用完整图片列 |
+| &lt;img src=&quot;https://www.markdownguide.org/assets/images/markdown-guide-og.jpg&quot; alt=&quot;表格大图&quot; width=&quot;960&quot; height=&quot;640&quot; /&gt; | 大图占用完整图片列 |
 | 普通文字 | 表格内容宽度可以超过视窗 |</string>
 	<string>&lt;b&gt;123&lt;i&gt;456&lt;/i&gt;&lt;/b&gt;789</string>
 	<string>$$

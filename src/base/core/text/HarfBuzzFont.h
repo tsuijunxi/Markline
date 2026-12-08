@@ -19,6 +19,8 @@
 
 namespace md {
 
+namespace adapters { struct HarfBuzzFace; }
+
 struct HarfBuzzFontBlob {
     std::string familyName;
     int fontStyle = 0;
@@ -28,6 +30,8 @@ struct HarfBuzzFontBlob {
     std::vector<uint8_t> data;
     std::shared_ptr<const std::vector<uint8_t>> sharedData;
     std::shared_ptr<const std::vector<double>> horizontalAdvances;
+    // Owned with the existing blob cache; never shared mutable shaping state.
+    std::shared_ptr<const adapters::HarfBuzzFace> face;
 
     bool isValid() const;
     const uint8_t* bytes() const;

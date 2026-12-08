@@ -9,6 +9,7 @@
 #include "HarfBuzzTextShaper.h"
 
 #include "HarfBuzz.h"
+#include "HarfBuzzFont.h"
 
 #include <algorithm>
 
@@ -104,6 +105,19 @@ ShapedTextRun HarfBuzzTextShaper::shapeFontFace(
     const std::string& script, SourceRange sourceRange) {
     TextVerticalMetrics metrics;
     const auto records = shapeRecords(text, fontData, fontDataSize, faceIndex, options, script, metrics);
+    auto run = mapGlyphs(text, records, options, sourceRange);
+    run.verticalMetrics = metrics;
+    return run;
+}
+
+ShapedTextRun HarfBuzzTextShaper::shapeFontFace(
+    const std::string& text, const HarfBuzzFontHandle& font,
+    const TextShaperOptions& options, const std::string& script, SourceRange sourceRange) {
+    auto shapeOptions = makeOptions(options, script);
+    shapeOptions.face = font.blob.face;
+    TextVerticalMetrics metrics;
+    const auto records = adapters::shapeHarfBuzzText(text, font.blob.bytes(), font.blob.byteSize(),
+        font.options.faceIndex, shapeOptions, &metrics);
     auto run = mapGlyphs(text, records, options, sourceRange);
     run.verticalMetrics = metrics;
     return run;

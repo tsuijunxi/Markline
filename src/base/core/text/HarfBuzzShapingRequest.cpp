@@ -7,6 +7,7 @@
 //
 
 #include "HarfBuzzShapingRequest.h"
+#include "diagnostics/DiagnosticConfig.h"
 
 #include <algorithm>
 #include <iomanip>
@@ -38,6 +39,7 @@ std::vector<OpenTypeFeature> sortedFeatures(std::vector<OpenTypeFeature> feature
     return features;
 }
 
+#if MARKLINE_DEBUG_DIAGNOSTICS
 std::string directionName(TextDirection direction) {
     switch (direction) {
         case TextDirection::LeftToRight: return "ltr";
@@ -48,24 +50,33 @@ std::string directionName(TextDirection direction) {
 }
 
 std::string featurePolicyKey(const std::vector<OpenTypeFeature>& features) {
-    std::ostringstream out;
+    std::string key;
+    key.reserve(features.size() * 32);
     bool first = true;
     for (const auto& feature : features) {
-        if (!first) out << ",";
+        if (!first) key += ',';
         first = false;
-        out << feature.tag << "=" << (feature.enabled ? 1 : 0) << "@" << feature.start << ":" << feature.end;
+        key.append(feature.tag).append(feature.enabled ? "=1@" : "=0@");
+        key.append(std::to_string(feature.start)).append(":").append(std::to_string(feature.end));
     }
-    return out.str();
+    return key;
 }
 
 std::string requestKey(const HarfBuzzShapingRequest& request) {
-    std::ostringstream out;
-    out << "textBytes=" << request.text.size() << "|source=" << request.sourceRange.start << ".." << request.sourceRange.end << "|family=" << request.familyName
-        << "|style=" << request.fontStyle << "|size=" << request.fontSize << "|lang=" << request.language << "|script=" << request.script
-        << "|dir=" << directionName(request.direction) << "|face=" << request.faceIndex << "|scale=" << request.xScale << "x" << request.yScale
-        << "|font=" << request.fontBlobFingerprint << "|features=" << featurePolicyKey(request.features);
-    return out.str();
+    const std::string features = featurePolicyKey(request.features);
+    std::string key;
+    key.reserve(request.familyName.size() + request.language.size() + request.script.size() + request.fontBlobFingerprint.size() + features.size() + 192);
+    key.append("textBytes=").append(std::to_string(request.text.size()));
+    key.append("|source=").append(std::to_string(request.sourceRange.start)).append("..").append(std::to_string(request.sourceRange.end));
+    key.append("|family=").append(request.familyName);
+    key.append("|style=").append(std::to_string(request.fontStyle)).append("|size=").append(std::to_string(request.fontSize));
+    key.append("|lang=").append(request.language).append("|script=").append(request.script);
+    key.append("|dir=").append(directionName(request.direction)).append("|face=").append(std::to_string(request.faceIndex));
+    key.append("|scale=").append(std::to_string(request.xScale)).append("x").append(std::to_string(request.yScale));
+    key.append("|font=").append(request.fontBlobFingerprint).append("|features=").append(features);
+    return key;
 }
+#endif
 
 }
 
@@ -105,7 +116,9 @@ HarfBuzzShapingRequest HarfBuzzShapingRequest::build(const std::string& text, co
         return feature.tag.empty();
     }), request.features.end());
     request.features = sortedFeatures(std::move(request.features));
+#if MARKLINE_DEBUG_DIAGNOSTICS
     request.stableKey = requestKey(request);
+#endif
     request.diagnostic = request.canShape() ? "shaping request ready" : "missing text, font family, or font blob";
     return request;
 }

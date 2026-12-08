@@ -14,6 +14,7 @@
 #include "PlatformFontBridge.h"
 
 #include <string>
+#include <cstddef>
 #include <vector>
 
 namespace md {
@@ -61,8 +62,15 @@ struct FontFallbackResolverResult {
     FontFallbackPlan plan;
     std::vector<FontFallbackCodePointResolution> codePoints;
     bool usedCoverageProvider = false;
+    size_t missingGlyphCount = 0;
 
+    // Full diagnostic result, including each code point and attempted chain.
     static FontFallbackResolverResult resolve(const std::string& text, const FontFallbackOptions& options,
+        const PlatformFontCoverageProvider& coverageProvider = PlatformFontCoverageProvider(),
+        SourceRange sourceRange = SourceRange());
+
+    // Same font decisions and missing count; omit per-code-point diagnostics.
+    static FontFallbackResolverResult resolvePlan(const std::string& text, const FontFallbackOptions& options,
         const PlatformFontCoverageProvider& coverageProvider = PlatformFontCoverageProvider(),
         SourceRange sourceRange = SourceRange());
 };

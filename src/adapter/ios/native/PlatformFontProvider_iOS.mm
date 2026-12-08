@@ -373,7 +373,10 @@ public:
         return stats;
     }
 
-    void clearCache() { clearCaches(true); }
+    void clearCache() {
+        clearCaches(true);
+        rolloverFontCatalog(false);
+    }
 
     void purgeForMemoryPressure() {
         clearCaches(false);

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 namespace md {
@@ -30,6 +31,34 @@ const FontFallbackRuntimeRun* runtimeRunForFrame(const ParagraphLayoutTransactio
     if (frame.runtimeIndex >= transaction.textRuntimeResults.size()) return nullptr;
     const auto& runs = transaction.textRuntimeResults[frame.runtimeIndex].runs;
     return frame.runIndex < runs.size() ? &runs[frame.runIndex] : nullptr;
+}
+
+bool batchableFrame(const InlineFrame& frame) {
+    if (frame.item.type != InlineItemType::TextRun || frame.item.text.empty() || !(frame.width >= 0.0) || frame.item.style.code ||
+        frame.item.style.underline || frame.item.style.strikethrough || !frame.hasShapedText()) return false;
+    const auto& shaped = frame.shapedText();
+    return shaped.direction == TextDirection::LeftToRight && shaped.text == frame.item.text;
+}
+
+// Both frames have already passed batchableFrame in the caller.
+bool adjacentBatchableFrames(const InlineFrame& left, const InlineFrame& right, const ParagraphLayoutTransactionResult& transaction) {
+    if (left.runtimeIndex != right.runtimeIndex || left.runIndex != right.runIndex) {
+        const auto* a = runtimeRunForFrame(transaction, left);
+        const auto* b = runtimeRunForFrame(transaction, right);
+        if (!a || !b || a->stableFontId.empty() || a->stableFontId != b->stableFontId ||
+            a->font.familyName != b->font.familyName || a->font.fontStyle != b->font.fontStyle || a->font.fontSize != b->font.fontSize) return false;
+        // A matching alias/key alone does not prove two provider faces agree.
+        if (!a->shaping.fontHandle.blob.sharesBackingWith(b->shaping.fontHandle.blob) ||
+            a->shaping.fontHandle.options.faceIndex != b->shaping.fontHandle.options.faceIndex) return false;
+    }
+    return left.item.style == right.item.style && left.item.role == right.item.role &&
+        left.item.url == right.item.url && left.item.taskMark == right.item.taskMark &&
+        left.item.interactionOwnerId == right.item.interactionOwnerId && left.item.stableNodeId == right.item.stableNodeId &&
+        left.sourceRange.isValid() && right.sourceRange.isValid() && left.sourceRange.end == right.sourceRange.start &&
+        left.decodedTextOffset != std::numeric_limits<size_t>::max() &&
+        left.decodedTextOffset + left.item.text.size() == right.decodedTextOffset &&
+        left.baseline == right.baseline && left.y == right.y && left.height + left.depth == right.height + right.depth &&
+        std::abs(left.x + left.width - right.x) < 1e-6;
 }
 
 void addIssue(ParagraphFragmentProjection& projection, ParagraphFragmentIssueKind kind, SourceRange range) {
@@ -164,7 +193,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
     return build(transaction, LayoutEnvironment());
 }
 
-ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayoutTransactionResult& transaction, const LayoutEnvironment& environment, double paintOffsetX, double paintOffsetY) {
+ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayoutTransactionResult& transaction, const LayoutEnvironment& environment, double paintOffsetX, double paintOffsetY, bool coalesceText) {
     ParagraphFragmentProjection projection;
     projection.fontGeneration = transaction.request.fontGeneration == 0 ? transaction.request.generation : transaction.request.fontGeneration;
     projection.documentGeneration = transaction.request.generation;
@@ -179,11 +208,48 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
         return projection;
     }
 
+    // Estimate the output groups rather than reserving a large per-character buffer.
+    struct GroupCapacity {
+        const InlineFrame* first;
+        size_t glyphs;
+        size_t clusters;
+        size_t textBytes;
+    };
+    std::vector<GroupCapacity> groupCapacities;
+    if (coalesceText) groupCapacities.reserve(transaction.paragraphFrame.lines.size());
+    size_t fragmentCapacity = transaction.paragraphFrame.lines.size();
+    for (const auto& line : transaction.paragraphFrame.lines) {
+        if (!coalesceText) { fragmentCapacity += line.children.size(); continue; }
+        const InlineFrame* previous = nullptr;
+        for (const auto& frame : line.children) {
+            const bool batchable = batchableFrame(frame);
+            const bool startsGroup = !batchable || !previous || !adjacentBatchableFrames(*previous, frame, transaction);
+            if (startsGroup) ++fragmentCapacity;
+            if (batchable) {
+                const auto& shaped = *frame.item.shapedText;
+                if (startsGroup) groupCapacities.push_back({&frame, shaped.glyphs.size(), shaped.clusters.size(), frame.item.text.size()});
+                else {
+                    auto& capacity = groupCapacities.back();
+                    capacity.glyphs += shaped.glyphs.size();
+                    capacity.clusters += shaped.clusters.size();
+                    capacity.textBytes += frame.item.text.size();
+                }
+            }
+            previous = batchable ? &frame : nullptr;
+        }
+    }
+    projection.fragments.reserve(fragmentCapacity);
+
     bool allSourceRangesReady = true;
     bool allPayloadsImmutable = true;
     int fragmentId = 0;
+    size_t nextGroup = 0;
+    GlyphRunPaintContract glyphRun;
     for (size_t lineIndex = 0; lineIndex < transaction.paragraphFrame.lines.size(); ++lineIndex) {
         const LineFrame& line = transaction.paragraphFrame.lines[lineIndex];
+        const InlineFrame* previousFrame = nullptr;
+        std::shared_ptr<GlyphRunPaintContract> previousGlyphs;
+        size_t previousFragment = 0;
         appendInlineCodeBackgrounds(projection, line, environment, static_cast<int>(lineIndex), fragmentId);
         const bool hasVisibleContent = std::any_of(line.children.begin(), line.children.end(), [](const InlineFrame& frame) {
             return frame.item.type == InlineItemType::TextRun || frame.item.isAttachment();
@@ -200,6 +266,8 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             projection.fragments.push_back(std::move(blank));
         }
         for (const InlineFrame& frame : line.children) {
+            const GroupCapacity* capacity = nullptr;
+            if (nextGroup < groupCapacities.size() && groupCapacities[nextGroup].first == &frame) capacity = &groupCapacities[nextGroup++];
             if (frame.item.isAttachment()) {
                 FrameRenderItem item;
                 item.id = fragmentId++;
@@ -235,18 +303,37 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             options.fontName = runtimeRun->font.familyName;
             options.fontStyle = runtimeRun->font.fontStyle;
             options.fontSize = runtimeRun->font.fontSize;
-            options.direction = frame.shapedText.direction;
-            const auto glyphRun = std::make_shared<const GlyphRunPaintContract>(GlyphRunPaintContract::build(frame.shapedText, options, frame.x + paintOffsetX, frame.baseline + paintOffsetY));
-            if (!glyphRun || glyphRun->empty()) {
+            const auto& shaped = frame.shapedText();
+            options.direction = shaped.direction;
+            glyphRun.reset(shaped, options, frame.x + paintOffsetX, frame.baseline + paintOffsetY);
+            if (glyphRun.empty()) {
                 addIssue(projection, ParagraphFragmentIssueKind::MissingRetainedGlyphRun, frame.sourceRange);
                 continue;
             }
-            if (!glyphRun->hasResolvedGlyphIds) {
+            if (!glyphRun.hasResolvedGlyphIds) {
                 addIssue(projection, ParagraphFragmentIssueKind::UnresolvedGlyphId, frame.sourceRange);
                 continue;
             }
-            if (!sourceRangesAgree(glyphRun->sourceRange, frame.sourceRange)) {
+            if (!sourceRangesAgree(glyphRun.sourceRange, frame.sourceRange)) {
                 addIssue(projection, ParagraphFragmentIssueKind::SourceRangeMismatch, frame.sourceRange);
+                continue;
+            }
+
+            const bool textNotdef = std::any_of(shaped.glyphs.begin(), shaped.glyphs.end(),
+                [](const GlyphPosition& glyph) { return glyph.notdefFallback; });
+            const bool containsColorGlyphs = !textNotdef &&
+                (runtimeRun->font.role == FontFallbackRole::Emoji || runtimeRun->script == UnicodeScript::Emoji);
+            projection.glyphCount += glyphRun.glyphs.size();
+            allSourceRangesReady = allSourceRangesReady && glyphRun.sourceRange.isValid();
+            const bool batchable = coalesceText && batchableFrame(frame) && !glyphRun.clusters.empty();
+            if (batchable && previousFrame && previousGlyphs && previousFragment + 1 == projection.fragments.size() &&
+                adjacentBatchableFrames(*previousFrame, frame, transaction) && projection.fragments[previousFragment].containsColorGlyphs == containsColorGlyphs) {
+                previousGlyphs->append(glyphRun);
+                auto& previous = projection.fragments[previousFragment];
+                previous.text += frame.item.text;
+                previous.rect.width += frame.width;
+                previous.sourceRange.end = frame.sourceRange.end;
+                previousFrame = &frame;
                 continue;
             }
 
@@ -278,17 +365,22 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             item.fontGeneration = projection.fontGeneration;
             item.providerRolloverGeneration = projection.providerRolloverReceipt.generation;
             item.providerRolloverSequence = projection.providerRolloverReceipt.sequence;
-            const bool textNotdef = std::any_of(frame.shapedText.glyphs.begin(), frame.shapedText.glyphs.end(),
-                [](const GlyphPosition& glyph) { return glyph.notdefFallback; });
-            item.containsColorGlyphs = !textNotdef &&
-                (runtimeRun->font.role == FontFallbackRole::Emoji || runtimeRun->script == UnicodeScript::Emoji);
-            item.retainedGlyphRun = glyphRun;
-            projection.glyphCount += glyphRun->glyphs.size();
+            item.containsColorGlyphs = containsColorGlyphs;
+            auto retainedGlyphs = std::make_shared<GlyphRunPaintContract>(std::move(glyphRun));
+            if (capacity) {
+                retainedGlyphs->glyphs.reserve(capacity->glyphs);
+                retainedGlyphs->clusters.reserve(capacity->clusters);
+                retainedGlyphs->text.reserve(capacity->textBytes);
+                item.text.reserve(capacity->textBytes);
+            }
+            item.retainedGlyphRun = retainedGlyphs;
             ++projection.retainedRunCount;
-            allSourceRangesReady = allSourceRangesReady && glyphRun->sourceRange.isValid();
             allPayloadsImmutable = allPayloadsImmutable && item.retainedGlyphRun && item.glyphSchemaVersion == kGlyphSchemaVersion && item.fontGeneration > 0;
             const size_t textFragmentIndex = projection.fragments.size();
             projection.fragments.push_back(std::move(item));
+            previousFrame = batchable ? &frame : nullptr;
+            previousGlyphs = batchable ? std::move(retainedGlyphs) : nullptr;
+            previousFragment = textFragmentIndex;
             if (frame.item.style.underline) appendDecorationFragment(projection, frame, projection.fragments[textFragmentIndex], environment, true, fragmentId);
             if (frame.item.style.strikethrough) appendDecorationFragment(projection, frame, projection.fragments[textFragmentIndex], environment, false, fragmentId);
         }

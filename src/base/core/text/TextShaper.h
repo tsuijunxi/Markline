@@ -72,6 +72,10 @@ struct ShapedTextRun {
     double advanceForCluster(const TextCluster& cluster) const;
     SourceRange sourceRangeAtAdvance(double x) const;
     std::vector<TextClusterMapping> clusterMappings() const;
+    // Replace mappings while retaining the caller's buffer capacity.
+    void writeClusterMappings(std::vector<TextClusterMapping>& mappings) const;
+    // Build one retained cluster without allocating an intermediate item array.
+    InlineItem itemForCluster(const InlineItem& item, const TextCluster& cluster) const;
     std::vector<InlineItem> splitInlineItem(const InlineItem& item) const;
 };
 

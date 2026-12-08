@@ -40,15 +40,17 @@
         self.font = [UIFont systemFontOfSize:16];
         NSString *plistPath = [[NSBundle mainBundle] pathForResource:self.plistName ofType:nil];
         NSMutableArray *dataSource = [NSMutableArray array];
-        NSMutableArray* math = [[NSMutableArray alloc]initWithContentsOfFile:plistPath];
-        [math enumerateObjectsUsingBlock:^(NSString * _Nonnull rawString, NSUInteger idx, BOOL * _Nonnull stop) {
+        NSArray<NSString *> *samples = [NSArray arrayWithContentsOfFile:plistPath];
+        if (self.combinesSamples && samples.count > 0) {
+            samples = @[[samples componentsJoinedByString:@"\n\n"]];
+        }
+        [samples enumerateObjectsUsingBlock:^(NSString * _Nonnull rawString, NSUInteger idx, BOOL * _Nonnull stop) {
             MLTableViewCellModel *model = [[MLTableViewCellModel alloc] init];
             model.rawString = rawString;
             model.index = idx + 1;
             model.document = [MarklineEngine buildDocumentWithParam:model.param];
             model.height = 24 + (model.document ? model.document.height : 0);
             [dataSource addObject:model];
-//            *stop = YES;
         }];
         dispatch_async(dispatch_get_main_queue(), ^{
             self.dataSource = dataSource;
@@ -96,7 +98,8 @@
 #pragma mark - MLTableViewCellDelegate
 
 - (void)isInSelecting:(BOOL)selecting {
-    self.tableView.scrollEnabled = !selecting;
+    // Keep programmatic edge scrolling available while selection owns the drag.
+    self.tableView.panGestureRecognizer.enabled = !selecting;
 }
 
 @end

@@ -25,7 +25,6 @@ namespace md {
 
 struct InlineFrame {
     InlineItem item;
-    ShapedTextRun shapedText;
     double x = 0.0;
     double y = 0.0;
     double width = 0.0;
@@ -41,7 +40,12 @@ struct InlineFrame {
     size_t runIndex = std::numeric_limits<size_t>::max();
     size_t decodedTextOffset = std::numeric_limits<size_t>::max();
 
-    bool hasShapedText() const { return !shapedText.empty(); }
+    bool hasShapedText() const { return item.shapedText && !item.shapedText->empty(); }
+    // The item owns the immutable glyph payload; frames do not duplicate it.
+    const ShapedTextRun& shapedText() const {
+        static const ShapedTextRun empty;
+        return item.shapedText ? *item.shapedText : empty;
+    }
 };
 
 struct LineFrame {

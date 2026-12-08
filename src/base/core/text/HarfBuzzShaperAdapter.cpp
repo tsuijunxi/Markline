@@ -37,10 +37,8 @@ HarfBuzzAdapterResult HarfBuzzShaperAdapter::shape(const std::string& text, cons
         TextShaperOptions resolvedOptions = shaperOptions;
         resolvedOptions.horizontalAdvances = blob.horizontalAdvances;
         if (adapterOptions.fontGeneration > 0 && !result.fontHandle.cacheKey.empty()) {
-            result.shapedRun = HarfBuzzTextShaper::shapeCachedFontFace(text, result.fontHandle.blob.bytes(), result.fontHandle.blob.byteSize(),
-                result.fontHandle.options.faceIndex, resolvedOptions, adapterOptions.script,
-                adapterOptions.sourceRange, result.fontHandle.cacheKey,
-                adapterOptions.fontGeneration, result.fontHandle.blob.sharedData);
+            result.shapedRun = HarfBuzzTextShaper::shapeFontFace(text, result.fontHandle,
+                resolvedOptions, adapterOptions.script, adapterOptions.sourceRange);
         } else {
             result.shapedRun = HarfBuzzTextShaper::shapeFontBlob(text, result.fontHandle.blob.bytes(), result.fontHandle.blob.byteSize(), resolvedOptions,
                                                                 adapterOptions.script, adapterOptions.sourceRange);

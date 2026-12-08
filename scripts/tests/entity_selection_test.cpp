@@ -111,6 +111,39 @@ void testEntitySelection() {
         }
     }
 
+    // A tall inline image remains one unit, independently of its alt text or URL.
+    {
+        const std::string source = "A![private alt](private.png)B";
+        md::FrameRenderItem a, image, b;
+        a.type = b.type = md::FrameTypeText;
+        a.text = "A"; a.sourceRange = {0, 1}; a.rect = {0, 0, 10, 16};
+        image.type = md::FrameTypeCustomView; image.imageResourceId = "private.png";
+        image.text = "private alt"; image.sourceRange = {1, static_cast<int>(source.size()) - 1};
+        image.rect = {10, 0, 80, 100};
+        b.text = "B"; b.sourceRange = {static_cast<int>(source.size()) - 1, static_cast<int>(source.size())};
+        b.rect = {90, 0, 10, 16};
+        const auto layout = snapshot({a, image, b});
+        md::SelectionResolver resolver(*layout, source);
+        require(resolver.selectAll().selectedText == "A[图片]B", "mixed image select-all copy");
+        for (const auto granularity : {md::SelectionGranularity::Grapheme, md::SelectionGranularity::Word}) {
+            require(resolver.resolve({50, 8}, {50, 8}, granularity).selectedText == "[图片]", "inline image hit lost to nearby text");
+            require(resolver.resolve({50, 90}, {50, 90}, granularity).selectedText == "[图片]", "tall image lower hit");
+            require(resolver.resolve({5, 8}, {5, 8}, granularity).selectedText == "A", "word expanded into image");
+            const auto forward = resolver.resolve({5, 8}, {95, 8}, granularity);
+            const auto backward = resolver.resolve({95, 8}, {5, 8}, granularity);
+            require(forward.selectedText == "A[图片]B" && backward.selectedText == forward.selectedText && backward.backward,
+                "cross-image drag selection order");
+            require(forward.fragments.size() == 3, "image highlight merged with adjacent text");
+        }
+        require(resolver.findText("AB").empty() && resolver.findText("[图片]").empty() && resolver.findText("private").empty(),
+            "search crossed image or matched hidden metadata");
+        require(resolver.findText("A").size() == 1 && resolver.findText("B").size() == 1, "text search beside image changed");
+        image.imageResourceId.clear();
+        const auto customLayout = snapshot({a, image, b});
+        require(md::SelectionResolver(*customLayout, source).selectAll().selectedText.find("[图片]") == std::string::npos,
+            "generic custom attachment treated as image");
+    }
+
     md::InlineItem entity = md::InlineItem::textRun("fj", {0, 7});
     entity.textSourceRanges.assign(2, {0, 7});
     const auto pieces = shaper().shape(entity, {}).splitInlineItem(entity);

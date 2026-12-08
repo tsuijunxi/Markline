@@ -72,7 +72,7 @@ struct InlineItem {
     HitRegionRole role = HitRegionRoleNone;
     std::string url;
     std::string taskMark;
-    std::shared_ptr<ShapedTextRun> shapedText;
+    std::shared_ptr<const ShapedTextRun> shapedText;
     InlineStyle style;
     std::string stableNodeId;
     std::string interactionOwnerId;

@@ -30,7 +30,7 @@ std::shared_ptr<const ParagraphLayoutTransactionResult> ParagraphLayoutRuntime::
     if (!executor_) return {};
     request.generation = documentGeneration_;
     request.fontGeneration = fontGeneration_;
-    return std::make_shared<const ParagraphLayoutTransactionResult>(executor_->executeInCacheNamespace(request, *options_, cacheNamespace_));
+    return executor_->executeInCacheNamespace(request, *options_, cacheNamespace_);
 }
 
 std::shared_ptr<ParagraphLayoutRuntime> ParagraphLayoutRuntime::forkForNextDocument() const {

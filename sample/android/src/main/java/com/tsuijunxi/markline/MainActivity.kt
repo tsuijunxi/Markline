@@ -32,6 +32,23 @@ class MainActivity : AppCompatActivity() {
             setPadding(20, 20.dp2px(), 20, 20.dp2px())
             setOnClickListener { startActivity(Intent(this@MainActivity, MarklineChatActivity::class.java)) }
         }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        addLargeMessageItem()
+    }
+
+    private fun addLargeMessageItem() {
+        val view = TextView(this).apply {
+            text = "大消息测试"
+            textSize = 14f
+            setTextColor(Color.BLACK)
+            setPadding(20, 20.dp2px(), 20, 20.dp2px())
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, MarklineListActivity::class.java).apply {
+                    putExtra("PLIST", "plists/markline_production_gallery.plist")
+                    putExtra("COMBINE_SAMPLES", true)
+                })
+            }
+        }
+        linearLayout.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     private fun addStreamItem() {

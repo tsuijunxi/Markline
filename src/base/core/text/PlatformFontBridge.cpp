@@ -95,9 +95,9 @@ PlatformFontBridgeResult PlatformFontBridge::resolveBlob(const PlatformFontBridg
 
 PlatformFontCoverageResult PlatformFontBridge::resolveCoverage(const PlatformFontCoverageRequest& request, const PlatformFontCoverageProvider& provider) {
     PlatformFontCoverageResult result;
-    result.request = request;
 
     if (!provider) {
+        result.request = request;
         result.diagnostic = "font coverage provider unavailable";
         return result;
     }

@@ -18,6 +18,8 @@
 
 namespace md {
 
+struct HarfBuzzFontHandle;
+
 class HarfBuzzTextShaper : public TextShaper {
 public:
     explicit HarfBuzzTextShaper(GlyphAdvanceFunc fallbackAdvanceFunc = GlyphAdvanceFunc());
@@ -31,6 +33,8 @@ public:
                                        const std::string& script, SourceRange sourceRange = SourceRange());
     static ShapedTextRun shapeFontFace(const std::string& text, const uint8_t* fontData, size_t fontDataSize, unsigned int faceIndex,
                                        const TextShaperOptions& options, const std::string& script = std::string(), SourceRange sourceRange = SourceRange());
+    static ShapedTextRun shapeFontFace(const std::string& text, const HarfBuzzFontHandle& font,
+        const TextShaperOptions& options, const std::string& script = std::string(), SourceRange sourceRange = SourceRange());
     static ShapedTextRun shapeCachedFontFace(const std::string& text, const uint8_t* fontData, size_t fontDataSize, unsigned int faceIndex,
         const TextShaperOptions& options, const std::string& script, SourceRange sourceRange,
         const std::string& stableFontKey, uint64_t fontGeneration,

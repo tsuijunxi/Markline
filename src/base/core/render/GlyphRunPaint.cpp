@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <sstream>
+#include <utility>
 
 namespace md {
 
@@ -24,6 +25,41 @@ bool GlyphRunPaintContract::empty() const {
 
 bool GlyphRunPaintContract::requiresPlatformTextFallback() const {
     return !empty() && !hasResolvedGlyphIds;
+}
+
+void GlyphRunPaintContract::append(const GlyphRunPaintContract& next) {
+    if (next.glyphs.empty() || next.clusters.empty()) return;
+    if (glyphs.empty() || clusters.empty()) { *this = next; return; }
+    const size_t glyphOffset = glyphs.size();
+    const size_t clusterOffset = clusters.size();
+    const size_t byteOffset = text.size();
+    const auto previous = clusters.back();
+    glyphs.insert(glyphs.end(), next.glyphs.begin(), next.glyphs.end());
+    for (size_t index = glyphOffset; index < glyphs.size(); ++index) {
+        auto& glyph = glyphs[index];
+        glyph.glyphIndex += glyphOffset;
+        glyph.clusterIndex += clusterOffset;
+    }
+    clusters.insert(clusters.end(), next.clusters.begin(), next.clusters.end());
+    for (size_t index = clusterOffset; index < clusters.size(); ++index) {
+        auto& cluster = clusters[index];
+        cluster.clusterIndex += clusterOffset;
+        cluster.glyphStart += glyphOffset;
+        cluster.glyphEnd += glyphOffset;
+        cluster.utf8Start += byteOffset;
+        cluster.utf8End += byteOffset;
+        cluster.utf16Start += previous.utf16End;
+        cluster.utf16End += previous.utf16End;
+        cluster.scalarStart += previous.scalarEnd;
+        cluster.scalarEnd += previous.scalarEnd;
+        cluster.graphemeStart += previous.graphemeEnd;
+        cluster.graphemeEnd += previous.graphemeEnd;
+    }
+    text += next.text;
+    advanceX += next.advanceX;
+    advanceY += next.advanceY;
+    sourceRange.end = next.sourceRange.end;
+    hasResolvedGlyphIds = hasResolvedGlyphIds && next.hasResolvedGlyphIds;
 }
 
 bool GlyphRunPaintRequest::valid() const {
@@ -53,6 +89,12 @@ static SourceRange sourceRangeForGlyph(const ShapedTextRun& run, size_t glyphInd
 
 GlyphRunPaintContract GlyphRunPaintContract::build(const ShapedTextRun& run, const TextShaperOptions& options, double originX, double baselineY) {
     GlyphRunPaintContract contract;
+    contract.reset(run, options, originX, baselineY);
+    return contract;
+}
+
+void GlyphRunPaintContract::reset(const ShapedTextRun& run, const TextShaperOptions& options, double originX, double baselineY) {
+    auto& contract = *this;
     contract.text = run.text;
     contract.fontName = options.fontName;
     contract.fontStyle = options.fontStyle;
@@ -62,7 +104,10 @@ GlyphRunPaintContract GlyphRunPaintContract::build(const ShapedTextRun& run, con
     contract.baselineY = baselineY;
     contract.advanceX = run.advanceX;
     contract.advanceY = run.advanceY;
-    contract.clusters = run.clusterMappings();
+    contract.sourceRange = {};
+    contract.glyphs.clear();
+    contract.glyphs.reserve(run.glyphs.size());
+    run.writeClusterMappings(contract.clusters);
 
     double cursorX = originX;
     double cursorY = baselineY;
@@ -98,7 +143,6 @@ GlyphRunPaintContract GlyphRunPaintContract::build(const ShapedTextRun& run, con
     }
 
     contract.hasResolvedGlyphIds = hasGlyph && allGlyphIdsResolved;
-    return contract;
 }
 
 }

@@ -13,6 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class MLTableViewCellModel;
 @interface MLDetailViewController : UITableViewController
 @property(nonatomic, strong) NSString *plistName;
+@property(nonatomic) BOOL combinesSamples;
 
 @end
 

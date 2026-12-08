@@ -39,14 +39,17 @@ class MarklineLongSelectionTest {
     private fun field(view: MarklineView, name: String): Any? = MarklineView::class.java.getDeclaredField(name).let { it.isAccessible = true; it.get(view) }
     private fun call(view: MarklineView, name: String, x: Float, y: Float) = MarklineView::class.java
         .getDeclaredMethod(name, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType).let { it.isAccessible = true; it.invoke(view, x, y) }
-    private fun withView(content: String, body: (Activity, MarklineView, MarklineDocument) -> Unit) {
+    private fun withView(content: String, waitForIdle: Boolean = true, body: (Activity, MarklineView, MarklineDocument) -> Unit) {
         build(content).use { document ->
             val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val activity = instrumentation.startActivitySync(intent)
             lateinit var view: MarklineView
             main { view = MarklineView(activity); view.bindMarklineDocument(document); activity.setContentView(view) }
-            instrumentation.waitForIdleSync()
-            try { body(activity, view, document) } finally { main { view.release(); activity.finish() }; instrumentation.waitForIdleSync() }
+            if (waitForIdle) instrumentation.waitForIdleSync() else Thread.sleep(700)
+            try { body(activity, view, document) } finally {
+                main { view.release(); activity.finish() }
+                if (waitForIdle) instrumentation.waitForIdleSync()
+            }
         }
     }
 
@@ -65,6 +68,50 @@ class MarklineLongSelectionTest {
         closed.close()
         assertNull(closed.createSelectAllEvent())
         build("").use { assertNull(it.createSelectAllEvent()) }
+    }
+
+    @Test fun imageSelectionCopiesPlaceholderAndCoversNativeChildren() {
+        val previous = MarklineEngine.getImageLoader()
+        // Load a local bitmap so the test covers a mounted, opaque native image.
+        MarklineEngine.registerImageLoader(object : IImageLoader {
+            override fun load(imageview: android.widget.ImageView, url: String, callback: IImageLoader.ILoadResult?) {
+                val bitmap = android.graphics.Bitmap.createBitmap(120, 80, android.graphics.Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(android.graphics.Color.rgb(40, 120, 80))
+                imageview.setImageBitmap(bitmap)
+                callback?.onLoadSuccess(120, 80)
+            }
+        })
+        try {
+            withView("<img src=\"https://example.com/image.png\" alt=\"Private alt\" width=\"120\" height=\"80\">", waitForIdle = false) { activity, view, document ->
+                main {
+                    val all = requireNotNull(document.createSelectAllEvent())
+                    assertEquals("[图片]", all.selectedText)
+                    assertEquals(1, all.snapshot.fragments.size)
+                    val rect = all.snapshot.fragments.single()
+                    fun centerPixel(): Int {
+                        val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+                        return try {
+                            view.draw(android.graphics.Canvas(bitmap))
+                            bitmap.getPixel(((rect.x + rect.width / 2) * screenDensity).toInt(), ((rect.y + rect.height / 2) * screenDensity).toInt())
+                        } finally { bitmap.recycle() }
+                    }
+                    val before = centerPixel()
+                    call(view, "beginSelectionAtViewPoint", (rect.x + rect.width / 2) * screenDensity, (rect.y + rect.height / 2) * screenDensity)
+                    assertEquals("[图片]", view.selectedText)
+                    view.cancelSelection()
+                    assertTrue(view.selectAllText())
+                    assertTrue("Selection tint must be painted above the opaque native image", before != centerPixel())
+                    assertSame(field(view, "selectionOverlay"), view.getChildAt(view.childCount - 1))
+                    val mode = field(view, "selectionActionMode") as ActionMode
+                    assertTrue(mode.menu.performIdentifierAction(android.R.id.copy, 0))
+                    assertEquals("[图片]", (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.text.toString())
+                    assertTrue(document.findText("Private alt").isEmpty())
+                    assertTrue(document.findText("[图片]").isEmpty())
+                }
+            }
+        } finally {
+            MarklineEngine::class.java.getDeclaredField("imageLoaderFactory").apply { isAccessible = true }.set(MarklineEngine, previous)
+        }
     }
 
     @Test fun publicSelectionCanBeCancelledAndRejectedByTheHost() = withView("Select **this text**.") { _, view, _ ->

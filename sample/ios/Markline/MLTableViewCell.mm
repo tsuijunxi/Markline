@@ -72,7 +72,12 @@ static NSInteger const MLToastViewTag = 0x4D4B544F;
     self.marklineView = [[MarklineView alloc] initWithDocument:model.document];
     self.marklineView.delegate = (id<MarklineViewDelegate>)self;
     [self.contentView addSubview:self.marklineView];
-    self.marklineView.frame = CGRectMake(16, 12, model.param.maxWidth, CGRectGetHeight(self.contentView.frame) - 24);
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.marklineView.frame = CGRectMake(16, 12, MAX(0, CGRectGetWidth(self.contentView.bounds) - 32), MAX(0, CGRectGetHeight(self.contentView.bounds) - 24));
 }
 
 #pragma mark - MarklineViewDelegate

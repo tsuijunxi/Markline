@@ -105,9 +105,10 @@ public:
 
 private:
     HarfBuzzFontBlob resolveBlob(const PlatformFontBridgeRequest& request, const FontFallbackRuntimeOptions& options) const;
-    PlatformFontCoverageResult resolveCoverage(const PlatformFontCoverageRequest& request, const PlatformFontCoverageProvider& explicitProvider, const FontFallbackRuntimeOptions& options) const;
+    PlatformFontCoverageResult resolveCoverage(const PlatformFontCoverageRequest& request, const std::string& key, const FontFallbackRuntimeOptions& options) const;
     HarfBuzzAdapterResult shapeCached(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontRequest& fontRequest, const HarfBuzzFontProvider& provider, const HarfBuzzAdapterOptions& adapterOptions, const FontFallbackRuntimeOptions& cacheOptions) const;
-    FontFallbackResolverResult resolveFallbackCached(const std::string& text, const FontFallbackOptions& options, const PlatformFontCoverageProvider& coverageProvider, SourceRange sourceRange, const FontFallbackRuntimeOptions& cacheOptions) const;
+    // Keeps per-code-point coverage records immutable; callers copy only the runs they adjust.
+    std::shared_ptr<const FontFallbackResolverResult> resolveFallbackCached(const std::string& text, const FontFallbackOptions& options, const PlatformFontCoverageProvider& coverageProvider, const FontFallbackRuntimeOptions& cacheOptions) const;
 
     // Caller holds mutex_. Values are immutable so copying/remapping can happen after unlocking.
     template<class Value> struct Cache {

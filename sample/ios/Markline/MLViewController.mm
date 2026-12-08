@@ -25,7 +25,7 @@
     [super viewDidLoad];
     self.title = @"Markline Demo (Objective-C)";
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"UITableViewCell"];
-    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天"].mutableCopy;
+    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试"].mutableCopy;
     
 }
 
@@ -72,6 +72,14 @@
             
         case 3: {
             [self.navigationController pushViewController:[MLChatViewController new] animated:YES];
+            break;
+        }
+        case 4: {
+            MLDetailViewController *vc = [[MLDetailViewController alloc] init];
+            vc.title = @"大消息测试";
+            vc.plistName = @"markline_production_gallery.plist";
+            vc.combinesSamples = YES;
+            [self.navigationController pushViewController:vc animated:YES];
             break;
         }
         default:

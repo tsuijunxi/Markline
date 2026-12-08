@@ -49,6 +49,7 @@ public:
     static FontGenerationObserverToken observeGeneration(FontGenerationObserver observer);
     static void removeGenerationObserver(uint64_t observerId);
     static std::shared_ptr<FontFallbackRuntime> sharedFallbackRuntime();
+    // Clearing font bindings invalidates published font identities and shared shaping caches.
     static void clearCache();
     static void purgeCachesForMemoryPressure();
 };

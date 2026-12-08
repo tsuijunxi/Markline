@@ -10,6 +10,11 @@
 
 namespace md { namespace adapters {
 
+// Immutable font bytes and face; per-shape fonts and buffers remain private.
+struct HarfBuzzFace;
+std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFace(
+    std::shared_ptr<const std::vector<uint8_t>> data, unsigned int faceIndex);
+
 struct HarfBuzzShapeOptions {
     int fontSize = 10;
     TextDirection direction = TextDirection::LeftToRight;
@@ -17,6 +22,7 @@ struct HarfBuzzShapeOptions {
     std::string script;
     std::vector<OpenTypeFeature> features;
     std::shared_ptr<const std::vector<double>> horizontalAdvances;
+    std::shared_ptr<const HarfBuzzFace> face;
 };
 
 struct HarfBuzzOutline {

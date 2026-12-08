@@ -10,6 +10,7 @@
 
 #include "TextBoundary.h"
 #include "UnicodeUtil.h"
+#include "adapters/LineBreak.h"
 
 #include <algorithm>
 
@@ -122,7 +123,11 @@ UnicodePositionMap UnicodePositionMap::build(const std::string& utf8) {
     UnicodePositionMap map;
     map.utf8Bytes = utf8.size();
     const std::vector<UnicodeCodePoint> codePoints = decodeUtf8(utf8);
-    const std::vector<TextBoundary> graphemeBreaks = collectGraphemeBreaksUtf8(utf8);
+    // A single scalar cannot contain an internal grapheme boundary.
+    const auto graphemeBreaks = codePoints.size() > 1
+        ? adapters::breakOpportunities(utf8, TextBoundaryKind::Grapheme)
+        : std::vector<TextBoundaryStrength>();
+    map.records.reserve(codePoints.size());
     size_t utf16Offset = 0;
     size_t graphemeIndex = 0;
     map.validUtf8 = true;
@@ -140,7 +145,9 @@ UnicodePositionMap UnicodePositionMap::build(const std::string& utf8) {
         map.validUtf8 = map.validUtf8 && codePoint.valid;
         map.records.push_back(record);
         utf16Offset = record.utf16End;
-        if (index + 1 < codePoints.size() && index < graphemeBreaks.size() && graphemeBreaks[index].strength == TextBoundaryStrength::Allow) {
+        // The break adapter reports per UTF-8 byte; use the scalar's final byte.
+        const size_t breakIndex = codePoint.offset + std::max(size_t{1}, codePoint.length) - 1;
+        if (index + 1 < codePoints.size() && breakIndex < graphemeBreaks.size() && graphemeBreaks[breakIndex] == TextBoundaryStrength::Allow) {
             ++graphemeIndex;
         }
     }

@@ -95,7 +95,6 @@ struct ParagraphLayoutTransactionResult {
     ParagraphLayoutTransactionState finalState = ParagraphLayoutTransactionState::Pending;
     std::vector<FontFallbackRuntimeResult> textRuntimeResults;
     ParagraphFrame paragraphFrame;
-    std::vector<InlineItem> retainedLayoutItems;
     bool cacheHit = false;
     bool cancelledBeforePublish = false;
     bool published = false;
@@ -103,8 +102,6 @@ struct ParagraphLayoutTransactionResult {
     bool bidiCommitReady = false;
     bool fontFallbackCommitReady = false;
     bool publicationDecisionReady = false;
-    bool publicationDigestReady = false;
-    std::string publicationDigest;
     GenerationObserverNotification providerRolloverReceipt;
     TextPublicationOutcome publicationOutcome = TextPublicationOutcome::Discarded;
     uint64_t layoutNanoseconds = 0;
@@ -117,6 +114,7 @@ class ParagraphLayoutTransactionExecutor {
 public:
     explicit ParagraphLayoutTransactionExecutor(std::shared_ptr<FontFallbackRuntime> textRuntime);
 
+    // Returns an independent value snapshot; the rendering runtime shares immutable results.
     // Direct calls cache value options; opaque callbacks bypass the paragraph cache.
     ParagraphLayoutTransactionResult execute(const ParagraphLayoutTransactionRequest& request, const ParagraphLayoutTransactionExecutionOptions& options = ParagraphLayoutTransactionExecutionOptions());
     void cancel(const std::string& transactionId);
@@ -128,14 +126,14 @@ public:
 
 private:
     friend class ParagraphLayoutRuntime;
-    ParagraphLayoutTransactionResult executeInCacheNamespace(const ParagraphLayoutTransactionRequest& request,
+    std::shared_ptr<const ParagraphLayoutTransactionResult> executeInCacheNamespace(const ParagraphLayoutTransactionRequest& request,
         const ParagraphLayoutTransactionExecutionOptions& options, uint64_t cacheNamespace);
-    ParagraphLayoutTransactionResult executeWithCacheKey(const ParagraphLayoutTransactionRequest& request,
+    std::shared_ptr<ParagraphLayoutTransactionResult> executeWithCacheKey(const ParagraphLayoutTransactionRequest& request,
         const ParagraphLayoutTransactionExecutionOptions& options, const std::string& optionsCacheKey);
 
     std::shared_ptr<FontFallbackRuntime> textRuntime_;
     mutable std::mutex mutex_;
-    std::unordered_map<std::string, ParagraphLayoutTransactionResult> cache_;
+    std::unordered_map<std::string, std::shared_ptr<const ParagraphLayoutTransactionResult>> cache_;
     std::deque<std::string> cacheOrder_;
     std::unordered_set<std::string> cancelledTransactions_;
     uint64_t providerGeneration_ = 0;

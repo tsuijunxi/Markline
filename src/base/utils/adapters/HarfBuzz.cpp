@@ -1,6 +1,7 @@
 #include "HarfBuzz.h"
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 
 #ifdef MARKLINE_HAS_HARFBUZZ
@@ -11,6 +12,16 @@
 namespace md { namespace adapters {
 
 #ifdef MARKLINE_HAS_HARFBUZZ
+struct HarfBuzzFace {
+    std::shared_ptr<const std::vector<uint8_t>> data;
+    unsigned int index;
+    hb_face_t* value;
+
+    HarfBuzzFace(std::shared_ptr<const std::vector<uint8_t>> bytes, unsigned int faceIndex, hb_face_t* face)
+        : data(std::move(bytes)), index(faceIndex), value(face) {}
+    ~HarfBuzzFace() { hb_face_destroy(value); }
+};
+
 namespace {
 
 struct BlobDeleter {
@@ -35,6 +46,8 @@ using Buffer = std::unique_ptr<hb_buffer_t, BufferDeleter>;
 using DrawFuncs = std::unique_ptr<hb_draw_funcs_t, DrawFuncsDeleter>;
 
 struct FontHandle {
+    // Keep the backing bytes alive until all HB objects have been destroyed.
+    std::shared_ptr<const HarfBuzzFace> retainedFace;
     Blob blob{nullptr};
     Face face{nullptr};
     Font font{nullptr};
@@ -60,13 +73,21 @@ private:
     }
 };
 
-FontHandle makeFont(const uint8_t* data, size_t size, unsigned int faceIndex) {
+FontHandle makeFont(const uint8_t* data, size_t size, unsigned int faceIndex,
+                    const std::shared_ptr<const HarfBuzzFace>& retainedFace = nullptr) {
     FontHandle result;
     if (!data || size == 0) return result;
-    result.blob.reset(hb_blob_create(reinterpret_cast<const char*>(data),
+    if (retainedFace && retainedFace->data->data() == data &&
+        retainedFace->data->size() == size && retainedFace->index == faceIndex) {
+        result.retainedFace = retainedFace;
+        result.face.reset(hb_face_reference(retainedFace->value));
+        result.blob.reset(hb_face_reference_blob(result.face.get()));
+    } else {
+        result.blob.reset(hb_blob_create(reinterpret_cast<const char*>(data),
                                      static_cast<unsigned int>(size),
                                      HB_MEMORY_MODE_READONLY, nullptr, nullptr));
-    result.face.reset(hb_face_create(result.blob.get(), faceIndex));
+        result.face.reset(hb_face_create(result.blob.get(), faceIndex));
+    }
     result.font.reset(hb_font_create(result.face.get()));
     if (result.font) hb_ot_font_set_funcs(result.font.get());
     return result;
@@ -129,6 +150,24 @@ GlyphOutlineFormat outlineFormat(hb_face_t* face) {
 }
 #endif
 
+std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFace(
+    std::shared_ptr<const std::vector<uint8_t>> data, unsigned int faceIndex) {
+#ifdef MARKLINE_HAS_HARFBUZZ
+    if (!data || data->empty() || data->size() > std::numeric_limits<unsigned int>::max()) return nullptr;
+    Blob blob(hb_blob_create(reinterpret_cast<const char*>(data->data()),
+                            static_cast<unsigned int>(data->size()), HB_MEMORY_MODE_READONLY, nullptr, nullptr));
+    Face face(hb_face_create(blob.get(), faceIndex));
+    if (face.get() == hb_face_get_empty()) return nullptr;
+    hb_face_make_immutable(face.get());
+    auto retained = std::make_shared<const HarfBuzzFace>(std::move(data), faceIndex, face.get());
+    face.release();
+    return retained;
+#else
+    (void)data; (void)faceIndex;
+    return nullptr;
+#endif
+}
+
 bool harfBuzzAvailable() {
 #ifdef MARKLINE_HAS_HARFBUZZ
     return true;
@@ -141,7 +180,7 @@ std::vector<GlyphRecord> shapeHarfBuzzText(const std::string& text, const uint8_
     if (metrics) *metrics = {};
 #ifdef MARKLINE_HAS_HARFBUZZ
     if (text.empty()) return {};
-    FontHandle handle = makeFont(fontData, fontDataSize, faceIndex);
+    FontHandle handle = makeFont(fontData, fontDataSize, faceIndex, options.face);
     if (!handle.blob || !handle.face || !handle.font) return {};
 
     const int scale = std::max(1, options.fontSize) * 64;

@@ -29,7 +29,9 @@ class MarklineListActivity : ComponentActivity() {
         }
         val arguments = intent.extras?.getString("PLIST") ?: ""
 
-        viewModel.loadDocuments(arguments, assets)
+        val combinesSamples = intent.getBooleanExtra("COMBINE_SAMPLES", false)
+        if (combinesSamples) title = "大消息测试"
+        viewModel.loadDocuments(arguments, assets, combinesSamples)
 
         val recyclerView: RecyclerView = findViewById(R.id.recycler_view)
         val layoutManager = LinearLayoutManager(this)

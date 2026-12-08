@@ -17,7 +17,6 @@
 #include "UnicodePositionMap.h"
 
 #include <algorithm>
-#include <sstream>
 
 namespace md {
 
@@ -58,6 +57,33 @@ SourceRange ShapedTextRun::sourceRangeAtAdvance(double x) const {
 
 std::vector<TextClusterMapping> ShapedTextRun::clusterMappings() const {
     std::vector<TextClusterMapping> mappings;
+    writeClusterMappings(mappings);
+    return mappings;
+}
+
+void ShapedTextRun::writeClusterMappings(std::vector<TextClusterMapping>& mappings) const {
+    mappings.clear();
+    // Per-cluster layout commonly projects one scalar. It needs no full position table.
+    if (clusters.size() == 1 && clusters.front().textStart == 0 && clusters.front().textEnd == text.size() && !text.empty() && text.size() <= 4) {
+        size_t utf16Units = 0;
+        if (text.size() == 1 && static_cast<unsigned char>(text.front()) < 0x80) {
+            utf16Units = 1;
+        } else {
+            const auto scalars = decodeUtf8(text);
+            if (scalars.size() == 1 && scalars.front().valid) utf16Units = scalars.front().value > 0xffff ? 2 : 1;
+        }
+        if (utf16Units != 0) {
+            TextClusterMapping mapping;
+            mapping.utf8End = text.size();
+            mapping.utf16End = utf16Units;
+            mapping.scalarEnd = mapping.graphemeEnd = 1;
+            mapping.glyphStart = clusters.front().glyphStart;
+            mapping.glyphEnd = clusters.front().glyphEnd;
+            mapping.sourceRange = clusters.front().sourceRange;
+            mappings.push_back(mapping);
+            return;
+        }
+    }
     const UnicodePositionMap positionMap = UnicodePositionMap::build(text);
     mappings.reserve(clusters.size());
     for (size_t i = 0; i < clusters.size(); ++i) {
@@ -78,7 +104,35 @@ std::vector<TextClusterMapping> ShapedTextRun::clusterMappings() const {
         mapping.sourceRange = cluster.sourceRange;
         mappings.push_back(mapping);
     }
-    return mappings;
+}
+
+InlineItem ShapedTextRun::itemForCluster(const InlineItem& item, const TextCluster& cluster) const {
+    if (item.type != InlineItemType::TextRun || cluster.textStart >= item.text.size() || cluster.textEnd <= cluster.textStart) return item;
+    const size_t textEnd = std::min(cluster.textEnd, item.text.size());
+    InlineItem clusterItem = item.sliceText(cluster.textStart, textEnd);
+    clusterItem.width = advanceForCluster(cluster);
+    if (item.textSourceRanges.empty()) {
+        clusterItem.sourceRange = cluster.sourceRange.isValid() ? cluster.sourceRange : clusterItem.sourceRange;
+    }
+
+    auto shapedCluster = std::make_shared<ShapedTextRun>();
+    shapedCluster->text = clusterItem.text;
+    shapedCluster->direction = direction;
+    shapedCluster->advanceX = clusterItem.width;
+    shapedCluster->verticalMetrics = verticalMetrics;
+    const size_t glyphEnd = std::min(cluster.glyphEnd, glyphs.size());
+    const size_t glyphStart = std::min(cluster.glyphStart, glyphEnd);
+    shapedCluster->glyphs.insert(shapedCluster->glyphs.end(), glyphs.begin() + glyphStart, glyphs.begin() + glyphEnd);
+    if (!item.textSourceRanges.empty()) {
+        for (auto& glyph : shapedCluster->glyphs) glyph.sourceRange = clusterItem.sourceRange;
+    }
+    TextCluster localCluster;
+    localCluster.textEnd = clusterItem.text.size();
+    localCluster.glyphEnd = shapedCluster->glyphs.size();
+    localCluster.sourceRange = clusterItem.sourceRange;
+    shapedCluster->clusters.push_back(localCluster);
+    clusterItem.shapedText = std::move(shapedCluster);
+    return clusterItem;
 }
 
 std::vector<InlineItem> ShapedTextRun::splitInlineItem(const InlineItem& item) const {
@@ -87,36 +141,10 @@ std::vector<InlineItem> ShapedTextRun::splitInlineItem(const InlineItem& item) c
         items.push_back(item);
         return items;
     }
-
     items.reserve(clusters.size());
     for (const auto& cluster : clusters) {
         if (cluster.textStart >= item.text.size() || cluster.textEnd <= cluster.textStart) continue;
-
-        const size_t textEnd = std::min(cluster.textEnd, item.text.size());
-        InlineItem clusterItem = item.sliceText(cluster.textStart, textEnd);
-        clusterItem.width = advanceForCluster(cluster);
-        if (item.textSourceRanges.empty()) {
-            clusterItem.sourceRange = cluster.sourceRange.isValid() ? cluster.sourceRange : clusterItem.sourceRange;
-        }
-
-        auto shapedCluster = std::make_shared<ShapedTextRun>();
-        shapedCluster->text = clusterItem.text;
-        shapedCluster->direction = direction;
-        shapedCluster->advanceX = clusterItem.width;
-        shapedCluster->verticalMetrics = verticalMetrics;
-        const size_t glyphEnd = std::min(cluster.glyphEnd, glyphs.size());
-        const size_t glyphStart = std::min(cluster.glyphStart, glyphEnd);
-        shapedCluster->glyphs.insert(shapedCluster->glyphs.end(), glyphs.begin() + glyphStart, glyphs.begin() + glyphEnd);
-        if (!item.textSourceRanges.empty()) {
-            for (auto& glyph : shapedCluster->glyphs) glyph.sourceRange = clusterItem.sourceRange;
-        }
-        TextCluster localCluster;
-        localCluster.textEnd = clusterItem.text.size();
-        localCluster.glyphEnd = shapedCluster->glyphs.size();
-        localCluster.sourceRange = clusterItem.sourceRange;
-        shapedCluster->clusters.push_back(localCluster);
-        clusterItem.shapedText = shapedCluster;
-        items.push_back(std::move(clusterItem));
+        items.push_back(itemForCluster(item, cluster));
     }
 
     if (items.empty()) items.push_back(item);
@@ -165,13 +193,15 @@ ShapedTextRun FallbackTextShaper::shape(const InlineItem& item, const TextShaper
 }
 
 std::string TextShaperOptions::featurePolicyKey() const {
-    std::ostringstream out;
+    std::string key;
+    key.reserve(features.size() * 32);
     for (size_t i = 0; i < features.size(); ++i) {
-        if (i > 0) out << ",";
+        if (i > 0) key += ',';
         const OpenTypeFeature& feature = features[i];
-        out << feature.tag << "=" << (feature.enabled ? 1 : 0) << "@" << feature.start << ":" << feature.end;
+        key.append(feature.tag).append(feature.enabled ? "=1@" : "=0@");
+        key.append(std::to_string(feature.start)).append(":").append(std::to_string(feature.end));
     }
-    return out.str();
+    return key;
 }
 
 }

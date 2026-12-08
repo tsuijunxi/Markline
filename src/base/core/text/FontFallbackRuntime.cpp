@@ -8,26 +8,62 @@
 
 #include "FontFallbackRuntime.h"
 #include "HarfBuzzGlyphRunProduction.h"
+#include "HarfBuzz.h"
 #include "Font.h"
 
 #include "DiagnosticTimer.h"
 
 #include <algorithm>
 #include <cmath>
-#include <sstream>
 
 namespace md {
 namespace {
 
-std::string blobKey(const PlatformFontBridgeRequest& request) {
-    std::ostringstream out;
-    out << PlatformFontBridge::kindName(request.kind) << "|" << request.familyName << "|style=" << request.fontStyle << "|size=" << request.fontSize
-        << "|lang=" << request.language << "|id=" << request.platformFontId << "|generation=" << request.fontGeneration;
-    return out.str();
+bool sameFallbackFont(const FontFallbackCandidate& left, const FontFallbackCandidate& right) {
+    return left.familyName == right.familyName && left.fontStyle == right.fontStyle && left.fontSize == right.fontSize && left.role == right.role;
 }
 
-std::string coverageKey(const PlatformFontCoverageRequest& request) {
-    return blobKey(request.font) + "|cp=" + std::to_string(request.codePoint);
+void joinLatinSpaceRuns(std::vector<FontFallbackRun>& runs, const std::string& text) {
+    if (runs.size() < 3) return;
+    size_t write = 0;
+    for (size_t read = 0; read < runs.size();) {
+        if (write > 0 && read + 1 < runs.size()) {
+            auto& left = runs[write - 1];
+            const auto& gap = runs[read];
+            const auto& right = runs[read + 1];
+            if (left.script == UnicodeScript::Latin && gap.script == UnicodeScript::Common && right.script == UnicodeScript::Latin &&
+                left.textEnd == gap.textStart && gap.textEnd == right.textStart && gap.textStart < gap.textEnd && gap.textEnd <= text.size() &&
+                text.find_first_not_of(' ', gap.textStart) >= gap.textEnd &&
+                sameFallbackFont(left.font, gap.font) && sameFallbackFont(left.font, right.font) &&
+                left.sourceRange.isValid() && gap.sourceRange.isValid() && right.sourceRange.isValid() &&
+                left.sourceRange.end == gap.sourceRange.start && gap.sourceRange.end == right.sourceRange.start) {
+                left.textEnd = right.textEnd;
+                left.sourceRange.end = right.sourceRange.end;
+                read += 2;
+                continue;
+            }
+        }
+        if (write != read) runs[write] = std::move(runs[read]);
+        ++write;
+        ++read;
+    }
+    runs.resize(write);
+}
+
+std::string blobKey(const PlatformFontBridgeRequest& request) {
+    std::string key;
+    key.reserve(request.familyName.size() + request.language.size() + request.platformFontId.size() + 96);
+    key.append(PlatformFontBridge::kindName(request.kind)).append("|").append(request.familyName);
+    key.append("|style=").append(std::to_string(request.fontStyle)).append("|size=").append(std::to_string(request.fontSize));
+    key.append("|lang=").append(request.language).append("|id=").append(request.platformFontId);
+    key.append("|generation=").append(std::to_string(request.fontGeneration));
+    return key;
+}
+
+bool sameCoverageFont(const PlatformFontBridgeRequest& left, const PlatformFontBridgeRequest& right) {
+    return left.kind == right.kind && left.familyName == right.familyName && left.fontStyle == right.fontStyle &&
+        left.fontSize == right.fontSize && left.language == right.language && left.platformFontId == right.platformFontId &&
+        left.fontGeneration == right.fontGeneration;
 }
 
 std::string shapingKey(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontRequest& fontRequest, const HarfBuzzAdapterOptions& adapterOptions) {
@@ -67,29 +103,18 @@ void remapSourceRanges(ShapedTextRun& run, SourceRange targetRange) {
 }
 
 std::string fallbackPlanKey(const std::string& text, const FontFallbackOptions& options, uint64_t fontGeneration, const std::string& language, PlatformFontBridgeKind platform) {
-    std::ostringstream out;
-    out << "text=" << text << "|primary=" << options.primaryFont.familyName << ":" << options.primaryFont.fontStyle << ":" << options.primaryFont.fontSize
-        << "|fallback=" << options.fallbackFont.familyName << ":" << options.fallbackFont.fontStyle << ":" << options.fallbackFont.fontSize
-        << "|emoji=" << options.emojiFont.familyName << ":" << options.emojiFont.fontStyle << ":" << options.emojiFont.fontSize
-        << "|generation=" << fontGeneration << "|language=" << language << "|platform=" << static_cast<int>(platform);
-    return out.str();
-}
-
-void remapFallbackSourceRanges(FontFallbackResolverResult& result, SourceRange targetRange) {
-    if (!targetRange.isValid()) return;
-    const int delta = targetRange.start;
-    for (auto& run : result.plan.runs) {
-        if (run.sourceRange.isValid()) {
-            run.sourceRange.start += delta;
-            run.sourceRange.end += delta;
-        }
-    }
-    for (auto& point : result.codePoints) {
-        if (point.sourceRange.isValid()) {
-            point.sourceRange.start += delta;
-            point.sourceRange.end += delta;
-        }
-    }
+    std::string key;
+    key.reserve(text.size() + options.primaryFont.familyName.size() + options.fallbackFont.familyName.size() + options.emojiFont.familyName.size() + language.size() + 128);
+    key.append("text=").append(text);
+    const auto appendFont = [&key](const char* prefix, const FontFallbackCandidate& font) {
+        key.append(prefix).append(font.familyName).append(":").append(std::to_string(font.fontStyle)).append(":").append(std::to_string(font.fontSize));
+    };
+    appendFont("|primary=", options.primaryFont);
+    appendFont("|fallback=", options.fallbackFont);
+    appendFont("|emoji=", options.emojiFont);
+    key.append("|generation=").append(std::to_string(fontGeneration)).append("|language=").append(language);
+    key.append("|platform=").append(std::to_string(static_cast<int>(platform)));
+    return key;
 }
 
 SourceRange offsetRange(SourceRange paragraphRange, size_t start, size_t end) {
@@ -155,7 +180,7 @@ HarfBuzzAdapterResult FontFallbackRuntime::shapeCached(const std::string& text, 
     HarfBuzzAdapterOptions relativeOptions = adapterOptions;
     relativeOptions.sourceRange = SourceRange{0, static_cast<int>(text.size())};
     HarfBuzzShapingTransactionResult transaction = HarfBuzzShapingTransactionResult::execute(text, options, fontRequest, provider, relativeOptions);
-    HarfBuzzAdapterResult shaped = transaction.contract.adapterResult;
+    HarfBuzzAdapterResult shaped = std::move(transaction.contract.adapterResult);
     const size_t cost = cacheBytes(shaped);
     auto retained = cacheOptions.maxShapingCacheEntries && cost <= cacheOptions.maxShapingCacheBytes
         ? std::make_shared<const HarfBuzzAdapterResult>(shaped) : nullptr;
@@ -168,7 +193,7 @@ HarfBuzzAdapterResult FontFallbackRuntime::shapeCached(const std::string& text, 
     return shaped;
 }
 
-FontFallbackResolverResult FontFallbackRuntime::resolveFallbackCached(const std::string& text, const FontFallbackOptions& options, const PlatformFontCoverageProvider& coverageProvider, SourceRange sourceRange, const FontFallbackRuntimeOptions& cacheOptions) const {
+std::shared_ptr<const FontFallbackResolverResult> FontFallbackRuntime::resolveFallbackCached(const std::string& text, const FontFallbackOptions& options, const PlatformFontCoverageProvider& coverageProvider, const FontFallbackRuntimeOptions& cacheOptions) const {
     const std::string key = fallbackPlanKey(text, options, cacheOptions.fontGeneration, cacheOptions.shaperOptions.language, cacheOptions.platform);
     std::shared_ptr<const FontFallbackResolverResult> hit;
     {
@@ -176,22 +201,16 @@ FontFallbackResolverResult FontFallbackRuntime::resolveFallbackCached(const std:
         hit = fallbackPlanCache_.find(key, cacheOptions.maxFallbackPlanCacheEntries, cacheOptions.maxFallbackPlanCacheBytes);
         MARKLINE_DIAGNOSTIC(if (hit) ++stats_.fallbackPlanHits; else ++stats_.fallbackPlanMisses);
     }
-    if (hit) {
-        FontFallbackResolverResult cached = *hit;
-        remapFallbackSourceRanges(cached, sourceRange);
-        return cached;
-    }
+    if (hit) return hit;
 
-    FontFallbackResolverResult resolved = FontFallbackResolverResult::resolve(text, options, coverageProvider, SourceRange{0, static_cast<int>(text.size())});
+    FontFallbackResolverResult resolved = FontFallbackResolverResult::resolvePlan(text, options, coverageProvider, SourceRange{0, static_cast<int>(text.size())});
     const size_t cost = cacheBytes(resolved);
-    auto retained = cacheOptions.maxFallbackPlanCacheEntries && cost <= cacheOptions.maxFallbackPlanCacheBytes
-        ? std::make_shared<const FontFallbackResolverResult>(resolved) : nullptr;
+    auto retained = std::make_shared<const FontFallbackResolverResult>(std::move(resolved));
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        fallbackPlanCache_.insert(key, std::move(retained), cost, cacheOptions.maxFallbackPlanCacheEntries, cacheOptions.maxFallbackPlanCacheBytes);
+        fallbackPlanCache_.insert(key, retained, cost, cacheOptions.maxFallbackPlanCacheEntries, cacheOptions.maxFallbackPlanCacheBytes);
     }
-    remapFallbackSourceRanges(resolved, sourceRange);
-    return resolved;
+    return retained;
 }
 
 HarfBuzzFontBlob FontFallbackRuntime::resolveBlob(const PlatformFontBridgeRequest& request, const FontFallbackRuntimeOptions& options) const {
@@ -208,6 +227,9 @@ HarfBuzzFontBlob FontFallbackRuntime::resolveBlob(const PlatformFontBridgeReques
     if (blob.isValid() && blob.fingerprint.empty()) {
         blob.fingerprint = HarfBuzzShapingRequest::computeFontBlobFingerprint(blob);
     }
+    if (blob.isValid() && blob.sharedData) {
+        blob.face = adapters::makeHarfBuzzFace(blob.sharedData, blob.faceIndex);
+    }
     const size_t cost = sizeof(blob) + blob.byteSize() + blob.familyName.capacity() + blob.fingerprint.capacity()
         + (blob.horizontalAdvances ? blob.horizontalAdvances->size() * sizeof(double) : 0);
     auto retained = std::make_shared<const HarfBuzzFontBlob>(blob);
@@ -216,8 +238,7 @@ HarfBuzzFontBlob FontFallbackRuntime::resolveBlob(const PlatformFontBridgeReques
     return blob;
 }
 
-PlatformFontCoverageResult FontFallbackRuntime::resolveCoverage(const PlatformFontCoverageRequest& request, const PlatformFontCoverageProvider& explicitProvider, const FontFallbackRuntimeOptions& options) const {
-    const std::string key = coverageKey(request);
+PlatformFontCoverageResult FontFallbackRuntime::resolveCoverage(const PlatformFontCoverageRequest& request, const std::string& key, const FontFallbackRuntimeOptions& options) const {
     std::shared_ptr<const PlatformFontCoverageResult> hit;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -227,10 +248,10 @@ PlatformFontCoverageResult FontFallbackRuntime::resolveCoverage(const PlatformFo
     if (hit) return *hit;
 
     PlatformFontCoverageResult result;
-    result.request = request;
-    if (explicitProvider) {
-        result = PlatformFontBridge::resolveCoverage(request, explicitProvider);
+    if (coverageProvider_) {
+        result = PlatformFontBridge::resolveCoverage(request, coverageProvider_);
     } else {
+        result.request = request;
         const HarfBuzzFontBlob blob = resolveBlob(request.font, options);
         result.covered = blob.isValid() && HarfBuzzTextShaper::fontCoversCodePoint(blob.bytes(), blob.byteSize(), request.codePoint, blob.faceIndex);
         if (result.covered) result.resolvedFamilyName = request.font.familyName;
@@ -303,10 +324,26 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeParagraph(const InlineItem& 
         return result;
     }
 
+    // This buffer belongs to one synchronous shapeParagraph call. Cache entries
+    // retain their own keys; concurrent calls never share the mutable buffer.
+    struct {
+        PlatformFontBridgeRequest font;
+        std::string key;
+        size_t prefixSize = 0;
+    } coverageLookup;
     PlatformFontCoverageProvider effectiveCoverage;
     if (coverageProvider_ || blobProvider_) {
-        effectiveCoverage = [this, &options](const PlatformFontCoverageRequest& request) {
-            return resolveCoverage(request, coverageProvider_, options);
+        effectiveCoverage = [this, &options, &coverageLookup](const PlatformFontCoverageRequest& request) {
+            if (coverageLookup.prefixSize == 0 || !sameCoverageFont(coverageLookup.font, request.font)) {
+                coverageLookup.font = request.font;
+                coverageLookup.key = blobKey(request.font);
+                coverageLookup.key.append("|cp=");
+                coverageLookup.prefixSize = coverageLookup.key.size();
+            } else {
+                coverageLookup.key.resize(coverageLookup.prefixSize);
+            }
+            coverageLookup.key.append(std::to_string(request.codePoint));
+            return resolveCoverage(request, coverageLookup.key, options);
         };
     }
 
@@ -314,16 +351,19 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeParagraph(const InlineItem& 
     for (const BidiRun& bidiRun : result.bidiParagraph.logicalRuns) {
         if (bidiRun.textEnd <= bidiRun.textStart || bidiRun.textEnd > item.text.size()) continue;
         const std::string bidiText = item.text.substr(bidiRun.textStart, bidiRun.textEnd - bidiRun.textStart);
-        const SourceRange bidiSource = offsetRange(item.sourceRange, bidiRun.textStart, bidiRun.textEnd);
         const DiagnosticTimer fallbackTimer;
-        FontFallbackResolverResult fallback = resolveFallbackCached(
-            bidiText, styledOptions.fallbackOptions, effectiveCoverage, bidiSource, styledOptions);
+        const auto fallback = resolveFallbackCached(
+            bidiText, styledOptions.fallbackOptions, effectiveCoverage, styledOptions);
+        // Only run boundaries are adjusted here. Absolute/entity source mapping
+        // is applied below when runtime runs and glyphs are produced.
+        auto fontRuns = fallback->plan.runs;
+        // Resolve ASCII spaces between Latin runs contextually (UAX #24, 5.1).
+        // The cached raw coverage and per-code-point script records stay unchanged.
+        joinLatinSpaceRuns(fontRuns, bidiText);
         result.profile.fontResolutionNanoseconds += fallbackTimer.elapsedNanoseconds();
-        for (const auto& resolution : fallback.codePoints) {
-            if (!resolution.covered) ++result.missingGlyphCount;
-        }
+        result.missingGlyphCount += fallback->missingGlyphCount;
 
-        for (const FontFallbackRun& fontRun : fallback.plan.runs) {
+        for (const FontFallbackRun& fontRun : fontRuns) {
             FontFallbackRuntimeRun runtimeRun;
             runtimeRun.textStart = bidiRun.textStart + fontRun.textStart;
             runtimeRun.textEnd = bidiRun.textStart + fontRun.textEnd;
@@ -381,7 +421,7 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeParagraph(const InlineItem& 
                 result.issues.push_back("shaping produced no glyph mapping for " + fontRun.font.familyName);
             }
             coveredBytes += runtimeRun.textEnd - runtimeRun.textStart;
-            result.runs.push_back(runtimeRun);
+            result.runs.push_back(std::move(runtimeRun));
         }
     }
 

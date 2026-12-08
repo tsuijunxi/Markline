@@ -61,6 +61,15 @@ bool sameVisualBand(const FrameRect& left, const FrameRect& right) {
 }
 
 size_t unitAtPoint(const std::vector<TextGeometryUnit>& units, const EventPoint& point) {
+    // An image is atomic, including when taller than the surrounding text line.
+    size_t image = units.size();
+    for (size_t i = 0; i < units.size(); ++i) {
+        const auto& unit = units[i];
+        if (unit.attachment && point.x() >= unit.rect.x && point.x() <= unit.rect.x + unit.rect.width &&
+            point.y() >= unit.rect.y && point.y() <= unit.rect.y + unit.rect.height &&
+            (image == units.size() || rectArea(unit.rect) < rectArea(units[image].rect))) image = i;
+    }
+    if (image < units.size()) return image;
     size_t lineSeed = units.size();
     double nearestVerticalDistance = std::numeric_limits<double>::max();
     double seedHeight = std::numeric_limits<double>::max();
@@ -118,7 +127,7 @@ SelectionTextIndex buildTextIndex(std::vector<TextGeometryUnit>& units, const st
         if (crossedStructuralBoundary) index.text.push_back(' ');
         else if (previousEnd >= 0 && unit.sourceRange.start >= previousEnd && !contiguousDecodedText(previous, unit)) index.text += whitespaceGap(documentText, previousEnd, unit.sourceRange.start);
         unit.logicalStart = index.text.size();
-        index.text += unit.text;
+        index.text += unit.attachment ? "\xEF\xBF\xBC" : unit.text;
         unit.logicalEnd = index.text.size();
         previousEnd = std::max(previousEnd, unit.sourceRange.end);
         previousBoundaryId = unit.structuralBoundaryId;
@@ -129,6 +138,9 @@ SelectionTextIndex buildTextIndex(std::vector<TextGeometryUnit>& units, const st
         if (boundary.strength == TextBoundaryStrength::Allow) index.wordBreaks.push_back(boundary.offset);
     }
     if (index.wordBreaks.back() != index.text.size()) index.wordBreaks.push_back(index.text.size());
+    for (const auto& unit : units) if (unit.attachment) {
+        index.wordBreaks.push_back(unit.logicalStart); index.wordBreaks.push_back(unit.logicalEnd);
+    }
     std::sort(index.wordBreaks.begin(), index.wordBreaks.end());
     index.wordBreaks.erase(std::unique(index.wordBreaks.begin(), index.wordBreaks.end()), index.wordBreaks.end());
     return index;
@@ -137,6 +149,7 @@ SelectionTextIndex buildTextIndex(std::vector<TextGeometryUnit>& units, const st
 std::pair<size_t, size_t> expandedRange(const std::vector<TextGeometryUnit>& units, size_t unitIndex, const SelectionTextIndex& textIndex, SelectionGranularity granularity) {
     if (unitIndex >= units.size() || granularity == SelectionGranularity::Grapheme) return {unitIndex, unitIndex};
     const TextGeometryUnit& target = units[unitIndex];
+    if (target.attachment) return {unitIndex, unitIndex};
     const auto afterStart = std::upper_bound(textIndex.wordBreaks.begin(), textIndex.wordBreaks.end(), target.logicalStart);
     const size_t wordStart = afterStart == textIndex.wordBreaks.begin() ? 0 : *std::prev(afterStart);
     const auto atEnd = std::lower_bound(textIndex.wordBreaks.begin(), textIndex.wordBreaks.end(), target.logicalEnd);
@@ -190,8 +203,9 @@ std::vector<SelectionFragment> mergedFragments(std::vector<TextGeometryUnit> uni
         return left.rect.x < right.rect.x;
     });
     std::vector<SelectionFragment> result;
+    bool previousAttachment = false;
     for (const TextGeometryUnit& unit : units) {
-        if (!result.empty() && sameVisualLine(result.back(), unit)) {
+        if (!result.empty() && !previousAttachment && !unit.attachment && sameVisualLine(result.back(), unit)) {
             SelectionFragment& current = result.back();
             const double currentRight = current.rect.x + current.rect.width;
             const double gap = unit.rect.x - currentRight;
@@ -206,6 +220,7 @@ std::vector<SelectionFragment> mergedFragments(std::vector<TextGeometryUnit> uni
                 continue;
             }
         }
+        previousAttachment = unit.attachment;
         result.push_back({unit.rect, unit.sourceRange, unit.blockContainerId, unit.baseline, unit.lineIndex});
     }
     return result;
@@ -230,7 +245,7 @@ struct SelectionResolver::Data {
     std::string documentText;
     SelectionTextIndex textIndex;
 
-    Data(const RenderSnapshot& layout, const std::string& source) : units(collectUnits(layout)), documentText(source), textIndex(buildTextIndex(units, documentText)) {}
+    Data(const RenderSnapshot& layout, const std::string& source) : units(collectUnits(layout, std::numeric_limits<double>::infinity(), true)), documentText(source), textIndex(buildTextIndex(units, documentText)) {}
 };
 
 SelectionResolver::SelectionResolver(const RenderSnapshot& layout, const std::string& documentText) : data_(std::make_shared<const Data>(layout, documentText)) {}
@@ -350,7 +365,7 @@ std::vector<SelectionSnapshot> SelectionResolver::findText(const std::string& qu
         if (first == last) continue;
         bool sameContainer = true;
         for (auto unit = first; unit != last; ++unit) {
-            if (unit->structuralBoundaryId != first->structuralBoundaryId || unit->blockContainerId != first->blockContainerId) { sameContainer = false; break; }
+            if (unit->attachment || unit->structuralBoundaryId != first->structuralBoundaryId || unit->blockContainerId != first->blockContainerId) { sameContainer = false; break; }
         }
         if (!sameContainer) continue;
         SelectionSnapshot result;

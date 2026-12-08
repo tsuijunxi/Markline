@@ -15,6 +15,7 @@
 #include "AccessibilitySnapshot.h"
 #include "ParagraphLayoutRuntime.h"
 #include "DefaultAction.h"
+#include "SelectionResolver.h"
 
 #include <cstdlib>
 #include <algorithm>
@@ -91,6 +92,18 @@ void testLinkedImages() {
             require(hit.target.url() == (linked ? href : frame.imageResourceId), "hit target lost href/src");
             require(md::DefaultAction::kindForRole(hit.target.role()) ==
                 (linked ? md::DefaultActionKind::NavigateLink : md::DefaultActionKind::OpenImage), "wrong default action");
+            md::SelectionResolver selection(*tree->renderSnapshot(), test.source);
+            const md::EventPoint center(frame.rect.x + frame.rect.width / 2, frame.rect.y + frame.rect.height / 2);
+            for (const auto granularity : {md::SelectionGranularity::Grapheme, md::SelectionGranularity::Word}) {
+                const auto selected = selection.resolve(center, center, granularity);
+                require(selected.valid() && selected.selectedText == "[图片]", "image is not atomically selectable");
+                require(selected.fragments.size() == 1 && selected.fragments.front().rect.width == frame.rect.width &&
+                    selected.fragments.front().rect.height == frame.rect.height, "image selection must cover its full bounds");
+                require(selected.sourceRange.start == frame.sourceRange.start && selected.sourceRange.end == frame.sourceRange.end,
+                    "image selection source mapping changed");
+            }
+            require(selection.findText("[图片]").empty() && selection.findText("Fixture image").empty(),
+                "image copy placeholder or alt leaked into text search");
             const auto command = md::RenderCommandFactory::commandFor(frame);
             require(command.payload.hasResourceSizing, "missing resource sizing payload");
             const auto& request = command.payload.resourceSizing;

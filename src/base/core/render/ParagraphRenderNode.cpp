@@ -66,8 +66,9 @@ void ParagraphRenderNode::setInlineItems(std::vector<InlineItem> items) {
 
 bool ParagraphRenderNode::prepareFragmentProjection(double x, double y, bool allowReuse) {
     if (!transactionResult_) { fragmentProjection_.reset(); projectionStyle_.reset(); return false; }
-    if (allowReuse && fragmentProjection_ && fragmentProjection_->ready() && projectionX_ == x && projectionY_ == y && projectionStyle_ == resolvedEnvironment_.markdownStyle) return true;
-    fragmentProjection_ = std::make_shared<const ParagraphFragmentProjection>(ParagraphFragmentBuilder::build(*transactionResult_, resolvedEnvironment_, x, y));
+    const bool coalesceText = textRuns().empty();
+    if (allowReuse && coalesceText && fragmentProjection_ && fragmentProjection_->ready() && projectionX_ == x && projectionY_ == y && projectionStyle_ == resolvedEnvironment_.markdownStyle) return true;
+    fragmentProjection_ = std::make_shared<const ParagraphFragmentProjection>(ParagraphFragmentBuilder::build(*transactionResult_, resolvedEnvironment_, x, y, coalesceText));
     projectionX_ = x;
     projectionY_ = y;
     projectionStyle_ = resolvedEnvironment_.markdownStyle;

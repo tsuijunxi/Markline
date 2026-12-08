@@ -12,7 +12,6 @@
 #include "DiagnosticTimer.h"
 #include <cmath>
 #include <iomanip>
-#include <iterator>
 #include <limits>
 #include <locale>
 #include <set>
@@ -166,21 +165,22 @@ ParagraphBidiContext makeParagraphBidiContext(const std::vector<InlineItem>& ite
     return context;
 }
 
-void reorderUnitsByLevels(std::vector<TransactionClusterUnit>& units) {
-    if (units.empty()) return;
+void reorderUnitsByLevels(std::vector<TransactionClusterUnit*>& units, size_t count) {
+    if (count == 0) return;
     unsigned int maximum = 0;
     unsigned int lowestOdd = 255;
-    for (const auto& unit : units) {
+    for (size_t i = 0; i < count; ++i) {
+        const auto& unit = *units[i];
         maximum = std::max(maximum, unit.level);
         if ((unit.level & 1u) != 0u) lowestOdd = std::min(lowestOdd, unit.level);
     }
     if (lowestOdd == 255) return;
     for (unsigned int level = maximum; level >= lowestOdd; --level) {
         size_t start = 0;
-        while (start < units.size()) {
-            while (start < units.size() && units[start].level < level) ++start;
+        while (start < count) {
+            while (start < count && units[start]->level < level) ++start;
             size_t end = start;
-            while (end < units.size() && units[end].level >= level) ++end;
+            while (end < count && units[end]->level >= level) ++end;
             if (end > start) std::reverse(units.begin() + start, units.begin() + end);
             start = end;
         }
@@ -188,32 +188,38 @@ void reorderUnitsByLevels(std::vector<TransactionClusterUnit>& units) {
     }
 }
 
-void reorderUnitsVisually(std::vector<TransactionClusterUnit>& units, const ParagraphBidiContext& context) {
-    if (units.empty()) return;
+void reorderUnitsVisually(std::vector<TransactionClusterUnit*>& units, size_t count, const ParagraphBidiContext& context) {
+    if (count == 0) return;
     size_t textStart = context.text.size();
     size_t textEnd = 0;
-    for (const auto& unit : units) {
+    for (size_t i = 0; i < count; ++i) {
+        const auto& unit = *units[i];
         if (unit.paragraphTextEnd <= unit.paragraphTextStart) continue;
         textStart = std::min(textStart, unit.paragraphTextStart);
         textEnd = std::max(textEnd, unit.paragraphTextEnd);
     }
     std::vector<size_t> visualOffsets;
     if (textStart >= textEnd || !context.bidi.reorderLine(textStart, textEnd, visualOffsets)) {
-        reorderUnitsByLevels(units);
+        reorderUnitsByLevels(units, count);
         return;
     }
     std::vector<std::pair<size_t, size_t>> ranks;
     ranks.reserve(visualOffsets.size());
     for (size_t index = 0; index < visualOffsets.size(); ++index) ranks.emplace_back(visualOffsets[index], index);
     std::sort(ranks.begin(), ranks.end());
-    for (auto& unit : units) {
+    for (size_t i = 0; i < count; ++i) {
+        auto& unit = *units[i];
         unit.visualOrder = std::numeric_limits<size_t>::max();
         auto position = std::lower_bound(ranks.begin(), ranks.end(), std::make_pair(unit.paragraphTextStart, size_t{0}));
         for (; position != ranks.end() && position->first < unit.paragraphTextEnd; ++position) unit.visualOrder = std::min(unit.visualOrder, position->second);
     }
-    std::stable_sort(units.begin(), units.end(), [&](const auto& left, const auto& right) {
-        return left.visualOrder < right.visualOrder;
-    });
+    const auto visualOrder = [](const auto& left, const auto& right) {
+        return left->visualOrder < right->visualOrder;
+    };
+    const auto end = units.begin() + count;
+    if (!std::is_sorted(units.begin(), end, visualOrder)) {
+        std::stable_sort(units.begin(), end, visualOrder);
+    }
 }
 
 double unitAdvance(const TransactionClusterUnit& unit) {
@@ -228,17 +234,17 @@ void resolveTabAdvance(TransactionClusterUnit& unit, double x, double tabWidth) 
     }
 }
 
-double lineUnitsWidth(std::vector<TransactionClusterUnit>& units, double tabWidth) {
+double lineUnitsWidth(std::vector<TransactionClusterUnit*>& units, double tabWidth) {
     double width = 0.0;
     for (size_t i = 0; i < units.size(); ++i) {
-        const bool code = units[i].item.style.code;
-        const bool previousCode = i > 0 && units[i - 1].item.style.code;
-        const bool nextCode = i + 1 < units.size() && units[i + 1].item.style.code;
+        const bool code = units[i]->item.style.code;
+        const bool previousCode = i > 0 && units[i - 1]->item.style.code;
+        const bool nextCode = i + 1 < units.size() && units[i + 1]->item.style.code;
         if (code && !previousCode) {
             width += kInlineCodeOuterSpacing + kInlineCodeHorizontalPadding;
         }
-        resolveTabAdvance(units[i], width, tabWidth);
-        width += unitAdvance(units[i]);
+        resolveTabAdvance(*units[i], width, tabWidth);
+        width += unitAdvance(*units[i]);
         if (code && !nextCode) {
             width += kInlineCodeHorizontalPadding + kInlineCodeOuterSpacing;
         }
@@ -246,11 +252,11 @@ double lineUnitsWidth(std::vector<TransactionClusterUnit>& units, double tabWidt
     return width;
 }
 
-void updateLineBreakState(std::vector<TransactionClusterUnit>& units, double& width, size_t& lastBreakCount, double tabWidth) {
+void updateLineBreakState(std::vector<TransactionClusterUnit*>& units, double& width, size_t& lastBreakCount, double tabWidth) {
     width = lineUnitsWidth(units, tabWidth);
     lastBreakCount = 0;
     for (size_t i = 0; i < units.size(); ++i) {
-        if (units[i].allowBreakAfter) lastBreakCount = i + 1;
+        if (units[i]->allowBreakAfter) lastBreakCount = i + 1;
     }
 }
 
@@ -271,16 +277,21 @@ TextVerticalMetrics unitVerticalMetrics(const TransactionClusterUnit& unit, doub
     return VerticalMetricsResolver::fallback(requestedHeight);
 }
 
-void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClusterUnit>&& units, double lineHeight, double maxWidth, Align align, const ParagraphBidiContext& context) {
-    if (units.empty()) return;
-    reorderUnitsVisually(units, context);
+void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClusterUnit*>&& units, double lineHeight, double maxWidth, Align align, const ParagraphBidiContext& context, size_t count = std::numeric_limits<size_t>::max()) {
+    count = std::min(count, units.size());
+    if (count == 0) return;
+    reorderUnitsVisually(units, count, context);
     LineFrame line;
+    line.children.resize(count);
     line.y = paragraph.height;
     double ascent = 0.0, descent = 0.0;
     VerticalMetricsSource source = VerticalMetricsSource::Fallback;
-    for (const auto& unit : units) {
+    for (size_t i = 0; i < count; ++i) {
+        const auto& unit = *units[i];
+        auto& frame = line.children[i];
+        frame.verticalMetrics = unitVerticalMetrics(unit, lineHeight);
         if (unit.item.type != InlineItemType::TextRun && !unit.item.isAttachment()) continue;
-        const auto metrics = unitVerticalMetrics(unit, lineHeight);
+        const auto& metrics = frame.verticalMetrics;
         const double shift = unit.item.style.baselineOffset(lineHeight);
         ascent = std::max(ascent, metrics.baseline - shift);
         descent = std::max(descent, metrics.lineHeight - metrics.baseline + shift);
@@ -294,21 +305,19 @@ void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClu
     line.height = line.verticalMetrics.lineHeight;
     line.baseline = line.verticalMetrics.baseline;
     double x = 0.0;
-    for (size_t i = 0; i < units.size(); ++i) {
-        const auto& unit = units[i];
+    bool previousCode = false;
+    for (size_t i = 0; i < count; ++i) {
+        auto& unit = *units[i];
         const bool code = unit.item.style.code;
-        const bool leadingCodePadding = code && (i == 0 || !units[i - 1].item.style.code);
-        const bool trailingCodePadding = code && (i + 1 == units.size() || !units[i + 1].item.style.code);
-        InlineFrame frame;
-        frame.item = unit.item;
+        const bool leadingCodePadding = code && !previousCode;
+        const bool trailingCodePadding = code && (i + 1 == count || !units[i + 1]->item.style.code);
+        auto& frame = line.children[i];
         frame.runtimeIndex = unit.runtimeIndex;
         frame.runIndex = unit.runIndex;
         frame.decodedTextOffset = unit.paragraphTextStart;
-        if (unit.item.shapedText) frame.shapedText = *unit.item.shapedText;
         frame.inlineCodeLeadingPadding = leadingCodePadding;
         frame.inlineCodeTrailingPadding = trailingCodePadding;
         frame.x = x + (leadingCodePadding ? kInlineCodeOuterSpacing + kInlineCodeHorizontalPadding : 0.0);
-        frame.verticalMetrics = unitVerticalMetrics(unit, lineHeight);
         frame.baseline = line.y + line.baseline + unit.item.style.baselineOffset(lineHeight);
         frame.y = frame.baseline - frame.verticalMetrics.baseline;
         frame.width = unitAdvance(unit) + (leadingCodePadding ? kInlineCodeOuterSpacing + kInlineCodeHorizontalPadding : 0.0) +
@@ -316,8 +325,9 @@ void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClu
         frame.height = unit.item.isAttachment() ? unit.item.height : frame.verticalMetrics.lineHeight;
         frame.depth = unit.item.isAttachment() ? unit.item.depth : 0.0;
         frame.sourceRange = unit.item.sourceRange;
+        frame.item = std::move(unit.item);
         x += frame.width;
-        line.children.push_back(std::move(frame));
+        previousCode = code;
     }
     line.width = x;
     const double remaining = std::max(0.0, maxWidth - line.width);
@@ -330,44 +340,16 @@ void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClu
     paragraph.lines.push_back(std::move(line));
 }
 
-std::string stablePublicationDigest(const ParagraphLayoutTransactionResult& result) {
-    std::ostringstream canonical;
-    canonical << "v1|provider-receipt=" << result.request.providerReceiptDigest << "|decision=" << (result.publicationDecisionReady ? 1 : 0)
-              << "|shaping=" << (result.shapingCommitReady ? 1 : 0) << "|bidi=" << (result.bidiCommitReady ? 1 : 0)
-              << "|font=" << (result.fontFallbackCommitReady ? 1 : 0);
-    for (const auto& runtime : result.textRuntimeResults) {
-        canonical << "|runtime=" << runtime.item.sourceRange.start << ':' << runtime.item.sourceRange.end;
-        for (const auto& run : runtime.runs) {
-            canonical << "|run=" << run.sourceRange.start << ':' << run.sourceRange.end
-                      << ':' << run.stableFontId << ':' << run.embeddingLevel
-                      << ':' << static_cast<int>(run.direction);
-            for (const auto& glyph : run.shaping.shapedRun.glyphs) {
-                canonical << ':' << glyph.glyphId << ':' << std::fixed << std::setprecision(4) << glyph.xAdvance << ':' << glyph.yAdvance << ':'
-                          << glyph.xOffset << ':' << glyph.yOffset;
-            }
-        }
-    }
-    for (const auto& line : result.paragraphFrame.lines) {
-        canonical << "|line=" << std::fixed << std::setprecision(4) << line.y << ':' << line.width << ':' << line.height << ':' << line.baseline;
-        for (const auto& child : line.children) {
-            canonical << "|child=" << child.sourceRange.start << ':' << child.sourceRange.end << ':' << child.x << ':' << child.width;
-        }
-    }
-    uint64_t hash = 1469598103934665603ull;
-    for (unsigned char byte : canonical.str()) {
-        hash ^= byte;
-        hash *= 1099511628211ull;
-    }
-    std::ostringstream digest;
-    digest << "ptx-v1-" << std::hex << hash;
-    return digest.str();
-}
-
-ParagraphFrame layoutTransactionClusters(const std::vector<FontFallbackRuntimeResult>& runtimes, const std::vector<InlineItem>& requestItems, const ParagraphBidiContext& bidiContext, double maxWidth, double lineHeight, Align align, bool wrapLines, double tabWidth, bool useUnicodeLineBreaks, bool emergencyBreakLongRuns, std::vector<InlineItem>& retainedItems) {
+ParagraphFrame layoutTransactionClusters(const std::vector<FontFallbackRuntimeResult>& runtimes, const std::vector<InlineItem>& requestItems, const ParagraphBidiContext& bidiContext, double maxWidth, double lineHeight, Align align, bool wrapLines, double tabWidth, bool useUnicodeLineBreaks, bool emergencyBreakLongRuns) {
     ParagraphFrame paragraph;
     paragraph.bidiParagraph = bidiContext.bidi.paragraph;
 
     std::vector<TransactionClusterUnit> logicalUnits;
+    size_t unitCapacity = requestItems.size();
+    for (const auto& runtime : runtimes) {
+        for (const auto& run : runtime.runs) unitCapacity += std::max<size_t>(1, run.shaping.shapedRun.clusters.size());
+    }
+    logicalUnits.reserve(unitCapacity);
     size_t runtimeIndex = 0;
     size_t sequentialOffset = 0;
     for (size_t itemIndex = 0; itemIndex < requestItems.size(); ++itemIndex) {
@@ -375,7 +357,8 @@ ParagraphFrame layoutTransactionClusters(const std::vector<FontFallbackRuntimeRe
         const ParagraphTextSpan itemSpan = itemIndex < bidiContext.itemSpans.size() ? bidiContext.itemSpans[itemIndex] : ParagraphTextSpan();
         if (sourceItem.type != InlineItemType::TextRun || sourceItem.text.empty()) {
             if (sourceItem.type == InlineItemType::Penalty) continue;
-            TransactionClusterUnit unit;
+            logicalUnits.emplace_back();
+            auto& unit = logicalUnits.back();
             unit.item = sourceItem;
             unit.logicalStart = sourceItem.sourceRange.isValid() ? static_cast<size_t>(sourceItem.sourceRange.start) : sequentialOffset;
             unit.logicalEnd = sourceItem.sourceRange.isValid() ? static_cast<size_t>(sourceItem.sourceRange.end) : sequentialOffset + 1;
@@ -386,35 +369,20 @@ ParagraphFrame layoutTransactionClusters(const std::vector<FontFallbackRuntimeRe
             unit.paragraphTextStart = itemSpan.start;
             unit.paragraphTextEnd = itemSpan.end;
             sequentialOffset = unit.logicalEnd;
-            logicalUnits.push_back(std::move(unit));
             continue;
         }
         if (runtimeIndex >= runtimes.size()) break;
         const size_t currentRuntimeIndex = runtimeIndex++;
         const auto& runtime = runtimes[currentRuntimeIndex];
-        std::set<size_t> allowedBreaks;
-        std::set<size_t> requiredBreaks;
-        if (wrapLines && useUnicodeLineBreaks) {
-            for (const auto& opportunity : LineBreakResolver::collectClusterSafe(runtime.item.text)) {
-                if (opportunity.strength == BreakStrength::Allow) allowedBreaks.insert(opportunity.offset);
-                if (opportunity.strength == BreakStrength::Must) requiredBreaks.insert(opportunity.offset);
-            }
-        }
+        // The resolver already returns offsets in order; retain that flat result.
+        const auto breaks = wrapLines && useUnicodeLineBreaks
+            ? LineBreakResolver::collectClusterSafe(runtime.item.text) : std::vector<BreakOpportunity>();
         for (size_t runIndex = 0; runIndex < runtime.runs.size(); ++runIndex) {
             const auto& run = runtime.runs[runIndex];
             InlineItem shapedItem = sourceItem.sliceText(run.textStart, run.textEnd);
-            size_t clusterIndex = 0;
-            for (InlineItem& clusterItem : run.shaping.shapedRun.splitInlineItem(shapedItem)) {
-                const auto& clusters = run.shaping.shapedRun.clusters;
-                while (clusterIndex < clusters.size() &&
-                    (clusters[clusterIndex].textStart >= shapedItem.text.size() ||
-                     clusters[clusterIndex].textEnd <= clusters[clusterIndex].textStart)) ++clusterIndex;
-                const size_t localStart = clusterIndex < clusters.size()
-                    ? run.textStart + clusters[clusterIndex].textStart : run.textStart;
-                const size_t localEnd = clusterIndex < clusters.size()
-                    ? run.textStart + std::min(clusters[clusterIndex].textEnd, shapedItem.text.size()) : run.textEnd;
-                if (clusterIndex < clusters.size()) ++clusterIndex;
-                TransactionClusterUnit unit;
+            const auto appendCluster = [&](InlineItem clusterItem, size_t localStart, size_t localEnd) {
+                logicalUnits.emplace_back();
+                auto& unit = logicalUnits.back();
                 unit.runtimeIndex = currentRuntimeIndex;
                 unit.runIndex = runIndex;
                 if (clusterItem.sourceRange.isValid()) {
@@ -427,20 +395,37 @@ ParagraphFrame layoutTransactionClusters(const std::vector<FontFallbackRuntimeRe
                 unit.level = run.embeddingLevel;
                 unit.paragraphTextStart = itemSpan.start + localStart;
                 unit.paragraphTextEnd = std::min(itemSpan.end, itemSpan.start + localEnd);
-                unit.allowBreakAfter = allowedBreaks.count(localEnd) > 0;
-                unit.mustBreakAfter = requiredBreaks.count(localEnd) > 0 || clusterItem.text == "\n";
+                unit.mustBreakAfter = clusterItem.text == "\n";
+                auto boundary = std::lower_bound(breaks.begin(), breaks.end(), localEnd,
+                    [](const BreakOpportunity& opportunity, size_t offset) { return opportunity.offset < offset; });
+                for (; boundary != breaks.end() && boundary->offset == localEnd; ++boundary) {
+                    unit.allowBreakAfter = unit.allowBreakAfter || boundary->strength == BreakStrength::Allow;
+                    unit.mustBreakAfter = unit.mustBreakAfter || boundary->strength == BreakStrength::Must;
+                }
                 unit.item = std::move(clusterItem);
-                logicalUnits.push_back(std::move(unit));
+            };
+            bool emitted = false;
+            for (const auto& cluster : run.shaping.shapedRun.clusters) {
+                if (cluster.textStart >= shapedItem.text.size() || cluster.textEnd <= cluster.textStart) continue;
+                appendCluster(run.shaping.shapedRun.itemForCluster(shapedItem, cluster),
+                    run.textStart + cluster.textStart, run.textStart + std::min(cluster.textEnd, shapedItem.text.size()));
+                emitted = true;
             }
+            if (!emitted) appendCluster(std::move(shapedItem), run.textStart, run.textEnd);
         }
         sequentialOffset += sourceItem.text.size();
     }
-    std::stable_sort(logicalUnits.begin(), logicalUnits.end(), [](const TransactionClusterUnit& a, const TransactionClusterUnit& b) {
+    const auto logicalOrder = [](const TransactionClusterUnit& a, const TransactionClusterUnit& b) {
         if (a.logicalStart != b.logicalStart) return a.logicalStart < b.logicalStart;
         return a.logicalEnd < b.logicalEnd;
-    });
+    };
+    if (!std::is_sorted(logicalUnits.begin(), logicalUnits.end(), logicalOrder)) {
+        std::stable_sort(logicalUnits.begin(), logicalUnits.end(), logicalOrder);
+    }
 
-    std::vector<TransactionClusterUnit> lineUnits;
+    // Logical storage is finalized above. Only this local pointer list is
+    // reordered/carried; each item moves once, into its final line frame.
+    std::vector<TransactionClusterUnit*> lineUnits;
     double lineWidth = 0.0;
     size_t lastBreakCount = 0;
     for (auto& unit : logicalUnits) {
@@ -452,28 +437,30 @@ ParagraphFrame layoutTransactionClusters(const std::vector<FontFallbackRuntimeRe
             continue;
         }
         resolveTabAdvance(unit, lineWidth, tabWidth);
+        // The final line frame retains the item and its immutable glyph payload.
+        const bool mustBreakAfter = unit.mustBreakAfter;
         const size_t previousBreakCount = lastBreakCount;
-        const bool beginsCode = unit.item.style.code && (lineUnits.empty() || !lineUnits.back().item.style.code);
+        const bool beginsCode = unit.item.style.code && (lineUnits.empty() || !lineUnits.back()->item.style.code);
         lineWidth += unitAdvance(unit) + (beginsCode ? 2.0 * (kInlineCodeOuterSpacing + kInlineCodeHorizontalPadding) : 0.0);
-        lineUnits.push_back(unit);
-        if (unit.allowBreakAfter) lastBreakCount = lineUnits.size();
+        lineUnits.push_back(&unit);
+        if (lineUnits.back()->allowBreakAfter) lastBreakCount = lineUnits.size();
         if (wrapLines && lineUnits.size() > 1 && lineWidth > maxWidth) {
             const size_t breakCount = lastBreakCount < lineUnits.size() ? lastBreakCount : previousBreakCount;
             if (breakCount > 0) {
-                std::vector<TransactionClusterUnit> prefix(std::make_move_iterator(lineUnits.begin()), std::make_move_iterator(lineUnits.begin() + breakCount));
-                appendTransactionLine(paragraph, std::move(prefix), lineHeight, maxWidth, align, bidiContext);
+                // Consume only this line; the carried tail stays in logical order.
+                appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, breakCount);
                 lineUnits.erase(lineUnits.begin(), lineUnits.begin() + breakCount);
                 updateLineBreakState(lineUnits, lineWidth, lastBreakCount, tabWidth);
             } else if (emergencyBreakLongRuns) {
+                auto* overflow = lineUnits.back();
                 lineUnits.pop_back();
                 appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext);
                 lineUnits.clear();
-                lineUnits.push_back(unit);
+                lineUnits.push_back(overflow);
                 updateLineBreakState(lineUnits, lineWidth, lastBreakCount, tabWidth);
             }
         }
-        retainedItems.push_back(unit.item);
-        if (unit.mustBreakAfter) {
+        if (mustBreakAfter) {
             appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext);
             lineUnits.clear();
             lineWidth = 0.0;
@@ -482,7 +469,10 @@ ParagraphFrame layoutTransactionClusters(const std::vector<FontFallbackRuntimeRe
     }
     appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext);
     if (paragraph.lines.empty()) {
-        appendTransactionLine(paragraph, std::move(logicalUnits), lineHeight, maxWidth, align, bidiContext);
+        lineUnits.clear();
+        lineUnits.reserve(logicalUnits.size());
+        for (auto& unit : logicalUnits) lineUnits.push_back(&unit);
+        appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext);
     }
     return paragraph;
 }
@@ -500,17 +490,21 @@ bool ParagraphLayoutTransactionResult::ready() const {
 ParagraphLayoutTransactionExecutor::ParagraphLayoutTransactionExecutor(std::shared_ptr<FontFallbackRuntime> textRuntime) : textRuntime_(textRuntime) {}
 
 ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::execute(const ParagraphLayoutTransactionRequest& request, const ParagraphLayoutTransactionExecutionOptions& options) {
-    return executeWithCacheKey(request, options, directOptionsCacheKey(options));
+    auto snapshot = executeWithCacheKey(request, options, directOptionsCacheKey(options));
+    // Only privately owned results can move into the value API; cached snapshots stay intact.
+    if (snapshot.use_count() == 1) return std::move(*snapshot);
+    return *snapshot;
 }
 
-ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeInCacheNamespace(const ParagraphLayoutTransactionRequest& request,
+std::shared_ptr<const ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExecutor::executeInCacheNamespace(const ParagraphLayoutTransactionRequest& request,
     const ParagraphLayoutTransactionExecutionOptions& options, uint64_t cacheNamespace) {
     return executeWithCacheKey(request, options, "runtime|" + std::to_string(cacheNamespace));
 }
 
-ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeWithCacheKey(const ParagraphLayoutTransactionRequest& request,
+std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExecutor::executeWithCacheKey(const ParagraphLayoutTransactionRequest& request,
     const ParagraphLayoutTransactionExecutionOptions& options, const std::string& optionsCacheKey) {
-    ParagraphLayoutTransactionResult result;
+    auto snapshot = std::make_shared<ParagraphLayoutTransactionResult>();
+    auto& result = *snapshot;
     result.request = request;
     result.providerRolloverReceipt = options.providerRolloverReceipt;
     result.finalState = ParagraphLayoutTransactionState::Running;
@@ -520,12 +514,12 @@ ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeWith
     if (!textRuntime_ && !options.textRuntimeProvider) {
         result.issues.push_back(makeExecutionIssue(ParagraphLayoutTransactionIssueKind::MissingGlyphBuffer, IssueSeverity::Blocking,
                                           "paragraph transaction has no font fallback runtime", request.sourceRange()));
-        return result;
+        return snapshot;
     }
     if (!executionRequestHasContent(request) || !executionRequestDimensionsReady(request) || request.transactionId.empty() || request.generation == 0) {
         result.issues.push_back(makeExecutionIssue(ParagraphLayoutTransactionIssueKind::MissingTextRun, IssueSeverity::Blocking,
                                           "paragraph transaction request is incomplete", request.sourceRange()));
-        return result;
+        return snapshot;
     }
     if (!fontGenerationIsCurrent(request, options) || !providerSnapshotIsCurrent(request, options)) {
         result.publicationOutcome = TextPublicationOutcome::Retry;
@@ -534,7 +528,7 @@ ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeWith
                                               ? "paragraph transaction font generation is stale before execution"
                                               : "paragraph transaction provider snapshot is stale before execution",
                                           request.sourceRange()));
-        return result;
+        return snapshot;
     }
 
     {
@@ -542,7 +536,7 @@ ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeWith
         if (request.state == ParagraphLayoutTransactionState::Cancelled || cancelledTransactions_.count(request.transactionId) > 0) {
             result.finalState = ParagraphLayoutTransactionState::Cancelled;
             result.cancelledBeforePublish = true;
-            return result;
+            return snapshot;
         }
         const auto cached = cache_.find(resolvedCacheKey);
         if (cacheableOptions && request.allowCacheReuse && cached != cache_.end()) {
@@ -555,14 +549,15 @@ ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeWith
                                                       ? "paragraph transaction font generation changed before cache reuse"
                                                       : "paragraph transaction provider snapshot changed before cache reuse",
                                                   request.sourceRange()));
-                return result;
+                return snapshot;
             }
-            result = cached->second;
+            // A hit needs request-local generation/state; do not mutate a retained publication.
+            result = *cached->second;
             result.request = request;
             result.providerRolloverReceipt = options.providerRolloverReceipt;
             result.finalState = ParagraphLayoutTransactionState::Reused;
             result.cacheHit = true;
-            return result;
+            return snapshot;
         }
     }
 
@@ -602,7 +597,7 @@ ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeWith
                                               options.requireCommittedShaping ? "paragraph transaction requires committed HarfBuzz shaping for every span"
                                                   : "font fallback runtime did not produce a complete shaped span",
                                               item.sourceRange));
-            return result;
+            return snapshot;
         }
         result.textRuntimeResults.push_back(std::move(runtime));
     }
@@ -622,25 +617,23 @@ ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeWith
     if (options.requireCommittedShaping && !result.shapingCommitReady) {
         result.issues.push_back(makeExecutionIssue(ParagraphLayoutTransactionIssueKind::MissingGlyphBuffer, IssueSeverity::Blocking,
             "paragraph publication requires committed shaping for every span", request.sourceRange()));
-        return result;
+        return snapshot;
     }
     if (!result.bidiCommitReady) {
         result.issues.push_back(makeExecutionIssue(ParagraphLayoutTransactionIssueKind::MissingOrderingContract,
             IssueSeverity::Blocking,
             "paragraph publication requires a complete logical-to-visual bidi source map", request.sourceRange()));
-        return result;
+        return snapshot;
     }
     const DiagnosticTimer layoutTimer;
     result.paragraphFrame = layoutTransactionClusters(result.textRuntimeResults, requestItems, bidiContext, request.maxWidth, request.lineHeight, request.align, request.wrapLines, request.tabWidth,
-                                                       options.useUnicodeLineBreaks, options.emergencyBreakLongRuns, result.retainedLayoutItems);
+                                                       options.useUnicodeLineBreaks, options.emergencyBreakLongRuns);
     result.layoutNanoseconds = layoutTimer.elapsedNanoseconds();
-    result.publicationDigest = stablePublicationDigest(result);
-    result.publicationDigestReady = result.publicationDecisionReady && !result.publicationDigest.empty();
     if (result.paragraphFrame.lines.empty()) {
         result.issues.push_back(makeExecutionIssue(ParagraphLayoutTransactionIssueKind::MissingLineCandidates,
                                           IssueSeverity::Blocking, "paragraph transaction produced no lines",
                                           request.sourceRange()));
-        return result;
+        return snapshot;
     }
 
     {
@@ -648,7 +641,7 @@ ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeWith
         if (cancelledTransactions_.count(request.transactionId) > 0) {
             result.finalState = ParagraphLayoutTransactionState::Cancelled;
             result.cancelledBeforePublish = true;
-            return result;
+            return snapshot;
         }
         if (!providerGenerationIsCurrent(providerGeneration_, request) ||
             !fontGenerationIsCurrent(request, options) || !providerSnapshotIsCurrent(request, options)) {
@@ -659,14 +652,15 @@ ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeWith
                                                   ? "paragraph transaction provider snapshot changed before publish"
                                                   : "paragraph transaction font generation changed before publish",
                                               request.sourceRange()));
-            return result;
+            return snapshot;
         }
         result.finalState = ParagraphLayoutTransactionState::Completed;
         result.publicationOutcome = TextPublicationOutcome::Committed;
         result.published = true;
         if (cacheableOptions && request.cacheResult) {
             const bool inserted = cache_.find(resolvedCacheKey) == cache_.end();
-            cache_[resolvedCacheKey] = result;
+            // The runtime and cache retain the same immutable result; no deep copy on insertion.
+            cache_[resolvedCacheKey] = snapshot;
             if (inserted) cacheOrder_.push_back(resolvedCacheKey);
             while (cache_.size() > maxCachedParagraphs_ && !cacheOrder_.empty()) {
                 cache_.erase(cacheOrder_.front());
@@ -674,7 +668,7 @@ ParagraphLayoutTransactionResult ParagraphLayoutTransactionExecutor::executeWith
             }
         }
     }
-    return result;
+    return snapshot;
 }
 
 void ParagraphLayoutTransactionExecutor::cancel(const std::string& transactionId) {
@@ -685,7 +679,7 @@ void ParagraphLayoutTransactionExecutor::cancel(const std::string& transactionId
 void ParagraphLayoutTransactionExecutor::invalidateBeforeGeneration(size_t generation) {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto it = cache_.begin(); it != cache_.end();) {
-        if (effectiveFontGeneration(it->second.request) < generation) it = cache_.erase(it);
+        if (effectiveFontGeneration(it->second->request) < generation) it = cache_.erase(it);
         else ++it;
     }
     cacheOrder_.erase(std::remove_if(cacheOrder_.begin(), cacheOrder_.end(), [this](const std::string& key) { return cache_.find(key) == cache_.end(); }), cacheOrder_.end());
@@ -697,7 +691,7 @@ void ParagraphLayoutTransactionExecutor::rolloverProviderGeneration(uint64_t gen
     if (generation <= providerGeneration_) return;
     providerGeneration_ = generation;
     for (auto it = cache_.begin(); it != cache_.end();) {
-        if (effectiveFontGeneration(it->second.request) < generation) it = cache_.erase(it);
+        if (effectiveFontGeneration(it->second->request) < generation) it = cache_.erase(it);
         else ++it;
     }
     cacheOrder_.erase(std::remove_if(cacheOrder_.begin(), cacheOrder_.end(), [this](const std::string& key) { return cache_.find(key) == cache_.end(); }), cacheOrder_.end());

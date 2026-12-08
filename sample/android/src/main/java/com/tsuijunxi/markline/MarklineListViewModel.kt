@@ -27,11 +27,14 @@ class MarklineListViewModel : ViewModel() {
     private val plistMap = mutableMapOf<String, List<MarklineModel>>()
     val documentListLiveData = MutableLiveData<List<MarklineDocument>>()
 
-    fun loadDocuments(name: String, assets: AssetManager) {
+    fun loadDocuments(name: String, assets: AssetManager, combinesSamples: Boolean = false) {
         viewModelScope.launch(Dispatchers.Default) {
-            val models = plistMap[name] ?: readModels(name, assets).also {
+            val samples = plistMap[name] ?: readModels(name, assets).also {
                 plistMap[name] = it
             }
+            val models = if (combinesSamples && samples.isNotEmpty()) {
+                listOf(MarklineModel(samples.joinToString("\n\n") { it.text }))
+            } else samples
             val documents = mutableListOf<MarklineDocument>()
             models.forEach { model ->
                 ensureActive()

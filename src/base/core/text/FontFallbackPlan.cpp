@@ -12,6 +12,7 @@
 #include "UnicodeUtil.h"
 
 #include <vector>
+#include <utility>
 
 namespace md {
 
@@ -151,7 +152,8 @@ static std::vector<FontFallbackCandidate> orderedCandidatesForRole(FontFallbackR
     return candidates;
 }
 
-FontFallbackResolverResult FontFallbackResolverResult::resolve(const std::string& text, const FontFallbackOptions& options,
+template<bool KeepCodePoints>
+static FontFallbackResolverResult resolveFallback(const std::string& text, const FontFallbackOptions& options,
     const PlatformFontCoverageProvider& coverageProvider, SourceRange sourceRange) {
     FontFallbackResolverResult result;
     result.usedCoverageProvider = static_cast<bool>(coverageProvider);
@@ -159,8 +161,19 @@ FontFallbackResolverResult FontFallbackResolverResult::resolve(const std::string
 
     std::vector<UnicodeCodePoint> codePoints = decodeUtf8(text);
     const std::vector<ContextualFontAssignment> assignments = contextualAssignments(codePoints);
+    if (KeepCodePoints) result.codePoints.reserve(codePoints.size());
+    // The options stay fixed throughout this resolution. Reuse each ordered
+    // candidate chain instead of rebuilding it for every code point.
+    const auto primaryChain = orderedCandidatesForRole(FontFallbackRole::Primary, options);
+    const auto fallbackChain = orderedCandidatesForRole(FontFallbackRole::Fallback, options);
+    const auto emojiChain = orderedCandidatesForRole(FontFallbackRole::Emoji, options);
     FontFallbackRun current;
     bool hasRun = false;
+    // One synchronous resolution owns this request. Only the code point changes
+    // while the selected candidate and script stay the same.
+    PlatformFontCoverageRequest coverageRequest;
+    const FontFallbackCandidate* coverageCandidate = nullptr;
+    UnicodeScript coverageScript = UnicodeScript::Unknown;
 
     for (size_t index = 0; index < codePoints.size(); ++index) {
         const auto& codePoint = codePoints[index];
@@ -178,19 +191,25 @@ FontFallbackResolverResult FontFallbackResolverResult::resolve(const std::string
             resolution.sourceRange.end = sourceRange.start + static_cast<int>(textEnd);
         }
 
-        std::vector<FontFallbackCandidate> chain = orderedCandidatesForRole(role, options);
+        const auto& chain = role == FontFallbackRole::Emoji ? emojiChain :
+            role == FontFallbackRole::Fallback ? fallbackChain : primaryChain;
         for (const auto& candidate : chain) {
-            resolution.attemptedChain.push_back(candidate);
+            if (KeepCodePoints) resolution.attemptedChain.push_back(candidate);
             bool covered = assignments[index].defaultIgnorable && candidate.role == role;
             FontFallbackCandidate resolvedCandidate = candidate;
             if (!covered) covered = !coverageProvider;
             if (coverageProvider) {
                 if (!covered) {
-                    PlatformFontCoverageRequest request;
-                    request.font = bridgeRequestForCandidate(candidate);
-                    request.codePoint = codePoint.value;
-                    request.script = UnicodeTextPreparer::scriptName(script);
-                    const PlatformFontCoverageResult coverage = PlatformFontBridge::resolveCoverage(request, coverageProvider);
+                    if (!coverageCandidate || coverageScript != script) {
+                        coverageRequest.script = UnicodeTextPreparer::scriptName(script);
+                        coverageScript = script;
+                    }
+                    if (coverageCandidate != &candidate) {
+                        coverageRequest.font = bridgeRequestForCandidate(candidate);
+                        coverageCandidate = &candidate;
+                    }
+                    coverageRequest.codePoint = codePoint.value;
+                    const PlatformFontCoverageResult coverage = PlatformFontBridge::resolveCoverage(coverageRequest, coverageProvider);
                     covered = coverage.covered;
                     if (covered && !coverage.resolvedFamilyName.empty()) {
                         resolvedCandidate.familyName = coverage.resolvedFamilyName;
@@ -207,8 +226,7 @@ FontFallbackResolverResult FontFallbackResolverResult::resolve(const std::string
         if (!resolution.covered && !chain.empty()) {
             resolution.resolvedFont = chain.front();
         }
-        result.codePoints.push_back(resolution);
-
+        if (!resolution.covered) ++result.missingGlyphCount;
         if (!hasRun || current.font.familyName != resolution.resolvedFont.familyName || current.script != script) {
             if (hasRun) result.plan.runs.push_back(current);
             current = FontFallbackRun();
@@ -222,10 +240,21 @@ FontFallbackResolverResult FontFallbackResolverResult::resolve(const std::string
             current.sourceRange.start = sourceRange.start + static_cast<int>(current.textStart);
             current.sourceRange.end = sourceRange.start + static_cast<int>(current.textEnd);
         }
+        if (KeepCodePoints) result.codePoints.push_back(std::move(resolution));
     }
 
     if (hasRun) result.plan.runs.push_back(current);
     return result;
+}
+
+FontFallbackResolverResult FontFallbackResolverResult::resolve(const std::string& text, const FontFallbackOptions& options,
+    const PlatformFontCoverageProvider& coverageProvider, SourceRange sourceRange) {
+    return resolveFallback<true>(text, options, coverageProvider, sourceRange);
+}
+
+FontFallbackResolverResult FontFallbackResolverResult::resolvePlan(const std::string& text, const FontFallbackOptions& options,
+    const PlatformFontCoverageProvider& coverageProvider, SourceRange sourceRange) {
+    return resolveFallback<false>(text, options, coverageProvider, sourceRange);
 }
 
 }

@@ -7,11 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		C01103010000000000000007 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C01103010000000000000008 /* QuartzCore.framework */; };
-		C01103010000000000000005 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C01103010000000000000006 /* WebKit.framework */; };
-		C01103010000000000000001 /* MarklineRenderCorpusXCTest.mm in Sources */ = {isa = PBXBuildFile; fileRef = C01103010000000000000002 /* MarklineRenderCorpusXCTest.mm */; };
-		C01103010000000000000003 /* render_corpus in Resources */ = {isa = PBXBuildFile; fileRef = C01103010000000000000004 /* render_corpus */; };
-		C01102010000000000000001 /* MLSceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = C01102010000000000000002 /* MLSceneDelegate.m */; };
 		6003F58E195388D20070C39A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58D195388D20070C39A /* Foundation.framework */; };
 		6003F590195388D20070C39A /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58F195388D20070C39A /* CoreGraphics.framework */; };
 		6003F592195388D20070C39A /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F591195388D20070C39A /* UIKit.framework */; };
@@ -30,15 +25,20 @@
 		91A9E1AC29E8091900552149 /* MLPerformanceViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 91A9E1AB29E8091900552149 /* MLPerformanceViewController.m */; };
 		91E65F7F29C6089700F3B92B /* MLTableViewCell.mm in Sources */ = {isa = PBXBuildFile; fileRef = 91E65F7E29C6089700F3B92B /* MLTableViewCell.mm */; };
 		91E65F8229C609A300F3B92B /* MLDetailViewController.mm in Sources */ = {isa = PBXBuildFile; fileRef = 91E65F8129C609A300F3B92B /* MLDetailViewController.mm */; };
+		98FBF36879FFF23DB833605C /* markline_chat.json in Resources */ = {isa = PBXBuildFile; fileRef = A7E14C1F1464F9EE56886250 /* markline_chat.json */; };
 		9A490753D5FA723931C0612E /* Pods_Markline_Tests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B8CCBF56BFABC16F68CA3678 /* Pods_Markline_Tests.framework */; };
 		A1669B010000000000000001 /* MarklineRenderingXCTest.mm in Sources */ = {isa = PBXBuildFile; fileRef = A1669B010000000000000002 /* MarklineRenderingXCTest.mm */; };
 		A22200129E6AA0000552149 /* markline_production_gallery.plist in Resources */ = {isa = PBXBuildFile; fileRef = A22200029E6AA0000552149 /* markline_production_gallery.plist */; };
-		A33300129E6AA0000552149 /* markline_streaming.md in Resources */ = {isa = PBXBuildFile; fileRef = A33300029E6AA0000552149 /* markline_streaming.md */; };
 		A22200139E6AA0000552149 /* markline_code_blocks.plist in Resources */ = {isa = PBXBuildFile; fileRef = A22200039E6AA0000552149 /* markline_code_blocks.plist */; };
+		A33300129E6AA0000552149 /* markline_streaming.md in Resources */ = {isa = PBXBuildFile; fileRef = A33300029E6AA0000552149 /* markline_streaming.md */; };
+		A6AB017BE386E113A3B68AF8 /* MLChatViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 00ED99011E428C32A89944B2 /* MLChatViewController.m */; };
 		B2CE339100D86EB517D2DC8D /* Pods_Markline_Example.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3D05E12B4D383FCAC743EBA /* Pods_Markline_Example.framework */; };
 		C01101010000000000000001 /* MLSearchViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C01101010000000000000002 /* MLSearchViewController.m */; };
-		98FBF36879FFF23DB833605C /* markline_chat.json in Resources */ = {isa = PBXBuildFile; fileRef = A7E14C1F1464F9EE56886250 /* markline_chat.json */; };
-		A6AB017BE386E113A3B68AF8 /* MLChatViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 00ED99011E428C32A89944B2 /* MLChatViewController.m */; };
+		C01102010000000000000001 /* MLSceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = C01102010000000000000002 /* MLSceneDelegate.m */; };
+		C01103010000000000000001 /* MarklineRenderCorpusXCTest.mm in Sources */ = {isa = PBXBuildFile; fileRef = C01103010000000000000002 /* MarklineRenderCorpusXCTest.mm */; };
+		C01103010000000000000003 /* render_corpus in Resources */ = {isa = PBXBuildFile; fileRef = C01103010000000000000004 /* render_corpus */; };
+		C01103010000000000000005 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C01103010000000000000006 /* WebKit.framework */; };
+		C01103010000000000000007 /* wrapper.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C01103010000000000000008 /* wrapper.framework */; };
 		F8C8A95F8BCF67E5E7DE5E77 /* MarklineChatDemoXCTest.m in Sources */ = {isa = PBXBuildFile; fileRef = DCF15A683C6B63CF75E281E7 /* MarklineChatDemoXCTest.m */; };
 /* End PBXBuildFile section */
 
@@ -53,16 +53,12 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		C01103010000000000000008 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = wrapper.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
-		C01103010000000000000006 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
-		C01103010000000000000002 /* MarklineRenderCorpusXCTest.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MarklineRenderCorpusXCTest.mm; sourceTree = "<group>"; };
-		C01103010000000000000004 /* render_corpus */ = {isa = PBXFileReference; lastKnownFileType = folder; name = render_corpus; path = ../../../scripts/tests/render_corpus; sourceTree = "<group>"; };
-		C01102010000000000000002 /* MLSceneDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MLSceneDelegate.m; sourceTree = "<group>"; };
-		C01102010000000000000003 /* MLSceneDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLSceneDelegate.h; sourceTree = "<group>"; };
 		00B4030488902E015798D4EA /* Pods-Markline_Example-Markline_Tests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Example-Markline_Tests.release.xcconfig"; path = "Target Support Files/Pods-Markline_Example-Markline_Tests/Pods-Markline_Example-Markline_Tests.release.xcconfig"; sourceTree = "<group>"; };
+		00ED99011E428C32A89944B2 /* MLChatViewController.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MLChatViewController.m; sourceTree = "<group>"; };
 		27B8FDF98D9901B353FAD2BA /* Pods-Markline_Example.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Example.debug.xcconfig"; path = "Target Support Files/Pods-Markline_Example/Pods-Markline_Example.debug.xcconfig"; sourceTree = "<group>"; };
 		2EC1FF7B445DE291D661D2AD /* README.md */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = net.daringfireball.markdown; name = README.md; path = ../README.md; sourceTree = "<group>"; };
 		33D113E38B577850C5EBF94D /* Pods-Markline_Tests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Tests.release.xcconfig"; path = "Target Support Files/Pods-Markline_Tests/Pods-Markline_Tests.release.xcconfig"; sourceTree = "<group>"; };
+		37F6A80DDCB57A589BD4A689 /* MLChatViewController.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MLChatViewController.h; sourceTree = "<group>"; };
 		594383BFBE7FB8A63BE0B22B /* Markline.podspec */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; name = Markline.podspec; path = ../Markline.podspec; sourceTree = "<group>"; };
 		6003F58A195388D20070C39A /* Markline_Example.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Markline_Example.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6003F58D195388D20070C39A /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
@@ -95,17 +91,21 @@
 		91E65F8129C609A300F3B92B /* MLDetailViewController.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLDetailViewController.mm; sourceTree = "<group>"; };
 		A1669B010000000000000002 /* MarklineRenderingXCTest.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MarklineRenderingXCTest.mm; sourceTree = "<group>"; };
 		A22200029E6AA0000552149 /* markline_production_gallery.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = markline_production_gallery.plist; path = ../../resource/markline_production_gallery.plist; sourceTree = "<group>"; };
-		A33300029E6AA0000552149 /* markline_streaming.md */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = net.daringfireball.markdown; name = markline_streaming.md; path = ../../resource/markline_streaming.md; sourceTree = "<group>"; };
 		A22200039E6AA0000552149 /* markline_code_blocks.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = markline_code_blocks.plist; path = ../../resource/markline_code_blocks.plist; sourceTree = "<group>"; };
+		A33300029E6AA0000552149 /* markline_streaming.md */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = net.daringfireball.markdown; name = markline_streaming.md; path = ../../resource/markline_streaming.md; sourceTree = "<group>"; };
+		A7E14C1F1464F9EE56886250 /* markline_chat.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = markline_chat.json; path = ../../resource/markline_chat.json; sourceTree = "<group>"; };
 		B0C27836E2F73A7080F9BAA5 /* Pods-Markline_Example-Markline_Tests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Example-Markline_Tests.debug.xcconfig"; path = "Target Support Files/Pods-Markline_Example-Markline_Tests/Pods-Markline_Example-Markline_Tests.debug.xcconfig"; sourceTree = "<group>"; };
 		B20C3B7DD1F1889ABAA53D44 /* Pods-Markline_Tests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Tests.debug.xcconfig"; path = "Target Support Files/Pods-Markline_Tests/Pods-Markline_Tests.debug.xcconfig"; sourceTree = "<group>"; };
 		B3D05E12B4D383FCAC743EBA /* Pods_Markline_Example.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Markline_Example.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		B8CCBF56BFABC16F68CA3678 /* Pods_Markline_Tests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Markline_Tests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		C01101010000000000000002 /* MLSearchViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MLSearchViewController.m; sourceTree = "<group>"; };
 		C01101010000000000000003 /* MLSearchViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLSearchViewController.h; sourceTree = "<group>"; };
-		00ED99011E428C32A89944B2 /* MLChatViewController.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MLChatViewController.m; sourceTree = "<group>"; };
-		37F6A80DDCB57A589BD4A689 /* MLChatViewController.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MLChatViewController.h; sourceTree = "<group>"; };
-		A7E14C1F1464F9EE56886250 /* markline_chat.json */ = {isa = PBXFileReference; includeInIndex = 1; name = markline_chat.json; path = ../../resource/markline_chat.json; sourceTree = "<group>"; };
+		C01102010000000000000002 /* MLSceneDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MLSceneDelegate.m; sourceTree = "<group>"; };
+		C01102010000000000000003 /* MLSceneDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLSceneDelegate.h; sourceTree = "<group>"; };
+		C01103010000000000000002 /* MarklineRenderCorpusXCTest.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MarklineRenderCorpusXCTest.mm; sourceTree = "<group>"; };
+		C01103010000000000000004 /* render_corpus */ = {isa = PBXFileReference; lastKnownFileType = folder; name = render_corpus; path = ../../../scripts/tests/render_corpus; sourceTree = "<group>"; };
+		C01103010000000000000006 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
+		C01103010000000000000008 /* wrapper.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = wrapper.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		DCF15A683C6B63CF75E281E7 /* MarklineChatDemoXCTest.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MarklineChatDemoXCTest.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -125,7 +125,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				C01103010000000000000007 /* QuartzCore.framework in Frameworks */,
+				C01103010000000000000007 /* wrapper.framework in Frameworks */,
 				C01103010000000000000005 /* WebKit.framework in Frameworks */,
 				6003F5B0195388D20070C39A /* XCTest.framework in Frameworks */,
 				6003F5B2195388D20070C39A /* UIKit.framework in Frameworks */,
@@ -161,7 +161,7 @@
 		6003F58C195388D20070C39A /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-				C01103010000000000000008 /* QuartzCore.framework */,
+				C01103010000000000000008 /* wrapper.framework */,
 				C01103010000000000000006 /* WebKit.framework */,
 				6003F58D195388D20070C39A /* Foundation.framework */,
 				6003F58F195388D20070C39A /* CoreGraphics.framework */,
@@ -197,10 +197,10 @@
 				91A9E1AA29E8091900552149 /* MLPerformanceViewController.h */,
 				91A9E1AB29E8091900552149 /* MLPerformanceViewController.m */,
 				6003F5A8195388D20070C39A /* Images.xcassets */,
+				6003F594195388D20070C39A /* Supporting Files */,
 				37F6A80DDCB57A589BD4A689 /* MLChatViewController.h */,
 				00ED99011E428C32A89944B2 /* MLChatViewController.m */,
 				A7E14C1F1464F9EE56886250 /* markline_chat.json */,
-				6003F594195388D20070C39A /* Supporting Files */,
 			);
 			name = "Example for Markline";
 			path = Markline;

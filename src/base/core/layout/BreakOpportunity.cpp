@@ -18,6 +18,7 @@
 #include "UnicodeUtil.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace md {
 namespace {
@@ -55,22 +56,44 @@ bool isCombiningMark(int32_t codePoint) {
            (codePoint >= 0x20D0 && codePoint <= 0x20FF) || (codePoint >= 0xFE20 && codePoint <= 0xFE2F);
 }
 
-int32_t codePointBeforeOffset(const std::string& text, size_t offset) {
-    int32_t value = -1;
-    for (const auto& codePoint : decodeUtf8(text)) {
-        size_t end = codePoint.offset + (codePoint.length == 0 ? 1 : codePoint.length);
-        if (end == offset) value = codePoint.value;
-        if (end >= offset) break;
-    }
-    return value;
+auto codePointAtOrAfter(const std::vector<UnicodeCodePoint>& codePoints, size_t offset)
+    -> std::vector<UnicodeCodePoint>::const_iterator {
+    return std::lower_bound(codePoints.begin(), codePoints.end(), offset,
+        [](const UnicodeCodePoint& point, size_t value) { return point.offset < value; });
 }
 
-int32_t codePointAtOffset(const std::string& text, size_t offset) {
-    for (const auto& codePoint : decodeUtf8(text)) {
-        if (codePoint.offset == offset) return codePoint.value;
-        if (codePoint.offset > offset) break;
+int32_t codePointBeforeOffset(const std::vector<UnicodeCodePoint>& codePoints, size_t offset) {
+    auto right = codePointAtOrAfter(codePoints, offset);
+    if (right == codePoints.begin()) return -1;
+    const auto& left = *std::prev(right);
+    return left.offset + (left.length == 0 ? 1 : left.length) == offset ? left.value : -1;
+}
+
+int32_t codePointAtOffset(const std::vector<UnicodeCodePoint>& codePoints, size_t offset) {
+    const auto point = codePointAtOrAfter(codePoints, offset);
+    return point != codePoints.end() && point->offset == offset ? point->value : -1;
+}
+
+bool clusterSafeOffset(const std::vector<UnicodeCodePoint>& codePoints, size_t textSize, size_t offset) {
+    if (offset == 0 || offset >= textSize || codePoints.empty()) return true;
+    const auto right = codePointAtOrAfter(codePoints, offset);
+    if (right == codePoints.begin() || right == codePoints.end() || right->offset != offset) return false;
+    const auto& left = *std::prev(right);
+    if (left.offset + (left.length == 0 ? 1 : left.length) != offset) return false;
+    return isGraphemeBreak(left.value, right->value) && left.value != 0x200D && right->value != 0x200D &&
+        !isIndicVirama(left.value) && !isIndicVirama(right->value) && !isCombiningMark(right->value);
+}
+
+std::vector<BreakOpportunity> filterClusterUnsafeDecoded(const std::vector<UnicodeCodePoint>& codePoints, size_t textSize,
+    const std::vector<BreakOpportunity>& opportunities) {
+    std::vector<BreakOpportunity> result;
+    result.reserve(opportunities.size());
+    for (const auto& opportunity : opportunities) {
+        if (opportunity.strength == BreakStrength::Must || clusterSafeOffset(codePoints, textSize, opportunity.offset)) {
+            result.push_back(opportunity);
+        }
     }
-    return -1;
+    return result;
 }
 
 void sortAndUnique(std::vector<BreakOpportunity>& opportunities) {
@@ -87,35 +110,12 @@ void sortAndUnique(std::vector<BreakOpportunity>& opportunities) {
 
 bool LineBreakResolver::isClusterSafeOffset(const std::string& text, size_t offset) {
     if (offset == 0 || offset >= text.size()) return true;
-
-    std::vector<UnicodeCodePoint> codePoints = decodeUtf8(text);
-    if (codePoints.empty()) return true;
-
-    for (size_t i = 0; i + 1 < codePoints.size(); ++i) {
-        const UnicodeCodePoint& left = codePoints[i];
-        const UnicodeCodePoint& right = codePoints[i + 1];
-        size_t boundary = left.offset + (left.length == 0 ? 1 : left.length);
-        if (boundary != offset) continue;
-
-        if (!isGraphemeBreak(left.value, right.value)) return false;
-        if (left.value == 0x200D || right.value == 0x200D) return false;
-        if (isIndicVirama(left.value) || isIndicVirama(right.value)) return false;
-        if (isCombiningMark(right.value)) return false;
-        return true;
-    }
-
-    return false;
+    return clusterSafeOffset(decodeUtf8(text), text.size(), offset);
 }
 
 std::vector<BreakOpportunity> LineBreakResolver::filterClusterUnsafe(const std::string& text, const std::vector<BreakOpportunity>& opportunities) {
-    std::vector<BreakOpportunity> result;
-    result.reserve(opportunities.size());
-    for (const auto& opportunity : opportunities) {
-        if (opportunity.strength == BreakStrength::Must || isClusterSafeOffset(text, opportunity.offset)) {
-            result.push_back(opportunity);
-        }
-    }
-    return result;
+    // Decode once for the entire batch; each candidate then needs only a binary lookup.
+    return filterClusterUnsafeDecoded(decodeUtf8(text), text.size(), opportunities);
 }
 
 std::vector<BreakOpportunity> LineBreakResolver::collect(const std::string& text, const char* lang) {
@@ -157,13 +157,18 @@ LineBreakingPolicyResult LineBreakResolver::resolvePolicy(const std::string& tex
         return result;
     }
 
-    result.opportunities = options.enforceClusterSafety ? collectClusterSafe(text, options.language) : collect(text, options.language);
+    const auto codePoints = options.enforceClusterSafety || options.enableCjkProhibition || options.enableHangingPunctuation
+        ? decodeUtf8(text) : std::vector<UnicodeCodePoint>();
+    result.opportunities = collect(text, options.language);
+    if (options.enforceClusterSafety) {
+        result.opportunities = filterClusterUnsafeDecoded(codePoints, text.size(), result.opportunities);
+    }
     result.appliedClusterSafety = options.enforceClusterSafety;
 
     if (options.enableHyphenation) {
         for (size_t offset : hyphenationOffsets) {
             bool validOffset = offset > 0 && offset < text.size();
-            bool clusterSafe = !options.enforceClusterSafety || isClusterSafeOffset(text, offset);
+            bool clusterSafe = !options.enforceClusterSafety || clusterSafeOffset(codePoints, text.size(), offset);
             if (validOffset && clusterSafe) {
                 result.opportunities.push_back(makeOpportunity(offset, BreakStrength::Allow, BreakSource::Hyphenation, 20));
                 result.appliedHyphenation = true;
@@ -174,8 +179,8 @@ LineBreakingPolicyResult LineBreakResolver::resolvePolicy(const std::string& tex
     if (options.enableCjkProhibition) {
         for (auto& opportunity : result.opportunities) {
             if (opportunity.strength == BreakStrength::Must) continue;
-            int32_t before = codePointBeforeOffset(text, opportunity.offset);
-            int32_t after = codePointAtOffset(text, opportunity.offset);
+            int32_t before = codePointBeforeOffset(codePoints, opportunity.offset);
+            int32_t after = codePointAtOffset(codePoints, opportunity.offset);
             if (PunctuationRules::isLineEndProhibited(before) || PunctuationRules::isLineStartProhibited(after)) {
                 opportunity.strength = BreakStrength::Avoid;
                 opportunity.penalty = std::max(opportunity.penalty, 1000);
@@ -186,7 +191,7 @@ LineBreakingPolicyResult LineBreakResolver::resolvePolicy(const std::string& tex
 
     if (options.enableHangingPunctuation) {
         for (auto& opportunity : result.opportunities) {
-            int32_t before = codePointBeforeOffset(text, opportunity.offset);
+            int32_t before = codePointBeforeOffset(codePoints, opportunity.offset);
             if (PunctuationRules::isHanging(before)) {
                 opportunity.penalty = std::min(opportunity.penalty, -10);
                 result.appliedHangingPunctuation = true;

@@ -51,6 +51,10 @@ struct GlyphRunPaintContract {
 
     bool empty() const;
     bool requiresPlatformTextFallback() const;
+    // Concatenate compatible adjacent LTR runs; glyph coordinates stay absolute.
+    void append(const GlyphRunPaintContract& next);
+    // Rebuild private construction data without discarding reusable vector capacity.
+    void reset(const ShapedTextRun& run, const TextShaperOptions& options, double originX, double baselineY);
     static GlyphRunPaintContract build(const ShapedTextRun& run, const TextShaperOptions& options = TextShaperOptions(), double originX = 0.0,
         double baselineY = 0.0);
 };

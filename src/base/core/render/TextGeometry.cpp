@@ -207,13 +207,15 @@ int structuralBoundaryId(const FrameRenderItem& item, const std::unordered_map<i
     return -1;
 }
 
-std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double maximumBottom) {
+std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double maximumBottom, bool includeImages) {
     std::vector<TextGeometryUnit> units;
     std::unordered_map<int, const FrameRenderItem*> itemsById;
     std::vector<const FrameRenderItem*> candidates;
     for (const FrameRenderItem& item : layout.fragments()) {
         if (item.id >= 0) itemsById[item.id] = &item;
-        if (isSelectable(item) && item.rect.y + item.rect.height <= maximumBottom + 0.01) candidates.push_back(&item);
+        const bool image = includeImages && item.type == FrameTypeCustomView && !item.imageResourceId.empty() &&
+            item.sourceRange.isValid() && item.rect.width > 0 && item.rect.height > 0;
+        if ((isSelectable(item) || image) && item.rect.y + item.rect.height <= maximumBottom + 0.01) candidates.push_back(&item);
     }
 
     std::unordered_set<int> selectableContainerIds;
@@ -229,6 +231,21 @@ std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double 
     }
 
     for (const FrameRenderItem* item : candidates) {
+        if (item && item->type == FrameTypeCustomView) {
+            TextGeometryUnit unit;
+            unit.rect = item->rect;
+            unit.sourceRange = item->sourceRange;
+            unit.text = "[图片]";
+            unit.blockContainerId = item->blockContainerId;
+            unit.baseline = item->baseline;
+            unit.lineIndex = item->lineIndex;
+            unit.paintOrder = item->paintOrder;
+            unit.structuralBoundaryId = structuralBoundaryId(*item, itemsById);
+            unit.nodeId = item->nodeId;
+            unit.attachment = true;
+            units.push_back(std::move(unit));
+            continue;
+        }
         if (!item || selectableContainerIds.count(item->id) > 0 || representedByMoreSpecificItem(*item, candidates)) continue;
         appendFragmentUnits(*item, structuralBoundaryId(*item, itemsById), units);
     }

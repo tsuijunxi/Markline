@@ -651,6 +651,8 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        // Native images are mounted above body drawing; selection must cover them too.
+        if (selectionOverlay.hasSelection) selectionOverlay.bringToFront()
         super.dispatchDraw(canvas)
         val visible = Rect()
         if (searchMatches.isEmpty() || !getLocalVisibleRect(visible)) return

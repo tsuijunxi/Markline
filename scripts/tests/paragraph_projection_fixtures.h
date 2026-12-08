@@ -58,7 +58,7 @@ inline md::ParagraphLayoutTransactionResult transaction(bool separateRuntimes = 
         runtime.runs.push_back(run);
         md::InlineFrame frame;
         frame.item = item;
-        frame.shapedText = shaped;
+        frame.item.shapedText = std::make_shared<const md::ShapedTextRun>(shaped);
         frame.sourceRange = item.sourceRange;
         frame.runtimeIndex = separateRuntimes ? index : 0;
         frame.runIndex = separateRuntimes ? 0 : index;

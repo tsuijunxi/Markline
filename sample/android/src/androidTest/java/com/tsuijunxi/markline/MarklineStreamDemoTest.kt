@@ -232,10 +232,96 @@ class MarklineStreamDemoTest {
                 val menu = activity.findViewById<ViewGroup>(R.id.linearLayout)
                 titles = (0 until menu.childCount).map { (menu.getChildAt(it) as TextView).text.toString() }
             }
-            assertEquals(listOf("Markline 扩展语法", "Markline 生产样例集", "Markline 流式渲染"), titles)
+            assertEquals(listOf("Markline 扩展语法", "Markline 生产样例集", "Markline 流式渲染", "Markline QA 聊天", "大消息测试"), titles)
             assertEquals(listOf("markline_extended_grammar.plist", "markline_production_gallery.plist"), activity.assets.list("plists")!!.sorted())
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+    @Test fun largeMessageEntryBuildsTheWholeGalleryInOneDocument() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val monitor = instrumentation.addMonitor(MarklineListActivity::class.java.name, null, false)
+        val menu = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        var activity: MarklineListActivity? = null
+        try {
+            instrumentation.runOnMainSync {
+                val entries = menu.findViewById<ViewGroup>(R.id.linearLayout)
+                val entry = (0 until entries.childCount).map { entries.getChildAt(it) as TextView }.single { it.text == "大消息测试" }
+                assertTrue(entry.performClick())
+            }
+            activity = instrumentation.waitForMonitorWithTimeout(monitor, 5000) as? MarklineListActivity
+            assertNotNull("Large message entry should open the sample viewer", activity)
+            val viewer = requireNotNull(activity)
+            lateinit var viewModel: MarklineListViewModel
+            instrumentation.runOnMainSync { viewModel = androidx.lifecycle.ViewModelProvider(viewer)[MarklineListViewModel::class.java] }
+            var documents: List<MarklineDocument>? = null
+            val deadline = System.nanoTime() + 20_000_000_000L
+            while (documents == null && System.nanoTime() < deadline) {
+                instrumentation.runOnMainSync { documents = viewModel.documentListLiveData.value }
+                if (documents == null) Thread.sleep(20)
+            }
+            val samples = context.assets.open("plists/markline_production_gallery.plist").use {
+                (PropertyListParser.parse(it) as NSArray).array.map { item -> item.toJavaObject(String::class.java) }
+            }
+            assertTrue(samples.size > 20)
+            assertEquals(1, documents?.size)
+            val document = requireNotNull(documents).single()
+            assertEquals(samples.joinToString("\n\n"), document.param.content)
+            assertTrue(document.getHeight() > 3000)
+            assertTrue(document.findText("Markline Production Gallery").isNotEmpty())
+            assertTrue(document.findText("图片嵌套：表格大图").isNotEmpty())
+            var laidOut = false
+            val layoutDeadline = System.nanoTime() + 5_000_000_000L
+            while (!laidOut && System.nanoTime() < layoutDeadline) {
+                instrumentation.runOnMainSync {
+                    val list = viewer.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.recycler_view)
+                    val body = list.findViewHolderForAdapterPosition(0)?.itemView?.findViewById<MarklineView>(R.id.markline_view)
+                    laidOut = body != null && body.width > 0 && body.height > 0
+                }
+                if (!laidOut) Thread.sleep(20)
+            }
+            assertTrue("Large message should be laid out within five seconds", laidOut)
+            instrumentation.runOnMainSync {
+                val list = viewer.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.recycler_view)
+                val holder = list.findViewHolderForAdapterPosition(0)
+                assertNotNull(holder)
+                val body = requireNotNull(holder).itemView.findViewById<MarklineView>(R.id.markline_view)
+                fun call(name: String, x: Float, y: Float) = MarklineView::class.java
+                    .getDeclaredMethod(name, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
+                    .apply { isAccessible = true }.invoke(body, x, y)
+                fun field(name: String): Any? = MarklineView::class.java.getDeclaredField(name).apply { isAccessible = true }.get(body)
+                val visible = android.graphics.Rect()
+                assertTrue(body.getLocalVisibleRect(visible))
+                call("beginSelectionAtViewPoint", 4 * screenDensity, visible.top + 8 * screenDensity)
+                assertTrue(body.selectedText.isNotEmpty())
+                val initialLength = body.selectedText.length
+                call("updateSelectionAutoScroll", body.width * 0.5f, visible.bottom - screenDensity)
+                assertTrue((field("autoScrollVerticalPixelsPerFrame") as Int) > 0)
+                val frame = field("selectionAutoScroll") as Runnable
+                val before = list.computeVerticalScrollOffset()
+                repeat(30) { frame.run() }
+                assertTrue(list.computeVerticalScrollOffset() > before)
+                assertTrue(body.selectedText.length > initialLength)
+                val afterDown = list.computeVerticalScrollOffset()
+                assertTrue(body.getLocalVisibleRect(visible))
+                call("updateSelectionAutoScroll", body.width * 0.5f, visible.top + screenDensity)
+                assertTrue((field("autoScrollVerticalPixelsPerFrame") as Int) < 0)
+                repeat(10) { frame.run() }
+                assertTrue(list.computeVerticalScrollOffset() < afterDown)
+                val up = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_UP, body.width * 0.5f, visible.top + screenDensity, 0)
+                body.onTouchEvent(up)
+                up.recycle()
+                assertEquals(0, field("autoScrollVerticalPixelsPerFrame"))
+                val stopped = list.computeVerticalScrollOffset()
+                frame.run()
+                assertEquals(stopped, list.computeVerticalScrollOffset())
+                body.cancelSelection()
+                assertEquals("", body.selectedText)
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            instrumentation.runOnMainSync { activity?.finish(); menu.finish() }
         }
     }
     @Test fun receivingContinuesWhilePlaybackIsPausedAndResetClearsProgress() {

@@ -56,7 +56,8 @@ class ParagraphFragmentBuilder final {
 public:
     static ParagraphFragmentProjection build(const ParagraphLayoutTransactionResult& transaction);
     // Fragment geometry stays paragraph-local; glyph paint coordinates include the supplied offset.
-    static ParagraphFragmentProjection build(const ParagraphLayoutTransactionResult& transaction, const LayoutEnvironment& environment, double paintOffsetX = 0.0, double paintOffsetY = 0.0);
+    // Enable coalescing only when no later stage will resolve per-frame text styles.
+    static ParagraphFragmentProjection build(const ParagraphLayoutTransactionResult& transaction, const LayoutEnvironment& environment, double paintOffsetX = 0.0, double paintOffsetY = 0.0, bool coalesceText = false);
     static const char* issueKindName(ParagraphFragmentIssueKind kind);
 };
 

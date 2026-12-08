@@ -11,6 +11,7 @@
 #include "BlockViewport.h"
 #include "ResourceSizeRegistry.h"
 #include "HarfBuzzGlyphRunProduction.h"
+#include "HarfBuzz.h"
 #include "ScriptLanguageResolver.h"
 #include "UnicodePositionMap.h"
 
@@ -191,10 +192,98 @@ static void testTextAndConfiguration() {
     assert(param.lineHeightMultiple == 0.35 && param.align == Align::Natural);
 }
 
+static void assertSameShaping(const ShapedTextRun& a, const ShapedTextRun& b) {
+    assert(a.text == b.text && a.direction == b.direction);
+    assert(a.advanceX == b.advanceX && a.advanceY == b.advanceY);
+    assert(a.glyphs.size() == b.glyphs.size() && a.clusters.size() == b.clusters.size());
+    for (size_t i = 0; i < a.glyphs.size(); ++i) {
+        const auto& x = a.glyphs[i]; const auto& y = b.glyphs[i];
+        assert(x.glyphId == y.glyphId && x.notdefFallback == y.notdefFallback);
+        assert(x.xAdvance == y.xAdvance && x.yAdvance == y.yAdvance);
+        assert(x.xOffset == y.xOffset && x.yOffset == y.yOffset);
+        assert(x.sourceRange.start == y.sourceRange.start && x.sourceRange.end == y.sourceRange.end);
+    }
+    for (size_t i = 0; i < a.clusters.size(); ++i) {
+        const auto& x = a.clusters[i]; const auto& y = b.clusters[i];
+        assert(x.textStart == y.textStart && x.textEnd == y.textEnd);
+        assert(x.glyphStart == y.glyphStart && x.glyphEnd == y.glyphEnd);
+        assert(x.sourceRange.start == y.sourceRange.start && x.sourceRange.end == y.sourceRange.end);
+    }
+    const auto& x = a.verticalMetrics; const auto& y = b.verticalMetrics;
+    assert(x.ascent == y.ascent && x.descent == y.descent && x.leading == y.leading);
+    assert(x.lineGap == y.lineGap && x.baseline == y.baseline && x.lineHeight == y.lineHeight && x.source == y.source);
+}
+
+static void testRetainedFontFace(const char* fontPath) {
+    std::ifstream font(fontPath, std::ios::binary);
+    auto bytes = std::make_shared<const std::vector<uint8_t>>(std::istreambuf_iterator<char>(font), std::istreambuf_iterator<char>());
+    assert(!bytes->empty());
+    const std::vector<uint8_t> originalBytes = *bytes;
+    std::weak_ptr<const std::vector<uint8_t>> lifetime = bytes;
+    auto face = adapters::makeHarfBuzzFace(bytes, 0);
+    assert(face);
+    HarfBuzzFontBlob blob;
+    blob.familyName = "fixture"; blob.unitsPerEm = 2048;
+    blob.sharedData = bytes; blob.face = face;
+    HarfBuzzFontRequest request;
+    request.familyName = "fixture";
+    auto handle = HarfBuzzFontHandle::prepare(request, blob);
+    // The blob and retained handle keep bytes alive after the caller releases them.
+    bytes.reset(); blob = {}; face.reset();
+    assert(!lifetime.expired());
+
+    const std::string texts[] = {"office AV e\xCC\x81", "\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9"};
+    auto check = [&](int mode) {
+        const auto& text = texts[mode % 2];
+        TextShaperOptions options;
+        options.fontSize = 11 + mode * 3;
+        options.direction = mode % 2 ? TextDirection::RightToLeft : TextDirection::LeftToRight;
+        options.language = mode % 2 ? "ar" : "en";
+        const std::string script = mode % 2 ? "Arab" : "Latn";
+        options.features.push_back({"liga", mode % 3 != 0});
+        if (mode >= 4) options.horizontalAdvances = std::make_shared<const std::vector<double>>(65536, 7.25 + mode);
+        const SourceRange range{100 + mode, 100 + mode + static_cast<int>(text.size())};
+        const auto expected = HarfBuzzTextShaper::shapeFontFace(text, originalBytes.data(), originalBytes.size(), 0, options, script, range);
+        assert(!expected.empty());
+        const auto actual = HarfBuzzTextShaper::shapeFontFace(text, handle, options, script, range);
+        assertSameShaping(expected, actual);
+        return actual;
+    };
+    for (int mode = 0; mode < 8; ++mode) check(mode);
+    // Shared immutable face, private font/buffer/scales/feature arrays per worker.
+    // Start with a new face so first-use table/plan preparation also races.
+    handle.blob.face = adapters::makeHarfBuzzFace(handle.blob.sharedData, 0);
+    std::vector<std::thread> workers;
+    for (int mode = 0; mode < 8; ++mode) workers.emplace_back([&, mode] {
+        for (int n = 0; n < 50; ++n) check(mode);
+    });
+    for (auto& worker : workers) worker.join();
+
+    // A public blob can change backing/index after obtaining a face: use raw shaping.
+    auto changed = handle;
+    changed.blob.sharedData = std::make_shared<const std::vector<uint8_t>>(originalBytes);
+    TextShaperOptions options;
+    const auto raw = HarfBuzzTextShaper::shapeFontFace("office", originalBytes.data(), originalBytes.size(), 0, options);
+    assertSameShaping(raw, HarfBuzzTextShaper::shapeFontFace("office", changed, options));
+    changed = handle;
+    changed.options.faceIndex = 1;
+    assertSameShaping(HarfBuzzTextShaper::shapeFontFace("office", originalBytes.data(), originalBytes.size(), 1, options),
+                     HarfBuzzTextShaper::shapeFontFace("office", changed, options));
+    changed = {};
+    handle.blob.sharedData.reset();
+    assert(!lifetime.expired()); // The immutable face itself owns its original bytes.
+    assertSameShaping(raw, HarfBuzzTextShaper::shapeFontFace("office", lifetime.lock()->data(), originalBytes.size(), 0, options));
+    handle = {};
+    assert(lifetime.expired());
+    assert(!adapters::makeHarfBuzzFace(nullptr, 0));
+    assert(!adapters::makeHarfBuzzFace(std::make_shared<const std::vector<uint8_t>>(), 0));
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     testBuildAccessGuard();
     testResourceCache();
     testProductionContract(argv[1]);
+    testRetainedFontFace(argv[1]);
     testTextAndConfiguration();
 }

@@ -73,46 +73,19 @@ void inheritEnvironment(FrameRenderItem& item, uint32_t foreground, bool hasFore
     if (!item.foregroundColor && foregroundColor) item.foregroundColor = foregroundColor;
 }
 
-bool canMergeCodeGlyphs(const FrameRenderItem& left, const FrameRenderItem& right) {
+bool canMergeGlyphs(const FrameRenderItem& left, const FrameRenderItem& right) {
     return left.type == FrameTypeInline && right.type == FrameTypeInline && left.retainedGlyphRun && right.retainedGlyphRun &&
         left.retainedGlyphRun->direction == TextDirection::LeftToRight && right.retainedGlyphRun->direction == TextDirection::LeftToRight &&
         left.sourceRange.end == right.sourceRange.start && left.decodedTextOffset + left.text.size() == right.decodedTextOffset &&
         left.stableFontId == right.stableFontId && left.fontGeneration == right.fontGeneration && left.fontSize == right.fontSize && left.containsColorGlyphs == right.containsColorGlyphs &&
         left.fontStyle == right.fontStyle && left.semantic == right.semantic && left.codeTokenKind == right.codeTokenKind && left.foregroundRGBA == right.foregroundRGBA &&
+        left.styleToken == right.styleToken && left.fontName == right.fontName && left.lineIndex == right.lineIndex &&
+        left.role == right.role && left.url == right.url && left.taskMark == right.taskMark &&
+        left.interactionOwnerId == right.interactionOwnerId && left.stableNodeId == right.stableNodeId &&
+        left.accessibilityLabel == right.accessibilityLabel && left.textRuns.empty() && right.textRuns.empty() &&
         left.hasForegroundColor == right.hasForegroundColor && left.foregroundColor == right.foregroundColor &&
         left.baseline == right.baseline && left.rect.y == right.rect.y && left.rect.height == right.rect.height &&
         std::abs(left.rect.x + left.rect.width - right.rect.x) < 1e-6;
-}
-
-void appendCodeGlyphs(GlyphRunPaintContract& target, const GlyphRunPaintContract& next) {
-    const size_t glyphOffset = target.glyphs.size();
-    const size_t clusterOffset = target.clusters.size();
-    const size_t byteOffset = target.text.size();
-    const auto previous = target.clusters.back();
-    for (auto glyph : next.glyphs) {
-        glyph.glyphIndex += glyphOffset;
-        glyph.clusterIndex += clusterOffset;
-        target.glyphs.push_back(std::move(glyph));
-    }
-    for (auto cluster : next.clusters) {
-        cluster.clusterIndex += clusterOffset;
-        cluster.glyphStart += glyphOffset;
-        cluster.glyphEnd += glyphOffset;
-        cluster.utf8Start += byteOffset;
-        cluster.utf8End += byteOffset;
-        cluster.utf16Start += previous.utf16End;
-        cluster.utf16End += previous.utf16End;
-        cluster.scalarStart += previous.scalarEnd;
-        cluster.scalarEnd += previous.scalarEnd;
-        cluster.graphemeStart += previous.graphemeEnd;
-        cluster.graphemeEnd += previous.graphemeEnd;
-        target.clusters.push_back(std::move(cluster));
-    }
-    target.text += next.text;
-    target.advanceX += next.advanceX;
-    target.advanceY += next.advanceY;
-    target.sourceRange.end = next.sourceRange.end;
-    target.hasResolvedGlyphIds = target.hasResolvedGlyphIds && next.hasResolvedGlyphIds;
 }
 
 enum class ParagraphProjectionResult {
@@ -148,9 +121,9 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
     const bool codeLine = object.kind() == RenderNodeKind::Text && semantic == RenderSemantic::CodeBlock;
     FrameRenderItem pending;
     std::shared_ptr<GlyphRunPaintContract> pendingGlyphs;
-    const auto flushCode = [&] {
-        if (!pendingGlyphs) return;
-        pending.retainedGlyphRun = std::move(pendingGlyphs);
+    const auto flushText = [&] {
+        if (!pending.retainedGlyphRun) return;
+        if (pendingGlyphs) pending.retainedGlyphRun = std::move(pendingGlyphs);
         projection.fragments.push_back(std::move(pending));
     };
     for (size_t index = 0; index < paragraphProjection.fragments.size(); ++index) {
@@ -192,23 +165,24 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
         item.parentId = parentFragmentId;
         item.blockContainerId = blockContainerId;
         if (!item.hasForegroundColor) inheritEnvironment(item, foreground, hasForeground, foregroundColor);
-        if (codeLine && item.retainedGlyphRun && !item.retainedGlyphRun->clusters.empty()) {
-            if (pendingGlyphs && canMergeCodeGlyphs(pending, item)) {
-                appendCodeGlyphs(*pendingGlyphs, *item.retainedGlyphRun);
+        const bool mergeText = codeLine || (paragraph && item.semantic != RenderSemantic::InlineCode);
+        if (mergeText && item.retainedGlyphRun && item.retainedGlyphRun->direction == TextDirection::LeftToRight && !item.retainedGlyphRun->clusters.empty()) {
+            if (pending.retainedGlyphRun && canMergeGlyphs(pending, item)) {
+                if (!pendingGlyphs) pendingGlyphs = std::make_shared<GlyphRunPaintContract>(*pending.retainedGlyphRun);
+                pendingGlyphs->append(*item.retainedGlyphRun);
                 pending.text += item.text;
                 pending.rect.width += item.rect.width;
                 pending.sourceRange.end = item.sourceRange.end;
             } else {
-                flushCode();
+                flushText();
                 pending = std::move(item);
-                pendingGlyphs = std::make_shared<GlyphRunPaintContract>(*pending.retainedGlyphRun);
             }
         } else {
-            flushCode();
+            flushText();
             projection.fragments.push_back(std::move(item));
         }
     }
-    flushCode();
+    flushText();
     return ParagraphProjectionResult::Projected;
 }
 
