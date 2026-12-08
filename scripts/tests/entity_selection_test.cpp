@@ -9,6 +9,7 @@
 #include "MarkdownParser.h"
 #include "InlineContent.h"
 #include "SelectionResolver.h"
+#include "SelectionController.h"
 #include "RenderSnapshot.h"
 #include "LeafRenderNode.h"
 #include "GlyphRunPaint.h"
@@ -142,6 +143,34 @@ void testEntitySelection() {
         const auto customLayout = snapshot({a, image, b});
         require(md::SelectionResolver(*customLayout, source).selectAll().selectedText.find("[图片]") == std::string::npos,
             "generic custom attachment treated as image");
+    }
+
+    {
+        const std::string source = "alpha\n\nbeta";
+        md::FrameRenderItem first, last;
+        first.type = last.type = md::FrameTypeText;
+        first.text = "alpha"; first.sourceRange = {0, 5}; first.rect = {0, 0, 50, 16};
+        last.text = "beta"; last.sourceRange = {7, 11}; last.rect = {0, 100, 40, 16};
+        const auto layout = snapshot({first, last});
+        md::SelectionResolver resolver(*layout, source);
+        md::SelectionController controller;
+        auto step = [&](md::SelectionPhase phase, md::EventPoint anchor, md::EventPoint focus, uint64_t generation = 1) {
+            return controller.transition(resolver, generation, phase, anchor, focus, md::SelectionGranularity::Word);
+        };
+        require(!step(md::SelectionPhase::Start, {10, -1000}, {10, -1000}).active(), "blank-space start created a selection");
+        require(step(md::SelectionPhase::Start, {10, 8}, {10, 8}).snapshot.selectedText == "alpha", "initial word selection");
+        for (const auto point : {md::EventPoint{-200, -1000}, md::EventPoint{200, 40}}) {
+            require(step(md::SelectionPhase::Change, {10, 8}, point).snapshot.selectedText == "alpha", "selection vanished in margin or paragraph gap");
+        }
+        require(step(md::SelectionPhase::Change, {10, 8}, {1000, 1000}).snapshot.selectedText == source, "drag below content did not clamp");
+        require(step(md::SelectionPhase::Change, {10, 8}, {10, 8}).snapshot.selectedText == "alpha", "drag could not re-enter content");
+        require(step(md::SelectionPhase::End, {10, 8}, {1000, 1000}).active(), "release outside cancelled selection");
+        step(md::SelectionPhase::Start, {10, 108}, {10, 108});
+        const auto backward = step(md::SelectionPhase::End, {10, 108}, {-100, -1000});
+        require(backward.active() && backward.snapshot.backward && backward.snapshot.selectedText == source, "backward out-of-bounds selection");
+        require(!step(md::SelectionPhase::Change, {10, 8}, {10, 8}, 2).active(), "stale publication remained selectable");
+        step(md::SelectionPhase::Start, {10, 8}, {10, 8}, 2);
+        require(!step(md::SelectionPhase::Cancel, {10, 8}, {10, 8}, 2).active(), "explicit cancellation did not clear");
     }
 
     md::InlineItem entity = md::InlineItem::textRun("fj", {0, 7});

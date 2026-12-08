@@ -9,11 +9,17 @@
 #import <XCTest/XCTest.h>
 #import <Markline/Markline.h>
 #import <math.h>
+#import "MarklineSelectView.h"
 #import "../Markline/MLChatViewController.h"
 
 @interface MLChatViewController (ChatPlaybackTests)
 - (void)runConversation;
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView;
+@end
+
+@interface MarklineView (ChatSelectionTests)
+- (void)beginSelectionGestureAtViewPoint:(CGPoint)point preferCurrentSelectionHost:(BOOL)preferCurrentSelectionHost;
+- (void)endSelectionGesture;
 @end
 
 @interface MarklineChatDemoXCTest : XCTestCase
@@ -62,6 +68,86 @@
         [UIImagePNGRepresentation(image) writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:[name stringByAppendingString:@".png"]] atomically:YES];
     }];
 }
+- (void)testDraggingSelectionOutsideContentAndBackKeepsTheSelection {
+    [self main:^{
+        MarklineParam *param = [MarklineParam new]; param.content = @"alpha\n\nbeta"; param.maxWidth = 240; param.fontSize = 16;
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+        MarklineView *body = [[MarklineView alloc] initWithDocument:document];
+        body.frame = CGRectMake(0, 0, 240, document.height);
+        XCTAssertTrue([body selectAllText]);
+        MarklineSelectView *selection = [body valueForKey:@"selectView"];
+        CGRect first = selection.rects.firstObject.CGRectValue;
+        CGPoint start = CGPointMake(CGRectGetMidX(first), CGRectGetMidY(first));
+        [selection fireEvent:MarklineSelectEventStartSelection info:@{@"point": @(start), @"viewPoint": @(start)}];
+        XCTAssertEqualObjects(body.selectedText, @"alpha");
+        CGPoint above = CGPointMake(-100, -100);
+        [selection fireEvent:MarklineSelectEventChangeSelection info:@{@"point": @(above), @"viewPoint": @(above)}];
+        XCTAssertTrue(selection.hasSelection); XCTAssertEqualObjects(body.selectedText, @"alpha");
+        CGPoint below = CGPointMake(340, document.height + 100);
+        [selection fireEvent:MarklineSelectEventChangeSelection info:@{@"point": @(below), @"viewPoint": @(below)}];
+        XCTAssertTrue(selection.hasSelection); XCTAssertEqualObjects(body.selectedText, @"alpha\n\nbeta");
+        [selection fireEvent:MarklineSelectEventChangeSelection info:@{@"point": @(start), @"viewPoint": @(start)}];
+        XCTAssertEqualObjects(body.selectedText, @"alpha");
+        [selection fireEvent:MarklineSelectEventFinishSelection info:@{@"point": @(below), @"viewPoint": @(below)}];
+        XCTAssertTrue(selection.hasSelection); XCTAssertEqualObjects(body.selectedText, @"alpha\n\nbeta");
+        [body cancelSelection]; XCTAssertFalse(selection.hasSelection);
+    }];
+}
+
+- (void)testChatSelectionLocksListPanOnlyDuringActiveDrag {
+    MLChatViewController *chat = [MLChatViewController new];
+    UIWindow *window = [self window:chat];
+    @try {
+        XCTAssertTrue([self wait:^BOOL{ return [self historyReady:chat]; }]);
+        [self main:^{
+            UITableView *table = [chat valueForKey:@"table"];
+            MarklineView *body = nil;
+            for (UITableViewCell *cell in table.visibleCells) {
+                MarklineView *candidate = [cell valueForKey:@"markdown"];
+                if (candidate && !candidate.hidden && candidate.superview) body = candidate;
+            }
+            XCTAssertNotNil(body);
+            if (!body) return;
+            XCTAssertTrue(table.panGestureRecognizer.enabled);
+            XCTAssertTrue([body selectAllText]);
+            [body beginSelectionGestureAtViewPoint:CGPointMake(40, 20) preferCurrentSelectionHost:YES];
+            XCTAssertFalse(table.panGestureRecognizer.enabled);
+            XCTAssertTrue(table.scrollEnabled); // Edge-selection autoscroll still uses contentOffset.
+            CGFloat previous = table.contentOffset.y;
+            [table setContentOffset:CGPointMake(0, MAX(0, previous - 5)) animated:NO];
+            XCTAssertLessThan(table.contentOffset.y, previous);
+            [body endSelectionGesture];
+            XCTAssertTrue(table.panGestureRecognizer.enabled);
+            XCTAssertGreaterThan(body.selectedText.length, 0u);
+            [body beginSelectionGestureAtViewPoint:CGPointMake(40, 20) preferCurrentSelectionHost:YES];
+            XCTAssertFalse(table.panGestureRecognizer.enabled);
+            [body cancelSelection];
+            XCTAssertTrue(table.panGestureRecognizer.enabled);
+        }];
+    } @finally { [self main:^{ window.hidden = YES; window.rootViewController = nil; }]; }
+}
+
+- (void)testNestedScrollPanStateRestoresOnDetachAndRepeatedBegin {
+    [self main:^{
+        MarklineParam *param = [MarklineParam new]; param.content = @"Selectable text"; param.maxWidth = 240;
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+        MarklineView *body = [[MarklineView alloc] initWithDocument:document];
+        UIScrollView *outer = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 300, 400)];
+        UIScrollView *inner = [[UIScrollView alloc] initWithFrame:outer.bounds];
+        [outer addSubview:inner]; [inner addSubview:body];
+        outer.panGestureRecognizer.enabled = NO;
+        [body beginSelectionGestureAtViewPoint:CGPointMake(20, 10) preferCurrentSelectionHost:NO];
+        [body beginSelectionGestureAtViewPoint:CGPointMake(30, 10) preferCurrentSelectionHost:NO];
+        XCTAssertFalse(inner.panGestureRecognizer.enabled);
+        XCTAssertFalse(outer.panGestureRecognizer.enabled);
+        [body removeFromSuperview];
+        XCTAssertTrue(inner.panGestureRecognizer.enabled);
+        XCTAssertFalse(outer.panGestureRecognizer.enabled);
+        [body endSelectionGesture];
+        XCTAssertTrue(inner.panGestureRecognizer.enabled);
+    }];
+}
+
 - (void)testStoppedAnswerMatchesOrdinaryBuildAndRetryKeepsMessageIdentity {
     MLChatViewController *chat = [MLChatViewController new]; UIWindow *window = [self window:chat];
     @try {

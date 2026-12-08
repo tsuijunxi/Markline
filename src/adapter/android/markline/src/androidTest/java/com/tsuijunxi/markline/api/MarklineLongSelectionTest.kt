@@ -53,6 +53,21 @@ class MarklineLongSelectionTest {
         }
     }
 
+    @Test fun draggingOutsideContentClampsAndCanReenter() {
+        build("alpha\n\nbeta").use { document ->
+            val first = requireNotNull(document.createSelectAllEvent()).snapshot.fragments.first()
+            val x = first.x + first.width / 2
+            val y = first.y + first.height / 2
+            fun move(phase: MarklineSelectionPhase, focusX: Float, focusY: Float): String =
+                requireNotNull(document.createSelectionEvent(x, y, focusX, focusY, phase)).selectedText
+            assertEquals("alpha", move(MarklineSelectionPhase.START, x, y))
+            assertEquals("alpha", move(MarklineSelectionPhase.CHANGE, -100f, -100f))
+            assertEquals("alpha\n\nbeta", move(MarklineSelectionPhase.CHANGE, 300f, document.getHeight().toFloat() + 100))
+            assertEquals("alpha", move(MarklineSelectionPhase.CHANGE, x, y))
+            assertEquals("alpha\n\nbeta", move(MarklineSelectionPhase.END, 300f, document.getHeight().toFloat() + 100))
+        }
+    }
+
     @Test fun coreSelectAllIncludesOverflowRTLAndDecodedTextButNotMarkdownMarkup() {
         build("[Guide](https://example.com) **bold** &amp; text\n\n```cpp\nint value = 42;\n```\n\n| A | B |\n|---|---|\n| one | two |\n\nשלום עולם").use { document ->
             val event = requireNotNull(document.createSelectAllEvent())

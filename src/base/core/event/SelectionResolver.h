@@ -75,7 +75,8 @@ public:
     // Owns immutable geometry and word boundaries for one publication.
     SelectionResolver(const RenderSnapshot& layout, const std::string& documentText);
     SelectionSnapshot selectAll() const;
-    SelectionSnapshot resolve(const EventPoint& anchorPoint, const EventPoint& focusPoint, SelectionGranularity granularity = SelectionGranularity::Word) const;
+    // Active drags clamp to the nearest content boundary; initial hits remain bounded.
+    SelectionSnapshot resolve(const EventPoint& anchorPoint, const EventPoint& focusPoint, SelectionGranularity granularity = SelectionGranularity::Word, bool clampToContent = false) const;
     std::vector<SelectionSnapshot> findText(const std::string& query, bool caseSensitive = true, size_t limit = 1000) const;
     static SelectionSnapshot selectAll(const RenderSnapshot& layout, const std::string& documentText);
     // Search reuses text/geometry mapping without changing the active selection.

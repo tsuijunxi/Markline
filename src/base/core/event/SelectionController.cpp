@@ -47,7 +47,7 @@ SelectionUpdate SelectionController::transition(const SelectionResolver& resolve
         return update;
     }
 
-    SelectionSnapshot resolved = resolver.resolve(anchorPoint, focusPoint, granularity);
+    SelectionSnapshot resolved = resolver.resolve(anchorPoint, focusPoint, granularity, !startsSelection);
     if (!resolved.valid()) {
         clearLocked(documentGeneration);
         return update;

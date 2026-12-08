@@ -60,7 +60,8 @@ bool sameVisualBand(const FrameRect& left, const FrameRect& right) {
     return overlap >= smallerHeight * 0.5;
 }
 
-size_t unitAtPoint(const std::vector<TextGeometryUnit>& units, const EventPoint& point) {
+size_t unitAtPoint(const std::vector<TextGeometryUnit>& units, const EventPoint& point, bool clampToContent) {
+    if (!std::isfinite(point.x()) || !std::isfinite(point.y())) return units.size();
     // An image is atomic, including when taller than the surrounding text line.
     size_t image = units.size();
     for (size_t i = 0; i < units.size(); ++i) {
@@ -86,7 +87,7 @@ size_t unitAtPoint(const std::vector<TextGeometryUnit>& units, const EventPoint&
             seedArea = area;
         }
     }
-    if (lineSeed >= units.size() || nearestVerticalDistance > std::max(8.0, units[lineSeed].rect.height)) return units.size();
+    if (lineSeed >= units.size() || (!clampToContent && nearestVerticalDistance > std::max(8.0, units[lineSeed].rect.height))) return units.size();
 
     size_t match = units.size();
     double nearestHorizontalDistance = std::numeric_limits<double>::max();
@@ -388,12 +389,12 @@ SelectionSnapshot SelectionResolver::resolve(const RenderSnapshot& layout, const
     return SelectionResolver(layout, documentText).resolve(anchorPoint, focusPoint, granularity);
 }
 
-SelectionSnapshot SelectionResolver::resolve(const EventPoint& anchorPoint, const EventPoint& focusPoint, SelectionGranularity granularity) const {
+SelectionSnapshot SelectionResolver::resolve(const EventPoint& anchorPoint, const EventPoint& focusPoint, SelectionGranularity granularity, bool clampToContent) const {
     SelectionSnapshot result;
     const auto& units = data_->units;
     const auto& textIndex = data_->textIndex;
-    const size_t anchorIndex = unitAtPoint(units, anchorPoint);
-    const size_t focusIndex = unitAtPoint(units, focusPoint);
+    const size_t anchorIndex = unitAtPoint(units, anchorPoint, clampToContent);
+    const size_t focusIndex = unitAtPoint(units, focusPoint, clampToContent);
     if (anchorIndex >= units.size() || focusIndex >= units.size()) return result;
 
     const auto anchorRange = expandedRange(units, anchorIndex, textIndex, granularity);

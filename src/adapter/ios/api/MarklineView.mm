@@ -120,6 +120,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 @property (nonatomic, assign) CGFloat selectionAutoScrollVelocityX;
 @property (nonatomic, assign) CGFloat selectionAutoScrollVelocityY;
 @property (nonatomic, weak) UIScrollView *selectionVerticalScrollView;
+@property (nonatomic, strong) NSMapTable<UIPanGestureRecognizer *, NSNumber *> *selectionAncestorPans;
 @property (nonatomic, assign) CGPoint selectionAutoScrollViewportPoint;
 @property (nonatomic, assign) MarklineSelectEvent selectionAutoScrollEvent;
 @property (nonatomic, copy) NSArray<MarklineAccessibilityElement *> *documentAccessibilityElements;
@@ -613,6 +614,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (void)dealloc {
+    for (UIPanGestureRecognizer *pan in _selectionAncestorPans) pan.enabled = [[_selectionAncestorPans objectForKey:pan] boolValue];
     cancelImageLoads(self);
     for (UIScrollView *scrollView in _viewportScrollViews) [scrollView removeObserver:self forKeyPath:@"contentOffset" context:&MarklineViewportContext];
     [NSNotificationCenter.defaultCenter removeObserver:self];
@@ -621,11 +623,13 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    if (!self.window) [self endSelectionGesture];
     [self observeViewportScrollViews];
 }
 
 - (void)didMoveToSuperview {
     [super didMoveToSuperview];
+    [self endSelectionGesture];
     [self observeViewportScrollViews];
 }
 
@@ -828,6 +832,18 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (void)beginSelectionGestureAtViewPoint:(CGPoint)point preferCurrentSelectionHost:(BOOL)preferCurrentSelectionHost {
+    // Stop finger-driven ancestor scrolling while retaining programmatic edge scrolling.
+    if (!self.selectionAncestorPans) self.selectionAncestorPans = [NSMapTable weakToStrongObjectsMapTable];
+    for (UIView *ancestor = self.superview; ancestor; ancestor = ancestor.superview) {
+        if (![ancestor isKindOfClass:UIScrollView.class]) continue;
+        UIScrollView *scroll = (UIScrollView *)ancestor;
+        UIPanGestureRecognizer *pan = scroll.panGestureRecognizer;
+        if ([self.selectionAncestorPans objectForKey:pan]) continue;
+        [self.selectionAncestorPans setObject:@(pan.enabled) forKey:pan];
+        pan.enabled = NO;
+        if (scroll.decelerating) [scroll setContentOffset:scroll.contentOffset animated:NO];
+    }
+
     [self stopSelectionAutoScroll];
     BlockContainerView *host = nil;
     const BOOL hasCurrentSelection = preferCurrentSelectionHost && _document && _document->selectionUpdate().active();
@@ -842,6 +858,9 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 
 - (void)endSelectionGesture {
     [self stopSelectionAutoScroll];
+    NSMapTable<UIPanGestureRecognizer *, NSNumber *> *pans = self.selectionAncestorPans;
+    self.selectionAncestorPans = nil;
+    for (UIPanGestureRecognizer *pan in pans) pan.enabled = [[pans objectForKey:pan] boolValue];
     BlockContainerView *host = self.selectionBlockContainer;
     if (host) host.scrollView.scrollEnabled = self.selectionBlockContainerWasScrollEnabled;
     self.selectionBlockContainer = nil;
