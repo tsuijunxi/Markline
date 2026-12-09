@@ -499,7 +499,10 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
         // A trailing breakable space may extend beyond the line's ink width.
         // Wait for the next non-space before wrapping, so a fitting word is not
         // carried to the next line merely because its following space overflows.
-        const bool trailingSpace = bidiContext.bidi.paragraph.baseDirection != TextDirection::RightToLeft && isBreakableSpace(unit);
+        // Tabs advance to a stop. Carry and recompute an overflowing tab;
+        // only ordinary spaces may hang past the line's ink width.
+        const bool trailingSpace = bidiContext.bidi.paragraph.baseDirection != TextDirection::RightToLeft &&
+            isBreakableSpace(unit) && unit.item.text == " ";
         if (wrapLines && lineUnits.size() > 1 && lineWidth > maxWidth && !trailingSpace) {
             const size_t breakCount = lastBreakCount < lineUnits.size() ? lastBreakCount : previousBreakCount;
             if (breakCount > 0) {

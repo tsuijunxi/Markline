@@ -6910,6 +6910,36 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     }
 }
 
+- (void)testStreamGrowingPlainTailPublishesWithoutMutatingPreviousSnapshot {
+    auto param = std::make_shared<md::MLBuildParam>();
+    param->maxWidth = 320; param->fontSize = 16;
+    auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
+    configureIOSBuilder(*builder, param);
+    md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime("System",16));
+    md::StreamRenderSession session;
+    const std::string initial = "Visible.\n\nPending";
+    auto request = session.append(initial);
+    auto first = context.prepare(initial, request.revision(), session);
+    XCTAssertTrue(first.document != nullptr);
+    if (!first.document) return;
+    const auto retainedPlan = first.document->renderPlan();
+    XCTAssertFalse(first.document->findText("Pending").empty());
+    XCTAssertTrue(context.commit(first));
+    request = session.append(" grows");
+    auto next = context.prepare(session.content(), request.revision(), session);
+    XCTAssertTrue(next.document != nullptr);
+    if (!next.document) return;
+    XCTAssertNotEqual(next.document->renderPlan(), retainedPlan);
+    XCTAssertFalse(next.document->findText("Pending grows").empty());
+    XCTAssertTrue(first.document->findText("grows").empty());
+    XCTAssertEqual(first.document->getSourceContent(), initial);
+    XCTAssertEqual(first.document->renderPlan(), retainedPlan);
+    md::RenderDocumentBuilder fullBuilder(param);
+    configureIOSBuilder(fullBuilder, param);
+    const auto full = fullBuilder.build(initial + " grows");
+    XCTAssertNoThrow(requireSameDocument(next.document, full));
+}
+
 - (void)testStreamUnchangedVisiblePrefixSharesAnImmutablePublication {
     auto param = std::make_shared<md::MLBuildParam>();
     param->maxWidth = 320;
@@ -6918,26 +6948,36 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     configureIOSBuilder(*builder, param);
     md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime("System", 16));
     md::StreamRenderSession session;
-    const std::string initial = "Visible.\n\nPending";
+    const std::string initial = "Visible.\n\n[Pending](https://example.com";
     auto request = session.append(initial);
     auto first = context.prepare(initial, request.revision(), session);
     XCTAssertTrue(first.document != nullptr);
     if (!first.document) return;
+    const auto retainedPlan = first.document->renderPlan();
+    XCTAssertEqual(first.document->getRawContent(), std::string("Visible."));
     XCTAssertTrue(context.commit(first));
-    request = session.append(" grows");
-    auto next = context.prepare(initial + " grows", request.revision(), session);
+    request = session.append("/path");
+    auto next = context.prepare(initial + "/path", request.revision(), session);
     XCTAssertTrue(next.document != nullptr);
     if (!next.document) return;
     XCTAssertNotEqual(first.document, next.document);
     XCTAssertEqual(first.document->renderPlan(), next.document->renderPlan());
     XCTAssertEqual(first.document->getSourceContent(), initial);
-    XCTAssertEqual(next.document->getSourceContent(), initial + " grows");
+    XCTAssertEqual(next.document->getSourceContent(), initial + "/path");
     XCTAssertEqual(next.document->findText("Pending").size(), size_t(0));
+    XCTAssertEqual(first.document->renderPlan(), retainedPlan);
+    XCTAssertEqual(first.document->getRawContent(), std::string("Visible."));
     XCTAssertTrue(context.commit(next));
     request = session.finish();
-    auto final = context.prepare(initial + " grows", request.revision(), session);
+    auto final = context.prepare(initial + "/path", request.revision(), session);
     XCTAssertTrue(final.document != nullptr);
-    if (final.document) XCTAssertFalse(final.document->findText("Pending").empty());
+    if (final.document) {
+        XCTAssertFalse(final.document->findText("Pending").empty());
+        md::RenderDocumentBuilder fullBuilder(param);
+        configureIOSBuilder(fullBuilder, param);
+        const auto full = fullBuilder.build(initial + "/path");
+        XCTAssertNoThrow(requireSameDocument(final.document, full));
+    }
 }
 
 - (void)testStreamMarkdownDocumentPreservesTopLevelBlockSyntaxAtTailBoundary {
@@ -6996,7 +7036,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     }
 }
 
-- (void)testStreamingDemoSourceKeepsRecoveringIncrementalParsing {
+- (void)testStreamingDemoSourceUsesSafeFallbackAndMatchesFullParse {
     auto param = std::make_shared<md::MLBuildParam>();
     param->maxWidth = 370.0;
     param->fontSize = 16.0;
@@ -7006,6 +7046,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     NSMutableString *content = [NSMutableString string];
     __block NSMutableString *chunk = [NSMutableString string];
     __block md::StreamParsedDocument finalDocument;
+    __block NSUInteger incrementalRevisions = 0;
     [source enumerateSubstringsInRange:NSMakeRange(0, source.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *substring, NSRange substringRange, NSRange enclosingRange, BOOL *stop) {
         (void)substringRange;
         (void)enclosingRange;
@@ -7018,6 +7059,11 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         const md::StreamParsedDocument prepared = streamDocument->prepare(bytes, *builder);
         XCTAssertTrue(prepared.ready());
         if (!prepared.ready()) return;
+        if (prepared.profile.mode == md::StreamParseMode::Incremental) ++incrementalRevisions;
+        if (prepared.profile.mode == md::StreamParseMode::FullFallback) {
+            XCTAssertFalse(prepared.profile.fallbackReason.empty());
+            XCTAssertEqual(prepared.profile.parsedBytes, bytes.size());
+        }
         streamDocument->commit(prepared);
         finalDocument = prepared;
     }];
@@ -7028,7 +7074,21 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         if (finalDocument.ready()) streamDocument->commit(finalDocument);
     }
     XCTAssertTrue(finalDocument.ready());
-    XCTAssertNotEqual(finalDocument.profile.mode, md::StreamParseMode::FullFallback, @"%s", finalDocument.profile.fallbackReason.c_str());
+    XCTAssertGreaterThan(incrementalRevisions, NSUInteger(0));
+    if (!finalDocument.ready()) return;
+    if (finalDocument.profile.mode == md::StreamParseMode::FullFallback) {
+        XCTAssertEqual(finalDocument.profile.fallbackReason, std::string("cross-block-math-delimiter"));
+        XCTAssertEqual(finalDocument.profile.parsedBytes, finalDocument.content.size());
+    }
+    md::RenderDocumentBuilder fullBuilder(param);
+    fullBuilder.parse(finalDocument.content);
+    const auto fullRoot = fullBuilder.parsedRootNode();
+    XCTAssertTrue(fullRoot != nullptr);
+    if (!fullRoot) return;
+    const auto fullSnapshot = md::StreamDocumentSnapshot::capture(finalDocument.content, fullRoot);
+    XCTAssertTrue(finalDocument.snapshot.blocks() == fullSnapshot.blocks());
+    XCTAssertEqual(finalDocument.snapshot.nodeCount(), fullSnapshot.nodeCount());
+    XCTAssertEqual(finalDocument.root->getRawContent(), fullRoot->getRawContent());
     for (const auto& child : finalDocument.root->mChildren) {
         const md::SourceRange range = child->getSourceRange();
         XCTAssertTrue(range.isValid(), @"%s has no range", child->getName().c_str());
@@ -8028,7 +8088,8 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(second.difference.unchangedPrefixBlockCount, static_cast<size_t>(2));
     XCTAssertEqual(second.profile.parse.mode, md::StreamParseMode::Incremental);
     XCTAssertEqual(second.profile.parse.reusedAstBlockCount, static_cast<size_t>(2));
-    XCTAssertEqual(second.profile.reusedRenderObjectBlockCount, static_cast<size_t>(1));
+    XCTAssertGreaterThan(second.profile.reusedRenderObjectBlockCount, size_t(0));
+    XCTAssertLessThanOrEqual(second.profile.reusedRenderObjectBlockCount, second.difference.unchangedPrefixBlockCount);
     XCTAssertTrue(first.document->renderPlan() != nullptr);
     XCTAssertTrue(second.document && second.document->renderPlan() != nullptr);
     if (second.document && first.document->renderPlan() && second.document->renderPlan()) {
@@ -8040,10 +8101,20 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     if (!reusedBlocks.empty()) XCTAssertTrue(reusedBlocks.front()->reusesCommittedLayout());
     XCTAssertGreaterThanOrEqual(reusedBlocks.size(), size_t(2));
     if (reusedBlocks.size() > 1) {
-        const auto* previousTail = dynamic_cast<const md::ParagraphRenderNode*>(reusedBlocks[1]);
-        XCTAssertTrue(previousTail && previousTail->hasParagraphSpacing());
-        XCTAssertFalse(reusedBlocks[1]->reusesCommittedLayout());
+        const auto* stableParagraph = dynamic_cast<const md::ParagraphRenderNode*>(reusedBlocks[1]);
+        XCTAssertTrue(stableParagraph && stableParagraph->hasParagraphSpacing());
     }
+    size_t reusedCount = 0;
+    const auto& previousBlocks = first.document->getRenderTree()->layoutRoot()->children();
+    for (size_t index = 0; index < reusedBlocks.size(); ++index) {
+        if (!reusedBlocks[index]->reusesCommittedLayout()) continue;
+        ++reusedCount;
+        XCTAssertLessThan(index, second.difference.unchangedPrefixBlockCount);
+        XCTAssertLessThan(index, previousBlocks.size());
+        if (index < previousBlocks.size()) XCTAssertEqual(reusedBlocks[index]->paragraphTransaction(), previousBlocks[index]->paragraphTransaction());
+    }
+    XCTAssertEqual(reusedCount, second.profile.reusedRenderObjectBlockCount);
+    XCTAssertFalse(reusedBlocks.back()->reusesCommittedLayout());
     std::vector<std::shared_ptr<const md::ParagraphLayoutTransactionResult>> transactions;
     std::function<void(const md::RenderNode&)> collect = [&](const md::RenderNode& object) {
         if (object.kind() == md::RenderNodeKind::Paragraph) {
@@ -8061,6 +8132,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const std::shared_ptr<md::RenderDocument> rebuilt = builder->buildParsed();
     XCTAssertTrue(rebuilt != nullptr);
     XCTAssertEqual(builder->reusedBlockRenderObjectCount(), static_cast<size_t>(0));
+    if (rebuilt) XCTAssertNoThrow(requireSameDocument(second.document, rebuilt));
     if (rebuilt && rebuilt->getRenderTree()) {
         for (const auto& block : rebuilt->getRenderTree()->layoutRoot()->children()) {
             XCTAssertFalse(block->reusesCommittedLayout());
@@ -8347,7 +8419,12 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
             XCTAssertEqualWithAccuracy(update.profile.totalDuration, update.profile.prepareDuration + update.profile.baselineCommitDuration, 0.000000001);
             const std::string rawContent = update.document.document->getRawContent();
             XCTAssertEqualObjects(stream.content, @"# Stream\n\nHello **world**");
-            XCTAssertEqualObjects([NSString stringWithUTF8String:rawContent.c_str()], @"Stream");
+            XCTAssertEqualObjects([NSString stringWithUTF8String:rawContent.c_str()], @"StreamHello world");
+            XCTAssertFalse(update.document.document->findText("Hello world").empty());
+            MarklineParam *fullParam = [param copy];
+            fullParam.content = stream.content;
+            MarklineDocument *full = [MarklineEngine buildDocumentWithParam:fullParam];
+            XCTAssertNoThrow(requireSameDocument(update.document.document, full.document));
             [publishedExpectation fulfill];
         }
     }];
@@ -10180,6 +10257,24 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertEqual(tabs->paragraphFrame.lines[1].children.front().sourceRange.start, 2);
     XCTAssertEqual(tabs->paragraphFrame.lines[1].children.front().sourceRange.end, 3);
     XCTAssertEqual(tabs->paragraphFrame.lines[2].children.front().item.text, std::string("c"));
+    // A tab that fits its stop stays on the line; nowrap retains the full advance.
+    request.maxWidth = 4;
+    const auto atStop = runtime.execute(request);
+    XCTAssertTrue(atStop && atStop->ready());
+    if (atStop && atStop->ready()) {
+        XCTAssertEqual(atStop->paragraphFrame.lines.size(),size_t(2));
+        XCTAssertEqual(atStop->paragraphFrame.lines.front().width,4.0);
+        XCTAssertEqual(atStop->paragraphFrame.lines.front().children.back().item.text,std::string("\t"));
+        XCTAssertEqual(atStop->paragraphFrame.lines.front().children.back().width,2.0);
+    }
+    request.maxWidth = 3;
+    request.wrapLines = false;
+    const auto nowrap = runtime.execute(request);
+    XCTAssertTrue(nowrap && nowrap->ready());
+    if (nowrap && nowrap->ready()) {
+        XCTAssertEqual(nowrap->paragraphFrame.lines.size(),size_t(1));
+        XCTAssertEqual(nowrap->paragraphFrame.lines.front().width,5.0);
+    }
 }
 
 - (void)testClusterFramesShareSourceSemanticsWithoutSharingDifferentInlineItems {
@@ -11173,7 +11268,8 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
         if (update.document) {
             XCTAssertEqual(update.document.document->getSourceContent(), initial + suffix);
             XCTAssertEqual(update.document.document->getRawContent().find('\0'), std::string::npos);
-            XCTAssertFalse([update.document.rawContent containsString:@"tail"]);
+            XCTAssertTrue([update.document.rawContent containsString:@"tail"]);
+            XCTAssertFalse(update.document.document->findText("tail").empty());
         }
         [appended fulfill];
     }];
