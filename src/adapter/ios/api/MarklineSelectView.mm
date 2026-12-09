@@ -9,6 +9,7 @@
 #import "MarklineSelectView.h"
 #import "MarklineMagnifierView.h"
 #import "MarklineSelectMenuView.h"
+#import <QuartzCore/QuartzCore.h>
 
 
 #define MAGNIFYVIEW_TAG_ID 9527
@@ -30,9 +31,13 @@
 @property (nonatomic, strong) MarklineSelectionSnapshot *selectionSnapshot;
 @property (nonatomic, strong) MarklineMagnifierView * magnifier;
 @property (nonatomic, strong) MarklineSelectMenuView *menuView;
+@property (nonatomic, strong) CAShapeLayer *caretLayer;
+@property (nonatomic, strong) CAShapeLayer *dotLayer;
 @end
 
 @implementation MarklineSelectView
+
++ (Class)layerClass { return CAShapeLayer.class; }
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     if (self.hidden || self.alpha < 0.01 || !self.userInteractionEnabled) return nil;
@@ -51,37 +56,40 @@
 }
 
 
-- (void)drawRect:(CGRect)rect {
-    if (self.rects.count <= 0) return;
-    
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
+// Selection geometry remains in document coordinates; vector layers avoid a
+// full-document bitmap when a very long message is selected.
+- (void)setNeedsDisplay {
+    [super setNeedsDisplay];
+    if (!self.caretLayer) {
+        self.caretLayer = [CAShapeLayer layer];
+        self.dotLayer = [CAShapeLayer layer];
+        [self.layer insertSublayer:self.caretLayer atIndex:0];
+        [self.layer insertSublayer:self.dotLayer above:self.caretLayer];
+    }
     UIColor *baseColor = [UIColor colorWithRed:0x35/255.f green:0x72/255.f blue:0xAE/255.f alpha:1];
-    UIColor *bgColor = [baseColor colorWithAlphaComponent:0.3];
-    CGContextSetFillColorWithColor(ctx, bgColor.CGColor);
-    
-    [self.rects enumerateObjectsUsingBlock:^(NSValue * _Nonnull obj, NSUInteger idx, BOOL * _Nonnull stop) {
-        CGRect rect = [obj CGRectValue];
-        CGContextFillRect(ctx, rect);
-    }];
-    
-    CGFloat dotRadius = 4;
-    CGFloat dotMoveY = 3;
-    CGFloat lineWidth = 2;
-    UIColor *lineColor = [baseColor colorWithAlphaComponent:0.8];
-    CGContextSetFillColorWithColor(ctx, lineColor.CGColor);
-    if (self.hasStartCaret) {
+    CGMutablePathRef background = CGPathCreateMutable(), carets = CGPathCreateMutable(), dots = CGPathCreateMutable();
+    for (NSValue *value in self.rects) CGPathAddRect(background, nullptr, value.CGRectValue);
+    if (self.rects.count && self.hasStartCaret) {
         const CGFloat x = CGRectGetMidX(self.startCaretRect);
-        CGContextFillRect(ctx, CGRectMake(x - lineWidth * 0.5, CGRectGetMinY(self.startCaretRect), lineWidth, CGRectGetHeight(self.startCaretRect)));
-        CGContextSetFillColorWithColor(ctx, baseColor.CGColor);
-        CGContextFillEllipseInRect(ctx, CGRectMake(x - dotRadius, CGRectGetMinY(self.startCaretRect) - dotMoveY - dotRadius, dotRadius * 2, dotRadius * 2));
-        CGContextSetFillColorWithColor(ctx, lineColor.CGColor);
+        CGPathAddRect(carets, nullptr, CGRectMake(x - 1, CGRectGetMinY(self.startCaretRect), 2, CGRectGetHeight(self.startCaretRect)));
+        CGPathAddEllipseInRect(dots, nullptr, CGRectMake(x - 4, CGRectGetMinY(self.startCaretRect) - 7, 8, 8));
     }
-    if (self.hasEndCaret) {
+    if (self.rects.count && self.hasEndCaret) {
         const CGFloat x = CGRectGetMidX(self.endCaretRect);
-        CGContextFillRect(ctx, CGRectMake(x - lineWidth * 0.5, CGRectGetMinY(self.endCaretRect), lineWidth, CGRectGetHeight(self.endCaretRect)));
-        CGContextSetFillColorWithColor(ctx, baseColor.CGColor);
-        CGContextFillEllipseInRect(ctx, CGRectMake(x - dotRadius, CGRectGetMaxY(self.endCaretRect) + dotMoveY - dotRadius, dotRadius * 2, dotRadius * 2));
+        CGPathAddRect(carets, nullptr, CGRectMake(x - 1, CGRectGetMinY(self.endCaretRect), 2, CGRectGetHeight(self.endCaretRect)));
+        CGPathAddEllipseInRect(dots, nullptr, CGRectMake(x - 4, CGRectGetMaxY(self.endCaretRect) - 1, 8, 8));
     }
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    ((CAShapeLayer *)self.layer).fillColor = [baseColor colorWithAlphaComponent:0.3].CGColor;
+    ((CAShapeLayer *)self.layer).path = background;
+    self.caretLayer.frame = self.bounds;
+    self.caretLayer.fillColor = [baseColor colorWithAlphaComponent:0.8].CGColor;
+    self.caretLayer.path = carets;
+    self.dotLayer.frame = self.bounds;
+    self.dotLayer.fillColor = baseColor.CGColor;
+    self.dotLayer.path = dots;
+    [CATransaction commit];
+    CGPathRelease(background); CGPathRelease(carets); CGPathRelease(dots);
 }
 
 - (void)drawSelectedRects:(NSArray<NSValue *> *)rects backgroundRect:(NSArray<NSValue *> *)bgrects {

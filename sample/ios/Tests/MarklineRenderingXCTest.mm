@@ -169,7 +169,14 @@ typedef void (^MarklineImageTestCompletion)(UIImage *, NSError *);
 @property (nonatomic, strong, readwrite) MarklineParam *param;
 @end
 
+@interface MarklineSelectView (MemoryRegressionTesting)
+- (void)drawSelectedRects:(NSArray<NSValue *> *)rects backgroundRect:(NSArray<NSValue *> *)backgroundRects;
+- (void)cancelSelection;
+@end
+
 @interface MarklineView (MarklineRenderingXCTest)
+- (void)paintDocumentInRect:(CGRect)rect;
+@property (nonatomic, readonly) UIView *paintSurface;
 @property (nonatomic, readonly) std::shared_ptr<md::RenderDocument> document;
 @property (nonatomic, strong, readonly) MarklineSelectView *selectView;
 @property (nonatomic, strong, readonly) NSMutableDictionary<NSString *, BlockContainerView *> *blockContainers;
@@ -1720,6 +1727,91 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto result = backend.paint(after, 0.0, 0.0, &damage);
     XCTAssertTrue(result.publishable);
     XCTAssertGreaterThan(result.culledCommands, static_cast<size_t>(0));
+}
+
+- (void)testPaintSurfaceTracksViewportWithoutChangingDocumentCoordinates {
+    MarklineParam *param = [MarklineParam new];
+    NSMutableString *content = [NSMutableString string];
+    for (int i = 0; i < 100; ++i) [content appendString:@"正文 viewport 😀 العربية **bold** &amp; mapping.\n\n"];
+    param.content = content;
+    param.fontSize = 14; param.fontName = @"PingFangSC"; param.maxWidth = 300;
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+    XCTAssertNotNil(document);
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0,0,300,220)];
+    UIViewController *controller = [UIViewController new];
+    window.rootViewController = controller;
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:window.bounds];
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [controller.view addSubview:scroll];
+    MarklineView *view = [[MarklineView alloc] initWithDocument:document];
+    view.frame = CGRectMake(0,0,300,document.height);
+    [scroll addSubview:view]; scroll.contentSize = view.bounds.size;
+    window.hidden = NO;
+    @try {
+        for (CGFloat offset : {CGFloat(0), CGFloat(1234), CGFloat(document.height - 220)}) {
+            scroll.contentOffset = CGPointMake(0, offset);
+            [view setNeedsLayout]; [view layoutIfNeeded];
+            UIView *surface = view.paintSurface;
+            XCTAssertNotNil(surface);
+            XCTAssertLessThanOrEqual(CGRectGetHeight(surface.bounds), 221);
+            XCTAssertEqualWithAccuracy(CGRectGetMinY(surface.bounds), scroll.contentOffset.y, 0.5);
+            XCTAssertEqualWithAccuracy([surface convertPoint:surface.bounds.origin toView:view].y, surface.bounds.origin.y, 0.01);
+            // Compare at native screen scale; 1x snapshots resample differently sized layers.
+            const auto render = ^NSData *{
+                [surface.layer displayIfNeeded];
+                UIGraphicsBeginImageContextWithOptions(scroll.bounds.size, YES, window.screen.scale);
+                [controller.view.layer renderInContext:UIGraphicsGetCurrentContext()];
+                UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+                UIGraphicsEndImageContext();
+                return UIImagePNGRepresentation(image);
+            };
+            NSData *bounded = render();
+            XCTAssertGreaterThan(bounded.length, NSUInteger(1000), @"viewport contains no text at offset %g", offset);
+            CGRect fullBounds = view.bounds;
+            const CGFloat scale = window.screen.scale;
+            fullBounds.size.height = ceil(fullBounds.size.height * scale) / scale;
+            surface.frame = fullBounds; surface.bounds = fullBounds;
+            [surface setNeedsDisplay];
+            NSData *full = render();
+            XCTAssertEqualObjects(bounded, full, @"viewport pixels differ at offset %g", offset);
+            // Restore from the next genuine viewport observation.
+            scroll.contentOffset = CGPointMake(0, MAX(0, offset - 1));
+        }
+    } @finally { window.hidden = YES; }
+}
+
+- (void)testVectorSelectionRetainsHighlightCaretAndDotColorsWithoutBitmapContents {
+    UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0,0,160,100)];
+    host.backgroundColor = UIColor.whiteColor;
+    MarklineSelectView *selection = [[MarklineSelectView alloc] initWithFrame:host.bounds];
+    selection.backgroundColor = UIColor.clearColor;
+    [host addSubview:selection];
+    [selection setValue:@YES forKey:@"hasStartCaret"];
+    [selection setValue:@YES forKey:@"hasEndCaret"];
+    [selection setValue:@(CGRectMake(20,30,1,18)) forKey:@"startCaretRect"];
+    [selection setValue:@(CGRectMake(100,30,1,18)) forKey:@"endCaretRect"];
+    [selection drawSelectedRects:@[@(CGRectMake(20,30,80,18))] backgroundRect:@[]];
+    [host layoutIfNeeded]; [selection.layer displayIfNeeded];
+    XCTAssertTrue([selection.layer isKindOfClass:CAShapeLayer.class]);
+    XCTAssertNil(selection.layer.contents);
+    const size_t width = 160, height = 100;
+    std::vector<uint8_t> pixels(width * height * 4);
+    CGColorSpaceRef color = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels.data(), width, height, 8, width * 4, color, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextTranslateCTM(context, 0, height); CGContextScaleCTM(context, 1, -1);
+    [host.layer renderInContext:context];
+    const auto check = [&](int x, int y, int red, int green, int blue) {
+        const auto at = (y * width + x) * 4;
+        XCTAssertEqualWithAccuracy(pixels[at], red, 2);
+        XCTAssertEqualWithAccuracy(pixels[at + 1], green, 2);
+        XCTAssertEqualWithAccuracy(pixels[at + 2], blue, 2);
+    };
+    check(40,35,194,213,231); // 30% selection over white.
+    check(20,27,53,114,174); // Opaque start handle.
+    check(140,80,255,255,255); // Outside geometry stays clear.
+    CGContextRelease(context); CGColorSpaceRelease(color);
+    [selection cancelSelection];
+    XCTAssertTrue(CGPathIsEmpty(((CAShapeLayer *)selection.layer).path));
 }
 
 - (void)testViewportTracksNestedScrollOffsets {
@@ -11329,7 +11421,7 @@ ML_LONG_PROFILE(ManyBlocks, 11)
                 if (!context) { UIGraphicsEndImageContext(); return; }
                 const auto paintStart = std::chrono::steady_clock::now();
                 CGContextSaveGState(context);
-                [view drawRect:viewport.bounds];
+                [view paintDocumentInRect:viewport.bounds];
                 CGContextFlush(context);
                 CGContextRestoreGState(context);
                 const double paintMs = milliseconds(paintStart);
@@ -12466,7 +12558,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
             view.backgroundColor = UIColor.whiteColor;
             view.frame = CGRectMake(0, 0, width, document.height);
             UIGraphicsBeginImageContextWithOptions(view.bounds.size, YES, 1);
-            [view drawRect:view.bounds];
+            [view paintDocumentInRect:view.bounds];
             UIGraphicsEndImageContext();
             MLImageView_iOS *mounted = nil;
             for (UIView *child in view.subviews) if ([child isKindOfClass:MLImageView_iOS.class]) mounted = (MLImageView_iOS *)child;
@@ -12825,6 +12917,11 @@ static std::vector<md::AccessibilityNode> readingNodes(MarklineDocument *documen
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"![Description](https://example.com/reading-retry.png)")];
         MarklineView *view = [[MarklineView alloc] initWithDocument:document];
         view.frame = CGRectMake(0, 0, 200, document.height); codeHostImage(view);
+        MLImageView_iOS *mounted = nil;
+        for (UIView *child in view.subviews) if ([child isKindOfClass:MLImageView_iOS.class]) mounted = (MLImageView_iOS *)child;
+        XCTAssertNotNil(mounted);
+        XCTAssertGreaterThan(CGRectGetWidth(mounted.retryButton.frame), 0);
+        XCTAssertGreaterThan(CGRectGetHeight(mounted.retryButton.frame), 0);
         UIAccessibilityElement *image = view.accessibilityElements.firstObject;
         XCTAssertTrue((image.accessibilityTraits & UIAccessibilityTraitImage) != 0);
         loader.completions.lastObject(nil, [NSError errorWithDomain:@"test" code:1 userInfo:nil]);

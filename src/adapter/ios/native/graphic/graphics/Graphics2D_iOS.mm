@@ -243,7 +243,12 @@ void Graphics2D_iOS::finishViewMountTransaction(bool publishable) {
             [view removeFromSuperview];
             [parentView addSubview:view];
         }
-        if ([view isKindOfClass:MLImageView_iOS.class]) [(MLImageView_iOS *)view prepareForDisplay];
+        if ([view isKindOfClass:MLImageView_iOS.class]) {
+            // A sibling paint surface can mount images after the host layout pass.
+            // Commit button geometry before accessibility queries the mounted image.
+            [view layoutIfNeeded];
+            [(MLImageView_iOS *)view prepareForDisplay];
+        }
         [parentView bringSubviewToFront:view];
     }
     [_mountedViews setArray:_pendingViews];

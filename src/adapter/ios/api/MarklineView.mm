@@ -24,7 +24,21 @@
 #include "MLImageView_iOS.h"
 #include <memory>
 
-@class MarklineView;
+// The document host keeps full geometry; only this child owns a raster backing store.
+@interface MarklineView (DocumentPainting)
+- (void)paintDocumentInRect:(CGRect)rect;
+@end
+
+@interface MarklinePaintView : UIView
+@property (nonatomic, weak) MarklineView *documentView;
+@end
+
+@implementation MarklinePaintView
+- (void)drawRect:(CGRect)rect {
+    [self.documentView paintDocumentInRect:rect];
+}
+@end
+
 static char MarklineViewportContext;
 
 static void cancelImageLoads(UIView *root) {
@@ -91,6 +105,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 @end
 
 @interface MarklineView () <MarklineSelectViewDelegate, BlockContainerViewDelegate>
+@property (nonatomic, strong) MarklinePaintView *paintSurface;
 @property (nonatomic, strong) MarklineParam *param;
 @property (nonatomic, copy) void (^documentBoundHandler)(MarklineDocument *);
 @property std::shared_ptr<md::RenderDocument> document;
@@ -436,6 +451,12 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         _relayoutQueue = dispatch_queue_create("com.markline.view-relayout", DISPATCH_QUEUE_SERIAL);
         _requestedRelayoutWidth = _param.maxWidth;
         self.isAccessibilityElement = NO;
+        _paintSurface = [[MarklinePaintView alloc] initWithFrame:CGRectZero];
+        _paintSurface.documentView = self;
+        _paintSurface.userInteractionEnabled = NO;
+        _paintSurface.isAccessibilityElement = NO;
+        _paintSurface.opaque = NO;
+        [self addSubview:_paintSurface];
         [self setupConfig];
         [self setupLongPressGesture];
         [self setupSelectionPanGesture];
@@ -658,6 +679,20 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     const CGRect visible = md::Graphics2D_iOS::visibleRect(self);
     if (CGRectEqualToRect(visible, _lastVisibleRect)) return;
     _lastVisibleRect = visible;
+    CGRect paintRect = visible;
+    const CGFloat scale = self.window.screen.scale ?: UIScreen.mainScreen.scale;
+    if (!CGRectIsEmpty(paintRect) && !CGRectIsNull(paintRect)) {
+        paintRect = CGRectIntersection(self.bounds, CGRectMake(floor(CGRectGetMinX(paintRect) * scale) / scale,
+            floor(CGRectGetMinY(paintRect) * scale) / scale,
+            (ceil(CGRectGetMaxX(paintRect) * scale) - floor(CGRectGetMinX(paintRect) * scale)) / scale,
+            (ceil(CGRectGetMaxY(paintRect) * scale) - floor(CGRectGetMinY(paintRect) * scale)) / scale));
+    } else paintRect = CGRectZero;
+    [UIView performWithoutAnimation:^{
+        self.paintSurface.hidden = CGRectIsEmpty(paintRect);
+        self.paintSurface.frame = paintRect;
+        // Matching frame/bounds origins preserves document coordinates in the child context.
+        self.paintSurface.bounds = paintRect;
+    }];
     if (!CGRectIsEmpty(visible)) [self setNeedsDisplayInRect:visible];
     for (BlockContainerView *host in _blockContainers.allValues) {
         [host.contentView setNeedsDisplay];
@@ -1099,7 +1134,18 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     return element;
 }
 
-- (void)drawRect:(CGRect)rect {
+- (void)setNeedsDisplay {
+    [super setNeedsDisplay];
+    [self.paintSurface setNeedsDisplay];
+}
+
+- (void)setNeedsDisplayInRect:(CGRect)rect {
+    [super setNeedsDisplayInRect:rect];
+    const CGRect damage = CGRectIntersection(rect, self.paintSurface.bounds);
+    if (!CGRectIsEmpty(damage) && !CGRectIsNull(damage)) [self.paintSurface setNeedsDisplayInRect:damage];
+}
+
+- (void)paintDocumentInRect:(CGRect)rect {
     if (!_document) return;
 
     CGContextRef context = UIGraphicsGetCurrentContext();
