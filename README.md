@@ -1,7 +1,5 @@
 # Markline
 
-[![CI](https://github.com/tsuijunxi/Markline/actions/workflows/ci.yml/badge.svg)](https://github.com/tsuijunxi/Markline/actions/workflows/ci.yml)
-
 Markline is a dynamic, cross-platform, and embeddable Markdown rendering library for displaying rich text, including streaming responses. Its shared C++ core handles Markdown parsing, text layout, streaming updates, search, hit testing, and text selection while its platform adapters provide fonts, drawing, native views, and user interaction. The library can be embedded in applications on various platforms (iOS, Android, Flutter, Windows, Linux...). As far, we have implemented the interface declared in base/platform for iOS and Android. The support for the other platforms such as Flutter、Windows、Linux is under planning.
 
 [iOS](#ios-quick-start) | [Android](#android-quick-start) |
