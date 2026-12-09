@@ -179,8 +179,8 @@ HarfBuzzAdapterResult FontFallbackRuntime::shapeCached(const std::string& text, 
 
     HarfBuzzAdapterOptions relativeOptions = adapterOptions;
     relativeOptions.sourceRange = SourceRange{0, static_cast<int>(text.size())};
-    HarfBuzzShapingTransactionResult transaction = HarfBuzzShapingTransactionResult::execute(text, options, fontRequest, provider, relativeOptions);
-    HarfBuzzAdapterResult shaped = std::move(transaction.contract.adapterResult);
+    auto validated = HarfBuzzGlyphRunProductionContract::shape(text, options, fontRequest, provider, relativeOptions);
+    HarfBuzzAdapterResult shaped = std::move(validated.adapterResult);
     const size_t cost = cacheBytes(shaped);
     auto retained = cacheOptions.maxShapingCacheEntries && cost <= cacheOptions.maxShapingCacheBytes
         ? std::make_shared<const HarfBuzzAdapterResult>(shaped) : nullptr;
@@ -363,6 +363,9 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeParagraph(const InlineItem& 
         result.profile.fontResolutionNanoseconds += fallbackTimer.elapsedNanoseconds();
         result.missingGlyphCount += fallback->missingGlyphCount;
 
+        // The first resolved bidi span already tells us its font-run count.
+        // Reserve once; later spans keep the vector's normal geometric growth.
+        if (result.runs.empty()) result.runs.reserve(fontRuns.size());
         for (const FontFallbackRun& fontRun : fontRuns) {
             FontFallbackRuntimeRun runtimeRun;
             runtimeRun.textStart = bidiRun.textStart + fontRun.textStart;

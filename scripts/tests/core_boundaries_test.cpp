@@ -121,46 +121,72 @@ static void testProductionContract(const char* fontPath) {
     options.sourceRange = {10, 16};
     HarfBuzzFontRequest request;
     request.familyName = "fixture";
-    const auto normal = HarfBuzzShapingTransactionResult::execute("office", {}, request, provider, options);
-    assert(normal.readyToPublish());
-    const auto& metrics = normal.contract.adapterResult.shapedRun.verticalMetrics;
+    const auto normal = HarfBuzzGlyphRunProductionContract::shape("office", {}, request, provider, options);
+    assert(normal.readyForProduction());
+    assert(normal.adapterResult.productionTransactionCommitted);
+    const auto& metrics = normal.adapterResult.shapedRun.verticalMetrics;
     assert(metrics.source == VerticalMetricsSource::HarfBuzzFont);
     assert(metrics.ascent + metrics.descent > 0.0);
     assert(metrics.lineHeight >= metrics.ascent + metrics.descent);
-    const auto parts = normal.contract.adapterResult.shapedRun.splitInlineItem(InlineItem::textRun("office", {10, 16}));
+    const auto parts = normal.adapterResult.shapedRun.splitInlineItem(InlineItem::textRun("office", {10, 16}));
     assert(!parts.empty());
     assert(parts.front().shapedText->verticalMetrics.ascent == metrics.ascent);
-    assert(!normal.contract.hasFallbackRun);
-    assert(normal.contract.fallbackRun.glyphs.empty());
-    const auto diagnostic = HarfBuzzShapingTransactionResult::execute("office", {}, request, provider, options, true);
-    assert(diagnostic.readyToPublish());
-    assert(diagnostic.contract.hasFallbackRun);
-    assert(!diagnostic.contract.fallbackRun.glyphs.empty());
-    assert(normal.contract.adapterResult.shapedRun.advanceX == diagnostic.contract.adapterResult.shapedRun.advanceX);
-    assert(normal.contract.adapterResult.shapedRun.glyphs.size() == diagnostic.contract.adapterResult.shapedRun.glyphs.size());
+    assert(!normal.hasFallbackRun);
+    assert(normal.fallbackRun.glyphs.empty());
+    const auto diagnostic = HarfBuzzGlyphRunProductionContract::shape("office", {}, request, provider, options, true);
+    assert(diagnostic.readyForProduction());
+    assert(diagnostic.adapterResult.productionTransactionCommitted);
+    assert(diagnostic.hasFallbackRun);
+    assert(!diagnostic.fallbackRun.glyphs.empty());
+    assert(normal.adapterResult.shapedRun.advanceX == diagnostic.adapterResult.shapedRun.advanceX);
+    assert(normal.adapterResult.shapedRun.glyphs.size() == diagnostic.adapterResult.shapedRun.glyphs.size());
 
-    auto invalid = normal.contract.adapterResult;
+    // Validation owns transferred buffers, while lvalue callers keep independent data.
+    auto owned = HarfBuzzShaperAdapter::shape("office", {}, request, provider, options);
+    const auto expected = HarfBuzzGlyphRunProductionContract::build(owned);
+    const auto* glyphBuffer = owned.shapedRun.glyphs.data();
+    const auto* clusterBuffer = owned.shapedRun.clusters.data();
+    auto transferred = HarfBuzzGlyphRunProductionContract::build(std::move(owned));
+    assert(transferred.readyForProduction() == expected.readyForProduction());
+    assert(transferred.adapterResult.shapedRun.glyphs.data() == glyphBuffer);
+    assert(transferred.adapterResult.shapedRun.clusters.data() == clusterBuffer);
+    assert(expected.adapterResult.shapedRun.glyphs.data() != glyphBuffer);
+    assert(transferred.adapterResult.shapedRun.text == expected.adapterResult.shapedRun.text);
+    assert(transferred.adapterResult.shapedRun.advanceX == expected.adapterResult.shapedRun.advanceX);
+    assert(transferred.issues.size() == expected.issues.size());
+    for (size_t i = 0; i < transferred.adapterResult.shapedRun.glyphs.size(); ++i) {
+        const auto& actual = transferred.adapterResult.shapedRun.glyphs[i];
+        const auto& before = expected.adapterResult.shapedRun.glyphs[i];
+        assert(actual.glyphId == before.glyphId && actual.xOffset == before.xOffset && actual.yOffset == before.yOffset);
+        assert(actual.xAdvance == before.xAdvance && actual.yAdvance == before.yAdvance);
+        assert(actual.sourceRange.start == before.sourceRange.start && actual.sourceRange.end == before.sourceRange.end);
+    }
+    transferred.adapterResult.shapedRun.glyphs.front().sourceRange.start = -1;
+    assert(expected.adapterResult.shapedRun.glyphs.front().sourceRange.start >= 0);
+
+    auto invalid = normal.adapterResult;
     invalid.shapedRun.clusters.front().glyphEnd = invalid.shapedRun.glyphs.size() + 1;
     assert(!HarfBuzzGlyphRunProductionContract::build(invalid).readyForProduction());
-    invalid = normal.contract.adapterResult;
+    invalid = normal.adapterResult;
     invalid.shapedRun.glyphs.clear();
     assert(!HarfBuzzGlyphRunProductionContract::build(invalid).readyForProduction());
-    invalid = normal.contract.adapterResult;
+    invalid = normal.adapterResult;
     invalid.shapedRun.clusters.clear();
     assert(!HarfBuzzGlyphRunProductionContract::build(invalid).readyForProduction());
-    invalid = normal.contract.adapterResult;
+    invalid = normal.adapterResult;
     invalid.shapedRun.clusters.front().sourceRange = {};
     assert(HarfBuzzGlyphRunProductionContract::build(invalid).warningIssueCount() > 0);
 
-    const auto unavailable = HarfBuzzShapingTransactionResult::execute("abc", {}, {}, {}, options);
-    assert(!unavailable.readyToPublish());
-    assert(unavailable.state == HarfBuzzShapingTransactionState::Aborted);
-    assert(unavailable.contract.adapterResult.usedFallback);
-    assert(!unavailable.contract.hasFallbackRun);
-    const auto fallbackDiff = HarfBuzzShapingTransactionResult::execute("abc", {}, {}, {}, options, true);
-    assert(fallbackDiff.contract.hasFallbackRun);
-    assert(fallbackDiff.contract.advanceDelta == 0);
-    assert(fallbackDiff.contract.glyphCountDelta == 0);
+    const auto unavailable = HarfBuzzGlyphRunProductionContract::shape("abc", {}, {}, {}, options);
+    assert(!unavailable.readyForProduction());
+    assert(!unavailable.adapterResult.productionTransactionCommitted);
+    assert(unavailable.blockingIssueCount() > 0);
+    assert(unavailable.adapterResult.usedFallback);
+    assert(!unavailable.hasFallbackRun);
+    const auto fallbackDiff = HarfBuzzGlyphRunProductionContract::shape("abc", {}, {}, {}, options, true);
+    assert(fallbackDiff.hasFallbackRun);
+    assert(fallbackDiff.advanceDelta == 0);
+    assert(fallbackDiff.glyphCountDelta == 0);
 }
 
 static void testTextAndConfiguration() {

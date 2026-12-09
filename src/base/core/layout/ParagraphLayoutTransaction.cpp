@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <iomanip>
 #include <locale>
 #include <sstream>
@@ -17,30 +18,48 @@
 namespace md {
 namespace {
 
-std::string itemFingerprint(const InlineItem& item) {
-    std::ostringstream out;
-    out.imbue(std::locale::classic());
-    out << std::hexfloat;
-    out << static_cast<int>(item.type) << ':' << std::quoted(item.text) << ':'
-        << item.sourceRange.start << ':' << item.sourceRange.end << ':'
-        << item.width << ':' << item.height << ':' << item.depth << ':'
-        << std::quoted(item.stableNodeId) << ':' << std::quoted(item.interactionOwnerId) << ':' << static_cast<int>(item.role) << ':'
-        << std::quoted(item.url) << ':' << std::quoted(item.taskMark) << ':'
-        << item.style.bold << item.style.italic << item.style.strikethrough
-        << item.style.underline << item.style.code
-        << static_cast<int>(item.style.scriptPosition);
-    out << "|text-source-map=" << item.textSourceRanges.size();
-    for (const auto& range : item.textSourceRanges) out << ':' << range.start << ',' << range.end;
-    for (const auto& entry : item.metadata) out << ':' << std::quoted(entry.first) << '=' << std::quoted(entry.second);
-    const std::string serialized = out.str();
-    uint64_t hash = 1469598103934665603ull;
-    for (unsigned char byte : serialized) {
-        hash ^= byte;
-        hash *= 1099511628211ull;
+// Feed fields directly into the existing 64-bit fingerprint instead of
+// formatting/copying the full text and per-byte source map first. Never hash
+// struct storage: padding and object addresses are not semantic input.
+struct ItemFingerprint {
+    uint64_t value = 1469598103934665603ull;
+    void byte(unsigned char v) { value = (value ^ v) * 1099511628211ull; }
+    void word(uint64_t v) {
+        for (int i = 0; i < 8; ++i, v >>= 8) byte(static_cast<unsigned char>(v));
     }
-    std::ostringstream fingerprint;
-    fingerprint << std::hex << hash;
-    return fingerprint.str();
+    void text(const std::string& v) {
+        word(v.size());
+        for (unsigned char c : v) byte(c);
+    }
+    void number(double v) {
+        static_assert(sizeof(double) == sizeof(uint64_t), "cache metrics require 64-bit doubles");
+        uint64_t bits;
+        std::memcpy(&bits, &v, sizeof(bits));
+        word(bits);
+    }
+    std::string hex() const {
+        const char* digits = "0123456789abcdef";
+        char result[16];
+        for (size_t i = 0; i < 16; ++i) result[i] = digits[(value >> ((15 - i) * 4)) & 15];
+        return std::string(result, sizeof(result));
+    }
+};
+
+std::string itemFingerprint(const InlineItem& item) {
+    ItemFingerprint out;
+    out.word(static_cast<uint64_t>(item.type)); out.text(item.text);
+    out.word(item.sourceRange.start); out.word(item.sourceRange.end);
+    out.number(item.width); out.number(item.height); out.number(item.depth);
+    out.text(item.stableNodeId); out.text(item.interactionOwnerId); out.word(static_cast<uint64_t>(item.role));
+    out.text(item.url); out.text(item.taskMark);
+    out.byte(item.style.bold); out.byte(item.style.italic); out.byte(item.style.strikethrough);
+    out.byte(item.style.underline); out.byte(item.style.code);
+    out.word(static_cast<uint64_t>(item.style.scriptPosition));
+    out.word(item.textSourceRanges.size());
+    for (const auto& range : item.textSourceRanges) { out.word(range.start); out.word(range.end); }
+    out.word(item.metadata.size());
+    for (const auto& entry : item.metadata) { out.text(entry.first); out.text(entry.second); }
+    return out.hex();
 }
 
 }

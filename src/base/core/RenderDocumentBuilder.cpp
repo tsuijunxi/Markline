@@ -245,7 +245,7 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
         const auto collectIssues = [&](const auto& self, const RenderNode& node) -> void {
             if (const auto* transaction = node.paragraphTransaction()) {
                 for (const auto& issue : transaction->issues) rejectionReason += "; " + issue.message;
-                for (const auto& runtime : transaction->textRuntimeResults) {
+                for (const auto& runtime : transaction->textRuntimes()) {
                     for (const auto& issue : runtime.issues) rejectionReason += "; " + issue;
                 }
             }

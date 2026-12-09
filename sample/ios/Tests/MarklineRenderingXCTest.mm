@@ -1024,7 +1024,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     request.lineHeight = 18.0;
     const auto single = runtime->execute(request);
     XCTAssertTrue(single->ready());
-    XCTAssertEqual(single->textRuntimeResults.size(), static_cast<size_t>(1));
+    XCTAssertEqual(single->textRuntimes().size(), static_cast<size_t>(1));
     XCTAssertFalse(single->cacheHit);
     const auto repeated = runtime->execute(request);
     XCTAssertTrue(repeated->ready());
@@ -1034,9 +1034,37 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto multiple = runtime->execute(request);
     XCTAssertTrue(multiple->ready());
     XCTAssertFalse(multiple->cacheHit);
-    XCTAssertEqual(multiple->textRuntimeResults.size(), static_cast<size_t>(2));
+    XCTAssertEqual(multiple->textRuntimes().size(), static_cast<size_t>(2));
     XCTAssertEqual(multiple->request.sourceRange().start, 0);
     XCTAssertEqual(multiple->request.sourceRange().end, 7);
+}
+
+- (void)testParagraphCacheFingerprintSeparatesSourceMapsMetadataAndEmbeddedBytes {
+    md::ParagraphLayoutTransactionRequest request;
+    request.transactionId = "fingerprint-fields"; request.fontFamily = "System";
+    request.fontGeneration = 3; request.maxWidth = 200; request.lineHeight = 18;
+    auto item = md::InlineItem::textRun(std::string("a\0b", 3), {10,13});
+    item.textSourceRanges = {{10,11}, {11,12}, {12,13}};
+    item.metadata = {{"a", "bc"}};
+    request.items = {item}; const auto key = request.cacheIdentity();
+    auto changed = request; changed.items[0].text = std::string("a\0c", 3);
+    XCTAssertNotEqual(changed.cacheIdentity(), key);
+    changed = request; changed.items[0].textSourceRanges[1].end = 20;
+    XCTAssertNotEqual(changed.cacheIdentity(), key);
+    changed = request; changed.items[0].metadata = {{"ab", "c"}};
+    XCTAssertNotEqual(changed.cacheIdentity(), key);
+    changed = request; changed.items[0].url = "https://example.com/changed";
+    XCTAssertNotEqual(changed.cacheIdentity(), key);
+    changed = request; changed.items[0].style.underline = true;
+    XCTAssertNotEqual(changed.cacheIdentity(), key);
+    changed = request; changed.items[0].width = std::nextafter(0.0, 1.0);
+    XCTAssertNotEqual(changed.cacheIdentity(), key);
+    changed = request; changed.items[0].width = -0.0;
+    XCTAssertNotEqual(changed.cacheIdentity(), key);
+    changed = request; changed.items[0].interactionOwnerId = "next-owner";
+    XCTAssertNotEqual(changed.cacheIdentity(), key);
+    changed = request; changed.generation += 1;
+    XCTAssertEqual(changed.cacheIdentity(), key);
 }
 
 - (void)testParagraphCacheIdentityUsesExactMetricsAndCanonicalInput {
@@ -5427,10 +5455,10 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     if (!result || !result->ready()) return;
     XCTAssertEqual(result->paragraphFrame.bidiParagraph.baseDirection, md::TextDirection::RightToLeft);
     XCTAssertGreaterThan(result->paragraphFrame.lines.size(), static_cast<size_t>(1));
-    XCTAssertEqual(result->textRuntimeResults.size(), static_cast<size_t>(3));
+    XCTAssertEqual(result->textRuntimes().size(), static_cast<size_t>(3));
 
     bool retainedNestedLevel = false;
-    for (const auto& span : result->textRuntimeResults) {
+    for (const auto& span : result->textRuntimes()) {
         XCTAssertEqual(span.bidiParagraph.baseDirection, md::TextDirection::RightToLeft);
         for (const auto& run : span.runs) {
             retainedNestedLevel = retainedNestedLevel || run.embeddingLevel >= 2;
@@ -5527,12 +5555,12 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         if (!result || !result->ready()) continue;
         XCTAssertEqual(result->paragraphFrame.bidiParagraph.baseDirection, testCase.expectedBaseDirection, @"case: %s", testCase.name.c_str());
         XCTAssertGreaterThan(result->paragraphFrame.lines.size(), static_cast<size_t>(1), @"case: %s", testCase.name.c_str());
-        XCTAssertEqual(result->textRuntimeResults.size(), testCase.spans.size(), @"case: %s", testCase.name.c_str());
+        XCTAssertEqual(result->textRuntimes().size(), testCase.spans.size(), @"case: %s", testCase.name.c_str());
 
         bool hasLtr = false;
         bool hasRtl = false;
         bool hasNestedLevel = false;
-        for (const md::FontFallbackRuntimeResult& span : result->textRuntimeResults) {
+        for (const md::FontFallbackRuntimeResult& span : result->textRuntimes()) {
             XCTAssertEqual(span.bidiParagraph.baseDirection, testCase.expectedBaseDirection, @"case: %s", testCase.name.c_str());
             for (const md::FontFallbackRuntimeRun& run : span.runs) {
                 hasLtr = hasLtr || run.direction == md::TextDirection::LeftToRight;
@@ -9748,6 +9776,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     for (auto& glyph : badRun->glyphs) glyph.sourceRange = {100, 101};
     for (auto& cluster : badRun->clusters) cluster.sourceRange = {100, 101};
     middle.item.shapedText = std::move(badRun);
+    middle.item.shapedClusterIndex = std::numeric_limits<size_t>::max();
     const auto rejected = ParagraphFragmentBuilder::build(corrupted, LayoutEnvironment(), 37, 91, true);
     XCTAssertFalse(rejected.ready());
     XCTAssertTrue(std::any_of(rejected.issues.begin(), rejected.issues.end(), [](const ParagraphFragmentIssue& issue) {
@@ -9812,6 +9841,40 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertEqual(commands, size_t(1));
     XCTAssertEqual(clusters, size_t(256));
     XCTAssertEqual(glyphs, size_t(256));
+}
+
+- (void)testBatchedClusterStorageRetainsDistinctSlotsAndEntityMappings {
+    auto item = InlineItem::textRun("a&😀", {100, 112});
+    item.textSourceRanges = {{100,101}, {101,106}, {106,112}, {106,112}, {106,112}, {106,112}};
+    auto run = FallbackTextShaper([](int32_t) { return 2.0; }).shape(item, {});
+    auto storage = std::make_shared<std::vector<ShapedTextRun>>(run.clusters.size());
+    std::vector<InlineItem> items;
+    for (size_t i = 0; i < run.clusters.size(); ++i) {
+        auto slot = std::shared_ptr<ShapedTextRun>(storage, &(*storage)[i]);
+        auto actual = run.itemForCluster(item, run.clusters[i], slot);
+        auto expected = run.itemForCluster(item, run.clusters[i]);
+        XCTAssertEqual(actual.text, expected.text);
+        XCTAssertEqual(actual.sourceRange.start, expected.sourceRange.start);
+        XCTAssertEqual(actual.sourceRange.end, expected.sourceRange.end);
+        XCTAssertEqual(actual.shapedText->advanceX, expected.shapedText->advanceX);
+        XCTAssertEqual(actual.shapedText->glyphs.size(), expected.shapedText->glyphs.size());
+        for (size_t g = 0; g < actual.shapedText->glyphs.size(); ++g) {
+            XCTAssertEqual(actual.shapedText->glyphs[g].sourceRange.start, actual.sourceRange.start);
+            XCTAssertEqual(actual.shapedText->glyphs[g].sourceRange.end, actual.sourceRange.end);
+        }
+        items.push_back(std::move(actual));
+    }
+    XCTAssertEqual(items.size(), size_t(3));
+    const auto first = items.front().shapedText;
+    const auto last = items.back().shapedText;
+    XCTAssertFalse(first.owner_before(last));
+    XCTAssertFalse(last.owner_before(first));
+    XCTAssertNotEqual(first.get(), last.get());
+    storage.reset(); run = {}; item = {}; items.clear();
+    XCTAssertEqual(first->text, std::string("a"));
+    XCTAssertEqual(last->text, std::string("😀"));
+    XCTAssertEqual(last->clusters.front().sourceRange.start, 106);
+    XCTAssertEqual(last->clusters.front().sourceRange.end, 112);
 }
 
 - (void)testSplitClusterPayloadsRemainValidAfterTemporaryRunsAndItemsAreReleased {
@@ -9941,13 +10004,15 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
         std::string text;
         for (const auto& frame : line.children) {
             text += frame.item.text;
-            XCTAssertEqual(frame.item.stableNodeId, std::string("wrapped-source"));
+            XCTAssertEqual(frame.item.semantics().stableNodeId, std::string("wrapped-source"));
             XCTAssertEqual(frame.sourceRange.start, sourceOffset);
             sourceOffset += static_cast<int>(frame.item.text.size());
             XCTAssertEqual(frame.sourceRange.end, sourceOffset);
             XCTAssertTrue(frame.hasShapedText());
             if (frame.hasShapedText()) {
-                for (const auto& glyph : frame.shapedText().glyphs) {
+                const auto selected = frame.item.glyphRange();
+                for (size_t glyphIndex = selected.first; glyphIndex < selected.second; ++glyphIndex) {
+                    const auto& glyph = frame.shapedText().glyphs[glyphIndex];
                     XCTAssertGreaterThanOrEqual(glyph.sourceRange.start, frame.sourceRange.start);
                     XCTAssertLessThanOrEqual(glyph.sourceRange.end, frame.sourceRange.end);
                 }
@@ -9972,6 +10037,54 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertEqual(tabs->paragraphFrame.lines[2].children.front().item.text, std::string("c"));
 }
 
+- (void)testClusterFramesShareSourceSemanticsWithoutSharingDifferentInlineItems {
+    int calls = 0;
+    auto executor = std::make_shared<ParagraphLayoutTransactionExecutor>(nullptr);
+    ParagraphLayoutTransactionExecutionOptions options;
+    options.textRuntimeProvider = cacheProvider(1, true, calls);
+    options.useUnicodeLineBreaks = false;
+    ParagraphLayoutRuntime runtime(executor, options, 1, 1);
+    auto request = cacheRequest();
+    request.maxWidth = 100;
+    auto first = InlineItem::textRun("abc", {0, 3});
+    first.style.bold = true;
+    first.stableNodeId = "first-node";
+    first.role = HitRegionRoleLink;
+    first.url = "https://example.com/first";
+    first.metadata["key"] = "first";
+    auto second = InlineItem::textRun("def", {3, 6});
+    second.stableNodeId = "second-node";
+    second.metadata["key"] = "second";
+    request.items = {first, second};
+    auto result = runtime.execute(request);
+    XCTAssertTrue(result && result->ready());
+    if (!result || !result->ready()) return;
+    std::vector<const InlineFrame *> frames;
+    for (const auto& line : result->paragraphFrame.lines) for (const auto& frame : line.children) frames.push_back(&frame);
+    XCTAssertEqual(frames.size(), size_t(6));
+    if (frames.size() != 6) return;
+    for (size_t i = 0; i < frames.size(); ++i) {
+        XCTAssertEqual(frames[i]->item.metadataOwner, frames[i < 3 ? 0 : 3]->item.metadataOwner);
+        XCTAssertEqual(frames[i]->sourceRange.start, static_cast<int>(i));
+        XCTAssertEqual(frames[i]->sourceRange.end, static_cast<int>(i + 1));
+    }
+    XCTAssertNotEqual(frames[0]->item.metadataOwner, frames[3]->item.metadataOwner);
+    XCTAssertTrue(frames[0]->item.semantics().style.bold);
+    XCTAssertFalse(frames[3]->item.semantics().style.bold);
+    XCTAssertEqual(frames[0]->item.semantics().url, first.url);
+    XCTAssertEqual(frames[3]->item.semantics().metadata.at("key"), std::string("second"));
+    const auto copy = *result;
+    result.reset();
+    executor->clear();
+    request.items[0].url = "changed";
+    request.items[0].metadata["key"] = "changed";
+    const auto& retained = copy.paragraphFrame.lines.front().children.front();
+    XCTAssertEqual(retained.item.semantics().url, std::string("https://example.com/first"));
+    XCTAssertEqual(retained.item.semantics().metadata.at("key"), std::string("first"));
+    XCTAssertEqual(retained.item.text, std::string("a"));
+    XCTAssertTrue(retained.hasShapedText());
+}
+
 - (void)testLineFramesRetainOneImmutableGlyphPayloadAcrossSnapshotCopies {
     int calls = 0;
     auto executor = std::make_shared<ParagraphLayoutTransactionExecutor>(nullptr);
@@ -9987,7 +10100,8 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     for (const auto& line : result->paragraphFrame.lines) for (const auto& frame : line.children) {
         XCTAssertTrue(frame.hasShapedText());
         XCTAssertEqual(&frame.shapedText(), frame.item.shapedText.get());
-        XCTAssertEqual(frame.shapedText().glyphs.size(), size_t(1));
+        XCTAssertEqual(frame.item.glyphRange().second - frame.item.glyphRange().first, size_t(1));
+        XCTAssertEqual(frame.item.shapedText.get(), &result->textRuntimes().front().runs.front().shaping.shapedRun);
         text += frame.item.text;
     }
     XCTAssertEqual(text, std::string("abcdef"));
@@ -10461,6 +10575,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
         for (auto& glyph : shaped->glyphs) glyph.sourceRange = wrongRange;
         for (auto& cluster : shaped->clusters) cluster.sourceRange = wrongRange;
         frame.item.shapedText = std::move(shaped);
+        frame.item.shapedClusterIndex = std::numeric_limits<size_t>::max();
         const auto rejected = md::ParagraphFragmentBuilder::build(mismatched);
         XCTAssertFalse(rejected.ready());
         XCTAssertTrue(std::any_of(rejected.issues.begin(), rejected.issues.end(), [](const md::ParagraphFragmentIssue& issue) {
@@ -10613,14 +10728,54 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
 
 @implementation MarklineArchitectureRegressionXCTest
 
+- (void)testRetainedClusterOutlivesItsTransactionAndReleasesItsSharedStorage {
+    std::weak_ptr<const ShapedTextRun> weakPayload;
+    InlineFrame retained;
+    {
+        int calls = 0;
+        auto executor = std::make_shared<ParagraphLayoutTransactionExecutor>(nullptr);
+        ParagraphLayoutTransactionExecutionOptions options;
+        options.textRuntimeProvider = cacheProvider(1, true, calls);
+        options.useUnicodeLineBreaks = false;
+        ParagraphLayoutRuntime runtime(executor, options, 1, 1);
+        auto result = runtime.execute(cacheRequest());
+        XCTAssertTrue(result && result->ready());
+        if (!result || !result->ready()) return;
+        retained = result->paragraphFrame.lines.front().children.front();
+        weakPayload = retained.item.shapedText;
+        result.reset();
+        executor->clear();
+        XCTAssertFalse(weakPayload.expired());
+    }
+    GlyphRunPaintContract paint;
+    paint.reset(retained.item, TextShaperOptions(), 37, 91);
+    XCTAssertEqual(paint.text, std::string("a"));
+    XCTAssertTrue(paint.hasResolvedGlyphIds);
+    XCTAssertEqual(paint.glyphs.size(), size_t(1));
+    if (paint.glyphs.size() == 1) {
+        XCTAssertEqual(paint.glyphs.front().sourceRange.start, 0);
+        XCTAssertEqual(paint.glyphs.front().sourceRange.end, 1);
+        XCTAssertEqual(paint.glyphs.front().x, 37.0);
+        XCTAssertEqual(paint.glyphs.front().y, 91.0);
+    }
+    retained = InlineFrame();
+    XCTAssertTrue(weakPayload.expired());
+}
+
+- (void)testSharedRuntimeClusterPaintMatchesIndependentSplitReference {
+    XCTAssertTrue(paragraph_projection_test::sharedClusterPaintMatchesSplitReference());
+}
+
 - (void)testProjectionCoalescesSharedFacesAcrossRunsWithoutMixingOtherFaces {
     for (bool separateRuntimes : {false, true}) {
         for (int variant = 0; variant < 6; ++variant) {
             auto input = paragraph_projection_test::transaction(separateRuntimes);
+            auto mutableRuntimes = std::make_shared<std::vector<FontFallbackRuntimeResult>>(input.textRuntimes());
+            input.textRuntimeResults = mutableRuntimes;
             const auto bytes = std::make_shared<const std::vector<uint8_t>>(std::initializer_list<uint8_t>{1, 2, 3});
             for (size_t index = 0; index < 2; ++index) {
                 auto& frame = input.paragraphFrame.lines.front().children[index];
-                auto& run = input.textRuntimeResults[frame.runtimeIndex].runs[frame.runIndex];
+                auto& run = (*mutableRuntimes)[frame.runtimeIndex].runs[frame.runIndex];
                 frame.sourceRange = {20 + static_cast<int>(index), 21 + static_cast<int>(index)};
                 frame.item.sourceRange = frame.sourceRange;
                 frame.decodedTextOffset = index;

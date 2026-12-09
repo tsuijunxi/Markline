@@ -28,16 +28,16 @@ bool sourceRangesAgree(SourceRange left, SourceRange right) {
 }
 
 const FontFallbackRuntimeRun* runtimeRunForFrame(const ParagraphLayoutTransactionResult& transaction, const InlineFrame& frame) {
-    if (frame.runtimeIndex >= transaction.textRuntimeResults.size()) return nullptr;
-    const auto& runs = transaction.textRuntimeResults[frame.runtimeIndex].runs;
+    if (frame.runtimeIndex >= transaction.textRuntimes().size()) return nullptr;
+    const auto& runs = transaction.textRuntimes()[frame.runtimeIndex].runs;
     return frame.runIndex < runs.size() ? &runs[frame.runIndex] : nullptr;
 }
 
 bool batchableFrame(const InlineFrame& frame) {
-    if (frame.item.type != InlineItemType::TextRun || frame.item.text.empty() || !(frame.width >= 0.0) || frame.item.style.code ||
-        frame.item.style.underline || frame.item.style.strikethrough || !frame.hasShapedText()) return false;
+    if (frame.item.type != InlineItemType::TextRun || frame.item.text.empty() || !(frame.width >= 0.0) || frame.item.semantics().style.code ||
+        frame.item.semantics().style.underline || frame.item.semantics().style.strikethrough || !frame.hasShapedText()) return false;
     const auto& shaped = frame.shapedText();
-    return shaped.direction == TextDirection::LeftToRight && shaped.text == frame.item.text;
+    return shaped.direction == TextDirection::LeftToRight && (frame.item.isClusterSlice() || shaped.text == frame.item.text);
 }
 
 // Both frames have already passed batchableFrame in the caller.
@@ -51,9 +51,9 @@ bool adjacentBatchableFrames(const InlineFrame& left, const InlineFrame& right, 
         if (!a->shaping.fontHandle.blob.sharesBackingWith(b->shaping.fontHandle.blob) ||
             a->shaping.fontHandle.options.faceIndex != b->shaping.fontHandle.options.faceIndex) return false;
     }
-    return left.item.style == right.item.style && left.item.role == right.item.role &&
-        left.item.url == right.item.url && left.item.taskMark == right.item.taskMark &&
-        left.item.interactionOwnerId == right.item.interactionOwnerId && left.item.stableNodeId == right.item.stableNodeId &&
+    return left.item.semantics().style == right.item.semantics().style && left.item.semantics().role == right.item.semantics().role &&
+        left.item.semantics().url == right.item.semantics().url && left.item.semantics().taskMark == right.item.semantics().taskMark &&
+        left.item.semantics().interactionOwnerId == right.item.semantics().interactionOwnerId && left.item.semantics().stableNodeId == right.item.semantics().stableNodeId &&
         left.sourceRange.isValid() && right.sourceRange.isValid() && left.sourceRange.end == right.sourceRange.start &&
         left.decodedTextOffset != std::numeric_limits<size_t>::max() &&
         left.decodedTextOffset + left.item.text.size() == right.decodedTextOffset &&
@@ -92,7 +92,7 @@ void appendDecorationFragment(ParagraphFragmentProjection& projection, const Inl
     const double y = text.rect.y + (underline ? std::max(0.0, text.rect.height - offset) : std::max(0.0, (text.rect.height - thickness) * 0.55));
     const FrameRect rect = {text.rect.x, y, text.rect.width, thickness};
     for (auto fragment = projection.fragments.rbegin(); fragment != projection.fragments.rend(); ++fragment) {
-        if (fragment->type != FrameTypeRule || fragment->semantic != semantic || fragment->lineIndex != text.lineIndex || fragment->interactionOwnerId != frame.item.interactionOwnerId || fragment->rect.height != thickness || fragment->foregroundColor != color) continue;
+        if (fragment->type != FrameTypeRule || fragment->semantic != semantic || fragment->lineIndex != text.lineIndex || fragment->interactionOwnerId != frame.item.semantics().interactionOwnerId || fragment->rect.height != thickness || fragment->foregroundColor != color) continue;
         if (std::abs(fragment->rect.y - rect.y) > 0.5 || rect.x > fragment->rect.x + fragment->rect.width + 0.5) break;
         const double right = std::max(fragment->rect.x + fragment->rect.width, rect.x + rect.width);
         fragment->rect.x = std::min(fragment->rect.x, rect.x);
@@ -113,10 +113,10 @@ void appendDecorationFragment(ParagraphFragmentProjection& projection, const Inl
     rule.rect = rect;
     rule.lineIndex = text.lineIndex;
     rule.paintOrder = rule.id;
-    rule.role = frame.item.role;
-    rule.url = frame.item.url;
-    rule.taskMark = frame.item.taskMark;
-    rule.interactionOwnerId = frame.item.interactionOwnerId;
+    rule.role = frame.item.semantics().role;
+    rule.url = frame.item.semantics().url;
+    rule.taskMark = frame.item.semantics().taskMark;
+    rule.interactionOwnerId = frame.item.semantics().interactionOwnerId;
     rule.styleToken = style;
     rule.semantic = semantic;
     rule.sourceRange = frame.sourceRange;
@@ -127,12 +127,12 @@ void appendDecorationFragment(ParagraphFragmentProjection& projection, const Inl
 void appendInlineCodeBackgrounds(ParagraphFragmentProjection& projection, const LineFrame& line, const LayoutEnvironment& environment, int lineIndex, int& fragmentId) {
     size_t start = 0;
     while (start < line.children.size()) {
-        if (!line.children[start].item.style.code) {
+        if (!line.children[start].item.semantics().style.code) {
             ++start;
             continue;
         }
         size_t end = start + 1;
-        while (end < line.children.size() && line.children[end].item.style.code && line.children[end].item.interactionOwnerId == line.children[start].item.interactionOwnerId) ++end;
+        while (end < line.children.size() && line.children[end].item.semantics().style.code && line.children[end].item.semantics().interactionOwnerId == line.children[start].item.semantics().interactionOwnerId) ++end;
         const InlineFrame& first = line.children[start];
         const InlineFrame& last = line.children[end - 1];
         const double left = first.x - (first.inlineCodeLeadingPadding ? kInlineCodeHorizontalPadding : 0.0);
@@ -146,10 +146,10 @@ void appendInlineCodeBackgrounds(ParagraphFragmentProjection& projection, const 
         background.paintOrder = background.id;
         background.styleToken = "code.inline.background";
         background.semantic = RenderSemantic::InlineCodeBackground;
-        background.role = first.item.role;
-        background.url = first.item.url;
-        background.taskMark = first.item.taskMark;
-        background.interactionOwnerId = first.item.interactionOwnerId;
+        background.role = first.item.semantics().role;
+        background.url = first.item.semantics().url;
+        background.taskMark = first.item.semantics().taskMark;
+        background.interactionOwnerId = first.item.semantics().interactionOwnerId;
         background.sourceRange = first.sourceRange;
         for (size_t index = start + 1; index < end; ++index) {
             const SourceRange& range = line.children[index].sourceRange;
@@ -227,11 +227,14 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             if (startsGroup) ++fragmentCapacity;
             if (batchable) {
                 const auto& shaped = *frame.item.shapedText;
-                if (startsGroup) groupCapacities.push_back({&frame, shaped.glyphs.size(), shaped.clusters.size(), frame.item.text.size()});
+                const auto range = frame.item.glyphRange();
+                const size_t glyphs = range.second - range.first;
+                const size_t clusters = frame.item.isClusterSlice() ? 1 : shaped.clusters.size();
+                if (startsGroup) groupCapacities.push_back({&frame, glyphs, clusters, frame.item.text.size()});
                 else {
                     auto& capacity = groupCapacities.back();
-                    capacity.glyphs += shaped.glyphs.size();
-                    capacity.clusters += shaped.clusters.size();
+                    capacity.glyphs += glyphs;
+                    capacity.clusters += clusters;
                     capacity.textBytes += frame.item.text.size();
                 }
             }
@@ -272,19 +275,19 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
                 FrameRenderItem item;
                 item.id = fragmentId++;
                 item.type = FrameTypeCustomView;
-                item.stableNodeId = frame.item.stableNodeId;
+                item.stableNodeId = frame.item.semantics().stableNodeId;
                 item.rect = {frame.x, frame.y, frame.width, frame.height + frame.depth};
                 item.baseline = frame.baseline;
                 item.lineIndex = static_cast<int>(lineIndex);
                 item.sourceRange = frame.sourceRange;
-                item.interactionOwnerId = frame.item.interactionOwnerId;
-                item.role = frame.item.role;
-                item.url = frame.item.url;
+                item.interactionOwnerId = frame.item.semantics().interactionOwnerId;
+                item.role = frame.item.semantics().role;
+                item.url = frame.item.semantics().url;
                 if (frame.item.type == InlineItemType::InlineImage) {
-                    const auto source = frame.item.metadata.find("src");
-                    if (source != frame.item.metadata.end()) item.imageResourceId = source->second;
+                    const auto source = frame.item.semantics().metadata.find("src");
+                    if (source != frame.item.semantics().metadata.end()) item.imageResourceId = source->second;
                 }
-                item.taskMark = frame.item.taskMark;
+                item.taskMark = frame.item.semantics().taskMark;
                 allSourceRangesReady = allSourceRangesReady && frame.sourceRange.isValid();
                 projection.fragments.push_back(std::move(item));
                 continue;
@@ -305,7 +308,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             options.fontSize = runtimeRun->font.fontSize;
             const auto& shaped = frame.shapedText();
             options.direction = shaped.direction;
-            glyphRun.reset(shaped, options, frame.x + paintOffsetX, frame.baseline + paintOffsetY);
+            glyphRun.reset(frame.item, options, frame.x + paintOffsetX, frame.baseline + paintOffsetY);
             if (glyphRun.empty()) {
                 addIssue(projection, ParagraphFragmentIssueKind::MissingRetainedGlyphRun, frame.sourceRange);
                 continue;
@@ -319,7 +322,8 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
                 continue;
             }
 
-            const bool textNotdef = std::any_of(shaped.glyphs.begin(), shaped.glyphs.end(),
+            const auto glyphRange = frame.item.glyphRange();
+            const bool textNotdef = std::any_of(shaped.glyphs.begin() + glyphRange.first, shaped.glyphs.begin() + glyphRange.second,
                 [](const GlyphPosition& glyph) { return glyph.notdefFallback; });
             const bool containsColorGlyphs = !textNotdef &&
                 (runtimeRun->font.role == FontFallbackRole::Emoji || runtimeRun->script == UnicodeScript::Emoji);
@@ -344,13 +348,13 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             item.baseline = frame.baseline;
             item.lineIndex = static_cast<int>(lineIndex);
             item.paintOrder = item.id;
-            item.role = frame.item.role;
-            item.url = frame.item.url;
-            item.taskMark = frame.item.taskMark;
-            item.interactionOwnerId = frame.item.interactionOwnerId;
+            item.role = frame.item.semantics().role;
+            item.url = frame.item.semantics().url;
+            item.taskMark = frame.item.semantics().taskMark;
+            item.interactionOwnerId = frame.item.semantics().interactionOwnerId;
             item.text = frame.item.text;
-            item.styleToken = styleTokenFor(frame.item.style);
-            item.semantic = frame.item.style.code ? RenderSemantic::InlineCode : RenderSemantic::None;
+            item.styleToken = styleTokenFor(frame.item.semantics().style);
+            item.semantic = frame.item.semantics().style.code ? RenderSemantic::InlineCode : RenderSemantic::None;
             item.fontName = runtimeRun->font.familyName;
             item.fontSize = runtimeRun->font.fontSize;
             item.fontStyle = runtimeRun->font.fontStyle;
@@ -359,7 +363,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             item.inlineCodeTrailingPadding = frame.inlineCodeTrailingPadding;
             item.sourceRange = frame.sourceRange;
             item.decodedTextOffset = frame.decodedTextOffset;
-            if (frame.item.role == HitRegionRoleLink && environment.markdownStyle) item.foregroundColor = environment.markdownStyle->linkForegroundColor;
+            if (frame.item.semantics().role == HitRegionRoleLink && environment.markdownStyle) item.foregroundColor = environment.markdownStyle->linkForegroundColor;
             item.glyphSchemaVersion = kGlyphSchemaVersion;
             item.stableFontId = runtimeRun->stableFontId;
             item.fontGeneration = projection.fontGeneration;
@@ -381,8 +385,8 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             previousFrame = batchable ? &frame : nullptr;
             previousGlyphs = batchable ? std::move(retainedGlyphs) : nullptr;
             previousFragment = textFragmentIndex;
-            if (frame.item.style.underline) appendDecorationFragment(projection, frame, projection.fragments[textFragmentIndex], environment, true, fragmentId);
-            if (frame.item.style.strikethrough) appendDecorationFragment(projection, frame, projection.fragments[textFragmentIndex], environment, false, fragmentId);
+            if (frame.item.semantics().style.underline) appendDecorationFragment(projection, frame, projection.fragments[textFragmentIndex], environment, true, fragmentId);
+            if (frame.item.semantics().style.strikethrough) appendDecorationFragment(projection, frame, projection.fragments[textFragmentIndex], environment, false, fragmentId);
         }
     }
     projection.sourceMapReady = allSourceRangesReady && !projection.fragments.empty();

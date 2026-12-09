@@ -12,6 +12,7 @@
 //
 
 #include "GlyphRunPaint.h"
+#include "ParagraphLayout.h"
 
 #include <algorithm>
 #include <sstream>
@@ -91,6 +92,42 @@ GlyphRunPaintContract GlyphRunPaintContract::build(const ShapedTextRun& run, con
     GlyphRunPaintContract contract;
     contract.reset(run, options, originX, baselineY);
     return contract;
+}
+
+void GlyphRunPaintContract::reset(const InlineFrameItem& item, const TextShaperOptions& options, double x, double baseline) {
+    if (!item.isClusterSlice()) {
+        static const ShapedTextRun empty;
+        reset(item.shapedText ? *item.shapedText : empty, options, x, baseline);
+        return;
+    }
+    text = item.text; fontName = options.fontName; fontStyle = options.fontStyle; fontSize = options.fontSize;
+    originX = x; baselineY = baseline; advanceX = item.width; advanceY = 0;
+    glyphs.clear(); clusters.clear(); sourceRange = {}; hasResolvedGlyphIds = false;
+    if (!item.shapedText || item.shapedClusterIndex >= item.shapedText->clusters.size()) return;
+    const auto& run = *item.shapedText;
+    const auto range = item.glyphRange();
+    const size_t start = range.first, end = range.second;
+    direction = run.direction;
+    glyphs.reserve(end - start);
+    clusters.push_back(TextClusterMapping::single(item.text, item.sourceRange, end - start));
+    double cursorX = x, cursorY = baseline;
+    bool resolved = end > start;
+    for (size_t index = start; index < end; ++index) {
+        const auto& glyph = run.glyphs[index];
+        GlyphPaintSpan span;
+        span.glyphIndex = index - start; span.clusterIndex = 0; span.glyphId = glyph.glyphId;
+        span.x = cursorX + glyph.xOffset; span.y = cursorY + glyph.yOffset;
+        span.xAdvance = glyph.xAdvance; span.yAdvance = glyph.yAdvance;
+        span.sourceRange = item.remapGlyphSourceRanges || !glyph.sourceRange.isValid() ? item.sourceRange : glyph.sourceRange;
+        glyphs.push_back(span);
+        if (span.sourceRange.isValid()) {
+            if (!sourceRange.isValid()) sourceRange = span.sourceRange;
+            else { sourceRange.start = std::min(sourceRange.start, span.sourceRange.start); sourceRange.end = std::max(sourceRange.end, span.sourceRange.end); }
+        }
+        if (!glyph.glyphId && !glyph.notdefFallback) resolved = false;
+        cursorX += glyph.xAdvance; cursorY += glyph.yAdvance;
+    }
+    hasResolvedGlyphIds = resolved;
 }
 
 void GlyphRunPaintContract::reset(const ShapedTextRun& run, const TextShaperOptions& options, double originX, double baselineY) {

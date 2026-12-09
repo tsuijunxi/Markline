@@ -23,6 +23,8 @@
 
 namespace md {
 
+struct InlineFrameItem;
+
 struct GlyphPaintSpan {
     size_t glyphIndex = 0;
     size_t clusterIndex = 0;
@@ -55,6 +57,8 @@ struct GlyphRunPaintContract {
     void append(const GlyphRunPaintContract& next);
     // Rebuild private construction data without discarding reusable vector capacity.
     void reset(const ShapedTextRun& run, const TextShaperOptions& options, double originX, double baselineY);
+    // Project the local cluster of an immutable shared runtime run.
+    void reset(const InlineFrameItem& item, const TextShaperOptions& options, double originX, double baselineY);
     static GlyphRunPaintContract build(const ShapedTextRun& run, const TextShaperOptions& options = TextShaperOptions(), double originX = 0.0,
         double baselineY = 0.0);
 };

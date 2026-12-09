@@ -93,7 +93,12 @@ struct ParagraphLayoutTransactionExecutionOptions {
 struct ParagraphLayoutTransactionResult {
     ParagraphLayoutTransactionRequest request;
     ParagraphLayoutTransactionState finalState = ParagraphLayoutTransactionState::Pending;
-    std::vector<FontFallbackRuntimeResult> textRuntimeResults;
+    // Runtime arrays are frozen before layout; frames alias their shaped runs.
+    std::shared_ptr<const std::vector<FontFallbackRuntimeResult>> textRuntimeResults;
+    const std::vector<FontFallbackRuntimeResult>& textRuntimes() const {
+        static const std::vector<FontFallbackRuntimeResult> empty;
+        return textRuntimeResults ? *textRuntimeResults : empty;
+    }
     ParagraphFrame paragraphFrame;
     bool cacheHit = false;
     bool cancelledBeforePublish = false;

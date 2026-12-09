@@ -8,9 +8,8 @@
 
 #include "HarfBuzzGlyphRunProduction.h"
 
-#include <algorithm>
 #include <cmath>
-#include <sstream>
+#include <utility>
 
 namespace md {
 
@@ -55,12 +54,14 @@ static bool clusterRangeValid(const ShapedTextRun& run, const TextCluster& clust
         && cluster.glyphEnd <= run.glyphs.size();
 }
 
-HarfBuzzGlyphRunProductionContract HarfBuzzGlyphRunProductionContract::build(const HarfBuzzAdapterResult& adapterResult, const ShapedTextRun& fallbackRun,
+HarfBuzzGlyphRunProductionContract HarfBuzzGlyphRunProductionContract::build(HarfBuzzAdapterResult input, ShapedTextRun fallbackInput,
     bool hasFallbackRun) {
     HarfBuzzGlyphRunProductionContract contract;
-    contract.adapterResult = adapterResult;
-    contract.fallbackRun = fallbackRun;
+    contract.adapterResult = std::move(input);
+    contract.fallbackRun = std::move(fallbackInput);
     contract.hasFallbackRun = hasFallbackRun;
+    const auto& adapterResult = contract.adapterResult;
+    const auto& fallbackRun = contract.fallbackRun;
 
     const ShapedTextRun& run = adapterResult.shapedRun;
     if (!adapterResult.usedRealShaper) {
@@ -112,34 +113,23 @@ HarfBuzzGlyphRunProductionContract HarfBuzzGlyphRunProductionContract::build(con
     return contract;
 }
 
-bool HarfBuzzShapingTransactionResult::readyToPublish() const {
-    return state == HarfBuzzShapingTransactionState::Committed && published && contract.readyForProduction();
-}
-
-HarfBuzzShapingTransactionResult HarfBuzzShapingTransactionResult::execute(const std::string& text, const TextShaperOptions& shaperOptions,
+HarfBuzzGlyphRunProductionContract HarfBuzzGlyphRunProductionContract::shape(const std::string& text, const TextShaperOptions& shaperOptions,
     const HarfBuzzFontRequest& fontRequest, const HarfBuzzFontProvider& fontProvider,
     const HarfBuzzAdapterOptions& adapterOptions, bool collectFallbackDiff) {
-    HarfBuzzShapingTransactionResult transaction;
-    transaction.state = HarfBuzzShapingTransactionState::Pending;
     HarfBuzzAdapterResult adapterResult = HarfBuzzShaperAdapter::shape(text, shaperOptions, fontRequest, fontProvider, adapterOptions);
+    HarfBuzzGlyphRunProductionContract result;
     if (collectFallbackDiff) {
         InlineItem item = InlineItem::textRun(text);
         item.sourceRange = adapterOptions.sourceRange;
-        const ShapedTextRun fallbackRun = adapterResult.usedFallback
+        ShapedTextRun fallbackRun = adapterResult.usedFallback
             ? adapterResult.shapedRun : FallbackTextShaper().shape(item, shaperOptions);
-        transaction.contract = HarfBuzzGlyphRunProductionContract::build(adapterResult, fallbackRun, true);
+        result = build(std::move(adapterResult), std::move(fallbackRun), true);
     } else {
-        transaction.contract = HarfBuzzGlyphRunProductionContract::build(adapterResult);
+        result = build(std::move(adapterResult));
     }
-    transaction.state = HarfBuzzShapingTransactionState::Prepared;
-    if (transaction.contract.readyForProduction()) {
-        transaction.published = true;
-        transaction.state = HarfBuzzShapingTransactionState::Committed;
-        transaction.contract.adapterResult.productionTransactionCommitted = true;
-    } else {
-        transaction.state = HarfBuzzShapingTransactionState::Aborted;
-    }
-    return transaction;
+    // Preserve the success marker consumed by paragraph validation and native adapters.
+    result.adapterResult.productionTransactionCommitted = result.readyForProduction();
+    return result;
 }
 
 }

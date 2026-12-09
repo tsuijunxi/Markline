@@ -81,7 +81,7 @@ InlineTextMeasurement InlineTextMeasurer::measure(const InlineItem& item) const 
         if (!transaction) return failedMeasurement("inline-measurement-runtime-unavailable");
         if (!transaction->ready()) {
             std::string reason = transaction->issues.empty() ? "inline-measurement-transaction-failed" : transaction->issues.front().message;
-            for (const auto& result : transaction->textRuntimeResults) {
+            for (const auto& result : transaction->textRuntimes()) {
                 for (const auto& issue : result.issues) reason += "; " + issue;
             }
             return failedMeasurement(reason, transaction->publicationOutcome);

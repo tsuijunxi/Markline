@@ -48,25 +48,12 @@ struct HarfBuzzGlyphRunProductionContract {
     bool usedRealShaper() const;
     size_t blockingIssueCount() const;
     size_t warningIssueCount() const;
-    static HarfBuzzGlyphRunProductionContract build(const HarfBuzzAdapterResult& adapterResult, const ShapedTextRun& fallbackRun = ShapedTextRun(),
+    // Own the result being validated; callers can transfer glyph buffers with std::move.
+    static HarfBuzzGlyphRunProductionContract build(HarfBuzzAdapterResult adapterResult, ShapedTextRun fallbackRun = ShapedTextRun(),
         bool hasFallbackRun = false);
-};
 
-enum class HarfBuzzShapingTransactionState {
-    Pending,
-    Prepared,
-    Committed,
-    Aborted
-};
-
-struct HarfBuzzShapingTransactionResult {
-    HarfBuzzGlyphRunProductionContract contract;
-    HarfBuzzShapingTransactionState state = HarfBuzzShapingTransactionState::Pending;
-    bool published = false;
-
-    bool readyToPublish() const;
-    // Golden-corpus comparison is opt-in; production mapping validation always runs.
-    static HarfBuzzShapingTransactionResult execute(const std::string& text, const TextShaperOptions& shaperOptions, const HarfBuzzFontRequest& fontRequest,
+    // Synchronous shaping and validation. Golden-corpus comparison remains opt-in.
+    static HarfBuzzGlyphRunProductionContract shape(const std::string& text, const TextShaperOptions& shaperOptions, const HarfBuzzFontRequest& fontRequest,
         const HarfBuzzFontProvider& fontProvider,
         const HarfBuzzAdapterOptions& adapterOptions = HarfBuzzAdapterOptions(), bool collectFallbackDiff = false);
 };

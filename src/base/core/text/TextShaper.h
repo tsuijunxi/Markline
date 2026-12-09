@@ -44,6 +44,7 @@ struct TextCluster {
 };
 
 struct TextClusterMapping {
+    static TextClusterMapping single(const std::string& text, SourceRange sourceRange, size_t glyphCount);
     size_t clusterIndex = 0;
     size_t utf8Start = 0;
     size_t utf8End = 0;
@@ -76,6 +77,9 @@ struct ShapedTextRun {
     void writeClusterMappings(std::vector<TextClusterMapping>& mappings) const;
     // Build one retained cluster without allocating an intermediate item array.
     InlineItem itemForCluster(const InlineItem& item, const TextCluster& cluster) const;
+    // Storage must be a distinct, unused slot retained by its shared owner.
+    InlineItem itemForCluster(const InlineItem& item, const TextCluster& cluster,
+        std::shared_ptr<ShapedTextRun> storage) const;
     std::vector<InlineItem> splitInlineItem(const InlineItem& item) const;
 };
 

@@ -61,28 +61,34 @@ std::vector<TextClusterMapping> ShapedTextRun::clusterMappings() const {
     return mappings;
 }
 
-void ShapedTextRun::writeClusterMappings(std::vector<TextClusterMapping>& mappings) const {
-    mappings.clear();
-    // Per-cluster layout commonly projects one scalar. It needs no full position table.
-    if (clusters.size() == 1 && clusters.front().textStart == 0 && clusters.front().textEnd == text.size() && !text.empty() && text.size() <= 4) {
-        size_t utf16Units = 0;
-        if (text.size() == 1 && static_cast<unsigned char>(text.front()) < 0x80) {
-            utf16Units = 1;
-        } else {
+TextClusterMapping TextClusterMapping::single(const std::string& text, SourceRange sourceRange, size_t glyphCount) {
+    TextClusterMapping mapping;
+    mapping.utf8End = text.size(); mapping.glyphEnd = glyphCount; mapping.sourceRange = sourceRange;
+    size_t utf16Units = 0;
+    if (!text.empty() && text.size() <= 4) {
+        if (text.size() == 1 && static_cast<unsigned char>(text.front()) < 0x80) utf16Units = 1;
+        else {
             const auto scalars = decodeUtf8(text);
             if (scalars.size() == 1 && scalars.front().valid) utf16Units = scalars.front().value > 0xffff ? 2 : 1;
         }
-        if (utf16Units != 0) {
-            TextClusterMapping mapping;
-            mapping.utf8End = text.size();
-            mapping.utf16End = utf16Units;
-            mapping.scalarEnd = mapping.graphemeEnd = 1;
-            mapping.glyphStart = clusters.front().glyphStart;
-            mapping.glyphEnd = clusters.front().glyphEnd;
-            mapping.sourceRange = clusters.front().sourceRange;
-            mappings.push_back(mapping);
-            return;
-        }
+    }
+    if (utf16Units) {
+        mapping.utf16End = utf16Units; mapping.scalarEnd = mapping.graphemeEnd = 1;
+    } else {
+        const auto positions = UnicodePositionMap::build(text);
+        const auto range = positions.platformRangeForUtf8({0, static_cast<int>(text.size())});
+        mapping.utf16End = range.iosUtf16End; mapping.scalarEnd = range.scalarEnd; mapping.graphemeEnd = range.graphemeEnd;
+    }
+    return mapping;
+}
+
+void ShapedTextRun::writeClusterMappings(std::vector<TextClusterMapping>& mappings) const {
+    mappings.clear();
+    if (clusters.size() == 1 && clusters.front().textStart == 0 && clusters.front().textEnd == text.size()) {
+        auto mapping = TextClusterMapping::single(text, clusters.front().sourceRange, clusters.front().glyphEnd);
+        mapping.glyphStart = clusters.front().glyphStart;
+        mappings.push_back(mapping);
+        return;
     }
     const UnicodePositionMap positionMap = UnicodePositionMap::build(text);
     mappings.reserve(clusters.size());
@@ -107,6 +113,11 @@ void ShapedTextRun::writeClusterMappings(std::vector<TextClusterMapping>& mappin
 }
 
 InlineItem ShapedTextRun::itemForCluster(const InlineItem& item, const TextCluster& cluster) const {
+    return itemForCluster(item, cluster, {});
+}
+
+InlineItem ShapedTextRun::itemForCluster(const InlineItem& item, const TextCluster& cluster,
+    std::shared_ptr<ShapedTextRun> storage) const {
     if (item.type != InlineItemType::TextRun || cluster.textStart >= item.text.size() || cluster.textEnd <= cluster.textStart) return item;
     const size_t textEnd = std::min(cluster.textEnd, item.text.size());
     InlineItem clusterItem = item.sliceText(cluster.textStart, textEnd);
@@ -115,7 +126,7 @@ InlineItem ShapedTextRun::itemForCluster(const InlineItem& item, const TextClust
         clusterItem.sourceRange = cluster.sourceRange.isValid() ? cluster.sourceRange : clusterItem.sourceRange;
     }
 
-    auto shapedCluster = std::make_shared<ShapedTextRun>();
+    auto shapedCluster = storage ? std::move(storage) : std::make_shared<ShapedTextRun>();
     shapedCluster->text = clusterItem.text;
     shapedCluster->direction = direction;
     shapedCluster->advanceX = clusterItem.width;
