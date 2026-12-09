@@ -68,6 +68,7 @@ struct ParagraphLayoutTransactionRequest {
     bool requireReusableArtifacts = true;
 
     SourceRange sourceRange() const;
+    // Process-local opaque binary key; not a diagnostic or persistence format.
     std::string cacheIdentity() const;
 };
 

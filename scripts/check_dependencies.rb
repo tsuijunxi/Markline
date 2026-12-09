@@ -12,6 +12,7 @@ require "pathname"
 
 class DependencyCheck
   SOURCE = /\.(?:h|hh|hpp|c|cc|cpp|m|mm)\z/
+  PLATFORM_BRIDGE = /\A(?:CoreText|AndroidTypeface).*Bridge\.(?:h|hh|hpp|cpp)\z/
   SDK = %r{\A(?:UIKit/|AppKit/|Foundation/|CoreFoundation/|CoreText/|CoreGraphics/|QuartzCore/|Metal/|TargetConditionals\.h\z|Availability\.h\z|jni\.h\z|android/|sys/system_properties\.h\z|windows\.h\z|winrt/|mach/|objc/|dispatch/)}i
 
   def initialize(root)
@@ -40,6 +41,9 @@ class DependencyCheck
     errors = []
     @files.select { |path| path.to_s.start_with?(@root.join("src/base/").to_s) }.sort.each do |source|
       relative = source.relative_path_from(@root).to_s
+      if PLATFORM_BRIDGE.match?(source.basename.to_s)
+        errors << "#{relative}:1: platform-specific bridge belongs in adapter"
+      end
       # Preserve quoted strings and line numbers while removing comments.
       code = source.read.gsub(%r{"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|/\*.*?\*/|//[^\n]*}m) do |token|
         token.start_with?("/*", "//") ? token.gsub(/[^\n]/, " ") : token

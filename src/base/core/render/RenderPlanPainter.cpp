@@ -104,8 +104,8 @@ GlyphRunPaintRequest RenderPlanPainter::resolveGlyphPaint(const FrameRenderPaylo
     request.providerRolloverGeneration = payload.providerRolloverGeneration;
     request.providerRolloverSequence = payload.providerRolloverSequence;
     request.containsColorGlyphs = payload.containsColorGlyphs;
-    request.originX = originX_;
-    request.originY = originY_;
+    request.originX = originX_ + payload.glyphOffsetX;
+    request.originY = originY_ + payload.glyphOffsetY;
     return request;
 }
 

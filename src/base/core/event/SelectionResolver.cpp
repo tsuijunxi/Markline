@@ -166,12 +166,22 @@ bool overlaps(SourceRange left, SourceRange right) {
     return left.isValid() && right.isValid() && left.start < right.end && right.start < left.end;
 }
 
-std::string selectedText(const std::vector<TextGeometryUnit>& units, const std::string& documentText) {
+using UnitReferences = std::vector<const TextGeometryUnit*>;
+
+UnitReferences referencedUnits(std::vector<TextGeometryUnit>::const_iterator first, std::vector<TextGeometryUnit>::const_iterator last) {
+    UnitReferences result;
+    result.reserve(static_cast<size_t>(last - first));
+    for (; first != last; ++first) result.push_back(&*first);
+    return result;
+}
+
+std::string selectedText(const UnitReferences& units, const std::string& documentText) {
     std::string result;
     int previousEnd = -1;
     int previousBoundaryId = -1;
     const TextGeometryUnit* previous = nullptr;
-    for (const TextGeometryUnit& unit : units) {
+    for (const TextGeometryUnit* entry : units) {
+        const auto& unit = *entry;
         const bool crossedStructuralBoundary = previousEnd >= 0 && unit.structuralBoundaryId != previousBoundaryId && (unit.structuralBoundaryId >= 0 || previousBoundaryId >= 0);
         if (crossedStructuralBoundary) {
             result.push_back(' ');
@@ -196,8 +206,9 @@ bool sameVisualLine(const SelectionFragment& fragment, const TextGeometryUnit& u
     return sameVisualBand(fragment.rect, unit.rect);
 }
 
-std::vector<SelectionFragment> mergedFragments(std::vector<TextGeometryUnit> units) {
-    std::stable_sort(units.begin(), units.end(), [](const TextGeometryUnit& left, const TextGeometryUnit& right) {
+std::vector<SelectionFragment> mergedFragments(UnitReferences units) {
+    std::stable_sort(units.begin(), units.end(), [](const TextGeometryUnit* a, const TextGeometryUnit* b) {
+        const auto& left = *a; const auto& right = *b;
         if (left.blockContainerId != right.blockContainerId) return left.blockContainerId < right.blockContainerId;
         if (left.baseline > 0.0 && right.baseline > 0.0 && std::abs(left.baseline - right.baseline) > 1.0) return left.baseline < right.baseline;
         if (std::abs(left.rect.y - right.rect.y) > 1.0 && !sameVisualBand(left.rect, right.rect)) return left.rect.y < right.rect.y;
@@ -205,7 +216,8 @@ std::vector<SelectionFragment> mergedFragments(std::vector<TextGeometryUnit> uni
     });
     std::vector<SelectionFragment> result;
     bool previousAttachment = false;
-    for (const TextGeometryUnit& unit : units) {
+    for (const TextGeometryUnit* entry : units) {
+        const auto& unit = *entry;
         if (!result.empty() && !previousAttachment && !unit.attachment && sameVisualLine(result.back(), unit)) {
             SelectionFragment& current = result.back();
             const double currentRight = current.rect.x + current.rect.width;
@@ -262,8 +274,9 @@ SelectionSnapshot SelectionResolver::selectAll() const {
     result.sourceRange = {units.front().sourceRange.start, units.back().sourceRange.end};
     result.startPosition = positionForBoundary(units.front(), true);
     result.endPosition = positionForBoundary(units.back(), false);
-    result.selectedText = selectedText(units, data_->documentText);
-    result.fragments = mergedFragments(units);
+    auto selected = referencedUnits(units.begin(), units.end());
+    result.selectedText = selectedText(selected, data_->documentText);
+    result.fragments = mergedFragments(std::move(selected));
     return result;
 }
 
@@ -324,7 +337,7 @@ TextSummary SelectionResolver::summarize(const RenderSnapshot& layout, const std
         if (left.sourceRange.end != right.sourceRange.end) return left.sourceRange.end < right.sourceRange.end;
         return left.decodedTextOffset < right.decodedTextOffset;
     });
-    summary.text = selectedText(units, documentText);
+    summary.text = selectedText(referencedUnits(units.begin(), units.end()), documentText);
     return summary;
 }
 
@@ -378,7 +391,7 @@ std::vector<SelectionSnapshot> SelectionResolver::findText(const std::string& qu
         result.selectedText = index.text.substr(start, end - start);
         result.startPosition = positionForBoundary(*first, true);
         result.endPosition = positionForBoundary(*std::prev(last), false);
-        result.fragments = mergedFragments(std::vector<TextGeometryUnit>(first, last));
+        result.fragments = mergedFragments(referencedUnits(first, last));
         results.push_back(std::move(result));
         offset = matchEnd;
     }
@@ -414,10 +427,10 @@ SelectionSnapshot SelectionResolver::resolve(const EventPoint& anchorPoint, cons
     result.sourceRange = {units[first].sourceRange.start, units[last].sourceRange.end};
     result.startPosition = positionForBoundary(units[first], true);
     result.endPosition = positionForBoundary(units[last], false);
-    std::vector<TextGeometryUnit> selected;
+    UnitReferences selected;
     selected.reserve(last - first + 1);
     for (const TextGeometryUnit& unit : units) {
-        if (overlaps(unit.sourceRange, result.sourceRange)) selected.push_back(unit);
+        if (overlaps(unit.sourceRange, result.sourceRange)) selected.push_back(&unit);
     }
     result.selectedText = selectedText(selected, data_->documentText);
     result.fragments = mergedFragments(std::move(selected));

@@ -16,9 +16,10 @@ namespace md {
 NSDictionary* MLValueBridge::dictionary(const std::map<std::string, std::string>& attributes) {
     NSMutableDictionary<NSString*, NSString*> *dic = [NSMutableDictionary new];
     for(auto& iter : attributes) {
-        NSString *key = [NSString stringWithUTF8String:iter.first.c_str()];
-        NSString *value = [NSString stringWithUTF8String:iter.second.c_str()];
-        [dic setValue:value forKey:key];
+        NSString *key = string(iter.first);
+        if (!iter.first.empty() && key.length == 0) continue;
+        NSString *value = string(iter.second);
+        dic[key] = value;
     }
     return dic;
 }

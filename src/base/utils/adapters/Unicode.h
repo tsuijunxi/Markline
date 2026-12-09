@@ -9,6 +9,8 @@
 namespace md { namespace adapters {
 
 std::vector<UnicodeCodePoint> decodeUtf8(const std::string& text);
+// Returns 1 or 2 only when the complete input is exactly one valid scalar.
+int singleScalarUtf16Length(const std::string& text);
 std::string normalizeUtf8(const std::string& text, bool compatibility, bool foldCase = false);
 bool encodeUtf8(int32_t codePoint, std::string& output);
 bool validCodePoint(int32_t codePoint);

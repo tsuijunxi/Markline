@@ -7,6 +7,9 @@
 //
 
 #include "MarkdownParser.h"
+#include "ThSyntaxNode.h"
+#include "RenderPlan.h"
+#include <cmath>
 #include "HtmlTagParser.h"
 #include "StreamMarkdownDocument.h"
 #include "RenderDocumentBuilder.h"
@@ -523,7 +526,41 @@ void entityCase(const std::string& entity, const std::string& decoded,
 }
 }
 
+static void testNumericGlyphVersionContract() {
+    auto glyphs = std::make_shared<md::GlyphRunPaintContract>();
+    glyphs->glyphs.resize(1);
+    md::FrameRenderPayload payload;
+    payload.retainedGlyphRun = glyphs;
+    payload.fontGeneration = 1;
+    check(!payload.hasRetainedGlyphPayload(), "unversioned glyph payload was accepted");
+    payload.glyphSchemaVersion = md::kGlyphPaintSchemaVersion;
+    check(payload.hasRetainedGlyphPayload(), "current glyph version was rejected");
+    payload.glyphSchemaVersion = md::kGlyphPaintSchemaVersion + 1;
+    check(!payload.hasRetainedGlyphPayload(), "unknown glyph version was accepted");
+}
+
+static void testTypedTableAlignment() {
+    md::MarkdownParser parser;
+    parser.parse("| Left | Middle | Right |\n| :--- | :---: | ---: |\n| a | b | c |\n");
+    std::vector<md::Align> aligns;
+    const auto walk = [&](const std::shared_ptr<md::SyntaxNode>& node, const auto& visit) -> void {
+        if (!node) return;
+        if (const auto header = std::dynamic_pointer_cast<md::ThSyntaxNode>(node)) {
+            aligns.push_back(header->align);
+            const auto cloned = std::dynamic_pointer_cast<md::ThSyntaxNode>(header->clone());
+            check(cloned && cloned->align == header->align, "table alignment lost in streaming clone");
+        }
+        for (const auto& child : node->mChildren) visit(child, visit);
+    };
+    walk(parser.rootNode(), walk);
+    check(aligns == std::vector<md::Align>{md::Align::Left, md::Align::Center, md::Align::Right}, "typed table alignment changed");
+    md::ThSyntaxNode legacy("th", {{"align", "2"}});
+    check(legacy.align == md::Align::Center, "external table attributes no longer supported");
+}
+
 int main() {
+    testNumericGlyphVersionContract();
+    testTypedTableAlignment();
     testBlockSpacing();
     testDefaultMathParsing();
     testMathDelimiters();
@@ -577,6 +614,43 @@ int main() {
     md::ParagraphLayoutTransactionRequest request;
     request.items = {mapped};
     const std::string identity = request.cacheIdentity();
+    // Binary identities must retain string boundaries and embedded NUL bytes.
+    auto binaryRequest = request;
+    binaryRequest.transactionId = std::string("a\0b", 3);
+    binaryRequest.fontFamily = "c";
+    const auto binaryKey = binaryRequest.cacheIdentity();
+    auto splitFields = binaryRequest;
+    splitFields.transactionId = "a";
+    splitFields.fontFamily = std::string("\0bc", 3);
+    check(binaryKey != splitFields.cacheIdentity(), "cache identity lost string field boundaries");
+    splitFields = binaryRequest;
+    splitFields.transactionId.back() = 'c';
+    check(binaryKey != splitFields.cacheIdentity(), "cache identity truncated embedded NUL");
+    splitFields = binaryRequest;
+    splitFields.maxWidth = -0.0;
+    check(binaryKey != splitFields.cacheIdentity(), "cache identity lost signed zero");
+    splitFields = binaryRequest;
+    splitFields.wrapLines = !splitFields.wrapLines;
+    check(binaryKey != splitFields.cacheIdentity(), "cache identity ignored wrapping");
+    splitFields = binaryRequest;
+    splitFields.items.push_back(md::InlineItem());
+    check(binaryKey != splitFields.cacheIdentity(), "cache identity ignored item count");
+    auto changedCacheRequest = request;
+    changedCacheRequest.maxWidth = std::nextafter(request.maxWidth, 1.0);
+    check(identity != changedCacheRequest.cacheIdentity(), "paragraph cache rounded width");
+    changedCacheRequest = request;
+    changedCacheRequest.lineHeight = std::nextafter(request.lineHeight, 1.0);
+    check(identity != changedCacheRequest.cacheIdentity(), "paragraph cache rounded line height");
+    changedCacheRequest = request;
+    changedCacheRequest.tabWidth = std::nextafter(request.tabWidth, 1.0);
+    check(identity != changedCacheRequest.cacheIdentity(), "paragraph cache rounded tab width");
+    changedCacheRequest = request;
+    changedCacheRequest.providerReceiptDigest = "receipt\\\"|font=other";
+    check(identity != changedCacheRequest.cacheIdentity(), "paragraph cache ignored provider receipt");
+    changedCacheRequest = request;
+    changedCacheRequest.fontGeneration = request.generation + 1;
+    check(identity != changedCacheRequest.cacheIdentity(), "paragraph cache ignored font generation");
+
     request.items[0].textSourceRanges = {{10, 12}, {12, 20}};
     check(identity != request.cacheIdentity(), "paragraph cache ignored internal mapping");
     request.items[0].textSourceRanges.clear();

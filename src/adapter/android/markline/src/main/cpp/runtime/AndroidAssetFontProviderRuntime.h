@@ -9,6 +9,7 @@
 #pragma once
 
 #include "AndroidTypefaceBlobBridge.h"
+#include "HarfBuzzFont.h"
 
 #include <functional>
 #include <memory>

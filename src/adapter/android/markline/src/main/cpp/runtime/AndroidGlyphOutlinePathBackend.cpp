@@ -9,8 +9,6 @@
 #include "AndroidGlyphOutlinePathBackend.h"
 #include "AndroidFontStyleSynthesis.h"
 
-#include <sstream>
-
 namespace md {
 
 AndroidGlyphPathPaintResult AndroidGlyphPathBackend::failure(AndroidGlyphPathPaintStatus status) {
@@ -41,9 +39,11 @@ bool AndroidGlyphOutline::ready() const {
 AndroidGlyphOutlineCache::AndroidGlyphOutlineCache(size_t capacity) : entries((capacity == 0 ? 1 : capacity) * 256 * 1024, capacity == 0 ? 1 : capacity) {}
 
 std::string AndroidGlyphOutlineCache::key(const std::string& stableFontId, uint64_t generation, uint32_t glyphId) const {
-    std::ostringstream out;
-    out << stableFontId.size() << ':' << stableFontId << ':' << generation << ':' << glyphId;
-    return out.str();
+    std::string result;
+    result.reserve(stableFontId.size() + 56);
+    result.append(std::to_string(stableFontId.size())).append(":").append(stableFontId);
+    result.append(":").append(std::to_string(generation)).append(":").append(std::to_string(glyphId));
+    return result;
 }
 
 AndroidGlyphOutline AndroidGlyphOutlineCache::resolve(const std::string& stableFontId, uint64_t generation, uint32_t glyphId,

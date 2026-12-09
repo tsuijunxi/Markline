@@ -88,10 +88,25 @@ std::vector<BreakOpportunity> filterClusterUnsafeDecoded(const std::vector<Unico
     const std::vector<BreakOpportunity>& opportunities) {
     std::vector<BreakOpportunity> result;
     result.reserve(opportunities.size());
+    // Unicode break candidates are ordered. Keep a cursor for this common path;
+    // callers with arbitrary offsets retain the exact binary-search behavior.
+    auto right = codePoints.begin();
+    size_t previousOffset = 0;
     for (const auto& opportunity : opportunities) {
-        if (opportunity.strength == BreakStrength::Must || clusterSafeOffset(codePoints, textSize, opportunity.offset)) {
-            result.push_back(opportunity);
+        const size_t offset = opportunity.offset;
+        bool safe = opportunity.strength == BreakStrength::Must || offset == 0 || offset >= textSize || codePoints.empty();
+        if (!safe) {
+            if (offset < previousOffset) right = codePointAtOrAfter(codePoints, offset);
+            else while (right != codePoints.end() && right->offset < offset) ++right;
+            if (right != codePoints.begin() && right != codePoints.end() && right->offset == offset) {
+                const auto& left = *std::prev(right);
+                safe = left.offset + (left.length == 0 ? 1 : left.length) == offset &&
+                    isGraphemeBreak(left.value, right->value) && left.value != 0x200D && right->value != 0x200D &&
+                    !isIndicVirama(left.value) && !isIndicVirama(right->value) && !isCombiningMark(right->value);
+            }
+            previousOffset = offset;
         }
+        if (safe) result.push_back(opportunity);
     }
     return result;
 }

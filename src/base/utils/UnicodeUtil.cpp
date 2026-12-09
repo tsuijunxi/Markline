@@ -25,6 +25,8 @@ std::vector<UnicodeCodePoint> decodeUtf8(const std::string& input) {
     return adapters::decodeUtf8(input);
 }
 
+int singleScalarUtf16Length(const std::string& input) { return adapters::singleScalarUtf16Length(input); }
+
 bool appendUtf8(int32_t codePoint, std::string& output) {
     return adapters::encodeUtf8(codePoint, output);
 }

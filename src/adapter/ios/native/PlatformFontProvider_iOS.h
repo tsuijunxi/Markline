@@ -8,7 +8,6 @@
 
 #pragma once
 
-#include "CoreTextFontBlobBridge.h"
 #include "PlatformFontBridge.h"
 #include "FontFallbackRuntime.h"
 #include "GenerationObserverRegistry.h"
@@ -41,7 +40,6 @@ public:
     static void registerFamily(const std::string& familyName, const std::string& regularName, const std::string& semiBoldName, const std::string& boldName);
     // Returns an owned CoreText font. The caller must release it.
     static CTFontRef createFont(const std::string& familyName, int fontStyle, int fontSize);
-    static PlatformProviderMetadata metadata(const CoreTextFontBlobRequest& request);
     static GlyphFontCreateResolver glyphFontResolver();
     static CoreTextFontDataCacheStats cacheStats();
     static uint64_t currentGeneration();

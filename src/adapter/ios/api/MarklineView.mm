@@ -765,7 +765,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         ? update.snapshot.startPosition.blockContainerId
         : update.snapshot.endPosition.blockContainerId;
     if (identifier.empty()) return nil;
-    NSString *key = [NSString stringWithUTF8String:identifier.c_str()];
+    NSString *key = md::MLValueBridge::string(identifier);
     return key.length > 0 ? self.blockContainers[key] : nil;
 }
 
@@ -1013,7 +1013,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     const md::AccessibilitySnapshot snapshot = _document->getAccessibilitySnapshot();
     NSMutableArray<MarklineAccessibilityElement *> *elements = [NSMutableArray array];
     for (const md::AccessibilityNode& node : snapshot.nodes) {
-        NSString *hostIdentifier = node.blockContainerId.empty() ? nil : [NSString stringWithUTF8String:node.blockContainerId.c_str()];
+        NSString *hostIdentifier = node.blockContainerId.empty() ? nil : md::MLValueBridge::string(node.blockContainerId);
         BlockContainerView *blockContainer = hostIdentifier ? self.blockContainers[hostIdentifier] : nil;
         if (node.role == md::AccessibilityRole::Code && blockContainer.codeCopyButton && !blockContainer.codeCopyButton.hidden) {
             MarklineAccessibilityElement *copy = [self readingElementForIdentity:[@"markline.copy." stringByAppendingString:hostIdentifier]];
@@ -1028,7 +1028,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         if (node.label.empty() || node.rect.width <= 0.0 || node.rect.height <= 0.0) continue;
         CGRect frame = CGRectMake(node.rect.x, node.rect.y, node.rect.width, node.rect.height);
         if (!node.blockContainerId.empty()) {
-            NSString *identifier = [NSString stringWithUTF8String:node.blockContainerId.c_str()];
+            NSString *identifier = md::MLValueBridge::string(node.blockContainerId);
             BlockContainerView *host = self.blockContainers[identifier];
             if (!host) continue;
             frame = CGRectOffset(frame, -host.scrollView.contentOffset.x, -host.scrollView.contentOffset.y);
@@ -1066,7 +1066,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         MarklineAccessibilityElement *element = [self readingElementForIdentity:[NSString stringWithFormat:@"markline.node.%d", node.id]];
         element.targetIdentifier = node.targetIdentifier;
         element.supportsActivation = node.interactive && node.targetIdentifier >= 0;
-        element.accessibilityLabel = [NSString stringWithUTF8String:node.label.c_str()];
+        element.accessibilityLabel = md::MLValueBridge::string(node.label);
         element.accessibilityFrameInContainerSpace = frame;
         element.accessibilityIdentifier = [NSString stringWithFormat:@"markline.node.%d", node.id];
         if (node.supportsAction(md::AccessibilityAction::Copy)) {

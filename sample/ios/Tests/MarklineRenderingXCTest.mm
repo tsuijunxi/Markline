@@ -72,7 +72,6 @@
 #include "PlatformFontProvider_iOS.h"
 #include "HarfBuzzTextShaper.h"
 #include "HarfBuzzShapingRequest.h"
-#include "CoreTextFontBlobBridge.h"
 #include "TreeSitterScriptCodeBlockProvider.h"
 #include "public_api_long_markdown_corpus.h"
 #include "FriBidiResolver.h"
@@ -99,6 +98,7 @@
 #include <mutex>
 #include <unordered_map>
 #import "MLImageView_iOS.h"
+#import "MLValueBridge.h"
 #import "ImageDownloaderDefault.h"
 #import <SDWebImage/SDImageCache.h>
 
@@ -1156,6 +1156,23 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(request.features[1].end, 8u);
 }
 
+- (void)testStringBridgePreservesEmbeddedNulAndLiteralDictionaryKeys {
+    const std::string key("key\0tail", 8);
+    const std::string value("A\0\xf0\x9f\x98\x80", 6);
+    NSDictionary *attributes = md::MLValueBridge::dictionary({{key, value}, {"@count", "literal"}, {"bad", std::string("\xff", 1)}, {std::string("\xff", 1), "invalid-key"}});
+    NSString *convertedKey = md::MLValueBridge::string(key);
+    XCTAssertEqual(convertedKey.length, static_cast<NSUInteger>(8));
+    XCTAssertEqual([convertedKey characterAtIndex:3], static_cast<unichar>(0));
+    NSString *converted = attributes[convertedKey];
+    XCTAssertEqual(converted.length, static_cast<NSUInteger>(4));
+    XCTAssertEqual([converted characterAtIndex:1], static_cast<unichar>(0));
+    XCTAssertEqual([converted characterAtIndex:2], static_cast<unichar>(0xd83d));
+    XCTAssertEqual([converted characterAtIndex:3], static_cast<unichar>(0xde00));
+    XCTAssertEqualObjects(attributes[@"@count"], @"literal");
+    XCTAssertEqualObjects(attributes[@"bad"], @"");
+    XCTAssertEqual(attributes.count, static_cast<NSUInteger>(3));
+}
+
 - (void)testSharedTextSpansAndFontAxesNeedNoFieldMapping {
     md::RenderPlanTextPaint text;
     text.spans = {{1, 3, 0xff123456, true}};
@@ -1166,10 +1183,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(paint.spans[0].foregroundRGBA, 0xff123456u);
     XCTAssertTrue(paint.spans[0].hasForegroundColor);
 
-    md::CoreTextFontBlobRequest font;
-    font.variations = {{"wght", 623.125}};
+    const std::vector<md::FontVariationAxis> axes = {{"wght", 623.125}};
     md::HarfBuzzFontLifecycleOptions lifecycle;
-    lifecycle.variations = font.variations;
+    lifecycle.variations = axes;
     XCTAssertEqual(lifecycle.variations[0].tag, std::string("wght"));
     XCTAssertEqualWithAccuracy(lifecycle.variations[0].value, 623.125, 0.000001);
 }
@@ -1644,6 +1660,24 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertLessThanOrEqual(next.damageFrom(previous).y, 0.0);
 }
 
+- (void)testGlyphTranslationOffsetsValidateAndInvalidateDamage {
+    MarklineParam *param = [MarklineParam new];
+    param.content = @"Offset validation"; param.fontName = @"PingFangSC"; param.fontSize = 14; param.maxWidth = 200;
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+    XCTAssertNotNil(document);
+    if (!document) return;
+    const auto source = document.document->publicationSnapshot()->plan;
+    XCTAssertTrue(source->validate().ready());
+    auto moved = *source;
+    auto text = std::find_if(moved.commands.begin(), moved.commands.end(), [](const md::FrameRenderCommand& command) { return bool(command.payload.retainedGlyphRun); });
+    XCTAssertTrue(text != moved.commands.end());
+    if (text == moved.commands.end()) return;
+    text->payload.glyphOffsetX = 1.0;
+    XCTAssertGreaterThan(moved.damageFrom(*source).height, 0.0);
+    text->payload.glyphOffsetX = std::numeric_limits<double>::quiet_NaN();
+    XCTAssertFalse(moved.validate().ready());
+}
+
 - (void)testPaintDamageDetectsChangedRetainedGlyphPositions {
     md::RenderPlan previous;
     md::FrameRenderCommand command;
@@ -1915,7 +1949,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         XCTAssertEqual(graphics.textPaintCount, size_t(0));
     }
     auto invalid = std::make_shared<md::RenderPlan>(*plan);
-    for (auto& command : invalid->commands) if (command.payload.retainedGlyphRun) command.payload.glyphSchemaVersion = "invalid";
+    for (auto& command : invalid->commands) if (command.payload.retainedGlyphRun) command.payload.glyphSchemaVersion = md::kGlyphPaintSchemaVersion + 1;
     CountingGraphics graphics;
     const auto rejected = graphics.paint(invalid);
     XCTAssertFalse(rejected.publishable);
@@ -9824,6 +9858,25 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertEqual(calls, 1);
 }
 
+- (void)testClonedParagraphSharesImmutableInputsButSettersStayIndependent {
+    InlineItem item = InlineItem::textRun(std::string(512, 'x'), {10,522});
+    item.metadata["key"] = "original";
+    ParagraphRenderNode original({item}, true);
+    auto cloned = original.clone();
+    auto* paragraph = dynamic_cast<ParagraphRenderNode*>(cloned.get());
+    XCTAssertTrue(paragraph != nullptr);
+    if (!paragraph) return;
+    XCTAssertEqual(paragraph->inlineItems().data(), original.inlineItems().data());
+    auto replacement = paragraph->inlineItems();
+    replacement.front().text = "changed";
+    replacement.front().metadata["key"] = "changed";
+    paragraph->setInlineItems(std::move(replacement));
+    XCTAssertNotEqual(paragraph->inlineItems().data(), original.inlineItems().data());
+    XCTAssertEqual(original.inlineItems().front().text, item.text);
+    XCTAssertEqual(original.inlineItems().front().metadata.at("key"), std::string("original"));
+    XCTAssertEqual(paragraph->inlineItems().front().text, std::string("changed"));
+}
+
 - (void)testEarlyCoalescingPreservesEachGlyphAndRejectsBadInteriorSourceMapping {
     int calls = 0;
     auto executor = std::make_shared<ParagraphLayoutTransactionExecutor>(nullptr);
@@ -10248,7 +10301,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
 - (void)testShapingKeysPreserveFeatureOrderAndNumericEncoding {
     TextShaperOptions options;
     options.features = {{"liga", true, 0, 12}, {"kern", false, 2, 9}};
-    XCTAssertEqual(options.featurePolicyKey(), std::string("liga=1@0:12,kern=0@2:9"));
+    XCTAssertEqual(options.featurePolicyKey(), std::string("4:liga=1@0:12,4:kern=0@2:9"));
     HarfBuzzFontHandle handle;
     handle.request.familyName = "fixture";
     handle.request.fontSize = 14;
@@ -10307,6 +10360,34 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertEqual(first->paragraphFrame.lines.front().children.front().width, retainedWidth);
     XCTAssertEqual(reused->paragraphFrame.lines.front().children.front().width, retainedWidth);
     XCTAssertEqual(next->paragraphFrame.lines.front().children.front().width, retainedWidth);
+}
+
+- (void)testBreakFilteringCursorPreservesArbitraryCandidateOrder {
+    const std::vector<std::string> texts = {"", "abc", u8"中文", u8"e\u0301", u8"👩‍💻🇨🇳", u8"क्ष", std::string("a\xff" "b", 3)};
+    uint32_t random = 17;
+    for (const auto& text : texts) for (int round = 0; round < 20; ++round) {
+        std::vector<BreakOpportunity> candidates;
+        for (size_t i = 0; i < 80; ++i) {
+            random = random * 1664525u + 1013904223u;
+            BreakOpportunity b;
+            b.offset = random % (text.size() + 3);
+            b.strength = i % 7 == 0 ? BreakStrength::Must : BreakStrength::Allow;
+            b.source = BreakSource::Hyphenation; b.penalty = int(i);
+            candidates.push_back(b);
+        }
+        if (round % 2) std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
+        const auto filtered = LineBreakResolver::filterClusterUnsafe(text, candidates);
+        size_t index = 0;
+        for (const auto& b : candidates) {
+            if (b.strength != BreakStrength::Must && !LineBreakResolver::isClusterSafeOffset(text, b.offset)) continue;
+            XCTAssertLessThan(index, filtered.size());
+            if (index >= filtered.size()) break;
+            XCTAssertEqual(filtered[index].offset, b.offset);
+            XCTAssertTrue(filtered[index].strength == b.strength && filtered[index].source == b.source);
+            XCTAssertEqual(filtered[index].penalty, b.penalty); ++index;
+        }
+        XCTAssertEqual(index, filtered.size());
+    }
 }
 
 - (void)testBatchedLineBreakFilteringPreservesUnicodeBoundariesAndMandatoryBreaks {
@@ -10715,6 +10796,32 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     }
 }
 
+- (void)testProjectionPrepassKeepsFallbackAcrossSkippedFrames {
+    auto transaction = paragraph_projection_test::transaction();
+    auto make = [&](int start, double x) {
+        auto frame = transaction.paragraphFrame.lines.front().children.front();
+        auto shaped = std::make_shared<md::ShapedTextRun>(frame.shapedText());
+        const md::SourceRange range{start,start+1};
+        shaped->glyphs.front().sourceRange = range; shaped->clusters.front().sourceRange = range;
+        frame.item.shapedText = shaped; frame.item.sourceRange = range; frame.sourceRange = range;
+        frame.x = x; frame.decodedTextOffset = size_t(start); return frame;
+    };
+    auto first = make(20,0), second = make(21,10), skipped = make(99,5);
+    skipped.runIndex = std::numeric_limits<size_t>::max();
+    transaction.paragraphFrame.lines.front().children = {first,skipped,second};
+    const auto projection = md::ParagraphFragmentBuilder::build(transaction, md::LayoutEnvironment(),0,0,true);
+    XCTAssertFalse(projection.ready()); // Missing font remains an explicit issue.
+    XCTAssertEqual(projection.issues.size(),size_t(1));
+    XCTAssertEqual(projection.fragments.size(),size_t(1));
+    XCTAssertEqual(projection.glyphCount,size_t(2));
+    if (projection.fragments.size()!=1) return;
+    XCTAssertEqual(projection.fragments.front().text,std::string("xx"));
+    XCTAssertEqual(projection.fragments.front().sourceRange.start,20);
+    XCTAssertEqual(projection.fragments.front().sourceRange.end,22);
+    const auto separate = md::ParagraphFragmentBuilder::build(transaction, md::LayoutEnvironment(),0,0,false);
+    XCTAssertEqual(separate.fragments.size(),size_t(2));
+}
+
 - (void)testPaintOffsetPreservesLocalGeometryAndSource {
     XCTAssertTrue(paragraph_projection_test::paintOffsetPreservesLocalGeometryAndSource());
 }
@@ -10783,14 +10890,14 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     if (host.commands.empty()) return;
     const auto& original = plan.commands.front().payload.retainedGlyphRun;
     const auto& translated = host.commands.front().payload.retainedGlyphRun;
-    XCTAssertTrue(original != translated);
+    XCTAssertTrue(original == translated);
     XCTAssertTrue(original == split.mainPlan.commands.front().payload.retainedGlyphRun);
     XCTAssertEqualWithAccuracy(original->originX, 37.0, 0.001);
     XCTAssertEqualWithAccuracy(original->baselineY, 111.0, 0.001);
-    XCTAssertEqualWithAccuracy(translated->originX, 0.0, 0.001);
-    XCTAssertEqualWithAccuracy(translated->baselineY, 20.0, 0.001);
-    XCTAssertEqualWithAccuracy(translated->glyphs.front().x, original->glyphs.front().x - 37.0, 0.001);
-    XCTAssertEqualWithAccuracy(translated->glyphs.front().y, original->glyphs.front().y - 91.0, 0.001);
+    XCTAssertEqualWithAccuracy(translated->originX + host.commands.front().payload.glyphOffsetX, 0.0, 0.001);
+    XCTAssertEqualWithAccuracy(translated->baselineY + host.commands.front().payload.glyphOffsetY, 20.0, 0.001);
+    XCTAssertEqualWithAccuracy(translated->glyphs.front().x + host.commands.front().payload.glyphOffsetX, original->glyphs.front().x - 37.0, 0.001);
+    XCTAssertEqualWithAccuracy(translated->glyphs.front().y + host.commands.front().payload.glyphOffsetY, original->glyphs.front().y - 91.0, 0.001);
     XCTAssertEqual(plan.commands.size(), static_cast<size_t>(2));
     XCTAssertTrue(plan.clippedToViewport);
 }
@@ -12185,8 +12292,8 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
                 XCTAssertTrue(local.payload.retainedGlyphRun != nullptr);
                 if (local.payload.retainedGlyphRun) {
                     XCTAssertEqual(local.payload.retainedGlyphRun->glyphs.size(), command.payload.retainedGlyphRun->glyphs.size());
-                    XCTAssertEqualWithAccuracy(local.payload.retainedGlyphRun->originX, command.payload.retainedGlyphRun->originX - host.spec.frame.x, 0.00001);
-                    XCTAssertEqualWithAccuracy(local.payload.retainedGlyphRun->baselineY, command.payload.retainedGlyphRun->baselineY - host.spec.frame.y, 0.00001);
+                    XCTAssertEqualWithAccuracy(local.payload.retainedGlyphRun->originX + local.payload.glyphOffsetX, command.payload.retainedGlyphRun->originX - host.spec.frame.x, 0.00001);
+                    XCTAssertEqualWithAccuracy(local.payload.retainedGlyphRun->baselineY + local.payload.glyphOffsetY, command.payload.retainedGlyphRun->baselineY - host.spec.frame.y, 0.00001);
                 }
             }
             XCTAssertTrue(local.blockContainerId.empty());

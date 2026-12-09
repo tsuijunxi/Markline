@@ -18,7 +18,6 @@
 namespace md {
 namespace {
 
-constexpr const char* kGlyphSchemaVersion = "markline.glyph-paint-command.v1";
 
 bool sourceRangesAgree(SourceRange left, SourceRange right) {
     if (!left.isValid() || !right.isValid()) return false;
@@ -173,7 +172,7 @@ bool ParagraphFragmentProjection::ready() const {
     const bool hasAttachment = std::any_of(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeCustomView; });
     const bool textReady = retainedRunCount == textFragmentCount && (textFragmentCount == 0 || glyphCount > 0);
     const bool hasBlankLine = std::any_of(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeLine; });
-    return schemaVersion == "markline.paragraph-fragment.v1" && fontGeneration > 0 && (textFragmentCount > 0 || hasAttachment || hasBlankLine) && textReady &&
+    return schemaVersion == kParagraphFragmentSchemaVersion && fontGeneration > 0 && (textFragmentCount > 0 || hasAttachment || hasBlankLine) && textReady &&
         publicationOutcome == TextPublicationOutcome::Committed && publicationReceipt.outcome == publicationOutcome &&
         shapingInvocationCount == 0 && sourceMapReady && immutableGlyphPayloadReady && issues.empty();
 }
@@ -211,6 +210,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
     // Estimate the output groups rather than reserving a large per-character buffer.
     struct GroupCapacity {
         const InlineFrame* first;
+        const InlineFrame* last;
         size_t glyphs;
         size_t clusters;
         size_t textBytes;
@@ -230,9 +230,10 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
                 const auto range = frame.item.glyphRange();
                 const size_t glyphs = range.second - range.first;
                 const size_t clusters = frame.item.isClusterSlice() ? 1 : shaped.clusters.size();
-                if (startsGroup) groupCapacities.push_back({&frame, glyphs, clusters, frame.item.text.size()});
+                if (startsGroup) groupCapacities.push_back({&frame, &frame, glyphs, clusters, frame.item.text.size()});
                 else {
                     auto& capacity = groupCapacities.back();
+                    capacity.last = &frame;
                     capacity.glyphs += glyphs;
                     capacity.clusters += clusters;
                     capacity.textBytes += frame.item.text.size();
@@ -251,6 +252,8 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
     for (size_t lineIndex = 0; lineIndex < transaction.paragraphFrame.lines.size(); ++lineIndex) {
         const LineFrame& line = transaction.paragraphFrame.lines[lineIndex];
         const InlineFrame* previousFrame = nullptr;
+        const InlineFrame* precedingFrame = nullptr;
+        const GroupCapacity* activeGroup = nullptr;
         std::shared_ptr<GlyphRunPaintContract> previousGlyphs;
         size_t previousFragment = 0;
         appendInlineCodeBackgrounds(projection, line, environment, static_cast<int>(lineIndex), fragmentId);
@@ -270,7 +273,14 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
         }
         for (const InlineFrame& frame : line.children) {
             const GroupCapacity* capacity = nullptr;
-            if (nextGroup < groupCapacities.size() && groupCapacities[nextGroup].first == &frame) capacity = &groupCapacities[nextGroup++];
+            if (nextGroup < groupCapacities.size() && groupCapacities[nextGroup].first == &frame) {
+                capacity = &groupCapacities[nextGroup++];
+                activeGroup = capacity;
+            } else if (activeGroup && &frame > activeGroup->last) activeGroup = nullptr;
+            // The prepass already checked adjacent frames. Skipped invalid frames
+            // still need the original comparison against the last emitted frame.
+            const bool consecutive = previousFrame && previousFrame == precedingFrame;
+            precedingFrame = &frame;
             if (frame.item.isAttachment()) {
                 FrameRenderItem item;
                 item.id = fragmentId++;
@@ -329,9 +339,9 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
                 (runtimeRun->font.role == FontFallbackRole::Emoji || runtimeRun->script == UnicodeScript::Emoji);
             projection.glyphCount += glyphRun.glyphs.size();
             allSourceRangesReady = allSourceRangesReady && glyphRun.sourceRange.isValid();
-            const bool batchable = coalesceText && batchableFrame(frame) && !glyphRun.clusters.empty();
+            const bool batchable = activeGroup && !glyphRun.clusters.empty();
             if (batchable && previousFrame && previousGlyphs && previousFragment + 1 == projection.fragments.size() &&
-                adjacentBatchableFrames(*previousFrame, frame, transaction) && projection.fragments[previousFragment].containsColorGlyphs == containsColorGlyphs) {
+                (consecutive ? !capacity : adjacentBatchableFrames(*previousFrame, frame, transaction)) && projection.fragments[previousFragment].containsColorGlyphs == containsColorGlyphs) {
                 previousGlyphs->append(glyphRun);
                 auto& previous = projection.fragments[previousFragment];
                 previous.text += frame.item.text;
@@ -364,7 +374,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             item.sourceRange = frame.sourceRange;
             item.decodedTextOffset = frame.decodedTextOffset;
             if (frame.item.semantics().role == HitRegionRoleLink && environment.markdownStyle) item.foregroundColor = environment.markdownStyle->linkForegroundColor;
-            item.glyphSchemaVersion = kGlyphSchemaVersion;
+            item.glyphSchemaVersion = kGlyphPaintSchemaVersion;
             item.stableFontId = runtimeRun->stableFontId;
             item.fontGeneration = projection.fontGeneration;
             item.providerRolloverGeneration = projection.providerRolloverReceipt.generation;
@@ -379,7 +389,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             }
             item.retainedGlyphRun = retainedGlyphs;
             ++projection.retainedRunCount;
-            allPayloadsImmutable = allPayloadsImmutable && item.retainedGlyphRun && item.glyphSchemaVersion == kGlyphSchemaVersion && item.fontGeneration > 0;
+            allPayloadsImmutable = allPayloadsImmutable && item.retainedGlyphRun && item.glyphSchemaVersion == kGlyphPaintSchemaVersion && item.fontGeneration > 0;
             const size_t textFragmentIndex = projection.fragments.size();
             projection.fragments.push_back(std::move(item));
             previousFrame = batchable ? &frame : nullptr;

@@ -27,7 +27,9 @@ sources += %w[AndroidTypefaceBlobBridge.cpp AndroidAssetFontProviderRuntime.cpp 
               AndroidFontFallbackResolver.cpp AndroidFontRunProvider.cpp AndroidOwnedFontShaper.cpp
               AndroidRetainedGlyphBackend.cpp AndroidGlyphOutlinePathBackend.cpp AndroidHarfBuzzGlyphOutlineExtractor.cpp].map { |name| "#{runtime}/#{name}" }
 includes = Dir.glob(File.join(root, 'src/base/**/*.h')).map { |file| File.dirname(file) }.uniq.sort
-flags = ['-DMARKLINE_HAS_HARFBUZZ=1'] + (includes + [File.join(root, runtime)]).flat_map { |dir| ['-I', dir] }
+# Resolve our LineBreak.h/Unicode.h wrappers before vendor headers on case-insensitive filesystems.
+flags = ['-DMARKLINE_HAS_HARFBUZZ=1', '-I', File.join(root, 'src/base/utils/adapters')] +
+        (includes + [File.join(root, runtime)]).flat_map { |dir| ['-I', dir] }
 run = lambda do |*command|
   out, status = Open3.capture2e(*command, chdir: root)
   puts out unless out.empty?

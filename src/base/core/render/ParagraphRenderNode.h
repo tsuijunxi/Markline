@@ -11,6 +11,7 @@
 #include "BlockRenderNode.h"
 #include "InlineItem.h"
 
+#include <memory>
 #include <vector>
 
 namespace md {
@@ -26,7 +27,11 @@ public:
         : ParagraphRenderNode(paragraphSpacing, metadata) { setInlineItems(std::move(items)); }
 
     void setInlineItems(std::vector<InlineItem> items);
-    const std::vector<InlineItem>& inlineItems() const { return inlineItems_; }
+    // Borrowed storage; do not retain this reference across setInlineItems().
+    const std::vector<InlineItem>& inlineItems() const {
+        static const std::vector<InlineItem> empty;
+        return inlineItems_ ? *inlineItems_ : empty;
+    }
     bool hasParagraphSpacing() const { return paragraphSpacing_; }
     bool requiresTransactionLayout() const override;
     const ParagraphLayoutTransactionResult* paragraphTransaction() const override { return transactionResult_.get(); }
@@ -43,7 +48,8 @@ public:
 
 private:
     bool paragraphSpacing_ = false;
-    std::vector<InlineItem> inlineItems_;
+    // Setters replace the complete immutable input; clones can share it safely.
+    std::shared_ptr<const std::vector<InlineItem>> inlineItems_;
     std::shared_ptr<const ParagraphLayoutTransactionResult> transactionResult_;
     std::shared_ptr<const ParagraphFragmentProjection> fragmentProjection_;
     std::shared_ptr<const MarkdownLayoutStyle> projectionStyle_;

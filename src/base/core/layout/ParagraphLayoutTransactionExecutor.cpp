@@ -7,15 +7,13 @@
 //
 
 #include "ParagraphLayoutTransaction.h"
+#include "CacheKeyFormatting.h"
 
 #include <algorithm>
 #include "DiagnosticTimer.h"
 #include <cmath>
-#include <iomanip>
 #include <limits>
-#include <locale>
 #include <set>
-#include <sstream>
 
 namespace md {
 
@@ -27,41 +25,62 @@ std::string directOptionsCacheKey(const ParagraphLayoutTransactionExecutionOptio
     const auto& runtime = options.textRuntimeOptions;
     const auto& shaping = runtime.shaperOptions;
     const auto& snapshot = options.providerSnapshot;
-    std::ostringstream key;
-    key.imbue(std::locale::classic());
-    key << std::hexfloat << "direct|" << options.requireCurrentProviderSnapshot << ':' << options.useUnicodeLineBreaks
-        << ':' << options.emergencyBreakLongRuns << ':' << options.requireCommittedShaping;
+    std::string key;
+    key.reserve(1024 + shaping.features.size() * 32);
+    key.append("direct|").push_back(options.requireCurrentProviderSnapshot ? '1' : '0');
+    key.push_back(':'); key.push_back(options.useUnicodeLineBreaks ? '1' : '0');
+    key.push_back(':'); key.push_back(options.emergencyBreakLongRuns ? '1' : '0');
+    key.push_back(':'); key.push_back(options.requireCommittedShaping ? '1' : '0');
     const auto appendFont = [&key](const FontFallbackCandidate& font) {
-        key << '|' << std::quoted(font.familyName) << ':' << font.fontStyle << ':' << font.fontSize << ':' << static_cast<int>(font.role);
+        key.push_back('|');
+        cachekey::appendQuoted(key, font.familyName);
+        key.append(":").append(std::to_string(font.fontStyle)).append(":").append(std::to_string(font.fontSize));
+        key.append(":").append(std::to_string(static_cast<int>(font.role)));
     };
     appendFont(runtime.fallbackOptions.primaryFont);
     appendFont(runtime.fallbackOptions.fallbackFont);
     appendFont(runtime.fallbackOptions.emojiFont);
-    key << '|' << std::quoted(shaping.fontName) << ':' << shaping.fontStyle << ':' << shaping.fontSize
-        << ':' << std::quoted(shaping.language) << ':' << static_cast<int>(shaping.direction)
-        << '|' << shaping.features.size();
+    key.push_back('|');
+    cachekey::appendQuoted(key, shaping.fontName);
+    key.append(":").append(std::to_string(shaping.fontStyle)).append(":").append(std::to_string(shaping.fontSize)).append(":");
+    cachekey::appendQuoted(key, shaping.language);
+    key.append(":").append(std::to_string(static_cast<int>(shaping.direction))).append("|").append(std::to_string(shaping.features.size()));
     for (const auto& feature : shaping.features) {
-        key << '|' << std::quoted(feature.tag) << ':' << feature.enabled << ':' << feature.start << ':' << feature.end;
+        key.push_back('|');
+        cachekey::appendQuoted(key, feature.tag);
+        key.push_back(':'); key.push_back(feature.enabled ? '1' : '0');
+        key.append(":").append(std::to_string(feature.start)).append(":").append(std::to_string(feature.end));
     }
-    key << '|' << static_cast<bool>(shaping.horizontalAdvances);
+    key.push_back('|'); key.push_back(shaping.horizontalAdvances ? '1' : '0');
     if (shaping.horizontalAdvances) {
-        key << ':' << shaping.horizontalAdvances->size();
-        for (double advance : *shaping.horizontalAdvances) key << ':' << advance;
+        key.append(":").append(std::to_string(shaping.horizontalAdvances->size()));
+        for (double advance : *shaping.horizontalAdvances) {
+            key.push_back(':');
+            cachekey::appendDouble(key, advance);
+        }
     }
     // paragraphBidi and paragraphTextOffset are replaced from the request below.
-    key << '|' << static_cast<int>(runtime.platform) << ':' << runtime.allowFallbackShaper << ':' << runtime.requireRealShaping
-        << ':' << runtime.fontGeneration << ':' << runtime.maxBlobCacheEntries << ':' << runtime.maxCoverageCacheEntries
-        << ':' << runtime.maxShapingCacheEntries << ':' << runtime.maxFallbackPlanCacheEntries
-        << ':' << runtime.maxBlobCacheBytes << ':' << runtime.maxCoverageCacheBytes
-        << ':' << runtime.maxShapingCacheBytes << ':' << runtime.maxFallbackPlanCacheBytes;
-    key << '|' << static_cast<int>(snapshot.platform) << ':' << std::quoted(snapshot.fontProvider)
-        << ':' << std::quoted(snapshot.shapingProvider) << ':' << std::quoted(snapshot.shapingVersion)
-        << ':' << std::quoted(snapshot.bidiProvider) << ':' << std::quoted(snapshot.bidiVersion)
-        << ':' << std::quoted(snapshot.fontEnvironmentId) << ':' << std::quoted(snapshot.deviceIdentity)
-        << ':' << std::quoted(snapshot.fontCatalogFingerprint) << ':' << snapshot.fontCatalogSnapshotGeneration
-        << ':' << std::quoted(snapshot.fontCatalogSnapshotDigest) << ':' << std::quoted(snapshot.captureSource)
-        << ':' << snapshot.capturedAtRuntime;
-    return key.str();
+    key.append("|").append(std::to_string(static_cast<int>(runtime.platform)));
+    key.push_back(':'); key.push_back(runtime.allowFallbackShaper ? '1' : '0');
+    key.push_back(':'); key.push_back(runtime.requireRealShaping ? '1' : '0');
+    key.append(":").append(std::to_string(runtime.fontGeneration)).append(":").append(std::to_string(runtime.maxBlobCacheEntries));
+    key.append(":").append(std::to_string(runtime.maxCoverageCacheEntries)).append(":").append(std::to_string(runtime.maxShapingCacheEntries));
+    key.append(":").append(std::to_string(runtime.maxFallbackPlanCacheEntries)).append(":").append(std::to_string(runtime.maxBlobCacheBytes));
+    key.append(":").append(std::to_string(runtime.maxCoverageCacheBytes)).append(":").append(std::to_string(runtime.maxShapingCacheBytes));
+    key.append(":").append(std::to_string(runtime.maxFallbackPlanCacheBytes));
+    key.append("|").append(std::to_string(static_cast<int>(snapshot.platform)));
+    for (const auto* field : {&snapshot.fontProvider, &snapshot.shapingProvider, &snapshot.shapingVersion,
+                             &snapshot.bidiProvider, &snapshot.bidiVersion, &snapshot.fontEnvironmentId,
+                             &snapshot.deviceIdentity, &snapshot.fontCatalogFingerprint}) {
+        key.push_back(':');
+        cachekey::appendQuoted(key, *field);
+    }
+    key.append(":").append(std::to_string(snapshot.fontCatalogSnapshotGeneration)).append(":");
+    cachekey::appendQuoted(key, snapshot.fontCatalogSnapshotDigest);
+    key.push_back(':');
+    cachekey::appendQuoted(key, snapshot.captureSource);
+    key.push_back(':'); key.push_back(snapshot.capturedAtRuntime ? '1' : '0');
+    return key;
 }
 
 ParagraphLayoutTransactionIssue makeExecutionIssue(ParagraphLayoutTransactionIssueKind kind, IssueSeverity severity, const std::string& message, SourceRange sourceRange = SourceRange()) {
@@ -132,32 +151,33 @@ struct ParagraphBidiContext {
     FriBidiResolver::PreparedParagraph bidi;
 };
 
-std::string bidiTextForItem(const InlineItem& item) {
+const std::string& bidiTextForItem(const InlineItem& item) {
+    static const std::string space = " ";
+    static const std::string newline = "\n";
+    static const std::string objectReplacement = "\xEF\xBF\xBC";
+    static const std::string empty;
     switch (item.type) {
-        case InlineItemType::TextRun:
-            return item.text;
-        case InlineItemType::Glue:
-            return item.text.empty() ? std::string(" ") : item.text;
-        case InlineItemType::SoftBreak:
-            return "\n";
-        case InlineItemType::HardBreak:
-            return item.text.empty() ? std::string("\n") : item.text;
+        case InlineItemType::TextRun: return item.text;
+        case InlineItemType::Glue: return item.text.empty() ? space : item.text;
+        case InlineItemType::SoftBreak: return newline;
+        case InlineItemType::HardBreak: return item.text.empty() ? newline : item.text;
         case InlineItemType::InlineImage:
-        case InlineItemType::InlineCustomView:
-            return "\xEF\xBF\xBC";
-        case InlineItemType::Penalty:
-            return {};
+        case InlineItemType::InlineCustomView: return objectReplacement;
+        case InlineItemType::Penalty: return empty;
     }
-    return {};
+    return empty;
 }
 
 ParagraphBidiContext makeParagraphBidiContext(const std::vector<InlineItem>& items) {
     ParagraphBidiContext context;
     context.itemSpans.reserve(items.size());
+    size_t textBytes = 0;
+    for (const InlineItem& item : items) textBytes += bidiTextForItem(item).size();
+    context.text.reserve(textBytes);
     for (const InlineItem& item : items) {
         ParagraphTextSpan span;
         span.start = context.text.size();
-        context.text += bidiTextForItem(item);
+        context.text.append(bidiTextForItem(item));
         span.end = context.text.size();
         context.itemSpans.push_back(span);
     }

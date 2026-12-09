@@ -11,12 +11,18 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <iomanip>
-#include <locale>
-#include <sstream>
+#include <limits>
 
 namespace md {
 namespace {
+
+uint64_t doubleBits(double value) {
+    static_assert(sizeof(double) == sizeof(uint64_t) && std::numeric_limits<double>::is_iec559,
+                  "cache metrics require IEEE-754 binary64 doubles");
+    uint64_t bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
 
 // Feed fields directly into the existing 64-bit fingerprint instead of
 // formatting/copying the full text and per-byte source map first. Never hash
@@ -31,21 +37,24 @@ struct ItemFingerprint {
         word(v.size());
         for (unsigned char c : v) byte(c);
     }
-    void number(double v) {
-        static_assert(sizeof(double) == sizeof(uint64_t), "cache metrics require 64-bit doubles");
-        uint64_t bits;
-        std::memcpy(&bits, &v, sizeof(bits));
-        word(bits);
-    }
-    std::string hex() const {
-        const char* digits = "0123456789abcdef";
-        char result[16];
-        for (size_t i = 0; i < 16; ++i) result[i] = digits[(value >> ((15 - i) * 4)) & 15];
-        return std::string(result, sizeof(result));
-    }
+    void number(double v) { word(doubleBits(v)); }
+
 };
 
-std::string itemFingerprint(const InlineItem& item) {
+// Internal keys are length-prefixed bytes, not diagnostic text. Emit numbers
+// explicitly rather than copying struct storage, padding, or native byte order.
+void appendWord(std::string& key, uint64_t value) {
+    for (int i = 0; i < 8; ++i, value >>= 8) key.push_back(static_cast<char>(value & 0xff));
+}
+
+void appendText(std::string& key, const std::string& value) {
+    appendWord(key, value.size());
+    key.append(value);
+}
+
+void appendNumber(std::string& key, double value) { appendWord(key, doubleBits(value)); }
+
+uint64_t itemFingerprint(const InlineItem& item) {
     ItemFingerprint out;
     out.word(static_cast<uint64_t>(item.type)); out.text(item.text);
     out.word(item.sourceRange.start); out.word(item.sourceRange.end);
@@ -59,7 +68,7 @@ std::string itemFingerprint(const InlineItem& item) {
     for (const auto& range : item.textSourceRanges) { out.word(range.start); out.word(range.end); }
     out.word(item.metadata.size());
     for (const auto& entry : item.metadata) { out.text(entry.first); out.text(entry.second); }
-    return out.hex();
+    return out.value;
 }
 
 }
@@ -79,14 +88,22 @@ SourceRange ParagraphLayoutTransactionRequest::sourceRange() const {
 
 std::string ParagraphLayoutTransactionRequest::cacheIdentity() const {
     const uint64_t resolvedFontGeneration = fontGeneration == 0 ? generation : fontGeneration;
-    std::ostringstream identity;
-    identity.imbue(std::locale::classic());
-    identity << std::quoted(transactionId) << "|font=" << std::quoted(fontFamily) << ':' << fontStyle << ':' << fontSize
-             << "|font-generation=" << resolvedFontGeneration << "|provider=" << std::quoted(providerReceiptDigest)
-             << std::hexfloat << "|width=" << maxWidth << "|line-height=" << lineHeight << "|align=" << static_cast<int>(align)
-             << "|wrap=" << wrapLines << "|tab-width=" << tabWidth;
-    for (const auto& item : items) identity << '|' << itemFingerprint(item);
-    return identity.str();
+    std::string identity;
+    identity.reserve(transactionId.size() + fontFamily.size() + providerReceiptDigest.size() + items.size() * 8 + 96);
+    appendText(identity, transactionId);
+    appendText(identity, fontFamily);
+    appendWord(identity, fontStyle);
+    appendWord(identity, fontSize);
+    appendWord(identity, resolvedFontGeneration);
+    appendText(identity, providerReceiptDigest);
+    appendNumber(identity, maxWidth);
+    appendNumber(identity, lineHeight);
+    appendWord(identity, static_cast<uint64_t>(align));
+    identity.push_back(wrapLines ? 1 : 0);
+    appendNumber(identity, tabWidth);
+    appendWord(identity, items.size());
+    for (const auto& item : items) appendWord(identity, itemFingerprint(item));
+    return identity;
 }
 
 }

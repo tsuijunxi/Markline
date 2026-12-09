@@ -15,9 +15,9 @@
 namespace md {
 
 ThSyntaxNode::ThSyntaxNode(const std::string &name, const std::map<std::string, std::string> &attributes) : SyntaxNode(name, attributes) {
-    const std::string& alignStr = attributes.find("align") != attributes.end() ? attributes.at("align") : "1";
-    if (alignStr == "2") align = Align::Center;
-    else if (alignStr == "3") align = Align::Right;
+    const auto entry = attributes.find("align");
+    if (entry != attributes.end() && entry->second == "2") align = Align::Center;
+    else if (entry != attributes.end() && entry->second == "3") align = Align::Right;
     else align = Align::Left;
 }
 

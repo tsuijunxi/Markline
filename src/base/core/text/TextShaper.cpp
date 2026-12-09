@@ -12,6 +12,7 @@
 //
 
 #include "TextShaper.h"
+#include "CacheKeyFormatting.h"
 
 #include "UnicodeUtil.h"
 #include "UnicodePositionMap.h"
@@ -68,8 +69,7 @@ TextClusterMapping TextClusterMapping::single(const std::string& text, SourceRan
     if (!text.empty() && text.size() <= 4) {
         if (text.size() == 1 && static_cast<unsigned char>(text.front()) < 0x80) utf16Units = 1;
         else {
-            const auto scalars = decodeUtf8(text);
-            if (scalars.size() == 1 && scalars.front().valid) utf16Units = scalars.front().value > 0xffff ? 2 : 1;
+            utf16Units = static_cast<size_t>(singleScalarUtf16Length(text));
         }
     }
     if (utf16Units) {
@@ -209,7 +209,8 @@ std::string TextShaperOptions::featurePolicyKey() const {
     for (size_t i = 0; i < features.size(); ++i) {
         if (i > 0) key += ',';
         const OpenTypeFeature& feature = features[i];
-        key.append(feature.tag).append(feature.enabled ? "=1@" : "=0@");
+        cachekey::appendField(key, feature.tag);
+        key.append(feature.enabled ? "=1@" : "=0@");
         key.append(std::to_string(feature.start)).append(":").append(std::to_string(feature.end));
     }
     return key;

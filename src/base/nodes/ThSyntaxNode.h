@@ -21,6 +21,7 @@ protected:
     }
 public:
     ThSyntaxNode(const std::string &name, const std::map<std::string, std::string> &attributes = {});
+    explicit ThSyntaxNode(Align alignment) : SyntaxNode("th"), align(alignment) {}
 
     virtual std::shared_ptr<SpecNode> buildSpecNode() override;
     

@@ -16,6 +16,13 @@ std::string normalizeUtf8(const std::string& text, bool compatibility, bool fold
     return result;
 }
 
+int singleScalarUtf16Length(const std::string& text) {
+    if (text.empty() || text.size() > 4) return 0;
+    utf8proc_int32_t value = -1;
+    const auto length = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t*>(text.data()), static_cast<utf8proc_ssize_t>(text.size()), &value);
+    return length == static_cast<utf8proc_ssize_t>(text.size()) ? (value > 0xffff ? 2 : 1) : 0;
+}
+
 std::vector<UnicodeCodePoint> decodeUtf8(const std::string& text) {
     std::vector<UnicodeCodePoint> result;
     const auto* input = reinterpret_cast<const utf8proc_uint8_t*>(text.data());

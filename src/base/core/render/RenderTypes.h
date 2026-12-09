@@ -86,6 +86,8 @@ struct FrameRenderTextRun {
     std::shared_ptr<Color> backgroundColor;
 };
 
+constexpr uint32_t kGlyphPaintSchemaVersion = 1;
+
 struct FrameRenderItem {
     int id = -1;
     int parentId = -1;
@@ -125,7 +127,7 @@ struct FrameRenderItem {
     std::shared_ptr<Color> borderColor;
     SourceRange sourceRange;
     std::shared_ptr<View> platformView;
-    std::string glyphSchemaVersion;
+    uint32_t glyphSchemaVersion = 0;
     std::string stableFontId;
     uint64_t fontGeneration = 0;
     uint64_t providerRolloverGeneration = 0;

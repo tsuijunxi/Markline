@@ -7,11 +7,11 @@
 //
 
 #include "AndroidFontRunProvider.h"
+#include "CacheKeyFormatting.h"
 
 #include "Font.h"
 #include "UnicodePositionMap.h"
 
-#include <sstream>
 #include <utility>
 
 namespace md {
@@ -111,9 +111,12 @@ AndroidFontRunProviderResult AndroidFontRunProvider::build(const InlineItem& ite
         AndroidFontFallbackResolution resolution = resolver_->resolve(request, scalar);
         if (!resolution.ready()) {
             result.failureKind = runFailureForFallback(resolution.failureKind);
-            std::ostringstream issue;
-            issue << "font fallback failed for U+" << std::hex << scalar << std::dec << " at byte " << record.utf8Start << ": " << resolution.diagnostic;
-            result.issues.push_back(issue.str());
+            std::string issue;
+            issue.reserve(resolution.diagnostic.size() + 80);
+            issue.append("font fallback failed for U+");
+            cachekey::appendHex(issue, static_cast<uint32_t>(scalar));
+            issue.append(" at byte ").append(std::to_string(record.utf8Start)).append(": ").append(resolution.diagnostic);
+            result.issues.push_back(std::move(issue));
             return result;
         }
         resolution.selectedFont.request.fontSize = options.fontSize;

@@ -63,10 +63,18 @@ class DependencyCheckTest < Minitest::Test
     end
   end
 
-  def test_comments_vendor_sources_and_portable_bridge_are_allowed
-    code = "/* #include <jni.h> */\n// #include <UIKit/UIKit.h>\n#include \"CoreTextFontBlobBridge.h\"\n"
+  def test_platform_bridges_belong_in_adapters_even_without_sdk_includes
+    %w[CoreTextFontBlobBridge AndroidTypefaceBlobBridge].each do |name|
+      errors = scan("src/base/core/text/#{name}.h", "#pragma once\n")
+      assert_match "platform-specific bridge belongs in adapter", errors.fetch(0)
+      assert_empty scan("src/adapter/runtime/#{name}.h", "#pragma once\n")
+    end
+  end
+
+  def test_comments_vendor_sources_and_generic_bridge_are_allowed
+    code = "/* #include <jni.h> */\n// #include <UIKit/UIKit.h>\n#include \"PlatformFontBridge.h\"\n"
     assert_empty scan("src/base/core/text/Good.h", code,
-                      "src/base/core/text/CoreTextFontBlobBridge.h" => "",
+                      "src/base/core/text/PlatformFontBridge.h" => "",
                       "src/base/thirdparty/vendor/Native.h" => "#include <windows.h>\n")
     errors = scan("src/base/utils/adapters/Native.h", "#include <jni.h>\n")
     assert_match "platform SDK", errors.fetch(0)

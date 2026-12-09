@@ -49,17 +49,6 @@ AndroidAssetFontProviderRuntime& AndroidPlatformFontProvider::runtime() {
     return provider;
 }
 
-PlatformProviderMetadata AndroidPlatformFontProvider::metadata(const AndroidTypefaceBlobRequest& request) {
-    PlatformProviderMetadata metadata = AndroidTypefaceBlobBridge::metadata(request);
-    metadata.deviceIdentity = request.typefaceIdentity.empty() ? "android-runtime" : request.typefaceIdentity;
-    metadata.fontCatalogFingerprint = "android-font-catalog|generation=" + std::to_string(request.cacheGeneration) + "|asset=" + request.assetPath;
-    metadata.fontCatalogSnapshotGeneration = request.cacheGeneration;
-    metadata.fontCatalogSnapshotDigest = "android-font-catalog-snapshot|" + metadata.fontCatalogFingerprint;
-    metadata.captureSource = "runtime-provider-capture:AndroidFontAssetProvider";
-    metadata.capturedAtRuntime = metadata.fontCatalogSnapshotGeneration > 0 && (!request.typefaceIdentity.empty() || !request.assetPath.empty());
-    return metadata;
-}
-
 AndroidOwnedFontBlob AndroidPlatformFontProvider::load(const AndroidTypefaceBlobRequest& request) {
     return runtime().load(request);
 }

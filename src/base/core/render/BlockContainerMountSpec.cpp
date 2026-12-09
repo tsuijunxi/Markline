@@ -80,14 +80,8 @@ void translateCommandToHost(FrameRenderCommand& command, const FrameRect& hostFr
     command.payload.clippedByViewport = false;
     command.payload.baseline -= hostFrame.y;
     if (!command.payload.retainedGlyphRun) return;
-    auto shifted = std::make_shared<GlyphRunPaintContract>(*command.payload.retainedGlyphRun);
-    shifted->originX -= hostFrame.x;
-    shifted->baselineY -= hostFrame.y;
-    for (GlyphPaintSpan& glyph : shifted->glyphs) {
-        glyph.x -= hostFrame.x;
-        glyph.y -= hostFrame.y;
-    }
-    command.payload.retainedGlyphRun = std::move(shifted);
+    command.payload.glyphOffsetX -= hostFrame.x;
+    command.payload.glyphOffsetY -= hostFrame.y;
 }
 
 }

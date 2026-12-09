@@ -49,15 +49,6 @@ struct PlatformFontCoverageResult {
     std::string diagnostic;
 };
 
-struct PlatformFontBridgeResult {
-    PlatformFontBridgeRequest request;
-    HarfBuzzFontBlob blob;
-    bool resolved = false;
-    std::string diagnostic;
-
-    bool canShapeWithHarfBuzz() const;
-};
-
 struct PlatformProviderMetadata {
     PlatformFontBridgeKind platform = PlatformFontBridgeKind::Unknown;
     std::string fontProvider;
@@ -76,19 +67,14 @@ struct PlatformProviderMetadata {
     bool valid() const;
 };
 
-using PlatformProviderMetadataCapture = std::function<PlatformProviderMetadata(const PlatformFontBridgeRequest& request)>;
 using PlatformFontBlobProvider = std::function<HarfBuzzFontBlob(const PlatformFontBridgeRequest& request)>;
 using PlatformFontCoverageProvider = std::function<PlatformFontCoverageResult(const PlatformFontCoverageRequest& request)>;
 
 class PlatformFontBridge final {
 public:
     static const char* kindName(PlatformFontBridgeKind kind);
-    static PlatformProviderMetadata captureMetadata(const PlatformFontBridgeRequest& request,
-        const PlatformProviderMetadataCapture& capture = PlatformProviderMetadataCapture());
     static bool isSnapshotCurrent(const PlatformProviderMetadata& metadata, uint64_t currentGeneration);
     static HarfBuzzFontRequest harfBuzzRequest(const PlatformFontBridgeRequest& request);
-    static PlatformFontBridgeResult resolveBlob(const PlatformFontBridgeRequest& request,
-        const PlatformFontBlobProvider& provider = PlatformFontBlobProvider());
     static PlatformFontCoverageResult resolveCoverage(const PlatformFontCoverageRequest& request,
         const PlatformFontCoverageProvider& provider = PlatformFontCoverageProvider());
 };

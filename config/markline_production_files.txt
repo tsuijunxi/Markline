@@ -67,8 +67,6 @@ src/base/core/text/UnicodePositionMap.cpp
 src/base/core/text/UnicodePositionMap.h
 src/base/core/text/UnicodeTextPreparation.cpp
 src/base/core/text/UnicodeTextPreparation.h
-src/base/core/text/CoreTextFontBlobBridge.cpp
-src/base/core/text/CoreTextFontBlobBridge.h
 src/base/core/text/FontFallbackPlan.cpp
 src/base/core/text/FontFallbackPlan.h
 src/base/core/text/FontFallbackRuntime.cpp
@@ -235,6 +233,7 @@ src/base/utils/ColorUtil.h
 src/base/utils/Constants.h
 src/base/utils/Insets.cpp
 src/base/utils/Insets.h
+src/base/utils/CacheKeyFormatting.h
 src/base/utils/StringHash.h
 src/base/utils/TextBoundary.cpp
 src/base/utils/TextBoundary.h

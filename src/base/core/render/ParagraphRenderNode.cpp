@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <sstream>
 #include <utility>
 
 namespace md {
@@ -58,7 +57,7 @@ std::unique_ptr<RenderNode> ParagraphRenderNode::clone() const {
 }
 
 void ParagraphRenderNode::setInlineItems(std::vector<InlineItem> items) {
-    inlineItems_ = std::move(items);
+    inlineItems_ = std::make_shared<const std::vector<InlineItem>>(std::move(items));
     transactionResult_.reset();
     fragmentProjection_.reset();
     projectionStyle_.reset();
@@ -76,7 +75,7 @@ bool ParagraphRenderNode::prepareFragmentProjection(double x, double y, bool all
 }
 
 bool ParagraphRenderNode::requiresTransactionLayout() const {
-    return !inlineItems_.empty();
+    return !inlineItems().empty();
 }
 
 IntrinsicSize ParagraphRenderNode::measure(const MeasureContext& context) {
@@ -88,12 +87,11 @@ IntrinsicSize ParagraphRenderNode::measure(const MeasureContext& context) {
         intrinsicSize_ = IntrinsicSize();
         if (!resolved.paragraphLayoutRuntime) return intrinsicSize_;
         ParagraphLayoutTransactionRequest request;
-        std::ostringstream identity;
-        identity << "render-object/";
-        if (!stableNodeId_.empty()) identity << stableNodeId_;
-        else identity << sourceRange_.start << ':' << sourceRange_.end;
-        request.transactionId = identity.str();
-        request.items = inlineItems_;
+        request.transactionId.reserve(stableNodeId_.size() + 48);
+        request.transactionId.append("render-object/");
+        if (!stableNodeId_.empty()) request.transactionId.append(stableNodeId_);
+        else request.transactionId.append(std::to_string(sourceRange_.start)).append(":").append(std::to_string(sourceRange_.end));
+        request.items = inlineItems();
         request.maxWidth = std::max(1.0, resolved.constraints.maxWidth);
         for (InlineItem& item : request.items) {
             if (!item.isAttachment()) continue;

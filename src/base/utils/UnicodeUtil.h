@@ -35,6 +35,8 @@ struct UnicodeCodePoint {
 };
 
 std::vector<UnicodeCodePoint> decodeUtf8(const std::string& input);
+// Returns the UTF-16 length of one valid scalar, or 0 for empty/multiple/invalid input.
+int singleScalarUtf16Length(const std::string& input);
 std::string normalizeUtf8(const std::string& input, UnicodeNormalizationForm form);
 std::string caseFoldUtf8(const std::string& input);
 bool appendUtf8(int32_t codePoint, std::string& output);

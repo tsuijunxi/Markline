@@ -7,6 +7,7 @@
 //
 
 #include "MLBuildParam.h"
+#include "CacheKeyFormatting.h"
 #include "BuildAccessGuard.h"
 #include "BlockViewport.h"
 #include "ResourceSizeRegistry.h"
@@ -20,6 +21,9 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 #include <thread>
 
 using namespace md;
@@ -305,8 +309,109 @@ static void testRetainedFontFace(const char* fontPath) {
     assert(!adapters::makeHarfBuzzFace(std::make_shared<const std::vector<uint8_t>>(), 0));
 }
 
+
+// Cache identity must distinguish adjacent font-instance values and ignore locale.
+static void testCacheKeyFormatting() {
+    for (const std::string value : {std::string(), std::string("a\\\"|:b"), std::string("a\0b", 3)}) {
+        std::ostringstream expected;
+        expected << std::quoted(value);
+        std::string actual;
+        cachekey::appendQuoted(actual, value);
+        assert(actual == expected.str());
+    }
+    std::string allBytes;
+    for (int byte = 0; byte < 256; ++byte) allBytes.push_back(static_cast<char>(byte));
+    std::ostringstream expected;
+    expected << std::quoted(allBytes);
+    std::string actual;
+    cachekey::appendQuoted(actual, allBytes);
+    assert(actual == expected.str());
+
+    const double values[] = {0.0, -0.0, 1.0, std::nextafter(1.0, 2.0),
+        std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::min(),
+        std::numeric_limits<double>::max(), std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity()};
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
+        std::string key;
+        cachekey::appendDouble(key, values[i]);
+        assert(key.size() == 17);
+        for (size_t j = 0; j < i; ++j) {
+            std::string other;
+            cachekey::appendDouble(other, values[j]);
+            assert(key != other);
+        }
+    }
+
+    HarfBuzzFontRequest first, second;
+    first.familyName = "A|style=0|size=10|lang=B";
+    first.language = "C";
+    second.familyName = "A";
+    second.language = "B|style=0|size=10|lang=C";
+    const auto fixture = HarfBuzzFontBlob::fromBytes("fixture", 0, 1000, {1, 2, 3});
+    assert(HarfBuzzFontHandle::prepare(first, fixture).cacheKey != HarfBuzzFontHandle::prepare(second, fixture).cacheKey);
+    first = second;
+    first.familyName = std::string("font\0tail", 9);
+    second.familyName = "font";
+    assert(HarfBuzzFontHandle::prepare(first, fixture).cacheKey != HarfBuzzFontHandle::prepare(second, fixture).cacheKey);
+    TextShaperOptions oneFeature, twoFeatures;
+    oneFeature.features = {{"liga=1@0:0,kern", true, 0, 1}};
+    twoFeatures.features = {{"liga", true, 0, 0}, {"kern", true, 0, 1}};
+    assert(oneFeature.featurePolicyKey() != twoFeatures.featurePolicyKey());
+
+    HarfBuzzFontRequest request;
+    request.familyName = "test font";
+    request.fontSize = 16;
+    HarfBuzzFontBlob blob = HarfBuzzFontBlob::fromBytes("test font", 0, 1000, {1, 2, 3});
+    HarfBuzzFontLifecycleOptions options;
+    options.variations = {{"wght", 400.0}};
+    const auto original = HarfBuzzFontHandle::prepare(request, blob, options).cacheKey;
+    auto changed = options;
+    changed.variations[0].value = std::nextafter(400.0, 401.0);
+    assert(original != HarfBuzzFontHandle::prepare(request, blob, changed).cacheKey);
+    blob.variations = std::make_shared<const std::vector<FontVariationAxis>>(options.variations);
+    const auto instance = HarfBuzzFontHandle::prepare(request, blob, options).cacheKey;
+    blob.variations = std::make_shared<const std::vector<FontVariationAxis>>(changed.variations);
+    assert(instance != HarfBuzzFontHandle::prepare(request, blob, options).cacheKey);
+    const auto tracked = HarfBuzzFontHandle::prepare(request, blob, options).cacheKey;
+    blob.applyFontTracking = false;
+    assert(tracked != HarfBuzzFontHandle::prepare(request, blob, options).cacheKey);
+
+    struct GroupedNumbers : std::numpunct<char> {
+        char do_decimal_point() const override { return ','; }
+        char do_thousands_sep() const override { return '.'; }
+        std::string do_grouping() const override { return "\3"; }
+    };
+    const auto before = HarfBuzzFontHandle::prepare(request, blob, options).cacheKey;
+    const auto fingerprint = HarfBuzzShapingRequest::computeFontBlobFingerprint(blob);
+    const auto previous = std::locale::global(std::locale(std::locale::classic(), new GroupedNumbers));
+    assert(before == HarfBuzzFontHandle::prepare(request, blob, options).cacheKey);
+    assert(fingerprint == HarfBuzzShapingRequest::computeFontBlobFingerprint(blob));
+    std::locale::global(previous);
+}
+
+static void testSingleScalarMappingWithoutTemporaryDecode() {
+    for (int32_t scalar = 0; scalar <= 0x10ffff; ++scalar) {
+        if (scalar >= 0xd800 && scalar <= 0xdfff) continue;
+        const auto text = encodeUtf8(scalar);
+        const auto result = TextClusterMapping::single(text, {17, 23}, 2);
+        assert(singleScalarUtf16Length(text) == (scalar > 0xffff ? 2 : 1));
+        assert(result.utf8End == text.size() && result.utf16End == size_t(scalar > 0xffff ? 2 : 1));
+        assert(result.scalarEnd == 1 && result.graphemeEnd == 1 && result.glyphEnd == 2);
+        assert(result.sourceRange.start == 17 && result.sourceRange.end == 23);
+    }
+    const std::vector<std::string> complex = {"", "ab", std::string("a\0b", 3), u8"e\u0301", u8"👩‍💻", u8"🇨🇳", u8"क्ष", std::string("\xff",1), std::string("\xc0\x80",2), std::string("\xed\xa0\x80",3), std::string("\xf4\x90\x80\x80",4), std::string("\xf0\x9f",2)};
+    for (const auto& text : complex) {
+        assert(singleScalarUtf16Length(text) == 0);
+        const auto result = TextClusterMapping::single(text, {17, 23}, 2);
+        const auto expected = UnicodePositionMap::build(text).platformRangeForUtf8({0, int(text.size())});
+        assert(result.utf16End == expected.iosUtf16End && result.scalarEnd == expected.scalarEnd && result.graphemeEnd == expected.graphemeEnd);
+    }
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
+    testSingleScalarMappingWithoutTemporaryDecode();
+    testCacheKeyFormatting();
     testBuildAccessGuard();
     testResourceCache();
     testProductionContract(argv[1]);

@@ -34,8 +34,10 @@ struct ParagraphFragmentIssue {
     SourceRange sourceRange;
 };
 
+constexpr uint32_t kParagraphFragmentSchemaVersion = 1;
+
 struct ParagraphFragmentProjection {
-    std::string schemaVersion = "markline.paragraph-fragment.v1";
+    uint32_t schemaVersion = kParagraphFragmentSchemaVersion;
     uint64_t fontGeneration = 0;
     uint64_t documentGeneration = 0;
     GenerationObserverNotification providerRolloverReceipt;

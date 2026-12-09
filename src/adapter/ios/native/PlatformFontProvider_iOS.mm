@@ -7,8 +7,10 @@
 //
 
 #include "PlatformFontProvider_iOS.h"
+#include "CacheKeyFormatting.h"
 #include "GenerationObserverRegistry.h"
 #include "Font.h"
+#include "MLValueBridge.h"
 #include "HarfBuzz.h"
 
 #include <CoreText/CoreText.h>
@@ -20,12 +22,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <iomanip>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <sstream>
 #include <vector>
 
 @interface MarklineSharedFontData : NSObject {
@@ -373,7 +373,7 @@ public:
             }
         }
         result.diagnostic = result.covered ? "CoreText concrete font resolved" : "CoreText cmap miss";
-        NSString *resolvedName = result.resolvedFamilyName.empty() ? @"" : [NSString stringWithUTF8String:result.resolvedFamilyName.c_str()];
+        NSString *resolvedName = result.resolvedFamilyName.empty() ? @"" : MLValueBridge::string(result.resolvedFamilyName);
         [fontCoverageCache_ setObject:(resolvedName ?: @"") forKey:key];
         fontDiagnostics_.coverageEvaluated();
         CFRelease(font);
@@ -445,9 +445,8 @@ public:
         } else if (resolved.name.empty() || resolved.name == "System" || resolved.name == "SystemFallback") {
             base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, nullptr);
         } else {
-            const char *canonicalName = resolved.name == "Apple Color Emoji" ? "AppleColorEmoji"
-                : resolved.name == "Menlo" ? "Menlo-Regular" : resolved.name.c_str();
-            NSString *name = [NSString stringWithUTF8String:canonicalName];
+            NSString *name = resolved.name == "Apple Color Emoji" ? @"AppleColorEmoji"
+                : resolved.name == "Menlo" ? @"Menlo-Regular" : MLValueBridge::string(resolved.name);
             base = CTFontCreateWithName((__bridge CFStringRef)name, size, nullptr);
         }
         if (!base) return nullptr;
@@ -472,8 +471,8 @@ public:
 
     CTFontRef createShapingFont(const std::string& stableFontId, CGFloat size, uint64_t fontGeneration) const {
         if (stableFontId.empty() || fontGeneration != generation()) return nullptr;
-        NSString *key = [NSString stringWithUTF8String:stableFontId.c_str()];
-        if (!key) return nullptr;
+        NSString *key = MLValueBridge::string(stableFontId);
+        if (key.length == 0) return nullptr;
         CTFontDescriptorRef descriptor = nullptr;
         {
             std::lock_guard<std::mutex> lock(shapingFontsMutex_);
@@ -585,11 +584,15 @@ private:
     }
 
     static std::string resolvedFontIdentity(CTFontRef font) {
-        std::string identity = postScriptName(font);
+        std::string identity;
+        cachekey::appendField(identity, postScriptName(font));
         CFTypeRef attribute = CTFontCopyAttribute(font, kCTFontURLAttribute);
         if (attribute && CFGetTypeID(attribute) == CFURLGetTypeID()) {
             const std::string url = utf8String(CFURLGetString(static_cast<CFURLRef>(attribute)));
-            if (!url.empty()) identity += "|url=" + url;
+            if (!url.empty()) {
+                identity.append("|url=");
+                cachekey::appendField(identity, url);
+            }
         }
         if (attribute) CFRelease(attribute);
 
@@ -598,17 +601,18 @@ private:
             hash ^= static_cast<uint64_t>(byte);
             hash *= 1099511628211ull;
         }
-        std::ostringstream out;
-        out << std::hex << std::setw(16) << std::setfill('0') << hash;
-        return out.str();
+        std::string token;
+        token.reserve(16);
+        cachekey::appendHex(token, hash, 16);
+        return token;
     }
 
     std::string retainResolvedFont(CTFontRef font) {
         const std::string name = postScriptName(font);
         if (name.empty()) return {};
         const std::string token = "CoreTextResolved/" + name + "/" + resolvedFontIdentity(font);
-        NSString *key = [NSString stringWithUTF8String:token.c_str()];
-        if (!key) return {};
+        NSString *key = MLValueBridge::string(token);
+        if (key.length == 0) return {};
 
         std::lock_guard<std::mutex> lock(resolvedFontsMutex_);
         if (![resolvedFontDescriptors_ objectForKey:key]) {
@@ -622,8 +626,8 @@ private:
 
     CTFontRef createRetainedResolvedFont(const std::string& token, CGFloat size) const {
         if (token.rfind("CoreTextResolved/", 0) != 0) return nullptr;
-        NSString *key = [NSString stringWithUTF8String:token.c_str()];
-        if (!key) return nullptr;
+        NSString *key = MLValueBridge::string(token);
+        if (key.length == 0) return nullptr;
 
         CTFontDescriptorRef descriptor = nullptr;
         {
@@ -641,7 +645,7 @@ private:
 
     void retainShapingFont(const std::string& stableFontId, CTFontRef font) {
         if (stableFontId.empty() || !font) return;
-        NSString *key = [NSString stringWithUTF8String:stableFontId.c_str()];
+        NSString *key = MLValueBridge::string(stableFontId);
         if (!key) return;
         std::lock_guard<std::mutex> lock(shapingFontsMutex_);
         if ([shapingFontDescriptors_ objectForKey:key]) return;
@@ -706,17 +710,6 @@ CTFontRef PlatformFontProvider::createFont(const std::string& familyName, int fo
     request.fontStyle = fontStyle;
     request.fontSize = fontSize;
     return PlatformFontRuntime::shared().createFont(request);
-}
-
-PlatformProviderMetadata PlatformFontProvider::metadata(const CoreTextFontBlobRequest& request) {
-    PlatformProviderMetadata metadata = CoreTextFontBlobBridge::metadata(request);
-    metadata.deviceIdentity = UIDevice.currentDevice.model.UTF8String ? UIDevice.currentDevice.model.UTF8String : "ios-unknown-device";
-    metadata.fontCatalogFingerprint = "ios-font-catalog|generation=" + std::to_string(currentGeneration()) + "|font=" + metadata.fontEnvironmentId;
-    metadata.fontCatalogSnapshotGeneration = currentGeneration();
-    metadata.fontCatalogSnapshotDigest = "ios-font-catalog-snapshot|" + metadata.fontCatalogFingerprint;
-    metadata.captureSource = "runtime-provider-capture:iOSPlatformFontProvider";
-    metadata.capturedAtRuntime = !request.platformFontId.empty() && metadata.fontCatalogSnapshotGeneration == currentGeneration();
-    return metadata;
 }
 
 PlatformFontBlobProvider PlatformFontProvider::blobProvider() {

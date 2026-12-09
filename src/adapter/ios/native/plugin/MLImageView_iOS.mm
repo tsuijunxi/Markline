@@ -10,6 +10,7 @@
 #include "ImageSyntaxNode_iOS.h"
 #include "MarklineParam.h"
 #include "SyntaxNode.h"
+#include "MLValueBridge.h"
 #include "ResourceSizeRegistry.h"
 
 NSNotificationName const MarklineImageIntrinsicSizeDidChangeNotification = @"MarklineImageIntrinsicSizeDidChangeNotification";
@@ -33,7 +34,7 @@ typedef NS_ENUM(NSUInteger, ImageLoadState) { ImageLoadStateLoading, ImageLoadSt
     
 }
 
-- (NSString *)sourceURL { return [NSString stringWithUTF8String:_imageData->src.c_str()] ?: @""; }
+- (NSString *)sourceURL { return md::MLValueBridge::string(_imageData->src) ?: @""; }
 
 - (void)notifyReadingStateChanged {
     if (self.window) UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
@@ -86,7 +87,7 @@ typedef NS_ENUM(NSUInteger, ImageLoadState) { ImageLoadStateLoading, ImageLoadSt
     self.stateLabel.numberOfLines = 2;
     self.stateLabel.font = [UIFont systemFontOfSize:fontSize];
     self.stateLabel.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
-    self.stateLabel.text = [NSString stringWithUTF8String:_imageData->alt.c_str()];
+    self.stateLabel.text = md::MLValueBridge::string(_imageData->alt);
     [self addSubview:self.stateLabel];
 
     self.activityIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
@@ -123,7 +124,7 @@ typedef NS_ENUM(NSUInteger, ImageLoadState) { ImageLoadStateLoading, ImageLoadSt
     [self notifyReadingStateChanged];
     const BOOL changed = md::ResourceSizeRegistry::shared().publish(_imageData->src, {image.size.width, image.size.height, 0.0});
     if (changed) {
-        NSString *resource = [NSString stringWithUTF8String:_imageData->src.c_str()] ?: @"";
+        NSString *resource = md::MLValueBridge::string(_imageData->src) ?: @"";
         [NSNotificationCenter.defaultCenter postNotificationName:MarklineImageIntrinsicSizeDidChangeNotification object:resource];
     }
 }

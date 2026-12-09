@@ -10,6 +10,7 @@
 #include "HarfBuzzGlyphRunProduction.h"
 #include "HarfBuzz.h"
 #include "Font.h"
+#include "CacheKeyFormatting.h"
 
 #include "DiagnosticTimer.h"
 
@@ -52,10 +53,14 @@ void joinLatinSpaceRuns(std::vector<FontFallbackRun>& runs, const std::string& t
 
 std::string blobKey(const PlatformFontBridgeRequest& request) {
     std::string key;
-    key.reserve(request.familyName.size() + request.language.size() + request.platformFontId.size() + 96);
-    key.append(PlatformFontBridge::kindName(request.kind)).append("|").append(request.familyName);
+    key.reserve(request.familyName.size() + request.language.size() + request.platformFontId.size() + 128);
+    key.append(PlatformFontBridge::kindName(request.kind)).push_back('|');
+    cachekey::appendField(key, request.familyName);
     key.append("|style=").append(std::to_string(request.fontStyle)).append("|size=").append(std::to_string(request.fontSize));
-    key.append("|lang=").append(request.language).append("|id=").append(request.platformFontId);
+    key.append("|lang=");
+    cachekey::appendField(key, request.language);
+    key.append("|id=");
+    cachekey::appendField(key, request.platformFontId);
     key.append("|generation=").append(std::to_string(request.fontGeneration));
     return key;
 }
@@ -68,19 +73,26 @@ bool sameCoverageFont(const PlatformFontBridgeRequest& left, const PlatformFontB
 
 std::string shapingKey(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontRequest& fontRequest, const HarfBuzzAdapterOptions& adapterOptions) {
     std::string key;
-    key.reserve(text.size() + options.fontName.size() + fontRequest.familyName.size() + 192);
-    key.append("text=").append(text);
-    key.append("|family=").append(options.fontName);
+    key.reserve(text.size() + options.fontName.size() + fontRequest.familyName.size() + options.language.size() + fontRequest.language.size() + adapterOptions.script.size() + options.features.size() * 40 + 256);
+    key.append("text=");
+    cachekey::appendField(key, text);
+    key.append("|family=");
+    cachekey::appendField(key, options.fontName);
     key.append("|style=").append(std::to_string(options.fontStyle));
     key.append("|size=").append(std::to_string(options.fontSize));
-    key.append("|lang=").append(options.language);
+    key.append("|lang=");
+    cachekey::appendField(key, options.language);
     key.append("|direction=").append(std::to_string(static_cast<int>(options.direction)));
-    key.append("|features=").append(options.featurePolicyKey());
-    key.append("|script=").append(adapterOptions.script);
-    key.append("|font=").append(fontRequest.familyName);
+    key.append("|features=");
+    cachekey::appendField(key, options.featurePolicyKey());
+    key.append("|script=");
+    cachekey::appendField(key, adapterOptions.script);
+    key.append("|font=");
+    cachekey::appendField(key, fontRequest.familyName);
     key.append("|font-style=").append(std::to_string(fontRequest.fontStyle));
     key.append("|font-size=").append(std::to_string(fontRequest.fontSize));
-    key.append("|font-lang=").append(fontRequest.language);
+    key.append("|font-lang=");
+    cachekey::appendField(key, fontRequest.language);
     key.append("|generation=").append(std::to_string(adapterOptions.fontGeneration));
     return key;
 }
@@ -104,15 +116,19 @@ void remapSourceRanges(ShapedTextRun& run, SourceRange targetRange) {
 
 std::string fallbackPlanKey(const std::string& text, const FontFallbackOptions& options, uint64_t fontGeneration, const std::string& language, PlatformFontBridgeKind platform) {
     std::string key;
-    key.reserve(text.size() + options.primaryFont.familyName.size() + options.fallbackFont.familyName.size() + options.emojiFont.familyName.size() + language.size() + 128);
-    key.append("text=").append(text);
+    key.reserve(text.size() + options.primaryFont.familyName.size() + options.fallbackFont.familyName.size() + options.emojiFont.familyName.size() + language.size() + 160);
+    key.append("text=");
+    cachekey::appendField(key, text);
     const auto appendFont = [&key](const char* prefix, const FontFallbackCandidate& font) {
-        key.append(prefix).append(font.familyName).append(":").append(std::to_string(font.fontStyle)).append(":").append(std::to_string(font.fontSize));
+        key.append(prefix);
+        cachekey::appendField(key, font.familyName);
+        key.append(":").append(std::to_string(font.fontStyle)).append(":").append(std::to_string(font.fontSize));
     };
     appendFont("|primary=", options.primaryFont);
     appendFont("|fallback=", options.fallbackFont);
     appendFont("|emoji=", options.emojiFont);
-    key.append("|generation=").append(std::to_string(fontGeneration)).append("|language=").append(language);
+    key.append("|generation=").append(std::to_string(fontGeneration)).append("|language=");
+    cachekey::appendField(key, language);
     key.append("|platform=").append(std::to_string(static_cast<int>(platform)));
     return key;
 }
@@ -181,12 +197,12 @@ HarfBuzzAdapterResult FontFallbackRuntime::shapeCached(const std::string& text, 
     relativeOptions.sourceRange = SourceRange{0, static_cast<int>(text.size())};
     auto validated = HarfBuzzGlyphRunProductionContract::shape(text, options, fontRequest, provider, relativeOptions);
     HarfBuzzAdapterResult shaped = std::move(validated.adapterResult);
+    // The request is rebuilt below for the caller's source range. Discard it
+    // before copying the cache payload, not after copying its text/features.
+    shaped.request = HarfBuzzShapingRequest();
     const size_t cost = cacheBytes(shaped);
     auto retained = cacheOptions.maxShapingCacheEntries && cost <= cacheOptions.maxShapingCacheBytes
         ? std::make_shared<HarfBuzzAdapterResult>(shaped) : nullptr;
-    // Every hit reconstructs the request for its current source range/options.
-    // Keeping the old request duplicates text/features and copies dead data on hits.
-    if (retained) retained->request = HarfBuzzShapingRequest();
     const size_t retainedCost = retained ? cacheBytes(*retained) : cost;
     {
         std::lock_guard<std::mutex> lock(mutex_);

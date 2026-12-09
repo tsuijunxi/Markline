@@ -12,7 +12,6 @@
 #include "SyntaxNodeCode.h"
 
 #include <algorithm>
-#include <sstream>
 #include <utility>
 
 namespace md {
@@ -126,9 +125,10 @@ void SyntaxNode::finalizeSubtreeIdentity(const std::string& path, size_t stableC
         stableNodeId_ = explicitId->second;
         return;
     }
-    std::ostringstream out;
-    out << "ast/" << path << "/" << static_cast<int>(getNodeCode()) << "/" << mSourceRange.start << ":" << mSourceRange.end;
-    stableNodeId_ = out.str();
+    stableNodeId_.clear();
+    stableNodeId_.reserve(path.size() + 48);
+    stableNodeId_.append("ast/").append(path).append("/").append(std::to_string(static_cast<int>(getNodeCode())));
+    stableNodeId_.append("/").append(std::to_string(mSourceRange.start)).append(":").append(std::to_string(mSourceRange.end));
 }
 
 void SyntaxNode::shiftSourceRanges(int offset) {

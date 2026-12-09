@@ -17,7 +17,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <sstream>
 #include <utility>
 
 namespace md {
@@ -31,7 +30,8 @@ bool finiteRect(const FrameRect& rect) {
 bool hasValidGeometry(const FrameRenderCommand& command) {
     const FrameRenderPayload& payload = command.payload;
     if (!finiteRect(payload.rect) || !finiteRect(payload.visibleRect) || !finiteRect(payload.contentRect) || !std::isfinite(payload.baseline) ||
-        !std::isfinite(payload.fontSize) || !std::isfinite(payload.borderWidth)) return false;
+        !std::isfinite(payload.fontSize) || !std::isfinite(payload.borderWidth) ||
+        !std::isfinite(payload.glyphOffsetX) || !std::isfinite(payload.glyphOffsetY)) return false;
     return !payload.hasResourceSizing || payload.resourceSizing.placeholderSize.isValid();
 }
 
@@ -80,7 +80,7 @@ bool samePaint(const FrameRenderCommand& left, const FrameRenderCommand& right) 
         a.hasTablePaintPayload != b.hasTablePaintPayload || a.tableBackgroundRGBA != b.tableBackgroundRGBA || a.tableBorderRGBA != b.tableBorderRGBA ||
         !sameColor(a.tableBorderColor, b.tableBorderColor) || a.stableFontId != b.stableFontId || a.glyphSchemaVersion != b.glyphSchemaVersion ||
         a.fontGeneration != b.fontGeneration || a.providerRolloverGeneration != b.providerRolloverGeneration || a.providerRolloverSequence != b.providerRolloverSequence ||
-        a.containsColorGlyphs != b.containsColorGlyphs || a.platformView != b.platformView || a.textRuns.size() != b.textRuns.size() ||
+        a.containsColorGlyphs != b.containsColorGlyphs || a.glyphOffsetX != b.glyphOffsetX || a.glyphOffsetY != b.glyphOffsetY || a.platformView != b.platformView || a.textRuns.size() != b.textRuns.size() ||
         !sameGlyphs(a.retainedGlyphRun, b.retainedGlyphRun)) return false;
     for (size_t index = 0; index < a.textRuns.size(); ++index) {
         const FrameRenderTextRun& x = a.textRuns[index];
@@ -295,7 +295,7 @@ RenderPlanViewportResult RenderPlan::viewportResult(double viewportWidth, double
 }
 
 bool FrameRenderPayload::hasRetainedGlyphPayload() const {
-    return glyphSchemaVersion == "markline.glyph-paint-command.v1" && retainedGlyphRun && !retainedGlyphRun->empty() && fontGeneration > 0;
+    return glyphSchemaVersion == kGlyphPaintSchemaVersion && retainedGlyphRun && !retainedGlyphRun->empty() && fontGeneration > 0;
 }
 
 bool FrameRenderCommand::canRenderDirectly() const {
@@ -321,12 +321,13 @@ bool FrameRenderCommand::canRenderDirectly() const {
 std::string RenderCommandFactory::resourceId(const FrameRenderItem& item) {
     if (!item.imageResourceId.empty()) return item.imageResourceId;
     if (!item.url.empty()) return item.url;
-    std::ostringstream out;
-    out << "frame:" << item.id;
+    std::string id;
+    id.reserve(72);
+    id.append("frame:").append(std::to_string(item.id));
     if (item.sourceRange.isValid()) {
-        out << ":" << item.sourceRange.start << ":" << item.sourceRange.end;
+        id.append(":").append(std::to_string(item.sourceRange.start)).append(":").append(std::to_string(item.sourceRange.end));
     }
-    return out.str();
+    return id;
 }
 
 ResourceSizingRequest RenderCommandFactory::resourceSizing(const FrameRenderItem& item) {

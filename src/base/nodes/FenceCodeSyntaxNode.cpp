@@ -16,12 +16,14 @@ std::shared_ptr<SpecNode> FenceCodeSyntaxNode::buildSpecNode() {
     const auto language = mAttributes.find("language");
     int sourceOffset = -1;
     size_t textBytes = 0;
+    std::string source;
     bool linear = true;
     std::vector<SourceRange> textSourceRanges;
     for (const auto& child : mChildren) {
         if (!child) continue;
         const std::string text = child->getRawContent();
         if (text.empty()) continue;
+        source.append(text);
         const SourceRange range = child->getSourceRange();
         if (sourceOffset < 0 && range.isValid()) sourceOffset = range.start;
         const bool childLinear = range.isValid() && !child->textSourceIsAtomic() && range.end - range.start == static_cast<int>(text.size());
@@ -43,7 +45,7 @@ std::shared_ptr<SpecNode> FenceCodeSyntaxNode::buildSpecNode() {
         else if (edge >= 0) *range = {edge, edge};
     }
     std::shared_ptr<CodeBlockSpecNode> code = std::make_shared<CodeBlockSpecNode>(
-        getRawContent(),
+        std::move(source),
         language == mAttributes.end() ? std::string() : language->second,
         sourceOffset,
         std::move(textSourceRanges));

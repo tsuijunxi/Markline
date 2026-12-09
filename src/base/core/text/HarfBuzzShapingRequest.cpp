@@ -7,11 +7,10 @@
 //
 
 #include "HarfBuzzShapingRequest.h"
+#include "CacheKeyFormatting.h"
 #include "diagnostics/DiagnosticConfig.h"
 
 #include <algorithm>
-#include <iomanip>
-#include <sstream>
 #include <utility>
 
 namespace md {
@@ -24,12 +23,6 @@ uint64_t fnv1a(const uint8_t* data, size_t size) {
         hash *= 1099511628211ull;
     }
     return hash;
-}
-
-std::string hex64(uint64_t value) {
-    std::ostringstream out;
-    out << std::hex << std::setw(16) << std::setfill('0') << value;
-    return out.str();
 }
 
 std::vector<OpenTypeFeature> sortedFeatures(std::vector<OpenTypeFeature> features) {
@@ -87,15 +80,25 @@ bool HarfBuzzShapingRequest::canShape() const {
 std::string HarfBuzzShapingRequest::computeFontBlobFingerprint(const HarfBuzzFontBlob& blob) {
     if (!blob.isValid()) return std::string();
     if (!blob.fingerprint.empty()) return blob.fingerprint;
-    std::ostringstream out;
-    out << blob.familyName << "|style=" << blob.fontStyle << "|upem=" << blob.unitsPerEm << "|bytes=" << blob.byteSize()
-        << "|fnv64=" << hex64(fnv1a(blob.bytes(), blob.byteSize()));
+    std::string key;
+    key.reserve(blob.familyName.size() + 144 + (blob.variations ? blob.variations->size() * 32 : 0));
+    cachekey::appendField(key, blob.familyName);
+    key.append("|style=").append(std::to_string(blob.fontStyle));
+    key.append("|upem=").append(std::to_string(blob.unitsPerEm)).append("|bytes=").append(std::to_string(blob.byteSize()));
+    key.append("|fnv64=");
+    cachekey::appendHex(key, fnv1a(blob.bytes(), blob.byteSize()), 16);
     if (blob.horizontalAdvances) {
-        out << "|metrics=" << hex64(fnv1a(reinterpret_cast<const uint8_t*>(blob.horizontalAdvances->data()), blob.horizontalAdvances->size() * sizeof(double)));
+        key.append("|metrics=");
+        cachekey::appendHex(key, fnv1a(reinterpret_cast<const uint8_t*>(blob.horizontalAdvances->data()), blob.horizontalAdvances->size() * sizeof(double)), 16);
     }
-    out << std::setprecision(17) << "|tracking=" << blob.applyFontTracking;
-    if (blob.variations) for (const auto& axis : *blob.variations) out << "|var=" << axis.tag << ':' << axis.value;
-    return out.str();
+    key.append("|tracking=").push_back(blob.applyFontTracking ? '1' : '0');
+    if (blob.variations) for (const auto& axis : *blob.variations) {
+        key.append("|var=");
+        cachekey::appendField(key, axis.tag);
+        key.push_back(':');
+        cachekey::appendDouble(key, axis.value);
+    }
+    return key;
 }
 
 HarfBuzzShapingRequest HarfBuzzShapingRequest::build(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontHandle& fontHandle,

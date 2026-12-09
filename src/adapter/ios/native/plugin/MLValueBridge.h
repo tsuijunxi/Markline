@@ -8,7 +8,7 @@
 
 #pragma once
 
-#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #include <map>
 #include <string>
 #include "Color_iOS.h"

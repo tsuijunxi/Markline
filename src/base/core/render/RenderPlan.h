@@ -79,7 +79,10 @@ struct FrameRenderPayload {
     std::shared_ptr<Color> tableBorderColor;
     bool tableStickyRow = false;
     bool tableStickyColumn = false;
-    std::string glyphSchemaVersion;
+    // Offset from immutable retained glyph coordinates into this plan's space.
+    double glyphOffsetX = 0.0;
+    double glyphOffsetY = 0.0;
+    uint32_t glyphSchemaVersion = 0;
     std::string stableFontId;
     uint64_t fontGeneration = 0;
     uint64_t providerRolloverGeneration = 0;

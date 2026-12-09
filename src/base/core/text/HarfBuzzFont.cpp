@@ -7,22 +7,36 @@
 //
 
 #include "HarfBuzzFont.h"
-
-#include <sstream>
-#include <iomanip>
+#include "CacheKeyFormatting.h"
 
 namespace md {
 namespace {
 
-std::string fontCacheKey(const HarfBuzzFontRequest& request, const HarfBuzzFontLifecycleOptions& options) {
-    std::ostringstream out;
-    out << std::setprecision(17);
-    out << request.familyName << "|style=" << request.fontStyle << "|size=" << request.fontSize << "|lang=" << request.language << "|face=" << options.faceIndex
-        << "|scale=" << options.xScale << "x" << options.yScale;
+std::string fontCacheKey(const HarfBuzzFontRequest& request, const HarfBuzzFontLifecycleOptions& options, const HarfBuzzFontBlob& blob) {
+    std::string key;
+    key.reserve(request.familyName.size() + request.language.size() + 160 + options.variations.size() * 32 + (blob.variations ? blob.variations->size() * 32 : 0));
+    cachekey::appendField(key, request.familyName);
+    key.append("|style=").append(std::to_string(request.fontStyle));
+    key.append("|size=").append(std::to_string(request.fontSize)).append("|lang=");
+    cachekey::appendField(key, request.language);
+    key.append("|face=").append(std::to_string(options.faceIndex));
+    key.append("|scale=").append(std::to_string(options.xScale)).append("x").append(std::to_string(options.yScale));
     for (const auto& axis : options.variations) {
-        out << "|var=" << axis.tag << ":" << axis.value;
+        key.append("|var=");
+        cachekey::appendField(key, axis.tag);
+        key.push_back(':');
+        cachekey::appendDouble(key, axis.value);
     }
-    return out.str();
+    if (blob.variations || !blob.applyFontTracking) {
+        key.append("|tracking=").push_back(blob.applyFontTracking ? '1' : '0');
+        if (blob.variations) for (const auto& axis : *blob.variations) {
+            key.append("|instance=");
+            cachekey::appendField(key, axis.tag);
+            key.push_back(':');
+            cachekey::appendDouble(key, axis.value);
+        }
+    }
+    return key;
 }
 
 }
@@ -53,13 +67,7 @@ HarfBuzzFontHandle HarfBuzzFontHandle::prepare(const HarfBuzzFontRequest& reques
     handle.blob = blob;
     handle.options = options;
     handle.options.faceIndex = blob.faceIndex;
-    handle.cacheKey = fontCacheKey(request, handle.options);
-    if (blob.variations || !blob.applyFontTracking) {
-        std::ostringstream instance;
-        instance << std::setprecision(17) << "|tracking=" << blob.applyFontTracking;
-        if (blob.variations) for (const auto& axis : *blob.variations) instance << "|instance=" << axis.tag << ':' << axis.value;
-        handle.cacheKey += instance.str();
-    }
+    handle.cacheKey = fontCacheKey(request, handle.options, blob);
     handle.diagnostic = blob.isValid() ? "font handle ready" : "font blob unavailable";
     return handle;
 }

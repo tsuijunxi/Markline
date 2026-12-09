@@ -443,14 +443,13 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
         }
         case MD_BLOCK_TH: {
             MD_BLOCK_TD_DETAIL *info = (MD_BLOCK_TD_DETAIL *)detail;
-            MD_ALIGN align = info->align;
-            node = std::make_shared<ThSyntaxNode>("th", std::map<std::string, std::string>{{"align", std::to_string(align)}});
+            const Align align = info->align == MD_ALIGN_CENTER ? Align::Center : info->align == MD_ALIGN_RIGHT ? Align::Right : Align::Left;
+            node = std::make_shared<ThSyntaxNode>(align);
             break;
         }
         case MD_BLOCK_TD: {
-            MD_BLOCK_TD_DETAIL *info = (MD_BLOCK_TD_DETAIL *)detail;
-            MD_ALIGN align = info->align;
-            node = std::make_shared<TdSyntaxNode>("td", std::map<std::string, std::string>{{"align", std::to_string(align)}});
+            // Body cells use the column alignment already stored by their header.
+            node = std::make_shared<TdSyntaxNode>("td");
             break;
         }
         default:

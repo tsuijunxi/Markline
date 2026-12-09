@@ -1,4 +1,5 @@
 #include "AndroidFontRunProvider.h"
+#include "AndroidTypefaceBlobBridge.h"
 #include "GlyphRunPaint.h"
 #include "HarfBuzzTextShaper.h"
 #include "Font.h"
@@ -6,6 +7,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
