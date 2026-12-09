@@ -8,6 +8,8 @@ install! "cocoapods", :deterministic_uuids => false
 platform :ios, '15.0'
 
 target 'Markline_Example' do
+  # Comparison-only dependency; not part of the Markline SDK.
+  pod 'YYText', '1.0.7'
   pod 'Markline', :path => '../../', :subspecs => ['Core', 'Extension', 'TextEngine']
   target 'Markline_Tests' do
     # The hosted test bundle resolves Markline symbols from TEST_HOST. Linking the
@@ -19,6 +21,12 @@ end
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     target.build_configurations.each do |config|
+      # YYText1.0.7 has a legacy chained comparison diagnosed as an error by
+      # newer Clang. Keep upstream code unchanged; scope the downgrade to YYText.
+      if target.name == 'YYText'
+        flags = config.build_settings['OTHER_CFLAGS'] || '$(inherited)'
+        config.build_settings['OTHER_CFLAGS'] = [flags, '-Wno-error=parentheses'].flatten
+      end
       minimum = Gem::Version.new('15.0')
       current = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
       if current.nil? || Gem::Version.new(current) < minimum

@@ -10,6 +10,7 @@
 #import "MLDetailViewController.h"
 #import "MLPerformanceViewController.h"
 #import "MLChatViewController.h"
+#import "MLTextBenchmarkViewController.h"
 #import <Markline/Markline.h>
 #include <string>
 
@@ -20,12 +21,22 @@
 
 @implementation MLViewController
 
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    static BOOL benchmarkStarted = NO;
+    if (@available(iOS 16.0, *)) {
+        if (!benchmarkStarted && [NSProcessInfo.processInfo.arguments containsObject:@"--markline-text-benchmark"]) {
+            benchmarkStarted = YES;
+            [self.navigationController pushViewController:[MLTextBenchmarkViewController new] animated:NO];
+        }
+    }
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Markline Demo (Objective-C)";
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"UITableViewCell"];
-    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试"].mutableCopy;
+    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试", @"文字性能对比（三个口径）"].mutableCopy;
     
 }
 
@@ -80,6 +91,12 @@
             vc.plistName = @"markline_production_gallery.plist";
             vc.combinesSamples = YES;
             [self.navigationController pushViewController:vc animated:YES];
+            break;
+        }
+        case 5: {
+            if (@available(iOS 16.0, *)) {
+                [self.navigationController pushViewController:[MLTextBenchmarkViewController new] animated:YES];
+            }
             break;
         }
         default:

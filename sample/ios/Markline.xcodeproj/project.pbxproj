@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C01208010000000000000001 /* MLTextBenchmarkViewController.mm in Sources */ = {isa = PBXBuildFile; fileRef = C01208010000000000000002 /* MLTextBenchmarkViewController.mm */; };
 		6003F58E195388D20070C39A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58D195388D20070C39A /* Foundation.framework */; };
 		6003F590195388D20070C39A /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58F195388D20070C39A /* CoreGraphics.framework */; };
 		6003F592195388D20070C39A /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F591195388D20070C39A /* UIKit.framework */; };
@@ -53,6 +54,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		C01208010000000000000002 /* MLTextBenchmarkViewController.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLTextBenchmarkViewController.mm; sourceTree = "<group>"; };
+		C01208010000000000000003 /* MLTextBenchmarkViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLTextBenchmarkViewController.h; sourceTree = "<group>"; };
 		00B4030488902E015798D4EA /* Pods-Markline_Example-Markline_Tests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Example-Markline_Tests.release.xcconfig"; path = "Target Support Files/Pods-Markline_Example-Markline_Tests/Pods-Markline_Example-Markline_Tests.release.xcconfig"; sourceTree = "<group>"; };
 		00ED99011E428C32A89944B2 /* MLChatViewController.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MLChatViewController.m; sourceTree = "<group>"; };
 		27B8FDF98D9901B353FAD2BA /* Pods-Markline_Example.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Example.debug.xcconfig"; path = "Target Support Files/Pods-Markline_Example/Pods-Markline_Example.debug.xcconfig"; sourceTree = "<group>"; };
@@ -188,6 +191,8 @@
 				873B8AEA1B1F5CCA007FD442 /* Main.storyboard */,
 				6003F5A5195388D20070C39A /* MLViewController.h */,
 				6003F5A6195388D20070C39A /* MLViewController.mm */,
+				C01208010000000000000002 /* MLTextBenchmarkViewController.mm */,
+				C01208010000000000000003 /* MLTextBenchmarkViewController.h */,
 				91E65F7D29C6089700F3B92B /* MLTableViewCell.h */,
 				91E65F7E29C6089700F3B92B /* MLTableViewCell.mm */,
 				91E65F8029C609A300F3B92B /* MLDetailViewController.h */,
@@ -449,6 +454,7 @@
 				6003F59E195388D20070C39A /* MLAppDelegate.m in Sources */,
 				C01102010000000000000001 /* MLSceneDelegate.m in Sources */,
 				6003F5A7195388D20070C39A /* MLViewController.mm in Sources */,
+				C01208010000000000000001 /* MLTextBenchmarkViewController.mm in Sources */,
 				6003F59A195388D20070C39A /* main.m in Sources */,
 				A6AB017BE386E113A3B68AF8 /* MLChatViewController.m in Sources */,
 			);

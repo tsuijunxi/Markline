@@ -13797,7 +13797,7 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
 - (void)testSampleMenuContainsOnlyTheRetainedDemos {
     MLViewController *controller = [MLViewController new];
     [controller loadViewIfNeeded];
-    NSArray<NSString *> *titles = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试"];
+    NSArray<NSString *> *titles = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试", @"文字性能对比（三个口径）"];
     XCTAssertEqual([controller tableView:controller.tableView numberOfRowsInSection:0], titles.count);
     for (NSUInteger row = 0; row < titles.count; ++row) {
         UITableViewCell *cell = [controller tableView:controller.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
