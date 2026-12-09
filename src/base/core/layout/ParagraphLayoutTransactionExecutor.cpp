@@ -230,6 +230,10 @@ double unitAdvance(const TransactionClusterUnit& unit) {
     return std::max(0.0, unit.item.width);
 }
 
+bool isBreakableSpace(const TransactionClusterUnit& unit) {
+    return unit.allowBreakAfter && !unit.item.semantics().style.code && (unit.item.text == " " || unit.item.text == "\t");
+}
+
 void resolveTabAdvance(TransactionClusterUnit& unit, double x, double tabWidth) {
     if (tabWidth > 0.0 && unit.item.type == InlineItemType::Glue && unit.item.text == "\t") {
         const double remainder = std::fmod(std::max(0.0, x), tabWidth);
@@ -280,9 +284,13 @@ TextVerticalMetrics unitVerticalMetrics(const TransactionClusterUnit& unit, doub
     return VerticalMetricsResolver::fallback(requestedHeight);
 }
 
-void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClusterUnit*>&& units, double lineHeight, double maxWidth, Align align, const ParagraphBidiContext& context, size_t count = std::numeric_limits<size_t>::max()) {
+void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClusterUnit*>&& units, double lineHeight, double maxWidth, Align align, const ParagraphBidiContext& context, bool wrapLines, size_t count = std::numeric_limits<size_t>::max()) {
     count = std::min(count, units.size());
     if (count == 0) return;
+    double trailingSpaceWidth = 0.0;
+    if (context.bidi.paragraph.baseDirection != TextDirection::RightToLeft) {
+        for (size_t i = count; i > 0 && isBreakableSpace(*units[i - 1]); --i) trailingSpaceWidth += unitAdvance(*units[i - 1]);
+    }
     reorderUnitsVisually(units, count, context);
     LineFrame line;
     line.children.resize(count);
@@ -333,12 +341,15 @@ void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClu
         previousCode = code;
     }
     line.width = x;
-    const double remaining = std::max(0.0, maxWidth - line.width);
+    // Trailing spaces retain source/selection geometry but do not move visible text away from its flush edge.
+    const double remaining = std::max(0.0, maxWidth - (line.width - trailingSpaceWidth));
     double offset = 0.0;
     if (align == Align::Center) offset = remaining * 0.5;
     else if (align == Align::Right || (align == Align::Natural && context.bidi.paragraph.baseDirection == TextDirection::RightToLeft)) offset = remaining;
     if (offset > 0.0) for (InlineFrame& child : line.children) child.x += offset;
-    paragraph.width = std::max(paragraph.width, line.width);
+    // Auto-wrapped layout measures content, not discarded end-of-line spaces.
+    // Non-wrapping measurement still includes every advance (including spaces).
+    paragraph.width = std::max(paragraph.width, wrapLines ? line.width - trailingSpaceWidth : line.width);
     paragraph.height += line.height;
     paragraph.lines.push_back(std::move(line));
 }
@@ -451,7 +462,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
     size_t lastBreakCount = 0;
     for (auto& unit : logicalUnits) {
         if (unit.item.text == "\n") {
-            appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext);
+            appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines);
             lineUnits.clear();
             lineWidth = 0.0;
             lastBreakCount = 0;
@@ -465,35 +476,39 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
         lineWidth += unitAdvance(unit) + (beginsCode ? 2.0 * (kInlineCodeOuterSpacing + kInlineCodeHorizontalPadding) : 0.0);
         lineUnits.push_back(&unit);
         if (lineUnits.back()->allowBreakAfter) lastBreakCount = lineUnits.size();
-        if (wrapLines && lineUnits.size() > 1 && lineWidth > maxWidth) {
+        // A trailing breakable space may extend beyond the line's ink width.
+        // Wait for the next non-space before wrapping, so a fitting word is not
+        // carried to the next line merely because its following space overflows.
+        const bool trailingSpace = bidiContext.bidi.paragraph.baseDirection != TextDirection::RightToLeft && isBreakableSpace(unit);
+        if (wrapLines && lineUnits.size() > 1 && lineWidth > maxWidth && !trailingSpace) {
             const size_t breakCount = lastBreakCount < lineUnits.size() ? lastBreakCount : previousBreakCount;
             if (breakCount > 0) {
                 // Consume only this line; the carried tail stays in logical order.
-                appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, breakCount);
+                appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines, breakCount);
                 lineUnits.erase(lineUnits.begin(), lineUnits.begin() + breakCount);
                 updateLineBreakState(lineUnits, lineWidth, lastBreakCount, tabWidth);
             } else if (emergencyBreakLongRuns) {
                 auto* overflow = lineUnits.back();
                 lineUnits.pop_back();
-                appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext);
+                appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines);
                 lineUnits.clear();
                 lineUnits.push_back(overflow);
                 updateLineBreakState(lineUnits, lineWidth, lastBreakCount, tabWidth);
             }
         }
         if (mustBreakAfter) {
-            appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext);
+            appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines);
             lineUnits.clear();
             lineWidth = 0.0;
             lastBreakCount = 0;
         }
     }
-    appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext);
+    appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines);
     if (paragraph.lines.empty()) {
         lineUnits.clear();
         lineUnits.reserve(logicalUnits.size());
         for (auto& unit : logicalUnits) lineUnits.push_back(&unit);
-        appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext);
+        appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines);
     }
     return paragraph;
 }

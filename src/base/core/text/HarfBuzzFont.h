@@ -32,6 +32,9 @@ struct HarfBuzzFontBlob {
     std::shared_ptr<const std::vector<double>> horizontalAdvances;
     // Owned with the existing blob cache; never shared mutable shaping state.
     std::shared_ptr<const adapters::HarfBuzzFace> face;
+    // Immutable native font-instance state, shared with the existing blob cache.
+    std::shared_ptr<const std::vector<FontVariationAxis>> variations;
+    bool applyFontTracking = true;
 
     bool isValid() const;
     const uint8_t* bytes() const;

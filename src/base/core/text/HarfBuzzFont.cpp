@@ -9,12 +9,14 @@
 #include "HarfBuzzFont.h"
 
 #include <sstream>
+#include <iomanip>
 
 namespace md {
 namespace {
 
 std::string fontCacheKey(const HarfBuzzFontRequest& request, const HarfBuzzFontLifecycleOptions& options) {
     std::ostringstream out;
+    out << std::setprecision(17);
     out << request.familyName << "|style=" << request.fontStyle << "|size=" << request.fontSize << "|lang=" << request.language << "|face=" << options.faceIndex
         << "|scale=" << options.xScale << "x" << options.yScale;
     for (const auto& axis : options.variations) {
@@ -52,6 +54,12 @@ HarfBuzzFontHandle HarfBuzzFontHandle::prepare(const HarfBuzzFontRequest& reques
     handle.options = options;
     handle.options.faceIndex = blob.faceIndex;
     handle.cacheKey = fontCacheKey(request, handle.options);
+    if (blob.variations || !blob.applyFontTracking) {
+        std::ostringstream instance;
+        instance << std::setprecision(17) << "|tracking=" << blob.applyFontTracking;
+        if (blob.variations) for (const auto& axis : *blob.variations) instance << "|instance=" << axis.tag << ':' << axis.value;
+        handle.cacheKey += instance.str();
+    }
     handle.diagnostic = blob.isValid() ? "font handle ready" : "font blob unavailable";
     return handle;
 }

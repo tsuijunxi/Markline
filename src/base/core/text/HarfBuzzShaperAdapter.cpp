@@ -36,13 +36,9 @@ HarfBuzzAdapterResult HarfBuzzShaperAdapter::shape(const std::string& text, cons
     if (result.attemptedRealShaper) {
         TextShaperOptions resolvedOptions = shaperOptions;
         resolvedOptions.horizontalAdvances = blob.horizontalAdvances;
-        if (adapterOptions.fontGeneration > 0 && !result.fontHandle.cacheKey.empty()) {
-            result.shapedRun = HarfBuzzTextShaper::shapeFontFace(text, result.fontHandle,
-                resolvedOptions, adapterOptions.script, adapterOptions.sourceRange);
-        } else {
-            result.shapedRun = HarfBuzzTextShaper::shapeFontBlob(text, result.fontHandle.blob.bytes(), result.fontHandle.blob.byteSize(), resolvedOptions,
-                                                                adapterOptions.script, adapterOptions.sourceRange);
-        }
+        // The handle carries instance axes/policy even without a cached face.
+        result.shapedRun = HarfBuzzTextShaper::shapeFontFace(text, result.fontHandle,
+            resolvedOptions, adapterOptions.script, adapterOptions.sourceRange);
         result.usedRealShaper = !result.shapedRun.empty();
     }
 

@@ -115,6 +115,9 @@ ShapedTextRun HarfBuzzTextShaper::shapeFontFace(
     const TextShaperOptions& options, const std::string& script, SourceRange sourceRange) {
     auto shapeOptions = makeOptions(options, script);
     shapeOptions.face = font.blob.face;
+    shapeOptions.variations = font.blob.variations.get();
+    shapeOptions.variationOverrides = &font.options.variations;
+    shapeOptions.applyFontTracking = font.blob.applyFontTracking;
     TextVerticalMetrics metrics;
     const auto records = adapters::shapeHarfBuzzText(text, font.blob.bytes(), font.blob.byteSize(),
         font.options.faceIndex, shapeOptions, &metrics);

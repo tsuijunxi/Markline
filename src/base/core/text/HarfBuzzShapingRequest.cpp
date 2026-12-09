@@ -93,6 +93,8 @@ std::string HarfBuzzShapingRequest::computeFontBlobFingerprint(const HarfBuzzFon
     if (blob.horizontalAdvances) {
         out << "|metrics=" << hex64(fnv1a(reinterpret_cast<const uint8_t*>(blob.horizontalAdvances->data()), blob.horizontalAdvances->size() * sizeof(double)));
     }
+    out << std::setprecision(17) << "|tracking=" << blob.applyFontTracking;
+    if (blob.variations) for (const auto& axis : *blob.variations) out << "|var=" << axis.tag << ':' << axis.value;
     return out.str();
 }
 

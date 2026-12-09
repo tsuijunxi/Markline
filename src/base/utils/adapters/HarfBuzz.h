@@ -13,7 +13,7 @@ namespace md { namespace adapters {
 // Immutable font bytes and face; per-shape fonts and buffers remain private.
 struct HarfBuzzFace;
 std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFace(
-    std::shared_ptr<const std::vector<uint8_t>> data, unsigned int faceIndex);
+    std::shared_ptr<const std::vector<uint8_t>> data, unsigned int faceIndex, bool applyFontTracking = true);
 
 struct HarfBuzzShapeOptions {
     int fontSize = 10;
@@ -23,6 +23,10 @@ struct HarfBuzzShapeOptions {
     std::vector<OpenTypeFeature> features;
     std::shared_ptr<const std::vector<double>> horizontalAdvances;
     std::shared_ptr<const HarfBuzzFace> face;
+    // Borrowed only for the synchronous shape call; the font handle owns both.
+    const std::vector<FontVariationAxis>* variations = nullptr;
+    const std::vector<FontVariationAxis>* variationOverrides = nullptr;
+    bool applyFontTracking = true;
 };
 
 struct HarfBuzzOutline {

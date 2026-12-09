@@ -14801,3 +14801,137 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
     XCTAssertGreaterThan(a.displayHeight, b.displayHeight);
 }
 @end
+
+/// Regression coverage for native-instance state versus pure C++ shaping.
+@interface MarklineFontAlignmentXCTest : XCTestCase
+@end
+
+@implementation MarklineFontAlignmentXCTest
+
+- (void)testOverflowingTrailingSpacePreservesTheWordAndFlushAlignment {
+    [MarklineEngine registerFont:@"PingFangSC" regularName:@"PingFangSC-Regular" semiBoldName:@"PingFangSC-Semibold" boldName:@"PingFangSC-Bold"];
+    UIFont *font = [UIFont fontWithName:@"PingFangSC-Regular" size:14];
+    NSAttributedString *prefix = [[NSAttributedString alloc] initWithString:@"abc de" attributes:@{NSFontAttributeName:font}];
+    CTLineRef prefixLine = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)prefix);
+    const double width = CTLineGetTypographicBounds(prefixLine, nullptr, nullptr, nullptr) + 1.0;
+    CFRelease(prefixLine);
+    for (NSNumber *alignment in @[@(MarklineAlignLeft), @(MarklineAlignCenter), @(MarklineAlignRight)]) {
+        MarklineParam *param = [MarklineParam new]; param.content = @"abc de x"; param.fontName = @"PingFangSC"; param.fontSize = 14;
+        param.maxWidth = width; param.lineSpace = 0.5; param.align = (MarklineAlign)alignment.integerValue;
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+        XCTAssertNotNil(document); if (!document) continue;
+        auto publication = document.document->publicationSnapshot();
+        std::string firstText; double firstBaseline = -1, firstX = 0;
+        for (const auto& command : publication->plan->commands) {
+            auto run = command.payload.retainedGlyphRun; if (!run) continue;
+            if (firstBaseline < 0) { firstBaseline = run->baselineY; firstX = run->originX; }
+            if (run->baselineY == firstBaseline) firstText += run->text;
+        }
+        XCTAssertEqualObjects([[NSString stringWithUTF8String:firstText.c_str()] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet], @"abc de");
+        NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+        style.alignment = alignment.integerValue == MarklineAlignRight ? NSTextAlignmentRight : alignment.integerValue == MarklineAlignCenter ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+        NSAttributedString *text = [[NSAttributedString alloc] initWithString:param.content attributes:@{NSFontAttributeName:font, NSParagraphStyleAttributeName:style}];
+        CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+        CGPathRef path = CGPathCreateWithRect(CGRectMake(0,0,width,1000), nullptr);
+        CTFrameRef frame = CTFramesetterCreateFrame(setter, CFRangeMake(0,0), path, nullptr);
+        CGPoint origin; CTFrameGetLineOrigins(frame, CFRangeMake(0,1), &origin);
+        XCTAssertEqualWithAccuracy(firstX, origin.x, 0.03, @"alignment=%@", alignment);
+        CFRelease(frame); CGPathRelease(path); CFRelease(setter);
+    }
+}
+
+- (void)testNativeInstanceAxesAndGlyphAdvancesMatchCoreText {
+    using namespace md;
+    PlatformFontProvider::registerFamily("PingFangSC", "PingFangSC-Regular", "PingFangSC-Semibold", "PingFangSC-Bold");
+    for (int style : {Font::PLAIN, Font::BOLD, Font::ITALIC, Font::BOLD | Font::ITALIC}) {
+        for (int size : {12, 14, 19}) {
+            PlatformFontBridgeRequest request;
+            request.familyName = "PingFangSC"; request.fontStyle = style; request.fontSize = size;
+            auto blob = PlatformFontProvider::blobProvider()(request);
+            XCTAssertTrue(blob.isValid()); XCTAssertFalse(blob.applyFontTracking);
+            auto cached = PlatformFontProvider::blobProvider()(request);
+            XCTAssertEqual(blob.variations.get(), cached.variations.get());
+            CTFontRef native = PlatformFontProvider::createFont(request.familyName, style, size);
+            XCTAssertTrue(native != nullptr);
+            for (NSString *text in @[@"长文", @"a", @"abc", @"Hello world"]) {
+                TextShaperOptions options; options.fontName = request.familyName; options.fontStyle = style; options.fontSize = size;
+                HarfBuzzAdapterOptions adapter; adapter.allowFallback = false; adapter.fontGeneration = PlatformFontProvider::currentGeneration();
+                adapter.script = [text isEqualToString:@"长文"] ? "Hani" : "Latn";
+                const auto result = HarfBuzzShaperAdapter::shape(text.UTF8String, options,
+                    PlatformFontBridge::harfBuzzRequest(request), [blob](const HarfBuzzFontRequest&) { return blob; }, adapter);
+                XCTAssertTrue(result.usedRealShaper);
+                NSDictionary *attributes = @{(__bridge id)kCTFontAttributeName:(__bridge id)native};
+                NSAttributedString *attributed = [[NSAttributedString alloc] initWithString:text attributes:attributes];
+                CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attributed);
+                const double width = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
+                // The first stage preserves HB's26.6 output precision. Tight per-run
+                // bounds expose added tracking/incorrect axes without requiring bit identity.
+                XCTAssertEqualWithAccuracy(result.shapedRun.advanceX, width, 0.02 * text.length, @"%d/%d %@", style, size, text);
+                if ([text isEqualToString:@"长文"]) XCTAssertEqualWithAccuracy(result.shapedRun.advanceX, size * 2.0, 1e-6);
+                CFRelease(line);
+            }
+            CFRelease(native);
+        }
+    }
+}
+
+- (void)testFontInstanceStateSeparatesCachedIdentityAndAppliedOverrides {
+    using namespace md;
+    PlatformFontProvider::registerFamily("PingFangSC", "PingFangSC-Regular", "PingFangSC-Semibold", "PingFangSC-Bold");
+    PlatformFontBridgeRequest request; request.familyName = "PingFangSC"; request.fontStyle = Font::PLAIN; request.fontSize = 14;
+    auto blob = PlatformFontProvider::blobProvider()(request);
+    if (!blob.variations || blob.variations->empty()) { XCTSkip(@"The runtime font is not variable"); return; }
+    auto other = blob;
+    auto axes = std::make_shared<std::vector<FontVariationAxis>>(*blob.variations);
+    bool hasWeight = false;
+    for (auto& axis : *axes) if (axis.tag == "wght") { axis.value = 500; hasWeight = true; }
+    XCTAssertTrue(hasWeight); other.variations = axes;
+    const auto fontRequest = PlatformFontBridge::harfBuzzRequest(request);
+    XCTAssertNotEqual(HarfBuzzFontHandle::prepare(fontRequest, blob).cacheKey, HarfBuzzFontHandle::prepare(fontRequest, other).cacheKey);
+    TextShaperOptions options; options.fontName = request.familyName; options.fontStyle = request.fontStyle; options.fontSize = 14;
+    HarfBuzzAdapterOptions adapter; adapter.allowFallback = false; adapter.script = "Latn";
+    const auto shape = [&](const HarfBuzzFontBlob& data, const HarfBuzzAdapterOptions& config) {
+        return HarfBuzzShaperAdapter::shape("aaaa", options, fontRequest,
+            [data](const HarfBuzzFontRequest&) { return data; }, config).shapedRun.advanceX;
+    };
+    const double regular = shape(blob, adapter), medium = shape(other, adapter);
+    XCTAssertGreaterThan(std::abs(regular - medium), 0.1);
+    adapter.lifecycleOptions.variations = {{"wght", 500}};
+    XCTAssertEqualWithAccuracy(shape(blob, adapter), medium, 1e-6);
+}
+
+- (void)testPlainTextLineBoundariesMatchCoreTextAtSeveralWidths {
+    NSString *text = @"长文阅读需要稳定的文字布局。我们用同一段中英文正文比较两种排版方式，确保字体、字号、内容宽度和段落间距保持一致。每次都创建新的文档和视图，完成整篇文字的换行与高度计算，再交给系统正常绘制到屏幕。The same visible content is laid out with the same font and width. This comparison measures the complete document rather than an assignment or only the first viewport. Reliable measurements distinguish text shaping, line breaking, geometry publication and the system presentation pipeline.";
+    [MarklineEngine registerFont:@"PingFangSC" regularName:@"PingFangSC-Regular" semiBoldName:@"PingFangSC-Semibold" boldName:@"PingFangSC-Bold"];
+    for (NSNumber *width in @[@300, @370, @500]) {
+        MarklineParam *param = [MarklineParam new]; param.content = text; param.fontName = @"PingFangSC"; param.fontSize = 14;
+        param.maxWidth = width.doubleValue; param.lineSpace = 0.5; param.align = MarklineAlignNatural; param.enableSemanticContentRightToLeft = NO;
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+        XCTAssertNotNil(document); if (!document) continue;
+        auto publication = document.document->publicationSnapshot();
+        NSMutableDictionary<NSNumber *, NSMutableString *> *rows = [NSMutableDictionary dictionary];
+        for (const auto& command : publication->plan->commands) {
+            const auto& run = command.payload.retainedGlyphRun;
+            if (!run) continue;
+            NSNumber *key = @(run->baselineY);
+            if (!rows[key]) rows[key] = [NSMutableString string];
+            [rows[key] appendString:[NSString stringWithUTF8String:run->text.c_str()]];
+        }
+        NSMutableArray *actual = [NSMutableArray array];
+        NSCharacterSet *whitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+        for (NSNumber *key in [rows.allKeys sortedArrayUsingSelector:@selector(compare:)]) [actual addObject:[rows[key] stringByTrimmingCharactersInSet:whitespace]];
+        NSMutableParagraphStyle *style = [NSMutableParagraphStyle new]; style.minimumLineHeight = 21; style.maximumLineHeight = 21;
+        NSAttributedString *attributed = [[NSAttributedString alloc] initWithString:text attributes:@{NSFontAttributeName:[UIFont fontWithName:@"PingFangSC-Regular" size:14], NSParagraphStyleAttributeName:style}];
+        CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attributed);
+        CGPathRef path = CGPathCreateWithRect(CGRectMake(0, 0, width.doubleValue, 10000), nullptr);
+        CTFrameRef frame = CTFramesetterCreateFrame(setter, CFRangeMake(0, 0), path, nullptr);
+        NSMutableArray *expected = [NSMutableArray array];
+        for (id object in (__bridge NSArray *)CTFrameGetLines(frame)) {
+            CFRange range = CTLineGetStringRange((__bridge CTLineRef)object);
+            [expected addObject:[[text substringWithRange:NSMakeRange(range.location, range.length)] stringByTrimmingCharactersInSet:whitespace]];
+        }
+        XCTAssertEqualObjects(actual, expected, @"width=%@", width);
+        CFRelease(frame); CGPathRelease(path); CFRelease(setter);
+    }
+}
+@end

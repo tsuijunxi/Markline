@@ -32,6 +32,7 @@
 @public
     std::shared_ptr<const std::vector<uint8_t>> bytes;
     std::shared_ptr<const std::vector<double>> horizontalAdvances;
+    std::shared_ptr<const std::vector<md::FontVariationAxis>> variations;
     std::string fingerprint;
 }
 @end
@@ -277,6 +278,23 @@ public:
             blob.unitsPerEm = static_cast<int>(CTFontGetUnitsPerEm(font));
             blob.sharedData = entry->bytes;
             blob.horizontalAdvances = entry->horizontalAdvances;
+            blob.applyFontTracking = false; // Default UIKit text has no additional font tracking.
+            if (entry->fingerprint.empty()) {
+                CFDictionaryRef nativeAxes = CTFontCopyVariation(font);
+                if (nativeAxes && CFDictionaryGetCount(nativeAxes) > 0) {
+                    auto axes = std::make_shared<std::vector<FontVariationAxis>>();
+                    NSDictionary *values = (__bridge NSDictionary *)nativeAxes;
+                    for (NSNumber *key in values) {
+                        const uint32_t tag = key.unsignedIntValue;
+                        char name[] = {char(tag >> 24), char(tag >> 16), char(tag >> 8), char(tag), 0};
+                        axes->push_back({std::string(name, 4), [values[key] doubleValue]});
+                    }
+                    std::sort(axes->begin(), axes->end(), [](const FontVariationAxis& a, const FontVariationAxis& b) { return a.tag < b.tag; });
+                    entry->variations = std::move(axes);
+                }
+                if (nativeAxes) CFRelease(nativeAxes);
+            }
+            blob.variations = entry->variations;
             blob.fingerprint = entry->fingerprint;
             if (blob.fingerprint.empty() && (CTFontGetSymbolicTraits(font) & kCTFontColorGlyphsTrait) != 0) {
                 const CFIndex count = CTFontGetGlyphCount(font);
@@ -296,7 +314,8 @@ public:
                 blob.fingerprint = HarfBuzzShapingRequest::computeFontBlobFingerprint(blob);
                 entry->horizontalAdvances = blob.horizontalAdvances;
                 entry->fingerprint = blob.fingerprint;
-                const size_t cost = blob.byteSize() + (blob.horizontalAdvances ? blob.horizontalAdvances->size() * sizeof(double) : 0);
+                const size_t cost = blob.byteSize() + (blob.horizontalAdvances ? blob.horizontalAdvances->size() * sizeof(double) : 0)
+                    + (blob.variations ? blob.variations->size() * sizeof(FontVariationAxis) : 0);
                 // Publish only after all shared metadata is initialized.
                 [fontDataCache_ setObject:entry forKey:key cost:cost];
             }

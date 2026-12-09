@@ -15,10 +15,11 @@ namespace md { namespace adapters {
 struct HarfBuzzFace {
     std::shared_ptr<const std::vector<uint8_t>> data;
     unsigned int index;
+    bool applyFontTracking;
     hb_face_t* value;
 
-    HarfBuzzFace(std::shared_ptr<const std::vector<uint8_t>> bytes, unsigned int faceIndex, hb_face_t* face)
-        : data(std::move(bytes)), index(faceIndex), value(face) {}
+    HarfBuzzFace(std::shared_ptr<const std::vector<uint8_t>> bytes, unsigned int faceIndex, hb_face_t* face, bool tracking)
+        : data(std::move(bytes)), index(faceIndex), applyFontTracking(tracking), value(face) {}
     ~HarfBuzzFace() { hb_face_destroy(value); }
 };
 
@@ -73,12 +74,22 @@ private:
     }
 };
 
+// A per-face table view preserves original font bytes and all shaping tables.
+// Hosts whose default text style has no font tracking can suppress only trak.
+hb_face_t* withoutFontTracking(hb_face_t* face) {
+    return hb_face_create_for_tables([](hb_face_t*, hb_tag_t tag, void* data) -> hb_blob_t* {
+        if (tag == HB_TAG('t', 'r', 'a', 'k')) return hb_blob_get_empty();
+        return hb_face_reference_table(static_cast<hb_face_t*>(data), tag);
+    }, hb_face_reference(face), [](void* data) { hb_face_destroy(static_cast<hb_face_t*>(data)); });
+}
+
 FontHandle makeFont(const uint8_t* data, size_t size, unsigned int faceIndex,
-                    const std::shared_ptr<const HarfBuzzFace>& retainedFace = nullptr) {
+                    const std::shared_ptr<const HarfBuzzFace>& retainedFace = nullptr, bool applyFontTracking = true) {
     FontHandle result;
     if (!data || size == 0) return result;
     if (retainedFace && retainedFace->data->data() == data &&
-        retainedFace->data->size() == size && retainedFace->index == faceIndex) {
+        retainedFace->data->size() == size && retainedFace->index == faceIndex &&
+        retainedFace->applyFontTracking == applyFontTracking) {
         result.retainedFace = retainedFace;
         result.face.reset(hb_face_reference(retainedFace->value));
         result.blob.reset(hb_face_reference_blob(result.face.get()));
@@ -87,6 +98,7 @@ FontHandle makeFont(const uint8_t* data, size_t size, unsigned int faceIndex,
                                      static_cast<unsigned int>(size),
                                      HB_MEMORY_MODE_READONLY, nullptr, nullptr));
         result.face.reset(hb_face_create(result.blob.get(), faceIndex));
+        if (!applyFontTracking) result.face.reset(withoutFontTracking(result.face.get()));
     }
     result.font.reset(hb_font_create(result.face.get()));
     if (result.font) hb_ot_font_set_funcs(result.font.get());
@@ -151,19 +163,20 @@ GlyphOutlineFormat outlineFormat(hb_face_t* face) {
 #endif
 
 std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFace(
-    std::shared_ptr<const std::vector<uint8_t>> data, unsigned int faceIndex) {
+    std::shared_ptr<const std::vector<uint8_t>> data, unsigned int faceIndex, bool applyFontTracking) {
 #ifdef MARKLINE_HAS_HARFBUZZ
     if (!data || data->empty() || data->size() > std::numeric_limits<unsigned int>::max()) return nullptr;
     Blob blob(hb_blob_create(reinterpret_cast<const char*>(data->data()),
                             static_cast<unsigned int>(data->size()), HB_MEMORY_MODE_READONLY, nullptr, nullptr));
     Face face(hb_face_create(blob.get(), faceIndex));
     if (face.get() == hb_face_get_empty()) return nullptr;
+    if (!applyFontTracking) face.reset(withoutFontTracking(face.get()));
     hb_face_make_immutable(face.get());
-    auto retained = std::make_shared<const HarfBuzzFace>(std::move(data), faceIndex, face.get());
+    auto retained = std::make_shared<const HarfBuzzFace>(std::move(data), faceIndex, face.get(), applyFontTracking);
     face.release();
     return retained;
 #else
-    (void)data; (void)faceIndex;
+    (void)data; (void)faceIndex; (void)applyFontTracking;
     return nullptr;
 #endif
 }
@@ -180,11 +193,21 @@ std::vector<GlyphRecord> shapeHarfBuzzText(const std::string& text, const uint8_
     if (metrics) *metrics = {};
 #ifdef MARKLINE_HAS_HARFBUZZ
     if (text.empty()) return {};
-    FontHandle handle = makeFont(fontData, fontDataSize, faceIndex, options.face);
+    FontHandle handle = makeFont(fontData, fontDataSize, faceIndex, options.face, options.applyFontTracking);
     if (!handle.blob || !handle.face || !handle.font) return {};
 
     const int scale = std::max(1, options.fontSize) * 64;
     hb_font_set_scale(handle.font.get(), scale, scale);
+    hb_font_set_ptem(handle.font.get(), static_cast<float>(std::max(1, options.fontSize)));
+    const auto applyVariations = [&](const std::vector<FontVariationAxis>* axes) {
+        if (!axes) return;
+        for (const auto& axis : *axes) {
+            if (axis.tag.size() != 4) continue;
+            hb_font_set_variation(handle.font.get(), hb_tag_from_string(axis.tag.data(), 4), static_cast<float>(axis.value));
+        }
+    };
+    applyVariations(options.variations);
+    applyVariations(options.variationOverrides);
     if (options.horizontalAdvances) {
         Font font(hb_font_create_sub_font(handle.font.get()));
         PlatformGlyphMetrics::install(font.get(), options.horizontalAdvances.get());

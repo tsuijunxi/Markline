@@ -232,10 +232,11 @@ HarfBuzzFontBlob FontFallbackRuntime::resolveBlob(const PlatformFontBridgeReques
         blob.fingerprint = HarfBuzzShapingRequest::computeFontBlobFingerprint(blob);
     }
     if (blob.isValid() && blob.sharedData) {
-        blob.face = adapters::makeHarfBuzzFace(blob.sharedData, blob.faceIndex);
+        blob.face = adapters::makeHarfBuzzFace(blob.sharedData, blob.faceIndex, blob.applyFontTracking);
     }
     const size_t cost = sizeof(blob) + blob.byteSize() + blob.familyName.capacity() + blob.fingerprint.capacity()
-        + (blob.horizontalAdvances ? blob.horizontalAdvances->size() * sizeof(double) : 0);
+        + (blob.horizontalAdvances ? blob.horizontalAdvances->size() * sizeof(double) : 0)
+        + (blob.variations ? blob.variations->size() * sizeof(FontVariationAxis) : 0);
     auto retained = std::make_shared<const HarfBuzzFontBlob>(blob);
     std::lock_guard<std::mutex> lock(mutex_);
     blobCache_.insert(key, std::move(retained), cost, options.maxBlobCacheEntries, options.maxBlobCacheBytes);
