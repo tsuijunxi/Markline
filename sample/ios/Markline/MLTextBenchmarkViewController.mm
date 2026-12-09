@@ -132,6 +132,7 @@ API_AVAILABLE(ios(15.0))
 @property (nonatomic, strong) YYTextView *validationYYTextView;
 @property (nonatomic, copy) NSString *runID;
 @property (nonatomic, copy) NSArray<NSString *> *baseParagraphs;
+@property (nonatomic, copy) NSDictionary *benchmarkFixture;
 @property (nonatomic, copy) NSArray<NSString *> *pairParagraphs;
 @property (nonatomic) NSUInteger caseIndex;
 @property (nonatomic) NSUInteger pairCount;
@@ -213,6 +214,21 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
         remaining -= count;
     }
     self.baseParagraphs = paragraphs;
+    NSArray *arguments = NSProcessInfo.processInfo.arguments;
+    NSUInteger fixtureArgument = [arguments indexOfObject:@"--benchmark-fixture"];
+    if (fixtureArgument != NSNotFound && fixtureArgument + 1 < arguments.count) {
+        NSURL *url = [NSBundle.mainBundle URLForResource:@"markline_text_benchmark_fixtures" withExtension:@"json"];
+        NSData *data = [NSData dataWithContentsOfURL:url];
+        NSDictionary *corpus = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        for (NSDictionary *fixture in corpus[@"batches"]) {
+            if ([fixture[@"id"] isEqualToString:arguments[fixtureArgument + 1]]) {
+                self.benchmarkFixture = fixture;
+                self.baseParagraphs = fixture[@"paragraphs"];
+                break;
+            }
+        }
+        NSAssert(self.benchmarkFixture, @"Unknown or missing benchmark fixture");
+    }
 }
 
 - (void)viewDidLayoutSubviews {
@@ -260,7 +276,7 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
 }
 
 - (NSArray<NSString *> *)paragraphsForPair:(NSUInteger)pair {
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"--benchmark-repeat-content"]) return self.baseParagraphs;
+    if (self.benchmarkFixture || [NSProcessInfo.processInfo.arguments containsObject:@"--benchmark-repeat-content"]) return self.baseParagraphs;
     NSMutableArray *paragraphs = [NSMutableArray array];
     static NSRegularExpression *latinRuns;
     static dispatch_once_t once;
@@ -339,7 +355,10 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
             NSFontAttributeName:[UIFont fontWithName:@"PingFangSC-Regular" size:14], NSParagraphStyleAttributeName:style, NSForegroundColorAttributeName:UIColor.blackColor}];
     } else {
         param = [MarklineParam new];
-        param.content = [self.pairParagraphs componentsJoinedByString:@"\n\n"];
+        NSString *source = [self.pairParagraphs componentsJoinedByString:@"\n\n"];
+        // Prose fixtures describe literal entity spellings; preserve those
+        // characters through Markdown decoding. Input preparation is untimed.
+        param.content = self.benchmarkFixture ? [source stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"] : source;
         param.maxWidth = width; param.fontName = @"PingFangSC"; param.fontSize = 14;
         param.lineSpace = 0.5; param.align = MarklineAlignNatural;
         param.enableSemanticContentRightToLeft = NO;
@@ -385,6 +404,11 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
     self.drawRecorder.viewport = self.viewport.bounds;
     self.currentResult = [@{@"engine":engine, @"caseIndex":@(self.caseIndex), @"pair":@(pair), @"warmup":@(pair == 0),
         @"inputDigest":MLBenchmarkDigest([self.pairParagraphs componentsJoinedByString:@""])} mutableCopy];
+    if (self.benchmarkFixture) {
+        self.currentResult[@"fixtureID"] = self.benchmarkFixture[@"id"];
+        self.currentResult[@"firstExposure"] = @(pair == 0);
+        self.currentResult[@"visibleTextUTF16Units"] = @([self.pairParagraphs componentsJoinedByString:@""].length);
+    }
     self.refreshRecorded = NO;
     self.refreshIdentity = os_signpost_id_generate(MLBenchmarkLog());
     os_signpost_interval_begin(MLBenchmarkLog(), self.refreshIdentity, "ReadyInputToRefreshProxy", "engine=%{public}@ case=%lu", engine, (unsigned long)self.caseIndex);
@@ -528,6 +552,9 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
     NSString *nativeText = self.validationYYTextView ? self.validationYYTextView.text : self.validationTextView.text;
     NSString *rawText = self.validationDocument ? self.validationDocument.rawContent : [nativeText stringByReplacingOccurrencesOfString:@"\n" withString:@""];
     self.currentResult[@"renderedTextDigest"] = MLBenchmarkDigest(rawText ?: @"");
+    if (self.benchmarkFixture && ![self.currentResult[@"renderedTextDigest"] isEqual:self.currentResult[@"inputDigest"]]) {
+        self.currentResult[@"mismatchedRenderedText"] = rawText ?: @"";
+    }
     [self.results addObject:self.currentResult];
     self.currentResult = nil;
     [self saveResults:NO];
@@ -554,8 +581,8 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
 #endif
             @"osVersion":UIDevice.currentDevice.systemVersion, @"width":@(self.viewport.bounds.size.width), @"viewportHeight":@(self.viewport.bounds.size.height),
             @"font":@"PingFangSC-Regular", @"fontSize":@14, @"lineHeight":@21, @"paragraphSpacing":@11.7,
-            @"visibleTextUTF16UnitsExcludingSeparators":@13574, @"paragraphs":@(self.baseParagraphs.count), @"pairs":@(self.pairCount), @"engines":[self enginesForRound:0], @"YYTextVersion":@"1.0.7",
-            @"mode":[NSProcessInfo.processInfo.arguments containsObject:@"--benchmark-repeat-content"] ? @"repeated-content" : @"changed-Latin-tags-with-reusable-substrings",
+            @"fixtureID":self.benchmarkFixture[@"id"] ?: @"legacy-repeated-seed", @"visibleTextUTF16UnitsExcludingSeparators":@([self.baseParagraphs componentsJoinedByString:@""].length), @"paragraphs":@(self.baseParagraphs.count), @"pairs":@(self.pairCount), @"engines":[self enginesForRound:0], @"YYTextVersion":@"1.0.7",
+            @"mode":self.benchmarkFixture ? @"unique-prose-fixture-repeated-across-rounds" : [NSProcessInfo.processInfo.arguments containsObject:@"--benchmark-repeat-content"] ? @"repeated-content" : @"changed-Latin-tags-with-reusable-substrings",
             @"clock":@"CACurrentMediaTime wall clock", @"thread":@"main", @"drawProbesEnabled":@(self.probesEnabled),
             @"rendering":@"normal onscreen UIKit views; no forced display or bitmap renderer",
             @"videoMode":@(self.videoMode),

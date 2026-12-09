@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B33300129E6AA0000552149 /* benchmark fixtures in Resources */ = {isa = PBXBuildFile; fileRef = B33300029E6AA0000552149; };
 		C01208010000000000000001 /* MLTextBenchmarkViewController.mm in Sources */ = {isa = PBXBuildFile; fileRef = C01208010000000000000002 /* MLTextBenchmarkViewController.mm */; };
 		6003F58E195388D20070C39A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58D195388D20070C39A /* Foundation.framework */; };
 		6003F590195388D20070C39A /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58F195388D20070C39A /* CoreGraphics.framework */; };
@@ -54,6 +55,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		B33300029E6AA0000552149 = {isa = PBXFileReference; lastKnownFileType = text.json; name = markline_text_benchmark_fixtures.json; path = ../../resource/markline_text_benchmark_fixtures.json; sourceTree = "<group>"; };
 		C01208010000000000000002 /* MLTextBenchmarkViewController.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLTextBenchmarkViewController.mm; sourceTree = "<group>"; };
 		C01208010000000000000003 /* MLTextBenchmarkViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLTextBenchmarkViewController.h; sourceTree = "<group>"; };
 		00B4030488902E015798D4EA /* Pods-Markline_Example-Markline_Tests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Markline_Example-Markline_Tests.release.xcconfig"; path = "Target Support Files/Pods-Markline_Example-Markline_Tests/Pods-Markline_Example-Markline_Tests.release.xcconfig"; sourceTree = "<group>"; };
@@ -180,6 +182,7 @@
 			isa = PBXGroup;
 			children = (
 				A22200029E6AA0000552149 /* markline_production_gallery.plist */,
+				B33300029E6AA0000552149,
 				A33300029E6AA0000552149 /* markline_streaming.md */,
 				A22200039E6AA0000552149 /* markline_code_blocks.plist */,
 				91A9E19D29E69B7800552149 /* markline_basic_grammar.plist */,
@@ -353,6 +356,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A22200129E6AA0000552149 /* markline_production_gallery.plist in Resources */,
+				B33300129E6AA0000552149,
 				A33300129E6AA0000552149 /* markline_streaming.md in Resources */,
 				A22200139E6AA0000552149 /* markline_code_blocks.plist in Resources */,
 				91A9E19F29E69B7900552149 /* markline_basic_grammar.plist in Resources */,
