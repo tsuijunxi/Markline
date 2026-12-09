@@ -121,6 +121,8 @@ IntrinsicSize ParagraphRenderNode::measure(const MeasureContext& context) {
         request.lineHeight = RenderNodeLayoutSupport::lineHeight(resolved);
         if (resolved.reusableSourcePrefixEnd >= 0) {
             request.allowCacheReuse = sourceRange_.isValid() && sourceRange_.end <= resolved.reusableSourcePrefixEnd;
+            // Mutable streaming tails cannot be reused yet; do not retain every historical layout.
+            request.cacheResult = request.allowCacheReuse;
         }
         request.align = resolved.alignment;
         transactionResult_ = resolved.paragraphLayoutRuntime->execute(std::move(request));

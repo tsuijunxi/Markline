@@ -183,10 +183,14 @@ HarfBuzzAdapterResult FontFallbackRuntime::shapeCached(const std::string& text, 
     HarfBuzzAdapterResult shaped = std::move(validated.adapterResult);
     const size_t cost = cacheBytes(shaped);
     auto retained = cacheOptions.maxShapingCacheEntries && cost <= cacheOptions.maxShapingCacheBytes
-        ? std::make_shared<const HarfBuzzAdapterResult>(shaped) : nullptr;
+        ? std::make_shared<HarfBuzzAdapterResult>(shaped) : nullptr;
+    // Every hit reconstructs the request for its current source range/options.
+    // Keeping the old request duplicates text/features and copies dead data on hits.
+    if (retained) retained->request = HarfBuzzShapingRequest();
+    const size_t retainedCost = retained ? cacheBytes(*retained) : cost;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        shapingCache_.insert(key, std::move(retained), cost, cacheOptions.maxShapingCacheEntries, cacheOptions.maxShapingCacheBytes);
+        shapingCache_.insert(key, std::move(retained), retainedCost, cacheOptions.maxShapingCacheEntries, cacheOptions.maxShapingCacheBytes);
     }
     remapSourceRanges(shaped.shapedRun, adapterOptions.sourceRange);
     shaped.request = HarfBuzzShapingRequest::build(text, options, shaped.fontHandle, adapterOptions.script, adapterOptions.sourceRange);

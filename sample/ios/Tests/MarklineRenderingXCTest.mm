@@ -10177,6 +10177,45 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertTrue(retained.hasShapedText());
 }
 
+- (void)testMutableTailDoesNotRetainHistoricalLayoutsButStableParagraphStillReuses {
+    int calls = 0;
+    auto executor = std::make_shared<ParagraphLayoutTransactionExecutor>(nullptr);
+    ParagraphLayoutTransactionExecutionOptions options;
+    options.textRuntimeProvider = cacheProvider(1, true, calls);
+    auto runtime = std::make_shared<ParagraphLayoutRuntime>(executor, options, 1, 1);
+    MeasureContext environment;
+    environment.constraints.maxWidth = 30;
+    environment.lineHeight = 18;
+    environment.fontSize = 14;
+    environment.paragraphLayoutRuntime = runtime;
+    environment.reusableSourcePrefixEnd = 0;
+    std::shared_ptr<const ParagraphLayoutTransactionResult> oldest;
+    for (int count = 2; count <= 18; ++count) {
+        std::vector<InlineItem> items{InlineItem::textRun(std::string(count, 'x'), {0,count})};
+        RenderNodeMetadata metadata; metadata.sourceRange = {0,count}; metadata.stableNodeId = "mutable-tail";
+        ParagraphRenderNode node(std::move(items), false, metadata);
+        node.measure(environment);
+        XCTAssertTrue(node.transactionResult() && node.transactionResult()->ready());
+        XCTAssertEqual(executor->cachedParagraphCount(), size_t(0));
+        if (!oldest) oldest = node.transactionResult();
+    }
+    XCTAssertTrue(oldest && oldest->ready());
+    XCTAssertEqual(oldest->request.items.front().text, std::string("xx"));
+    XCTAssertEqual(oldest->paragraphFrame.lines.front().children.front().item.text, std::string("x"));
+    environment.reusableSourcePrefixEnd = 18;
+    RenderNodeMetadata metadata; metadata.sourceRange = {0,18}; metadata.stableNodeId = "mutable-tail";
+    ParagraphRenderNode stable(std::vector<InlineItem>{InlineItem::textRun(std::string(18,'x'), {0,18})}, false, metadata);
+    stable.measure(environment);
+    XCTAssertTrue(stable.transactionResult() && stable.transactionResult()->ready());
+    XCTAssertEqual(executor->cachedParagraphCount(), size_t(1));
+    const int before = calls;
+    stable.measure(environment);
+    XCTAssertEqual(calls, before);
+    XCTAssertTrue(stable.transactionResult()->cacheHit);
+    executor->clear();
+    XCTAssertTrue(oldest->ready() && stable.transactionResult()->ready());
+}
+
 - (void)testLineFramesRetainOneImmutableGlyphPayloadAcrossSnapshotCopies {
     int calls = 0;
     auto executor = std::make_shared<ParagraphLayoutTransactionExecutor>(nullptr);
@@ -11158,6 +11197,11 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
         for (size_t index = 0; index < std::min(actual.runs.size(), expected.runs.size()); ++index) {
             const auto& left = actual.runs[index];
             const auto& right = expected.runs[index];
+            XCTAssertTrue(left.shaping.request.canShape());
+            XCTAssertEqual(left.shaping.request.text, left.text);
+            XCTAssertEqual(left.shaping.request.fontBlobFingerprint, right.shaping.request.fontBlobFingerprint);
+            XCTAssertEqual(left.shaping.request.sourceRange.start, left.sourceRange.start);
+            XCTAssertEqual(left.shaping.request.sourceRange.end, left.sourceRange.end);
             XCTAssertEqual(left.text, right.text);
             XCTAssertEqual(left.stableFontId, right.stableFontId);
             XCTAssertEqual(left.sourceRange.start, right.sourceRange.start);
