@@ -15,7 +15,8 @@ namespace md {
 
 class AndroidParagraphTextRuntimeAdapter final {
 public:
-    static FontFallbackRuntimeResult adapt(const AndroidFontRunProviderResult& input, const FontFallbackRuntimeOptions& options = FontFallbackRuntimeOptions());
+    // Consume provider temporaries; callers passing an lvalue retain their own copy.
+    static FontFallbackRuntimeResult adapt(AndroidFontRunProviderResult input, const FontFallbackRuntimeOptions& options = FontFallbackRuntimeOptions());
 };
 
 }

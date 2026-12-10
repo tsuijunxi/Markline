@@ -75,14 +75,18 @@ std::string shapingFingerprint(md::MarkdownParser& parser, md::FontFallbackRunti
         result << shaped.ready << ',' << shaped.bidiSourceMapReady << ',' << shaped.usedFallbackShaping;
         for (const auto& run : shaped.runs) {
             result << run.text.size() << ':' << run.text << ',' << run.sourceRange.start << ',' << run.sourceRange.end << ',' << static_cast<int>(run.direction);
-            result << ',' << run.shaping.shapedRun.advanceX << ',' << run.shaping.shapedRun.advanceY;
-            for (const auto& glyph : run.shaping.shapedRun.glyphs) {
+            result << ',' << run.shapingResult().shapedRun.advanceX << ',' << run.shapingResult().shapedRun.advanceY;
+            for (size_t gi = 0; gi < run.shapingResult().shapedRun.glyphs.size(); ++gi) {
+                const auto& glyph = run.shapingResult().shapedRun.glyphs[gi];
+                const auto source = run.glyphSourceRange(gi);
                 result << '[' << glyph.glyphId << ',' << glyph.xAdvance << ',' << glyph.yAdvance << ',' << glyph.xOffset << ',' << glyph.yOffset
-                    << ',' << glyph.sourceRange.start << ',' << glyph.sourceRange.end << ']';
+                    << ',' << source.start << ',' << source.end << ']';
             }
-            for (const auto& cluster : run.shaping.shapedRun.clusters) {
+            for (size_t ci = 0; ci < run.shapingResult().shapedRun.clusters.size(); ++ci) {
+                const auto& cluster = run.shapingResult().shapedRun.clusters[ci];
+                const auto source = run.clusterSourceRange(ci);
                 result << '{' << cluster.textStart << ',' << cluster.textEnd << ',' << cluster.glyphStart << ',' << cluster.glyphEnd
-                    << ',' << cluster.sourceRange.start << ',' << cluster.sourceRange.end << '}';
+                    << ',' << source.start << ',' << source.end << '}';
             }
         }
     }

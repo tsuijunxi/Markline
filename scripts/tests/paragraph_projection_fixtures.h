@@ -53,7 +53,9 @@ inline md::ParagraphLayoutTransactionResult transaction(bool separateRuntimes = 
         run.font.fontSize = index == 0 ? 14 : 22;
         run.font.fontStyle = index == 0 ? md::Font::PLAIN : md::Font::BOLD;
         run.font.role = index == 0 ? md::FontFallbackRole::Primary : md::FontFallbackRole::Emoji;
-        run.shaping.shapedRun = shaped;
+        auto shaping = std::make_shared<md::HarfBuzzAdapterResult>();
+        shaping->shapedRun = shaped;
+        run.shaping = std::move(shaping);
         auto& runtime = (*runtimes)[separateRuntimes ? index : 0];
         runtime.ready = true;
         runtime.item = item;

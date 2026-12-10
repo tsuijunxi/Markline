@@ -14,20 +14,20 @@
 
 namespace md {
 
-FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(const AndroidFontRunProviderResult& input, const FontFallbackRuntimeOptions& options) {
+FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(AndroidFontRunProviderResult input, const FontFallbackRuntimeOptions& options) {
     FontFallbackRuntimeResult result;
-    result.item = input.item;
+    result.item = std::move(input.item);
     FriBidiResolver bidi;
     result.bidiParagraph = options.paragraphBidi ? sliceBidiParagraph(*options.paragraphBidi, options.paragraphTextOffset,
-                             options.paragraphTextOffset + input.item.text.size(), input.item.sourceRange)
-        : bidi.resolve(input.item.text, input.item.sourceRange);
+                             options.paragraphTextOffset + result.item.text.size(), result.item.sourceRange)
+        : bidi.resolve(result.item.text, result.item.sourceRange);
     result.usedFriBidi = FriBidiResolver::available();
     result.usedRealShaping = true;
     result.completeTextCoverage = input.rangesContinuous && input.allScalarsMapped;
     result.missingGlyphCount = input.missingGlyphCount;
 
-    auto validBidiRun = [&input](const BidiRun& run) {
-        return run.textStart < run.textEnd && run.textEnd <= input.item.text.size() && (!input.item.sourceRange.isValid() || run.sourceRange.isValid());
+    auto validBidiRun = [&result](const BidiRun& run) {
+        return run.textStart < run.textEnd && run.textEnd <= result.item.text.size() && (!result.item.sourceRange.isValid() || run.sourceRange.isValid());
     };
     std::vector<std::pair<size_t, size_t>> logicalRanges;
     std::vector<std::pair<size_t, size_t>> visualRanges;
@@ -46,16 +46,16 @@ FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(const Androi
     }
 
     if (!input.ready) {
-        result.issues = input.issues;
+        result.issues = std::move(input.issues);
         if (result.issues.empty()) result.issues.push_back("Android font runs are not ready");
         return result;
     }
 
-    for (const AndroidFontShapingRun& source : input.runs) {
+    for (AndroidFontShapingRun& source : input.runs) {
         FontFallbackRuntimeRun run;
         run.textStart = source.textStart;
         run.textEnd = source.textEnd;
-        run.text = input.item.text.substr(source.textStart, source.textEnd - source.textStart);
+        run.text = result.item.text.substr(source.textStart, source.textEnd - source.textStart);
         run.sourceRange = source.sourceRange;
         run.font.familyName = source.font.request.familyName;
         run.font.fontStyle = source.font.request.fontStyle;
@@ -65,19 +65,22 @@ FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(const Androi
         run.script = source.script;
         run.direction = source.direction;
         run.embeddingLevel = source.embeddingLevel;
-        run.shaping.shapedRun = source.shaping.shapedRun;
-        run.shaping.backend = HarfBuzzAdapterBackend::RealHarfBuzz;
-        run.shaping.attemptedRealShaper = true;
-        run.shaping.usedRealShaper = source.shaping.usedRealShaper;
-        run.shaping.usedFallback = false;
-        run.shaping.productionTransactionCommitted = source.shaping.ready();
-        run.shaping.diagnostic = source.shaping.diagnostic;
+        HarfBuzzAdapterResult shaping;
+        const bool committed = source.shaping.ready();
+        shaping.shapedRun = std::move(source.shaping.shapedRun);
+        shaping.backend = HarfBuzzAdapterBackend::RealHarfBuzz;
+        shaping.attemptedRealShaper = true;
+        shaping.usedRealShaper = source.shaping.usedRealShaper;
+        shaping.usedFallback = false;
+        shaping.productionTransactionCommitted = committed;
+        shaping.diagnostic = source.shaping.diagnostic;
         result.usedRealShaping = result.usedRealShaping && source.shaping.usedRealShaper;
-        if (run.shaping.productionTransactionCommitted) {
+        if (shaping.productionTransactionCommitted) {
             ++result.committedShapingTransactionCount;
         } else {
             ++result.abortedShapingTransactionCount;
         }
+        run.shaping = std::make_shared<const HarfBuzzAdapterResult>(std::move(shaping));
         result.runs.push_back(std::move(run));
     }
     result.fontIdentityReady = !result.runs.empty() && std::all_of(result.runs.begin(), result.runs.end(), [](const FontFallbackRuntimeRun& run) {

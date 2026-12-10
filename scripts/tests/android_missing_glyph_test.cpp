@@ -1,4 +1,5 @@
 #include "AndroidFontRunProvider.h"
+#include "AndroidParagraphTextRuntimeAdapter.h"
 #include "AndroidTypefaceBlobBridge.h"
 #include "GlyphRunPaint.h"
 #include "HarfBuzzTextShaper.h"
@@ -17,6 +18,39 @@
 #include <utility>
 
 void testAndroidBoldSynthesis(const std::vector<uint8_t>& bytes);
+void testAndroidAdapterMove() {
+    using namespace md;
+    AndroidFontRunProviderResult input;
+    input.item = InlineItem::textRun("ab", {10, 12});
+    input.item.textSourceRanges = {{10, 11}, {11, 12}};
+    input.rangesContinuous = input.allScalarsMapped = input.allRunsShaped = input.ready = true;
+    AndroidFontShapingRun run;
+    run.textEnd = 2;
+    run.sourceRange = {10, 12};
+    run.font.stableFontId = "adapter-test-font";
+    run.font.request.familyName = "adapter-test-family";
+    run.font.request.fontSize = 14;
+    run.shaping.stableFontId = run.font.stableFontId;
+    run.shaping.storage = std::make_shared<const std::vector<uint8_t>>(1, 0);
+    run.shaping.usedSharedStorage = run.shaping.usedRealShaper = true;
+    run.shaping.shapedRun = FallbackTextShaper().shape(input.item, TextShaperOptions());
+    input.runs.push_back(std::move(run));
+    const auto* glyphs = input.runs.front().shaping.shapedRun.glyphs.data();
+    const auto* clusters = input.runs.front().shaping.shapedRun.clusters.data();
+    const auto* sourceMap = input.item.textSourceRanges.data();
+    const auto borrowed = AndroidParagraphTextRuntimeAdapter::adapt(input);
+    assert(borrowed.ready && input.runs.front().shaping.ready());
+    assert(borrowed.runs.front().shapingResult().shapedRun.glyphs.data() != glyphs);
+    const auto moved = AndroidParagraphTextRuntimeAdapter::adapt(std::move(input));
+    assert(moved.ready && moved.committedShapingTransactionCount == 1);
+    assert(moved.item.text == "ab" && moved.item.textSourceRanges.data() == sourceMap);
+    const auto& shaped = moved.runs.front().shapingResult().shapedRun;
+    assert(shaped.glyphs.data() == glyphs && shaped.clusters.data() == clusters);
+    assert(shaped.glyphs.size() == 2 && moved.runs.front().glyphSourceRange(0).start == 10);
+    assert(moved.runs.front().stableFontId == "adapter-test-font");
+    std::cout << "Android bridge consumes glyph/cluster/source-map buffers without copies; lvalue input stays unchanged\n";
+}
+
 
 namespace {
 uint16_t u16(const std::vector<uint8_t>& bytes, size_t offset) {
@@ -256,6 +290,7 @@ int main(int argc, char** argv) {
     const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
     assert(!bytes.empty());
     testAndroidBoldSynthesis(bytes);
+    testAndroidAdapterMove();
     if (std::getenv("MARKLINE_FONT_FAMILY_REPORT")) {
         const char* directory = std::getenv("MARKLINE_SYSTEM_FONT_DIR");
         assert(directory);

@@ -5692,7 +5692,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
                 hasLtr = hasLtr || run.direction == md::TextDirection::LeftToRight;
                 hasRtl = hasRtl || run.direction == md::TextDirection::RightToLeft;
                 hasNestedLevel = hasNestedLevel || run.embeddingLevel >= 2;
-                XCTAssertTrue(run.shaping.productionTransactionCommitted, @"case: %s", testCase.name.c_str());
+                XCTAssertTrue(run.shapingResult().productionTransactionCommitted, @"case: %s", testCase.name.c_str());
             }
         }
         if (testCase.expectsMixedDirections) {
@@ -9446,7 +9446,9 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
         run.textEnd = item.text.size();
         run.sourceRange = item.sourceRange;
         run.stableFontId = "fixture";
-        run.shaping.shapedRun = FallbackTextShaper([advance](int32_t) { return advance; }).shape(item, options.shaperOptions);
+        auto shaping = std::make_shared<HarfBuzzAdapterResult>();
+        shaping->shapedRun = FallbackTextShaper([advance](int32_t) { return advance; }).shape(item, options.shaperOptions);
+        run.shaping = std::move(shaping);
         result.runs.push_back(std::move(run));
         return result;
     };
@@ -9527,10 +9529,10 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertEqual(second.runs.size(), size_t(1));
     XCTAssertEqual(hit.runs.size(), size_t(1));
     if (first.runs.size() != 1 || second.runs.size() != 1 || hit.runs.size() != 1) return;
-    const auto& firstBlob = first.runs.front().shaping.fontHandle.blob;
+    const auto& firstBlob = first.runs.front().shapingResult().fontHandle.blob;
     XCTAssertTrue(firstBlob.face != nullptr);
-    XCTAssertTrue(firstBlob.face == second.runs.front().shaping.fontHandle.blob.face);
-    XCTAssertTrue(firstBlob.face == hit.runs.front().shaping.fontHandle.blob.face);
+    XCTAssertTrue(firstBlob.face == second.runs.front().shapingResult().fontHandle.blob.face);
+    XCTAssertTrue(firstBlob.face == hit.runs.front().shapingResult().fontHandle.blob.face);
     std::weak_ptr<const adapters::HarfBuzzFace> lifetime = firstBlob.face;
     runtime.clearCaches();
     XCTAssertFalse(lifetime.expired()); // Published/retained results remain usable.
@@ -9538,9 +9540,9 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertTrue(rebuilt.ready);
     XCTAssertEqual(rebuilt.runs.size(), size_t(1));
     if (rebuilt.runs.size() != 1) return;
-    XCTAssertTrue(rebuilt.runs.front().shaping.fontHandle.blob.face != firstBlob.face);
-    const auto& before = first.runs.front().shaping.shapedRun;
-    const auto& after = rebuilt.runs.front().shaping.shapedRun;
+    XCTAssertTrue(rebuilt.runs.front().shapingResult().fontHandle.blob.face != firstBlob.face);
+    const auto& before = first.runs.front().shapingResult().shapedRun;
+    const auto& after = rebuilt.runs.front().shapingResult().shapedRun;
     XCTAssertEqual(before.glyphs.size(), after.glyphs.size());
     for (size_t i = 0; i < std::min(before.glyphs.size(), after.glyphs.size()); ++i) {
         XCTAssertEqual(before.glyphs[i].glyphId, after.glyphs[i].glyphId);
@@ -9802,14 +9804,15 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     const auto append = [](const FontFallbackRuntimeResult& result, std::vector<PositionedGlyph>& glyphs, double& x, double& y) {
         for (const auto& run : result.runs) {
             double cursorX = x, cursorY = y;
-            for (const auto& glyph : run.shaping.shapedRun.glyphs) {
-                glyphs.push_back({glyph.glyphId, glyph.sourceRange, cursorX + glyph.xOffset, cursorY + glyph.yOffset,
+            for (size_t gi = 0; gi < run.shapingResult().shapedRun.glyphs.size(); ++gi) {
+                const auto& glyph = run.shapingResult().shapedRun.glyphs[gi];
+                glyphs.push_back({glyph.glyphId, run.glyphSourceRange(gi), cursorX + glyph.xOffset, cursorY + glyph.yOffset,
                     glyph.xAdvance, glyph.yAdvance, run.stableFontId});
                 cursorX += glyph.xAdvance;
                 cursorY += glyph.yAdvance;
             }
-            x += run.shaping.shapedRun.advanceX;
-            y += run.shaping.shapedRun.advanceY;
+            x += run.shapingResult().shapedRun.advanceX;
+            y += run.shapingResult().shapedRun.advanceY;
         }
     };
     FontFallbackRuntime runtime(PlatformFontProvider::blobProvider(), PlatformFontProvider::coverageProvider());
@@ -10380,7 +10383,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
         XCTAssertTrue(frame.hasShapedText());
         XCTAssertEqual(&frame.shapedText(), frame.item.shapedText.get());
         XCTAssertEqual(frame.item.glyphRange().second - frame.item.glyphRange().first, size_t(1));
-        XCTAssertEqual(frame.item.shapedText.get(), &result->textRuntimes().front().runs.front().shaping.shapedRun);
+        XCTAssertEqual(frame.item.shapedText.get(), &result->textRuntimes().front().runs.front().shapingResult().shapedRun);
         text += frame.item.text;
     }
     XCTAssertEqual(text, std::string("abcdef"));
@@ -10641,7 +10644,9 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     const auto provider = cacheProvider(3.0, true, calls);
     options.textRuntimeProvider = [provider](const InlineItem& item, const FontFallbackRuntimeOptions& options) {
         auto result = provider(item, options);
-        auto& metrics = result.runs.front().shaping.shapedRun.verticalMetrics;
+        auto shaping = std::make_shared<HarfBuzzAdapterResult>(result.runs.front().shapingResult());
+        result.runs.front().shaping = shaping;
+        auto& metrics = shaping->shapedRun.verticalMetrics;
         metrics.ascent = item.text == "a" ? 15 : 7;
         metrics.descent = item.text == "a" ? 5 : 9;
         metrics.baseline = metrics.ascent;
@@ -11116,18 +11121,20 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
                 shaped->glyphs.front().sourceRange = frame.sourceRange;
                 shaped->clusters.front().sourceRange = frame.sourceRange;
                 frame.item.shapedText = shaped;
-                run.shaping.shapedRun = *shaped;
+                auto shaping = std::make_shared<HarfBuzzAdapterResult>(run.shapingResult());
+                run.shaping = shaping;
+                shaping->shapedRun = *shaped;
                 run.stableFontId = "shared-font";
                 run.font.familyName = "shared-family";
                 run.font.fontStyle = 0;
                 run.font.fontSize = 14;
                 run.font.role = FontFallbackRole::Primary;
                 run.script = UnicodeScript::Latin;
-                run.shaping.fontHandle.blob.sharedData = bytes;
-                run.shaping.fontHandle.options.faceIndex = 0;
+                shaping->fontHandle.blob.sharedData = bytes;
+                shaping->fontHandle.options.faceIndex = 0;
                 if (index == 1) {
-                    if (variant == 1) run.shaping.fontHandle.blob.sharedData = std::make_shared<const std::vector<uint8_t>>(*bytes);
-                    if (variant == 2) run.shaping.fontHandle.options.faceIndex = 1;
+                    if (variant == 1) shaping->fontHandle.blob.sharedData = std::make_shared<const std::vector<uint8_t>>(*bytes);
+                    if (variant == 2) shaping->fontHandle.options.faceIndex = 1;
                     if (variant == 3) run.stableFontId = "different-font";
                     if (variant == 4) run.font.fontSize = 22;
                     if (variant == 5) run.font.role = FontFallbackRole::Emoji;
@@ -11350,7 +11357,7 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
     XCTAssertGreaterThan(runtime.stats().fallbackPlanHits, static_cast<size_t>(0));
     for (const auto& run : second.runs) {
         XCTAssertGreaterThanOrEqual(run.sourceRange.start, 500);
-        for (const auto& glyph : run.shaping.shapedRun.glyphs) XCTAssertGreaterThanOrEqual(glyph.sourceRange.start, 500);
+        for (size_t glyph = 0; glyph < run.shapingResult().shapedRun.glyphs.size(); ++glyph) XCTAssertGreaterThanOrEqual(run.glyphSourceRange(glyph).start, 500);
     }
     runtime.clearCaches();
     options.maxBlobCacheBytes = options.maxCoverageCacheBytes = options.maxShapingCacheBytes = options.maxFallbackPlanCacheBytes = 1;
@@ -11400,23 +11407,23 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
         for (size_t index = 0; index < std::min(actual.runs.size(), expected.runs.size()); ++index) {
             const auto& left = actual.runs[index];
             const auto& right = expected.runs[index];
-            XCTAssertTrue(left.shaping.request.canShape());
-            XCTAssertEqual(left.shaping.request.text, left.text);
-            XCTAssertEqual(left.shaping.request.fontBlobFingerprint, right.shaping.request.fontBlobFingerprint);
-            XCTAssertEqual(left.shaping.request.sourceRange.start, left.sourceRange.start);
-            XCTAssertEqual(left.shaping.request.sourceRange.end, left.sourceRange.end);
+            XCTAssertTrue(left.request.canShape());
+            XCTAssertEqual(left.request.text, left.text);
+            XCTAssertEqual(left.request.fontBlobFingerprint, right.request.fontBlobFingerprint);
+            XCTAssertEqual(left.request.sourceRange.start, left.sourceRange.start);
+            XCTAssertEqual(left.request.sourceRange.end, left.sourceRange.end);
             XCTAssertEqual(left.text, right.text);
             XCTAssertEqual(left.stableFontId, right.stableFontId);
             XCTAssertEqual(left.sourceRange.start, right.sourceRange.start);
             XCTAssertEqual(left.sourceRange.end, right.sourceRange.end);
-            XCTAssertEqual(left.shaping.shapedRun.glyphs.size(), right.shaping.shapedRun.glyphs.size());
-            for (size_t glyph = 0; glyph < std::min(left.shaping.shapedRun.glyphs.size(), right.shaping.shapedRun.glyphs.size()); ++glyph) {
-                const auto& a = left.shaping.shapedRun.glyphs[glyph];
-                const auto& b = right.shaping.shapedRun.glyphs[glyph];
+            XCTAssertEqual(left.shapingResult().shapedRun.glyphs.size(), right.shapingResult().shapedRun.glyphs.size());
+            for (size_t glyph = 0; glyph < std::min(left.shapingResult().shapedRun.glyphs.size(), right.shapingResult().shapedRun.glyphs.size()); ++glyph) {
+                const auto& a = left.shapingResult().shapedRun.glyphs[glyph];
+                const auto& b = right.shapingResult().shapedRun.glyphs[glyph];
                 XCTAssertEqual(a.glyphId, b.glyphId);
                 XCTAssertEqualWithAccuracy(a.xAdvance, b.xAdvance, 1e-6);
-                XCTAssertEqual(a.sourceRange.start, b.sourceRange.start);
-                XCTAssertEqual(a.sourceRange.end, b.sourceRange.end);
+                XCTAssertEqual(left.glyphSourceRange(glyph).start, right.glyphSourceRange(glyph).start);
+                XCTAssertEqual(left.glyphSourceRange(glyph).end, right.glyphSourceRange(glyph).end);
             }
         }
     }

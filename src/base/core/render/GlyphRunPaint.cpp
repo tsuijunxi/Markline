@@ -98,6 +98,13 @@ void GlyphRunPaintContract::reset(const InlineFrameItem& item, const TextShaperO
     if (!item.isClusterSlice()) {
         static const ShapedTextRun empty;
         reset(item.shapedText ? *item.shapedText : empty, options, x, baseline);
+        // Whole-run callers already supply absolute source ranges. Dense entity
+        // binding belongs to cluster slices; preserve whole-run validation.
+        if (item.shapedSourceOffset != 0 && !item.remapGlyphSourceRanges()) {
+            for (auto& glyph : glyphs) glyph.sourceRange = item.bindSource(glyph.sourceRange);
+            for (auto& cluster : clusters) cluster.sourceRange = item.bindSource(cluster.sourceRange);
+            sourceRange = item.bindSource(sourceRange);
+        }
         return;
     }
     text = item.text; fontName = options.fontName; fontStyle = options.fontStyle; fontSize = options.fontSize;
@@ -118,7 +125,7 @@ void GlyphRunPaintContract::reset(const InlineFrameItem& item, const TextShaperO
         span.glyphIndex = index - start; span.clusterIndex = 0; span.glyphId = glyph.glyphId;
         span.x = cursorX + glyph.xOffset; span.y = cursorY + glyph.yOffset;
         span.xAdvance = glyph.xAdvance; span.yAdvance = glyph.yAdvance;
-        span.sourceRange = item.remapGlyphSourceRanges || !glyph.sourceRange.isValid() ? item.sourceRange : glyph.sourceRange;
+        span.sourceRange = !glyph.sourceRange.isValid() ? item.sourceRange : item.bindSource(glyph.sourceRange);
         glyphs.push_back(span);
         if (span.sourceRange.isValid()) {
             if (!sourceRange.isValid()) sourceRange = span.sourceRange;

@@ -42,6 +42,12 @@ struct FontFallbackRuntimeOptions {
     size_t paragraphTextOffset = 0;
 };
 
+// Source mapping belongs to a request; cached glyphs remain relative and immutable.
+struct ShapingSourceRanges {
+    std::vector<SourceRange> glyphs;
+    std::vector<SourceRange> clusters;
+};
+
 struct FontFallbackRuntimeRun {
     size_t textStart = 0;
     size_t textEnd = 0;
@@ -52,7 +58,37 @@ struct FontFallbackRuntimeRun {
     UnicodeScript script = UnicodeScript::Unknown;
     TextDirection direction = TextDirection::LeftToRight;
     unsigned int embeddingLevel = 0;
-    HarfBuzzAdapterResult shaping;
+    std::shared_ptr<const HarfBuzzAdapterResult> shaping;
+    HarfBuzzShapingRequest request;
+    int sourceRangeOffset = 0;
+    std::shared_ptr<const ShapingSourceRanges> sourceRanges;
+
+    const HarfBuzzAdapterResult& shapingResult() const {
+        if (shaping) return *shaping;
+        static const HarfBuzzAdapterResult empty;
+        return empty;
+    }
+    SourceRange glyphSourceRange(size_t index) const {
+        if (sourceRanges && index < sourceRanges->glyphs.size()) return sourceRanges->glyphs[index];
+        return bindSource(shapingResult().shapedRun.glyphs[index].sourceRange);
+    }
+    SourceRange clusterSourceRange(size_t index) const {
+        if (sourceRanges && index < sourceRanges->clusters.size()) return sourceRanges->clusters[index];
+        return bindSource(shapingResult().shapedRun.clusters[index].sourceRange);
+    }
+    // Explicit copy for mutable legacy consumers. Normal layout retains the owner.
+    ShapedTextRun materializeShapedRun() const {
+        auto copy = shapingResult().shapedRun;
+        for (size_t i = 0; i < copy.glyphs.size(); ++i) copy.glyphs[i].sourceRange = glyphSourceRange(i);
+        for (size_t i = 0; i < copy.clusters.size(); ++i) copy.clusters[i].sourceRange = clusterSourceRange(i);
+        return copy;
+    }
+
+private:
+    SourceRange bindSource(SourceRange range) const {
+        if (range.isValid()) { range.start += sourceRangeOffset; range.end += sourceRangeOffset; }
+        return range;
+    }
 };
 
 struct FontFallbackRuntimeProfile {
@@ -106,7 +142,7 @@ public:
 private:
     HarfBuzzFontBlob resolveBlob(const PlatformFontBridgeRequest& request, const FontFallbackRuntimeOptions& options) const;
     PlatformFontCoverageResult resolveCoverage(const PlatformFontCoverageRequest& request, const std::string& key, const FontFallbackRuntimeOptions& options) const;
-    HarfBuzzAdapterResult shapeCached(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontRequest& fontRequest, const HarfBuzzFontProvider& provider, const HarfBuzzAdapterOptions& adapterOptions, const FontFallbackRuntimeOptions& cacheOptions) const;
+    std::shared_ptr<const HarfBuzzAdapterResult> shapeCached(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontRequest& fontRequest, const HarfBuzzFontProvider& provider, const HarfBuzzAdapterOptions& adapterOptions, const FontFallbackRuntimeOptions& cacheOptions) const;
     // Keeps per-code-point coverage records immutable; callers copy only the runs they adjust.
     std::shared_ptr<const FontFallbackResolverResult> resolveFallbackCached(const std::string& text, const FontFallbackOptions& options, const PlatformFontCoverageProvider& coverageProvider, const FontFallbackRuntimeOptions& cacheOptions) const;
 

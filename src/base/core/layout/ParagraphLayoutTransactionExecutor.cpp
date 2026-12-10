@@ -250,12 +250,17 @@ double unitAdvance(const TransactionClusterUnit& unit) {
     return std::max(0.0, unit.item.width);
 }
 
+// This path examines every cluster; avoid a string/strlen call for one byte.
+bool isCharacter(const std::string& text, char character) {
+    return text.size() == 1 && text.front() == character;
+}
+
 bool isBreakableSpace(const TransactionClusterUnit& unit) {
-    return unit.allowBreakAfter && !unit.item.semantics().style.code && (unit.item.text == " " || unit.item.text == "\t");
+    return unit.allowBreakAfter && !unit.item.semantics().style.code && (isCharacter(unit.item.text, ' ') || isCharacter(unit.item.text, '\t'));
 }
 
 void resolveTabAdvance(TransactionClusterUnit& unit, double x, double tabWidth) {
-    if (tabWidth > 0.0 && unit.item.type == InlineItemType::Glue && unit.item.text == "\t") {
+    if (tabWidth > 0.0 && unit.item.type == InlineItemType::Glue && isCharacter(unit.item.text, '\t')) {
         const double remainder = std::fmod(std::max(0.0, x), tabWidth);
         unit.item.width = tabWidth - remainder;
     }
@@ -313,7 +318,7 @@ void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClu
     }
     reorderUnitsVisually(units, count, context);
     LineFrame line;
-    line.children.resize(count);
+    line.children.reserve(count);
     line.y = paragraph.height;
     double ascent = 0.0, descent = 0.0;
     VerticalMetricsSource source = VerticalMetricsSource::Fallback;
@@ -340,7 +345,8 @@ void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClu
         const bool code = unit.item.semantics().style.code;
         const bool leadingCodePadding = code && !previousCode;
         const bool trailingCodePadding = code && (i + 1 == count || !units[i + 1]->item.semantics().style.code);
-        auto& frame = line.children[i];
+        line.children.emplace_back();
+        auto& frame = line.children.back();
         frame.runtimeIndex = unit.runtimeIndex;
         frame.runIndex = unit.runIndex;
         frame.decodedTextOffset = unit.paragraphTextStart;
@@ -382,7 +388,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
     std::vector<TransactionClusterUnit> logicalUnits;
     size_t unitCapacity = requestItems.size();
     for (const auto& runtime : runtimes) {
-        for (const auto& run : runtime.runs) unitCapacity += std::max<size_t>(1, run.shaping.shapedRun.clusters.size());
+        for (const auto& run : runtime.runs) unitCapacity += std::max<size_t>(1, run.shapingResult().shapedRun.clusters.size());
     }
     logicalUnits.reserve(unitCapacity);
     size_t runtimeIndex = 0;
@@ -418,7 +424,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
         for (size_t runIndex = 0; runIndex < runtime.runs.size(); ++runIndex) {
             const auto& run = runtime.runs[runIndex];
             InlineItem shapedItem = sourceItem.sliceText(run.textStart, run.textEnd);
-            const auto appendCluster = [&](InlineFrameItem clusterItem, size_t localStart, size_t localEnd) {
+            const auto appendCluster = [&](InlineFrameItem&& clusterItem, size_t localStart, size_t localEnd) {
                 logicalUnits.emplace_back();
                 auto& unit = logicalUnits.back();
                 unit.runtimeIndex = currentRuntimeIndex;
@@ -433,7 +439,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
                 unit.level = run.embeddingLevel;
                 unit.paragraphTextStart = itemSpan.start + localStart;
                 unit.paragraphTextEnd = std::min(itemSpan.end, itemSpan.start + localEnd);
-                unit.mustBreakAfter = clusterItem.text == "\n";
+                unit.mustBreakAfter = isCharacter(clusterItem.text, '\n');
                 auto boundary = std::lower_bound(breaks.begin(), breaks.end(), localEnd,
                     [](const BreakOpportunity& opportunity, size_t offset) { return opportunity.offset < offset; });
                 for (; boundary != breaks.end() && boundary->offset == localEnd; ++boundary) {
@@ -444,7 +450,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
             };
             // Alias immutable runtime storage, not the transaction (which owns its frames).
             // This keeps retained frames alive without an ownership cycle or a run copy.
-            const auto& shaped = run.shaping.shapedRun;
+            const auto& shaped = run.shapingResult().shapedRun;
             const auto retainedRun = std::shared_ptr<const ShapedTextRun>(runtimeOwner, &shaped);
             bool emitted = false;
             for (size_t clusterIndex = 0; clusterIndex < shaped.clusters.size(); ++clusterIndex) {
@@ -455,8 +461,10 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
                 clusterItem.text = shapedItem.text.substr(cluster.textStart, textEnd - cluster.textStart);
                 clusterItem.width = shaped.advanceForCluster(cluster);
                 clusterItem.sourceRange = shapedItem.sourceRangeForTextRange(cluster.textStart, textEnd);
-                clusterItem.remapGlyphSourceRanges = !shapedItem.textSourceRanges.empty();
-                if (!clusterItem.remapGlyphSourceRanges && cluster.sourceRange.isValid()) clusterItem.sourceRange = cluster.sourceRange;
+                clusterItem.shapedSourceOffset = !shapedItem.textSourceRanges.empty() ? InlineFrameItem::mappedSourceOffset : run.sourceRangeOffset;
+                const auto sourceRange = run.clusterSourceRange(clusterIndex);
+                if (!clusterItem.remapGlyphSourceRanges() && sourceRange.isValid())
+                    clusterItem.sourceRange = sourceRange;
                 clusterItem.shapedText = retainedRun;
                 clusterItem.shapedClusterIndex = clusterIndex;
                 clusterItem.metadataOwner = metadata;
@@ -481,7 +489,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
     double lineWidth = 0.0;
     size_t lastBreakCount = 0;
     for (auto& unit : logicalUnits) {
-        if (unit.item.text == "\n") {
+        if (isCharacter(unit.item.text, '\n')) {
             appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines);
             lineUnits.clear();
             lineWidth = 0.0;
@@ -502,7 +510,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
         // Tabs advance to a stop. Carry and recompute an overflowing tab;
         // only ordinary spaces may hang past the line's ink width.
         const bool trailingSpace = bidiContext.bidi.paragraph.baseDirection != TextDirection::RightToLeft &&
-            isBreakableSpace(unit) && unit.item.text == " ";
+            isBreakableSpace(unit) && isCharacter(unit.item.text, ' ');
         if (wrapLines && lineUnits.size() > 1 && lineWidth > maxWidth && !trailingSpace) {
             const size_t breakCount = lastBreakCount < lineUnits.size() ? lastBreakCount : previousBreakCount;
             if (breakCount > 0) {

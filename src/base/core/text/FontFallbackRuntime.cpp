@@ -97,23 +97,6 @@ std::string shapingKey(const std::string& text, const TextShaperOptions& options
     return key;
 }
 
-void remapSourceRanges(ShapedTextRun& run, SourceRange targetRange) {
-    if (!targetRange.isValid()) return;
-    const int delta = targetRange.start;
-    for (auto& glyph : run.glyphs) {
-        if (glyph.sourceRange.isValid()) {
-            glyph.sourceRange.start += delta;
-            glyph.sourceRange.end += delta;
-        }
-    }
-    for (auto& cluster : run.clusters) {
-        if (cluster.sourceRange.isValid()) {
-            cluster.sourceRange.start += delta;
-            cluster.sourceRange.end += delta;
-        }
-    }
-}
-
 std::string fallbackPlanKey(const std::string& text, const FontFallbackOptions& options, uint64_t fontGeneration, const std::string& language, PlatformFontBridgeKind platform) {
     std::string key;
     key.reserve(text.size() + options.primaryFont.familyName.size() + options.fallbackFont.familyName.size() + options.emojiFont.familyName.size() + language.size() + 160);
@@ -178,7 +161,7 @@ size_t cacheBytes(const FontFallbackResolverResult& value) {
 FontFallbackRuntime::FontFallbackRuntime(PlatformFontBlobProvider blobProvider, PlatformFontCoverageProvider coverageProvider)
     : blobProvider_(blobProvider), coverageProvider_(coverageProvider) {}
 
-HarfBuzzAdapterResult FontFallbackRuntime::shapeCached(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontRequest& fontRequest, const HarfBuzzFontProvider& provider, const HarfBuzzAdapterOptions& adapterOptions, const FontFallbackRuntimeOptions& cacheOptions) const {
+std::shared_ptr<const HarfBuzzAdapterResult> FontFallbackRuntime::shapeCached(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontRequest& fontRequest, const HarfBuzzFontProvider& provider, const HarfBuzzAdapterOptions& adapterOptions, const FontFallbackRuntimeOptions& cacheOptions) const {
     const std::string key = shapingKey(text, options, fontRequest, adapterOptions);
     std::shared_ptr<const HarfBuzzAdapterResult> hit;
     {
@@ -186,31 +169,22 @@ HarfBuzzAdapterResult FontFallbackRuntime::shapeCached(const std::string& text, 
         hit = shapingCache_.find(key, cacheOptions.maxShapingCacheEntries, cacheOptions.maxShapingCacheBytes);
         MARKLINE_DIAGNOSTIC(if (hit) ++stats_.shapingHits; else ++stats_.shapingMisses);
     }
-    if (hit) {
-        HarfBuzzAdapterResult cached = *hit;
-        remapSourceRanges(cached.shapedRun, adapterOptions.sourceRange);
-        cached.request = HarfBuzzShapingRequest::build(text, options, cached.fontHandle, adapterOptions.script, adapterOptions.sourceRange);
-        return cached;
-    }
+    if (hit) return hit;
 
     HarfBuzzAdapterOptions relativeOptions = adapterOptions;
     relativeOptions.sourceRange = SourceRange{0, static_cast<int>(text.size())};
     auto validated = HarfBuzzGlyphRunProductionContract::shape(text, options, fontRequest, provider, relativeOptions);
     HarfBuzzAdapterResult shaped = std::move(validated.adapterResult);
-    // The request is rebuilt below for the caller's source range. Discard it
-    // before copying the cache payload, not after copying its text/features.
+    // The cache owns one complete immutable result, including font lifetime.
+    // Per-request source mapping is kept in FontFallbackRuntimeRun instead.
     shaped.request = HarfBuzzShapingRequest();
-    const size_t cost = cacheBytes(shaped);
-    auto retained = cacheOptions.maxShapingCacheEntries && cost <= cacheOptions.maxShapingCacheBytes
-        ? std::make_shared<HarfBuzzAdapterResult>(shaped) : nullptr;
-    const size_t retainedCost = retained ? cacheBytes(*retained) : cost;
+    auto retained = std::make_shared<const HarfBuzzAdapterResult>(std::move(shaped));
+    const size_t cost = cacheBytes(*retained);
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        shapingCache_.insert(key, std::move(retained), retainedCost, cacheOptions.maxShapingCacheEntries, cacheOptions.maxShapingCacheBytes);
+        shapingCache_.insert(key, retained, cost, cacheOptions.maxShapingCacheEntries, cacheOptions.maxShapingCacheBytes);
     }
-    remapSourceRanges(shaped.shapedRun, adapterOptions.sourceRange);
-    shaped.request = HarfBuzzShapingRequest::build(text, options, shaped.fontHandle, adapterOptions.script, adapterOptions.sourceRange);
-    return shaped;
+    return retained;
 }
 
 std::shared_ptr<const FontFallbackResolverResult> FontFallbackRuntime::resolveFallbackCached(const std::string& text, const FontFallbackOptions& options, const PlatformFontCoverageProvider& coverageProvider, const FontFallbackRuntimeOptions& cacheOptions) const {
@@ -419,29 +393,34 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeParagraph(const InlineItem& 
             const DiagnosticTimer shapingTimer;
             runtimeRun.shaping = shapeCached(runtimeRun.text, runOptions, PlatformFontBridge::harfBuzzRequest(platformRequest), provider, adapterOptions,
                                               styledOptions);
-            // Cached shaping stays relative to displayed bytes. Project source
-            // ranges only on the returned copy, so different entity maps can share glyphs.
+            runtimeRun.sourceRangeOffset = adapterOptions.sourceRange.isValid() ? adapterOptions.sourceRange.start : 0;
+            const auto& shaped = runtimeRun.shapingResult().shapedRun;
             if (!item.textSourceRanges.empty()) {
                 runtimeRun.sourceRange = item.sourceRangeForTextRange(runtimeRun.textStart, runtimeRun.textEnd);
-                runtimeRun.shaping.request.sourceRange = runtimeRun.sourceRange;
-                auto& shaped = runtimeRun.shaping.shapedRun;
-                for (auto& cluster : shaped.clusters) {
-                    cluster.sourceRange = item.sourceRangeForTextRange(
+                auto ranges = std::make_shared<ShapingSourceRanges>();
+                ranges->clusters.reserve(shaped.clusters.size());
+                ranges->glyphs.reserve(shaped.glyphs.size());
+                for (size_t i = 0; i < shaped.glyphs.size(); ++i) ranges->glyphs.push_back(runtimeRun.glyphSourceRange(i));
+                for (const auto& cluster : shaped.clusters) {
+                    const auto source = item.sourceRangeForTextRange(
                         runtimeRun.textStart + cluster.textStart, runtimeRun.textStart + cluster.textEnd);
-                    for (size_t glyph = cluster.glyphStart; glyph < std::min(cluster.glyphEnd, shaped.glyphs.size()); ++glyph) {
-                        shaped.glyphs[glyph].sourceRange = cluster.sourceRange;
-                    }
+                    ranges->clusters.push_back(source);
+                    for (size_t glyph = cluster.glyphStart; glyph < std::min(cluster.glyphEnd, shaped.glyphs.size()); ++glyph)
+                        ranges->glyphs[glyph] = source;
                 }
+                runtimeRun.sourceRanges = std::move(ranges);
             }
+            runtimeRun.request = HarfBuzzShapingRequest::build(runtimeRun.text, runOptions,
+                runtimeRun.shapingResult().fontHandle, adapterOptions.script, runtimeRun.sourceRange);
             const uint64_t shapingNanoseconds = shapingTimer.elapsedNanoseconds();
             result.profile.fontResolutionNanoseconds += blobNanoseconds;
             result.profile.shapingNanoseconds += shapingNanoseconds - std::min(shapingNanoseconds, blobNanoseconds);
-            runtimeRun.stableFontId = runtimeRun.shaping.fontHandle.cacheKey;
-            result.usedRealShaping = result.usedRealShaping || runtimeRun.shaping.usedRealShaper;
-            result.usedFallbackShaping = result.usedFallbackShaping || runtimeRun.shaping.usedFallback;
-            if (runtimeRun.shaping.productionTransactionCommitted) ++result.committedShapingTransactionCount;
+            runtimeRun.stableFontId = runtimeRun.shapingResult().fontHandle.cacheKey;
+            result.usedRealShaping = result.usedRealShaping || runtimeRun.shapingResult().usedRealShaper;
+            result.usedFallbackShaping = result.usedFallbackShaping || runtimeRun.shapingResult().usedFallback;
+            if (runtimeRun.shapingResult().productionTransactionCommitted) ++result.committedShapingTransactionCount;
             else ++result.abortedShapingTransactionCount;
-            if (!runtimeRun.shaping.hasGlyphMapping()) {
+            if (!runtimeRun.shapingResult().hasGlyphMapping()) {
                 result.issues.push_back("shaping produced no glyph mapping for " + fontRun.font.familyName);
             }
             coveredBytes += runtimeRun.textEnd - runtimeRun.textStart;
@@ -451,7 +430,7 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeParagraph(const InlineItem& 
 
     result.completeTextCoverage = coveredBytes == item.text.size();
     result.fontIdentityReady = !result.runs.empty() && std::all_of(result.runs.begin(), result.runs.end(), [](const FontFallbackRuntimeRun& run) {
-            return run.shaping.fontHandle.valid() && run.stableFontId == run.shaping.fontHandle.cacheKey && run.sourceRange.isValid();
+            return run.shapingResult().fontHandle.valid() && run.stableFontId == run.shapingResult().fontHandle.cacheKey && run.sourceRange.isValid();
         });
     result.fontFallbackCommitReady = result.completeTextCoverage && result.fontIdentityReady && result.missingGlyphCount == 0;
     if (!result.completeTextCoverage) result.issues.push_back("runtime runs do not cover the complete UTF-8 input");

@@ -76,7 +76,9 @@ std::shared_ptr<md::ParagraphLayoutRuntime> runtime() {
         run.stableFontId = "stream-task-fixture";
         run.font.familyName = "stream-task-fixture";
         run.font.fontSize = options.shaperOptions.fontSize;
-        run.shaping.shapedRun = md::FallbackTextShaper().shape(item, options.shaperOptions);
+        auto shaping = std::make_shared<md::HarfBuzzAdapterResult>();
+        shaping->shapedRun = md::FallbackTextShaper().shape(item, options.shaperOptions);
+        run.shaping = std::move(shaping);
         result.runs.push_back(std::move(run));
         return result;
     };

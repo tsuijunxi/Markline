@@ -15,6 +15,9 @@ sources = %w[
   src/base/core/text/HarfBuzzVendor.cpp
   src/base/core/text/PlatformFontBridge.cpp
   src/base/core/text/FriBidiVendor.cpp
+  src/base/core/text/FriBidiResolver.cpp
+  src/base/core/layout/BidiResolver.cpp
+  src/base/utils/adapters/Bidi.cpp
   src/base/core/render/GlyphRunPaint.cpp
   src/base/utils/TextBoundary.cpp
   src/base/utils/UnicodeUtil.cpp
@@ -24,7 +27,7 @@ sources = %w[
   src/base/thirdparty/harfbuzz/src/harfbuzz.cc
 ]
 sources += %w[AndroidTypefaceBlobBridge.cpp AndroidAssetFontProviderRuntime.cpp AndroidFontFamilyCatalog.cpp
-              AndroidFontFallbackResolver.cpp AndroidFontRunProvider.cpp AndroidOwnedFontShaper.cpp
+              AndroidFontFallbackResolver.cpp AndroidFontRunProvider.cpp AndroidParagraphTextRuntimeAdapter.cpp AndroidOwnedFontShaper.cpp
               AndroidRetainedGlyphBackend.cpp AndroidGlyphOutlinePathBackend.cpp AndroidHarfBuzzGlyphOutlineExtractor.cpp].map { |name| "#{runtime}/#{name}" }
 includes = Dir.glob(File.join(root, 'src/base/**/*.h')).map { |file| File.dirname(file) }.uniq.sort
 # Resolve our LineBreak.h/Unicode.h wrappers before vendor headers on case-insensitive filesystems.

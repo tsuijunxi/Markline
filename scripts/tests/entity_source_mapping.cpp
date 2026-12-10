@@ -662,9 +662,10 @@ int main() {
     check(!first.runs.empty(), "runtime produced no runs");
     size_t clusterCount = 0;
     for (const auto& run : first.runs) {
-        for (const auto& cluster : run.shaping.shapedRun.clusters) {
+        for (size_t ci = 0; ci < run.shapingResult().shapedRun.clusters.size(); ++ci) {
+            const auto& cluster = run.shapingResult().shapedRun.clusters[ci];
             const auto expected = mapped.sourceRangeForTextRange(run.textStart + cluster.textStart, run.textStart + cluster.textEnd);
-            rangeIs(cluster.sourceRange, expected.start, expected.end, "runtime cluster");
+            rangeIs(run.clusterSourceRange(ci), expected.start, expected.end, "runtime cluster");
             ++clusterCount;
         }
     }
@@ -673,14 +674,46 @@ int main() {
     const auto second = runtime.shapeParagraph(mapped, runtimeOptions);
     check(runtime.stats().shapingHits > 0, "shaping cache was not exercised");
     for (const auto& run : second.runs) {
-        for (const auto& cluster : run.shaping.shapedRun.clusters) {
+        for (size_t ci = 0; ci < run.shapingResult().shapedRun.clusters.size(); ++ci) {
+            const auto& cluster = run.shapingResult().shapedRun.clusters[ci];
             const auto expected = mapped.sourceRangeForTextRange(run.textStart + cluster.textStart, run.textStart + cluster.textEnd);
-            rangeIs(cluster.sourceRange, expected.start, expected.end, "cached runtime cluster");
+            rangeIs(run.clusterSourceRange(ci), expected.start, expected.end, "cached runtime cluster");
             for (size_t glyph = cluster.glyphStart; glyph < cluster.glyphEnd; ++glyph) {
-                rangeIs(run.shaping.shapedRun.glyphs[glyph].sourceRange, expected.start, expected.end, "cached glyph");
+                rangeIs(run.glyphSourceRange(glyph), expected.start, expected.end, "cached glyph");
             }
         }
     }
+    check(first.runs.size() == second.runs.size(), "source mapping changed run count");
+    for (size_t ri = 0; ri < first.runs.size(); ++ri) {
+        const auto& original = first.runs[ri];
+        const auto& rebound = second.runs[ri];
+        check(original.shaping == rebound.shaping, "cache hit copied the immutable shaping result");
+        check(original.sourceRanges != rebound.sourceRanges, "request-specific entity maps were shared");
+        const auto& raw = original.shapingResult().shapedRun;
+        check(!raw.glyphs.empty() && !raw.clusters.empty(), "cache payload is empty");
+        auto editable = rebound.materializeShapedRun();
+        check(editable.glyphs.data() != raw.glyphs.data(), "mutable materialization aliases cached glyphs");
+        rangeIs(editable.glyphs.front().sourceRange, rebound.glyphSourceRange(0).start,
+            rebound.glyphSourceRange(0).end, "materialized source binding");
+        const auto oldRange = original.clusterSourceRange(0);
+        const auto rawGlyph = raw.glyphs.front().glyphId;
+        editable.glyphs.front().glyphId = 999999;
+        check(raw.glyphs.front().glyphId == rawGlyph, "editing copied run mutated cache");
+        const auto& cluster = raw.clusters.front();
+        const auto expected = first.item.sourceRangeForTextRange(original.textStart + cluster.textStart,
+            original.textStart + cluster.textEnd);
+        rangeIs(oldRange, expected.start, expected.end, "old entity map survived rebinding");
+    }
+    const auto relocated = runtime.shapeParagraph(md::InlineItem::textRun("ab", {100, 102}), runtimeOptions);
+    check(!relocated.runs.empty(), "relocation produced no run");
+    const auto& moved = relocated.runs.front();
+    check(moved.shaping == first.runs.front().shaping, "source relocation copied cached result");
+    check(!moved.sourceRanges, "plain source unnecessarily allocated an entity map");
+    rangeIs(moved.clusterSourceRange(0), 100, 101, "relocated source view");
+    rangeIs(moved.shapingResult().shapedRun.glyphs.front().sourceRange, 0, 1, "raw glyph remains relative");
+    const auto retainedOwner = first.runs.front().shaping;
+    runtime.clearCaches();
+    check(first.runs.front().shaping == retainedOwner, "cache eviction invalidated retained shaping");
     for (const auto& run : md::ScriptLanguageResolver::resolveRuns(mapped)) {
         const auto expected = mapped.sourceRangeForTextRange(run.textStart, run.textEnd);
         rangeIs(run.sourceRange, expected.start, expected.end, "script run");

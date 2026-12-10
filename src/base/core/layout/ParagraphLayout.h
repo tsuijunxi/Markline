@@ -44,7 +44,14 @@ struct InlineFrameMetadata {
 // Keep cluster-local text/advance and immutable glyph ownership; share semantic fields.
 struct InlineFrameItem {
     InlineItemType type = InlineItemType::TextRun;
-    bool remapGlyphSourceRanges = false;
+    static constexpr int mappedSourceOffset = std::numeric_limits<int>::min();
+    int shapedSourceOffset = 0;
+    bool remapGlyphSourceRanges() const { return shapedSourceOffset == mappedSourceOffset; }
+    SourceRange bindSource(SourceRange range) const {
+        if (remapGlyphSourceRanges()) return sourceRange;
+        if (range.isValid()) { range.start += shapedSourceOffset; range.end += shapedSourceOffset; }
+        return range;
+    }
     std::string text;
     double width = 0.0;
     SourceRange sourceRange;
@@ -59,7 +66,7 @@ struct InlineFrameItem {
         *this = InlineFrameItem(std::move(item), std::move(metadata));
     }
     InlineFrameItem(InlineItem&& item, std::shared_ptr<const InlineFrameMetadata> metadata)
-        : type(item.type), remapGlyphSourceRanges(!item.textSourceRanges.empty()), text(std::move(item.text)), width(item.width),
+        : type(item.type), shapedSourceOffset(item.textSourceRanges.empty() ? 0 : mappedSourceOffset), text(std::move(item.text)), width(item.width),
           sourceRange(item.sourceRange), shapedText(std::move(item.shapedText)), metadataOwner(std::move(metadata)) {}
 
     bool isClusterSlice() const { return shapedClusterIndex != std::numeric_limits<size_t>::max(); }
@@ -73,8 +80,9 @@ struct InlineFrameItem {
     }
 
     const InlineFrameMetadata& semantics() const {
+        if (metadataOwner) return *metadataOwner;
         static const InlineFrameMetadata empty;
-        return metadataOwner ? *metadataOwner : empty;
+        return empty;
     }
     bool isAttachment() const { return type == InlineItemType::InlineImage || type == InlineItemType::InlineCustomView; }
 };

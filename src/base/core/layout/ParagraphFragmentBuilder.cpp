@@ -33,8 +33,9 @@ const FontFallbackRuntimeRun* runtimeRunForFrame(const ParagraphLayoutTransactio
 }
 
 bool batchableFrame(const InlineFrame& frame) {
-    if (frame.item.type != InlineItemType::TextRun || frame.item.text.empty() || !(frame.width >= 0.0) || frame.item.semantics().style.code ||
-        frame.item.semantics().style.underline || frame.item.semantics().style.strikethrough || !frame.hasShapedText()) return false;
+    const auto& style = frame.item.semantics().style;
+    if (frame.item.type != InlineItemType::TextRun || frame.item.text.empty() || !(frame.width >= 0.0) || style.code ||
+        style.underline || style.strikethrough || !frame.hasShapedText()) return false;
     const auto& shaped = frame.shapedText();
     return shaped.direction == TextDirection::LeftToRight && (frame.item.isClusterSlice() || shaped.text == frame.item.text);
 }
@@ -47,13 +48,19 @@ bool adjacentBatchableFrames(const InlineFrame& left, const InlineFrame& right, 
         if (!a || !b || a->stableFontId.empty() || a->stableFontId != b->stableFontId ||
             a->font.familyName != b->font.familyName || a->font.fontStyle != b->font.fontStyle || a->font.fontSize != b->font.fontSize) return false;
         // A matching alias/key alone does not prove two provider faces agree.
-        if (!a->shaping.fontHandle.blob.sharesBackingWith(b->shaping.fontHandle.blob) ||
-            a->shaping.fontHandle.options.faceIndex != b->shaping.fontHandle.options.faceIndex) return false;
+        if (!a->shapingResult().fontHandle.blob.sharesBackingWith(b->shapingResult().fontHandle.blob) ||
+            a->shapingResult().fontHandle.options.faceIndex != b->shapingResult().fontHandle.options.faceIndex) return false;
     }
-    return left.item.semantics().style == right.item.semantics().style && left.item.semantics().role == right.item.semantics().role &&
-        left.item.semantics().url == right.item.semantics().url && left.item.semantics().taskMark == right.item.semantics().taskMark &&
-        left.item.semantics().interactionOwnerId == right.item.semantics().interactionOwnerId && left.item.semantics().stableNodeId == right.item.semantics().stableNodeId &&
-        left.sourceRange.isValid() && right.sourceRange.isValid() && left.sourceRange.end == right.sourceRange.start &&
+    // Clusters of one source inline item share immutable semantic storage.
+    // Keep the value comparison for equivalent fields from independent owners.
+    bool sameSemantics = left.item.metadataOwner == right.item.metadataOwner;
+    if (!sameSemantics) {
+        const auto& a = left.item.semantics();
+        const auto& b = right.item.semantics();
+        sameSemantics = a.style == b.style && a.role == b.role && a.url == b.url &&
+            a.taskMark == b.taskMark && a.interactionOwnerId == b.interactionOwnerId && a.stableNodeId == b.stableNodeId;
+    }
+    return sameSemantics && left.sourceRange.isValid() && right.sourceRange.isValid() && left.sourceRange.end == right.sourceRange.start &&
         left.decodedTextOffset != std::numeric_limits<size_t>::max() &&
         left.decodedTextOffset + left.item.text.size() == right.decodedTextOffset &&
         left.baseline == right.baseline && left.y == right.y && left.height + left.depth == right.height + right.depth &&
