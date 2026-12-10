@@ -1,9 +1,10 @@
 # Markline
 
-Markline is a dynamic, cross-platform, and embeddable Markdown rendering library for displaying rich text, including streaming responses. Its shared C++ core handles Markdown parsing, text layout, streaming updates, search, hit testing, and text selection while its platform adapters provide fonts, drawing, native views, and user interaction. The library can be embedded in applications on various platforms (iOS, Android, Flutter, Windows, Linux...). As far, we have implemented the interface declared in base/platform for iOS and Android. The support for the other platforms such as Flutter、Windows、Linux is under planning.
+Markline is an embeddable, cross-platform Markdown rendering engine for rich text and streaming responses. Its shared C++ core handles parsing, text layout, streaming updates, search, hit testing, and text selection, while platform adapters provide fonts, drawing, native views, and interaction.
 
-[iOS](#ios-quick-start) | [Android](#android-quick-start) |
-[Samples](#run-the-samples) | [Architecture](#architecture)
+Markline currently supports iOS and Android. Support for Flutter, Windows, and Linux is planned.
+
+[iOS](#ios-quick-start) | [Android](#android-quick-start)
 
 ## Features
 
@@ -44,9 +45,9 @@ Markline is a dynamic, cross-platform, and embeddable Markdown rendering library
 | Shared core | C++14 |
 | Bundled Android build | JDK 11, Gradle 6.1.1, Android Gradle Plugin 3.5.3, Kotlin 1.4.32 |
 
-## Article
+## Articles
 
-### EN
+### English
 
 1. [How Markline Works (1): Design Goals and Architecture](https://tsuijunxi.github.io/en/markline-principles/architecture/)
 2. [How Markline Works (2): Syntax Tree](https://tsuijunxi.github.io/en/markline-principles/semantic-tree/)
@@ -56,7 +57,7 @@ Markline is a dynamic, cross-platform, and embeddable Markdown rendering library
 6. [How Markline Works (6): Hit Testing and Interaction](https://tsuijunxi.github.io/en/markline-principles/interaction/)
 7. [How Markline Works (7): Streaming Rendering](https://tsuijunxi.github.io/en/markline-principles/streaming/)
 
-### CN
+### 中文
 
 1. [Markline 原理（一）：设计目标与整体架构](https://tsuijunxi.github.io/markline-principles/architecture/)
 2. [Markline 原理（二）：语法树](https://tsuijunxi.github.io/markline-principles/semantic-tree/)
@@ -87,7 +88,7 @@ with their own image pipeline can select `Core` and `TextEngine` and register an
 
 ### Build and Display
 
-Import `<Markline/Markline.h> `In a view controller, keep the mounted view in a
+Import `<Markline/Markline.h>`. In a view controller, keep the mounted view in a
 strong `MarklineView *marklineView` property. Call this method on main after the
 container has its final width:
 
@@ -117,42 +118,26 @@ discard results for superseded requests.
 
 ### Stream Input
 
-Keep a strong `MarklineStream *stream` property. Reuse the same stream for all
-chunks of one response; completion callbacks run on main:
+With an existing `MarklineView`, keep one strong `MarklineStream *stream` property
+for each response. Callbacks run on main:
 
 ```objc
 MarklineParam *param = [[MarklineParam alloc] init];
 param.maxWidth = CGRectGetWidth(self.marklineView.bounds);
 param.fontSize = 16.0;
 self.stream = [[MarklineStream alloc] initWithParam:param];
+
 __weak typeof(self) weakSelf = self;
-[self.stream appendChunk:chunk completion:^(MarklineStreamUpdate *update) {
+MarklineStreamCompletion publish = ^(MarklineStreamUpdate *update) {
     if (update.isPublished) [weakSelf.marklineView applyStreamUpdate:update];
-}];
+};
+[self.stream appendChunk:chunk completion:publish]; // Repeat for incoming chunks.
+[self.stream finishWithCompletion:publish];        // Call once when input ends.
 ```
 
-When the response ends, request the final update:
-
-```objc
-[self.stream finishWithCompletion:^(MarklineStreamUpdate *update) {
-    if (update.isPublished) [weakSelf.marklineView applyStreamUpdate:update];
-}];
-```
-
-When discarding the response or leaving its screen, cancel the stream and release
-the host's references:
-
-```objc
-[self.stream cancel];
-self.stream = nil;
-[self.marklineView removeFromSuperview];
-self.marklineView = nil;
-```
-
-`finishWithCompletion:` ends input and requests a final build. Cancellation
-invalidates pending updates without synchronously interrupting an in-flight build.
-For paced reveal, use `MarklinePlaybackView`; the samples show playback controls
-and how to update the host layout through `displayHeight`.
+Update the host layout as the view's `displayHeight` changes. When leaving the
+screen, call `[self.stream cancel]` and release the stream and view references.
+For paced reveal, use `MarklinePlaybackView`.
 
 ## Android Quick Start
 
@@ -244,10 +229,21 @@ hosts issuing repeated requests should also reject superseded results.
 that document. If a build finishes after the screen is disposed, close its unused
 result as shown above.
 
+### Images
+
+To display images, register your application's `IImageLoader` before building:
+
+```kotlin
+MarklineEngine.registerImageLoader(imageLoader)
+```
+
+See the [sample image loader](sample/android/src/main/java/com/tsuijunxi/markline/MarklineImageLoader.kt).
+Network images require the host's `INTERNET` permission.
+
 ### Stream Input
 
-Create one stream for a response and append its incoming chunks. Callbacks run on
-main. The view takes ownership only when it accepts an update:
+Keep one stream per response and reuse the callback for chunks and the final
+update. Callbacks run on main; close documents the view does not accept:
 
 ```kotlin
 val param = MarklineParam(
@@ -256,29 +252,25 @@ val param = MarklineParam(
     MLSize(16F, TypedValue.COMPLEX_UNIT_SP)
 )
 stream = MarklineStream(param)
-stream?.appendChunk(chunk) { update ->
+val publish: (MarklineStreamUpdate) -> Unit = { update ->
     if (disposed || !markdownView.applyStreamUpdate(update)) update.document?.close()
 }
+stream?.appendChunk(chunk, publish) // Repeat for incoming chunks.
+stream?.finish(publish)            // Call once when input ends.
 ```
 
-Request the final update when input ends:
-
-```kotlin
-stream?.finish { update ->
-    if (disposed || !markdownView.applyStreamUpdate(update)) update.document?.close()
-}
-```
-
-`finish()` ends input; it does not release the stream. Keep the `close()` and
-`release()` calls in the screen's cleanup path, as in the Activity example.
-Use `MarklinePlaybackView` instead of `MarklineView` when paced reveal is desired.
-
+`finish()` ends input; keep the `close()` and `release()` calls in the Activity's
+cleanup path above. For paced reveal, use `MarklinePlaybackView`.
 
 ## Contributing
 
 Build and test instructions are in [CONTRIBUTING](CONTRIBUTING.md).
 See also the [changelog](CHANGELOG.md), [release checklist](RELEASING.md), and
 [security policy](SECURITY.md).
+
+## Author
+
+[tsuijunxi](https://github.com/tsuijunxi)
 
 ## License
 
