@@ -16,6 +16,7 @@ class RenderNodeLayoutSupport final {
 public:
     static const MarkdownLayoutStyle& style(const LayoutEnvironment& environment);
     static double lineHeight(const MeasureContext& context);
+    static bool hasCustomMeasurement(const RenderNode& node);
     static bool isWhitespaceOnlyText(const RenderNode& object);
     static double paragraphSpacing(const LayoutEnvironment& environment);
     static double blockSpacingBefore(const RenderNode& child, const RenderNode* previous, const LayoutEnvironment& environment);

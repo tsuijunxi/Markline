@@ -40,6 +40,7 @@ void testParserConcurrency();
 void testLinkedImages();
 void testStreamTaskSourceMapping();
 void testBlockSpacing();
+void testCustomContentMeasurement();
 
 namespace {
 void check(bool condition, const std::string& message) {
@@ -559,6 +560,7 @@ static void testTypedTableAlignment() {
 }
 
 int main() {
+    testCustomContentMeasurement();
     testNumericGlyphVersionContract();
     testTypedTableAlignment();
     testBlockSpacing();

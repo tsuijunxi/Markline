@@ -35,6 +35,7 @@ public:
     bool hasParagraphSpacing() const { return paragraphSpacing_; }
     bool requiresTransactionLayout() const override;
     const ParagraphLayoutTransactionResult* paragraphTransaction() const override { return transactionResult_.get(); }
+    RenderNode* inlineAttachment(const std::string& stableNodeId);
     const RenderNode* inlineAttachment(const std::string& stableNodeId) const;
     bool usesTransactionLayout() const { return static_cast<bool>(transactionResult_); }
     const std::shared_ptr<const ParagraphLayoutTransactionResult>& transactionResult() const { return transactionResult_; }

@@ -13,17 +13,19 @@
 #include <map>
 #include "SpecNode.h"
 #include "View.h"
+#include "CustomContentMeasure.h"
 
 
 namespace md {
 class CustomSpecNode : public SpecNode {
 public:
-    CustomSpecNode(const std::string& name, const std::map<std::string, std::string>& attributes, std::shared_ptr<View> view = {});
+    CustomSpecNode(const std::string& name, const std::map<std::string, std::string>& attributes, std::shared_ptr<View> view = {}, CustomContentMeasure measure = {});
     ~CustomSpecNode() override = default;
     std::unique_ptr<RenderNode> buildRenderNode(const RenderNodeMetadata& overrides = {}) const override;
 protected:
     
     std::shared_ptr<View> mCustomView;
+    CustomContentMeasure mMeasure;
     std::map<std::string, std::string> mAttributes;
     std::string mName;
 };

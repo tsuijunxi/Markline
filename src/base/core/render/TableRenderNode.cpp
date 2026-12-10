@@ -84,6 +84,8 @@ void TableRenderNode::layout(const LayoutContext& context) {
                     const double layoutWidth = desiredWidth > 0.0 ? desiredWidth : contentWidth;
                     LayoutContext contentContext = tableContext;
                     contentContext.constraints = {0.0, layoutWidth, 0.0, 0.0};
+                    if (contentContext.constraints.maxWidth != content->resolvedEnvironment().constraints.maxWidth &&
+                        RenderNodeLayoutSupport::hasCustomMeasurement(*content)) content->measure(contentContext);
                     content->layout(contentContext);
                     FrameRect contentRect = content->rect();
                     double contentX = cellInsets.left;

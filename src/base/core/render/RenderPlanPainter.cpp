@@ -303,6 +303,12 @@ void RenderPlanPainter::paintCommand(const FrameRenderCommand& command) {
                 break;
             }
             if (mode_ == PaintMode::Draw) {
+                const auto& rect = command.payload.rect;
+                double depth = command.payload.platformView->getDepth();
+                if (command.payload.baseline > rect.y && command.payload.baseline <= rect.y + rect.height)
+                    depth = rect.height - (command.payload.baseline - rect.y);
+                depth = std::max(0.0, std::min(rect.height, depth));
+                command.payload.platformView->setSize(rect.width, rect.height - depth, depth);
                 command.payload.platformView->setX(originX_ + command.payload.rect.x);
                 command.payload.platformView->setY(originY_ + command.payload.rect.y);
                 graphics_->draw(command.payload.platformView);

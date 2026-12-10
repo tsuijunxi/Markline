@@ -32,6 +32,11 @@ const RenderNode* findInlineNode(const RenderNode& node, const std::string& id) 
 
 } // namespace
 
+RenderNode* ParagraphRenderNode::inlineAttachment(const std::string& stableNodeId) {
+    // This overload is only used by the mutable measurement pass.
+    return const_cast<RenderNode*>(static_cast<const ParagraphRenderNode&>(*this).inlineAttachment(stableNodeId));
+}
+
 const RenderNode* ParagraphRenderNode::inlineAttachment(const std::string& stableNodeId) const {
     return stableNodeId.empty() ? nullptr : findInlineNode(*this, stableNodeId);
 }
@@ -95,8 +100,15 @@ IntrinsicSize ParagraphRenderNode::measure(const MeasureContext& context) {
         request.maxWidth = std::max(1.0, resolved.constraints.maxWidth);
         for (InlineItem& item : request.items) {
             if (!item.isAttachment()) continue;
-            const auto* attachment = inlineAttachment(item.stableNodeId);
+            auto* attachment = inlineAttachment(item.stableNodeId);
             if (!attachment) return intrinsicSize_;
+            if (item.type == InlineItemType::InlineCustomView) {
+                auto customContext = resolved;
+                const auto& style = item.style;
+                customContext.fontStyle |= (style.bold ? Font::BOLD : 0) | (style.italic ? Font::ITALIC : 0);
+                customContext.fontSize *= style.fontScale();
+                attachment->measure(customContext);
+            }
             const IntrinsicSize& size = attachment->intrinsicSize();
             item.width = size.maxContentWidth;
             item.depth = size.descent;
@@ -151,6 +163,7 @@ IntrinsicSize ParagraphRenderNode::measure(const MeasureContext& context) {
 
 void ParagraphRenderNode::layout(const LayoutContext& context) {
     if (requiresTransactionLayout()) {
+        if (context.constraints.maxWidth != resolvedEnvironment_.constraints.maxWidth && RenderNodeLayoutSupport::hasCustomMeasurement(*this)) measure(context);
         rect_.width = context.constraints.maxWidth > 0.0 ? context.constraints.maxWidth : intrinsicSize_.maxContentWidth;
         rect_.height = intrinsicSize_.height;
         baseline_ = intrinsicSize_.ascent;

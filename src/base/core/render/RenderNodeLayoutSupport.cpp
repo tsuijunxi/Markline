@@ -7,6 +7,7 @@
 //
 
 #include "RenderNodeLayoutSupport.h"
+#include "CustomViewRenderNode.h"
 #include "ParagraphRenderNode.h"
 
 #include "InlineItem.h"
@@ -28,6 +29,13 @@ const MarkdownLayoutStyle& RenderNodeLayoutSupport::style(const LayoutEnvironmen
 double RenderNodeLayoutSupport::lineHeight(const MeasureContext& context) {
     if (context.lineHeight > 0.0) return context.lineHeight;
     return std::max(1.0, context.fontSize > 0.0 ? context.fontSize * 18.0 / 14.0 : 18.0);
+}
+
+bool RenderNodeLayoutSupport::hasCustomMeasurement(const RenderNode& node) {
+    const auto* custom = dynamic_cast<const CustomViewRenderNode*>(&node);
+    if (custom && custom->hasMeasureCallback()) return true;
+    for (const auto& child : node.children()) if (child && hasCustomMeasurement(*child)) return true;
+    return false;
 }
 
 bool RenderNodeLayoutSupport::isWhitespaceOnlyText(const RenderNode& object) {

@@ -55,6 +55,7 @@ src/base/core/layout/PunctuationRules.cpp
 src/base/core/layout/PunctuationRules.h
 src/base/core/layout/ResourceSizing.cpp
 src/base/core/layout/ResourceSizing.h
+src/base/core/layout/CustomContentMeasure.h
 src/base/core/layout/ResourceSizeRegistry.cpp
 src/base/core/layout/ResourceSizeRegistry.h
 src/base/core/layout/TextPublicationOutcome.h

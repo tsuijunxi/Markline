@@ -21,7 +21,7 @@ public:
     virtual void* getNativeView() = 0;
     virtual void setX(double x) = 0;
     virtual void setY(double y) = 0;
-    // Layout updates dimensions without creating or touching the native view.
+    // Apply committed paint geometry before mounting; do not create the native view here.
     virtual void setSize(double width, double height, double depth) = 0;
     virtual double getWidth() = 0;
     virtual double getHeight() = 0;

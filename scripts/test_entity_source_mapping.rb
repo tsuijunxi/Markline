@@ -51,6 +51,7 @@ Dir.mktmpdir("markline-entity-mapping-") do |directory|
     "scripts/tests/entity_source_mapping.cpp", "scripts/tests/headless_factory_provider.cpp",
     "scripts/tests/parser_concurrency_test.cpp",
     "scripts/tests/entity_selection_test.cpp",
+    "scripts/tests/custom_content_measure_test.cpp",
     "scripts/tests/linked_image_test.cpp",
     "scripts/tests/stream_task_source_mapping_test.cpp",
     *sources.select { |path| path.end_with?(".cpp") }, *objects, "-o", binary)
