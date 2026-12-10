@@ -54,6 +54,48 @@ class MarklineCustomViewTest {
         try { view.draw(Canvas(bitmap)) } finally { bitmap.recycle() }
     }
 
+    @Test fun constrainedMeasurementUsesQuoteWidthAndDefersNativeCreation() {
+        val context = application()
+        val measured = AtomicInteger()
+        val rendered = AtomicInteger()
+        var measuredWidth = 0.0
+        val callbacks = CustomViewParam.measured(
+            measureFunc = { attributes, constraints ->
+                assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
+                assertEquals("Ready", attributes["content"])
+                assertTrue(constraints.maxWidth > 0 && constraints.maxWidth < 240)
+                assertTrue(constraints.fontSize > 0)
+                measuredWidth = constraints.maxWidth
+                measured.incrementAndGet()
+                CustomViewSize(constraints.maxWidth, 4800 / constraints.maxWidth, 4.0)
+            },
+            renderFunc = { nativeContext, attributes, width, height, depth ->
+                assertEquals(Looper.getMainLooper(), Looper.myLooper())
+                assertEquals(measuredWidth, width, 0.01)
+                assertEquals(4800 / width, height, 0.01)
+                assertEquals(4.0, depth, 0.01)
+                assertEquals(width, attributes.getValue("width").toDouble(), 0.01)
+                rendered.incrementAndGet()
+                TextView(nativeContext).apply { text = "adaptive" }
+            }
+        )
+        buildOffMain(param("> <badge>Ready</badge>", mapOf("badge" to callbacks))).use { document ->
+            assertTrue(measured.get() > 0)
+            assertEquals(0, rendered.get())
+            instrumentation.runOnMainSync {
+                val view = MarklineView(context)
+                try {
+                    view.bindMarklineDocument(document)
+                    val width = (240 * context.resources.displayMetrics.density).toInt()
+                    view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                    view.layout(0, 0, width, view.measuredHeight)
+                    draw(view)
+                    assertEquals(1, rendered.get())
+                } finally { view.release() }
+            }
+        }
+    }
+
     @Test fun backgroundBuildDefersNativeCreationAndUsesMeasuredBaseline() {
         val context = application()
         val measured = AtomicInteger()

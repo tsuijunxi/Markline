@@ -10,6 +10,7 @@
 
 #include <jni.h>
 #include "View_Android.h"
+#include "CustomContentMeasure.h"
 #include <map>
 #include <mutex>
 #include <tuple>
@@ -26,6 +27,9 @@ public:
     jobject createView(const std::string& name, const std::map<std::string, std::string>& attributes) const;
 
     std::tuple<double, double, double> layoutView(const std::string& name, const std::map<std::string, std::string>& attributes) const;
+
+    bool supportsConstrainedMeasurement(const std::string& name) const;
+    ResourceSize measureView(const std::string& name, const std::map<std::string, std::string>& attributes, const CustomContentMeasureContext& context) const;
 
     void registerName(const std::string& name);
 private:

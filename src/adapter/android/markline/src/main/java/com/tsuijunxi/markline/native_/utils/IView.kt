@@ -37,3 +37,9 @@ interface IView {
     /** Draws or mounts the native attachment using the supplied main-thread canvas wrapper. */
     fun paintAndroidView(graphics2D: Graphics2D)
 }
+
+/** Optional pure-data size update, applied before native creation/mounting. */
+@Keep
+interface LayoutSizedView {
+    fun setLayoutSize(width: Double, height: Double, depth: Double)
+}

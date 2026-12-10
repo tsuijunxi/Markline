@@ -14,7 +14,14 @@
 
 namespace md {
 
-View_Android::View_Android(double width, double height, double depth, jobject view) : view_(view), width_(width), height_(height), depth_(depth) {}
+View_Android::View_Android(double width, double height, double depth, jobject view) : view_(view), width_(width), height_(height), depth_(depth) {
+    JNIEnv* env = JNIRuntime::environment();
+    if (!env || !view_) return;
+    JniScopedLocalRef<jclass> type(env, env->GetObjectClass(view_));
+    if (type.get()) setLayoutSize_ = env->GetMethodID(type.get(), "setLayoutSize", "(DDD)V");
+    // Legacy third-party IView implementations need not provide this optional method.
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
 
 View_Android::~View_Android() {
     JNIEnv* env = JNIRuntime::environment();
@@ -44,9 +51,15 @@ void View_Android::setY(double y) {
 }
 
 void View_Android::setSize(double width, double height, double depth) {
+    if (width_ == width && height_ == height && depth_ == depth) return;
     width_ = width;
     height_ = height;
     depth_ = depth;
+    JNIEnv* env = JNIRuntime::environment();
+    if (env && view_ && setLayoutSize_) {
+        env->CallVoidMethod(view_, setLayoutSize_, width, height, depth);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
 }
 
 double View_Android::getHeight() {

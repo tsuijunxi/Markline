@@ -14,6 +14,7 @@ import android.util.TypedValue
 import android.view.View
 import com.tsuijunxi.markline.native_.plugin.CustomBaseView
 import com.tsuijunxi.markline.native_.plugin.ICustomViewGenerator
+import com.tsuijunxi.markline.native_.plugin.IConstrainedCustomViewGenerator
 import com.tsuijunxi.markline.native_.utils.IView
 import java.util.Collections
 
@@ -41,21 +42,34 @@ typealias CustomViewRender = (Context, Map<String, String>, Double, Double, Doub
  * It receives the dimensions already chosen by layout, so do not measure the attachment again.
  */
 class CustomViewParam(val layoutFunc: CustomViewLayout, val renderFunc: CustomViewRender) {
-    internal fun asGenerator(): ICustomViewGenerator = object : ICustomViewGenerator {
-        override fun layoutView(name: String, attribute: Map<String, String>): FloatArray {
-            val size = layoutFunc(snapshot(attribute))
-            return floatArrayOf(size.width.toFloat(), size.height.toFloat(), size.depth.toFloat())
-        }
+    var measureFunc: CustomViewMeasure? = null
+        private set
 
-        override fun createView(name: String, attribute: Map<String, String>): IView {
-            // The C++ builder writes back its normalized measurement before this call.
-            val attributes = snapshot(attribute)
-            return DeferredCustomView(
-                attributes.getValue("width").toDouble(),
-                attributes.getValue("height").toDouble(),
-                attributes.getValue("depth").toDouble(),
-                attributes, renderFunc
-            )
+    companion object {
+        /** Width-dependent measurement on the build thread; View creation remains on main. */
+        @JvmStatic
+        fun measured(measureFunc: CustomViewMeasure, renderFunc: CustomViewRender): CustomViewParam =
+            CustomViewParam({ CustomViewSize(0.0, 0.0) }, renderFunc).also { it.measureFunc = measureFunc }
+    }
+
+    internal fun asGenerator(): ICustomViewGenerator {
+        val legacy = object : ICustomViewGenerator {
+            override fun layoutView(name: String, attribute: Map<String, String>): FloatArray {
+                val size = layoutFunc(snapshot(attribute))
+                return floatArrayOf(size.width.toFloat(), size.height.toFloat(), size.depth.toFloat())
+            }
+            override fun createView(name: String, attribute: Map<String, String>): IView {
+                val attributes = snapshot(attribute)
+                return DeferredCustomView(attributes.getValue("width").toDouble(), attributes.getValue("height").toDouble(),
+                    attributes.getValue("depth").toDouble(), attributes, renderFunc)
+            }
+        }
+        if (measureFunc == null) return legacy
+        return object : IConstrainedCustomViewGenerator, ICustomViewGenerator by legacy {
+            override fun measureView(name: String, attribute: Map<String, String>, context: CustomViewMeasureContext): FloatArray {
+                val size = requireNotNull(measureFunc)(snapshot(attribute), context)
+                return floatArrayOf(size.width.toFloat(), size.height.toFloat(), size.depth.toFloat())
+            }
         }
     }
 
@@ -82,6 +96,10 @@ internal class DeferredCustomView(
 
     override fun createAndroidView(context: Context): View {
         check(Looper.myLooper() == Looper.getMainLooper()) { "Custom attachment Views must be created on the main thread" }
-        return render(context, attributes, getViewWidth(), getViewHeight(), getViewDepth())
+        val resolvedAttributes = LinkedHashMap(attributes)
+        resolvedAttributes["width"] = getViewWidth().toString()
+        resolvedAttributes["height"] = getViewHeight().toString()
+        resolvedAttributes["depth"] = getViewDepth().toString()
+        return render(context, Collections.unmodifiableMap(resolvedAttributes), getViewWidth(), getViewHeight(), getViewDepth())
     }
 }

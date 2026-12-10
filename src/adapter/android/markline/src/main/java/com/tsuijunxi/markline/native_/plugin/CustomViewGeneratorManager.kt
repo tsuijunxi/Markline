@@ -9,6 +9,8 @@
 package com.tsuijunxi.markline.native_.plugin
 
 import com.tsuijunxi.markline.api.CustomViewParam
+import com.tsuijunxi.markline.api.CustomViewMeasureContext
+import androidx.annotation.Keep
 import com.tsuijunxi.markline.native_.utils.IView
 import java.util.*
 import java.io.Closeable
@@ -68,6 +70,16 @@ open class CustomViewGeneratorManager(customViews: Map<String, CustomViewParam> 
     override fun layoutView(name: String, attribute: Map<String, String>): FloatArray {
         val generator = creatorMap[name] ?: return FloatArray(3)
         return generator.layoutView(name, attribute)
+    }
+
+    @Keep fun supportsConstrainedMeasurement(name: String): Boolean = creatorMap[name] is IConstrainedCustomViewGenerator
+
+    @Keep fun measureView(name: String, attribute: Map<String, String>, constraints: DoubleArray, fontName: String, fontStyle: Int): FloatArray {
+        require(constraints.size == 5)
+        val generator = creatorMap[name] ?: return FloatArray(3)
+        val context = CustomViewMeasureContext(constraints[0], constraints[1], constraints[2], constraints[3], fontName, constraints[4], fontStyle)
+        return if (generator is IConstrainedCustomViewGenerator) generator.measureView(name, attribute, context)
+            else generator.layoutView(name, attribute)
     }
 
     @Synchronized override fun close() {

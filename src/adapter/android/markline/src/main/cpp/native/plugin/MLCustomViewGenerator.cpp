@@ -64,6 +64,31 @@ std::tuple<double, double, double> MLCustomViewGenerator::layoutView(const std::
         : std::make_tuple(0.0, 0.0, 0.0);
 }
 
+bool MLCustomViewGenerator::supportsConstrainedMeasurement(const std::string& name) const {
+    JNIEnv* env = JNIRuntime::environment();
+    if (!env || !generator_ || !JNIRuntime::bindings().customView.supportsMeasure) return false;
+    JniScopedLocalRef<jstring> javaName(env, JNIValueBridge::toJavaString(env, name));
+    const bool result = env->CallBooleanMethod(generator_, JNIRuntime::bindings().customView.supportsMeasure, javaName.get());
+    return !jniExceptionPendingAndClear(env) && result;
+}
+
+ResourceSize MLCustomViewGenerator::measureView(const std::string& name, const std::map<std::string, std::string>& attributes, const CustomContentMeasureContext& context) const {
+    JNIEnv* env = JNIRuntime::environment();
+    if (!env || !generator_) return {};
+    JniScopedLocalRef<jstring> javaName(env, JNIValueBridge::toJavaString(env, name));
+    JniScopedLocalRef<jstring> fontName(env, JNIValueBridge::toJavaString(env, context.fontName));
+    JniScopedLocalRef<jobject> info(env, JNIValueBridge::toJavaMap(attributes));
+    JniScopedLocalRef<jdoubleArray> constraints(env, env->NewDoubleArray(5));
+    if (!javaName.get() || !fontName.get() || !info.get() || !constraints.get()) return {};
+    const jdouble values[] = {context.constraints.minWidth, context.constraints.maxWidth, context.constraints.minHeight, context.constraints.maxHeight, context.fontSize};
+    env->SetDoubleArrayRegion(constraints.get(), 0, 5, values);
+    JniScopedLocalRef<jfloatArray> dimensions(env, static_cast<jfloatArray>(env->CallObjectMethod(generator_, JNIRuntime::bindings().customView.measure,
+        javaName.get(), info.get(), constraints.get(), fontName.get(), static_cast<jint>(context.fontStyle))));
+    if (jniExceptionPendingAndClear(env) || !dimensions.get() || env->GetArrayLength(dimensions.get()) < 3) return {};
+    JniScopedPrimitiveArray<jfloatArray, jfloat> measured(env, dimensions.get());
+    return measured.get() ? ResourceSize{measured.get()[0], measured.get()[1], measured.get()[2]} : ResourceSize{};
+}
+
 void MLCustomViewGenerator::registerName(const std::string& name) {
     std::string normalized = name;
     std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char ch) {

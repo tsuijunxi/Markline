@@ -122,6 +122,8 @@ bool JNIRuntime::loadBindings(JNIEnv* env, JNIBindings& bindings) {
             bindings.customView.type, "createView",
             "(Ljava/lang/String;Ljava/util/Map;)Lcom/tsuijunxi/markline/native_/utils/IView;");
         bindings.customView.layout = env->GetMethodID(bindings.customView.type, "layoutView", "(Ljava/lang/String;Ljava/util/Map;)[F");
+        bindings.customView.supportsMeasure = env->GetMethodID(bindings.customView.type, "supportsConstrainedMeasurement", "(Ljava/lang/String;)Z");
+        bindings.customView.measure = env->GetMethodID(bindings.customView.type, "measureView", "(Ljava/lang/String;Ljava/util/Map;[DLjava/lang/String;I)[F");
     }
 
     {

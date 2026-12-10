@@ -23,3 +23,9 @@ interface ICustomViewGenerator {
     fun layoutView(name: String, attribute: Map<String, String>): FloatArray
 
 }
+
+/** Optional extension; legacy generators keep their existing fixed-size protocol. */
+@Keep
+interface IConstrainedCustomViewGenerator : ICustomViewGenerator {
+    fun measureView(name: String, attribute: Map<String, String>, context: com.tsuijunxi.markline.api.CustomViewMeasureContext): FloatArray
+}

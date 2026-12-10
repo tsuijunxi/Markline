@@ -37,6 +37,7 @@ public:
 
 private:
     jobject view_ = nullptr;
+    jmethodID setLayoutSize_ = nullptr;
     double width_ = 0.0;
     double height_ = 0.0;
     double depth_ = 0.0;

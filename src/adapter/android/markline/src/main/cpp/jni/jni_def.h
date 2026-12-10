@@ -53,6 +53,8 @@ struct JNICustomViewBindings final {
     jclass type = nullptr;
     jmethodID create = nullptr;
     jmethodID layout = nullptr;
+    jmethodID supportsMeasure = nullptr;
+    jmethodID measure = nullptr;
 };
 
 struct JNIMapBindings final {
