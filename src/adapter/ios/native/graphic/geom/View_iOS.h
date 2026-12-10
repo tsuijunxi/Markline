@@ -41,7 +41,7 @@ public:
     
 private:
     void invokeRenderBlockIfNeeded();
-    UIView * _Nullable mView;
+    UIView * _Nullable mView = nil;
     ViewRenderBlock _Nonnull mRenderBlock;
     double mWidth;
     double mHeight;

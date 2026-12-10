@@ -162,8 +162,8 @@ public:
             }
             NSDictionary *nativeAttributes = md::MLValueBridge::dictionary(attributes);
             CustomViewParam *custom = generate(MarklineParamBridge::string(name), nativeAttributes);
-            if (!custom || !custom.renderFunc|| !custom.layoutFunc) return nullptr;
-            md::CustomLayoutRender render{[custom.renderFunc copy], [custom.layoutFunc copy]};
+            if (!custom || !custom.renderFunc || (!custom.layoutFunc && !custom.measureFunc)) return nullptr;
+            md::CustomLayoutRender render{[custom.renderFunc copy], [custom.layoutFunc copy], [custom.measureFunc copy]};
             std::shared_ptr<md::CustomSyntaxNode_iOS> node = std::make_shared<md::CustomSyntaxNode_iOS>(name, attributes);
             node->mLayoutRender = render;
             return node;

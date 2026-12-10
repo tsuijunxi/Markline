@@ -81,6 +81,7 @@ void View_iOS::setBackgroundColor(const std::shared_ptr<Color>& color) {
 
 
 void View_iOS::invokeRenderBlockIfNeeded() {
+    NSCAssert(NSThread.isMainThread, @"Custom attachment views must be accessed on main");
     if (!mView){
         UIView *view = mRenderBlock(mAttr, mWidth, mHeight, mDepth);
         mView = (UIView *)CFRetain((void *)view);

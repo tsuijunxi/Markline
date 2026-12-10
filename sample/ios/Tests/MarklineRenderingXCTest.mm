@@ -4324,6 +4324,63 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     }
 }
 
+- (void)testCustomMeasurementUsesQuoteWidthAndDefersNativeView {
+    __block NSUInteger mounts = 0;
+    __block NSUInteger measurements = 0;
+    __block double measuredWidth = 0;
+    MarklineParam *param = [[MarklineParam alloc] init];
+    param.content = @"> <adaptive-widget />";
+    param.maxWidth = 240;
+    param.allowedCustomHTMLTags = @[@"adaptive-widget"];
+    param.generatefunc = ^CustomViewParam *(NSString *, NSDictionary<NSString *, NSString *> *) {
+        CustomViewParam *custom = [[CustomViewParam alloc] init];
+        custom.measureFunc = ^(NSDictionary *, MarklineCustomViewMeasureContext *context, double *width, double *height, double *depth) {
+            ++measurements;
+            measuredWidth = context.maximumSize.width;
+            XCTAssertGreaterThan(context.fontSize, 0.0);
+            *width = context.maximumSize.width;
+            *height = 4800 / *width;
+            *depth = 4;
+        };
+        custom.renderFunc = ^UIView *(NSDictionary *, double width, double height, double depth) {
+            ++mounts;
+            XCTAssertTrue(NSThread.isMainThread);
+            XCTAssertEqualWithAccuracy(width, measuredWidth, 0.01);
+            XCTAssertEqualWithAccuracy(height, 4800 / width, 0.01);
+            XCTAssertEqualWithAccuracy(depth, 4, 0.01);
+            return [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, height + depth)];
+        };
+        return custom;
+    };
+    for (NSNumber *width in @[@240, @120]) {
+        param.maxWidth = width.doubleValue;
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+        XCTAssertNotNil(document);
+        XCTAssertEqual(mounts, 0u);
+        XCTAssertGreaterThan(measurements, 0u);
+        XCTAssertGreaterThan(measuredWidth, 0.0);
+        XCTAssertLessThan(measuredWidth, param.maxWidth);
+        NSUInteger attachments = 0;
+        for (const auto& fragment : document.document->getRenderTree()->queryIndex()) {
+            if (fragment.type != md::FrameTypeCustomView) continue;
+            ++attachments;
+            XCTAssertEqualWithAccuracy(fragment.rect.width, measuredWidth, 0.01);
+            XCTAssertEqualWithAccuracy(fragment.rect.height, 4800 / measuredWidth + 4, 0.01);
+        }
+        XCTAssertEqual(attachments, 1u);
+        UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, param.maxWidth, 200)];
+        auto graphics = std::make_shared<md::Graphics2D_iOS>();
+        graphics->parentView = host;
+        UIGraphicsBeginImageContextWithOptions(host.bounds.size, NO, 1);
+        graphics->setContext(UIGraphicsGetCurrentContext());
+        XCTAssertTrue(graphics->paint(document.document->renderPlan()).publishable);
+        graphics->setContext(nullptr);
+        UIGraphicsEndImageContext();
+        XCTAssertEqual(mounts, 1u);
+        mounts = 0;
+    }
+}
+
 - (void)testMixedCustomAttachmentReservesDescentWithoutCreatingView {
     __block NSUInteger mounts = 0;
     MarklineParam *param = [[MarklineParam alloc] init];

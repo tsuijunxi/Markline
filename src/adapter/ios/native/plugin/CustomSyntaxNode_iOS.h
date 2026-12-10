@@ -6,6 +6,7 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
+#import "MarklineParam.h"
 #include "View_iOS.h"
 #include "SyntaxNode.h"
 #include "CustomSpecNode.h"
@@ -13,7 +14,8 @@
 namespace md {
 struct CustomLayoutRender {
     ViewRenderBlock _Nonnull renderBlock;
-    ViewLayoutBlock _Nonnull layoutBlock;
+    ViewLayoutBlock _Nullable layoutBlock;
+    CustomViewMeasure _Nullable measureBlock = nil;
 };
 
 class CustomSyntaxNode_iOS : public SyntaxNode  {

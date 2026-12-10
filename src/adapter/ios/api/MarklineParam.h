@@ -12,7 +12,15 @@
 /// Main-thread native view factory. Dimensions are points; height + depth is the total height.
 typedef UIView *_Nonnull(^CustomViewRender)(NSDictionary * _Nonnull attr, double width, double height, double depth);
 
-/// Build-thread size callback. Write width and baseline-relative height/depth without using UIKit views.
+@class MarklineCustomViewMeasureContext;
+
+/// Constraint-aware build-thread measurement; height/depth are baseline-relative points.
+/// Deterministic results may be cached for identical inputs. Separate builds may invoke it concurrently.
+/// No UIKit view access is allowed.
+typedef void (^CustomViewMeasure)(NSDictionary * _Nonnull attr, MarklineCustomViewMeasureContext * _Nonnull context,
+                                double * _Nonnull width, double * _Nonnull height, double * _Nonnull depth);
+
+/// Legacy fixed-size callback. Prefer measureFunc for width-dependent content.
 typedef void (^CustomViewLayout)(NSDictionary * _Nonnull attr, double * _Nonnull width, double * _Nonnull height, double * _Nonnull depth);
 
 /// Paired measurement and native-view callbacks for one custom HTML attachment.
@@ -22,7 +30,10 @@ typedef void (^CustomViewLayout)(NSDictionary * _Nonnull attr, double * _Nonnull
 @property (nonatomic, copy, nonnull) CustomViewRender renderFunc;
 
 /// Reports width and space above/below the baseline on the build thread; do not create UIKit views here.
-@property (nonatomic, copy, nonnull) CustomViewLayout layoutFunc;
+@property (nonatomic, copy, nullable) CustomViewLayout layoutFunc;
+
+/// Takes precedence over layoutFunc. Supply at least one of these measurement callbacks.
+@property (nonatomic, copy, nullable) CustomViewMeasure measureFunc;
 @end
 
 /// Build-thread factory for an allowed tag name and its attributes; nil declines the custom attachment.
@@ -35,6 +46,18 @@ typedef NS_ENUM(NSInteger, MarklineFontStyle) {
     MarklineFontStyleItalic        = 1 << 2,
     MarklineFontStyleBoldItalic    = MarklineFontStyleBold | MarklineFontStyleItalic
 };
+
+/// Immutable input to a synchronous custom-content measurement, in logical points.
+/// A non-positive maximum dimension means unconstrained.
+@interface MarklineCustomViewMeasureContext : NSObject
+@property (nonatomic, readonly) CGSize minimumSize;
+@property (nonatomic, readonly) CGSize maximumSize;
+@property (nonatomic, copy, readonly, nonnull) NSString *fontName;
+@property (nonatomic, readonly) double fontSize;
+@property (nonatomic, readonly) MarklineFontStyle fontStyle;
+- (nonnull instancetype)initWithMinimumSize:(CGSize)minimumSize maximumSize:(CGSize)maximumSize
+                                  fontName:(nonnull NSString *)fontName fontSize:(double)fontSize fontStyle:(MarklineFontStyle)fontStyle;
+@end
 
 /// Paragraph alignment; natural follows base direction. Justified expansion is currently limited.
 typedef NS_ENUM(NSInteger, MarklineAlign) {

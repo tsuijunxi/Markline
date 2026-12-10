@@ -26,7 +26,7 @@ EXTERNAL SOURCES:
     :path: "../../"
 
 SPEC CHECKSUMS:
-  Markline: a1224ccc0083e6c93dfed5088957c3cd49f6bc8b
+  Markline: c5ee1d666d23f4a8ca8438bb65171b8040f1810d
   SDWebImage: e9fc87c1aab89a8ab1bbd74eba378c6f53be8abf
   YYText: 5c461d709e24d55a182d1441c41dc639a18a4849
 

@@ -15,6 +15,20 @@
 #include "BlockContainerMountSpec.h"
 
 
+@implementation MarklineCustomViewMeasureContext
+- (instancetype)initWithMinimumSize:(CGSize)minimumSize maximumSize:(CGSize)maximumSize
+                           fontName:(NSString *)fontName fontSize:(double)fontSize fontStyle:(MarklineFontStyle)fontStyle {
+    if ((self = [super init])) {
+        _minimumSize = minimumSize;
+        _maximumSize = maximumSize;
+        _fontName = [fontName copy];
+        _fontSize = fontSize;
+        _fontStyle = fontStyle;
+    }
+    return self;
+}
+@end
+
 static id<ImageDownloaderDelegate> _imageDownloaderDelegate = nil;
 
 namespace {
