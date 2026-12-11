@@ -15202,3 +15202,165 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
     }
 }
 @end
+
+
+@interface MarklineFontReuseXCTest : XCTestCase
+@end
+
+@implementation MarklineFontReuseXCTest
+
+- (void)testConcurrentCoreTextFontLoadsShareOneBacking {
+    using namespace md;
+    PlatformFontProvider::clearCache();
+    PlatformFontBridgeRequest request;
+    request.kind = PlatformFontBridgeKind::IOSCoreText;
+    request.familyName = "PingFangSC-Regular";
+    request.fontStyle = Font::PLAIN;
+    request.fontSize = 14;
+    request.fontGeneration = PlatformFontProvider::currentGeneration();
+    const size_t count = 6;
+    std::vector<HarfBuzzFontBlob> blobs(count);
+    std::atomic<size_t> waiting{0};
+    std::atomic<bool> start{false};
+    std::vector<std::thread> workers;
+    const auto provider = PlatformFontProvider::blobProvider();
+    for (size_t i = 0; i < count; ++i) workers.emplace_back([&, i] {
+        @autoreleasepool {
+            waiting.fetch_add(1);
+            while (!start.load()) std::this_thread::yield();
+            blobs[i] = provider(request);
+        }
+    });
+    while (waiting.load() != count) std::this_thread::yield();
+    start.store(true);
+    for (auto& worker : workers) worker.join();
+    for (const auto& blob : blobs) {
+        XCTAssertTrue(blob.isValid());
+        XCTAssertTrue(blob.sharesBackingWith(blobs.front()));
+        XCTAssertEqual(blob.fingerprint, blobs.front().fingerprint);
+    }
+#if MARKLINE_DEBUG_DIAGNOSTICS
+    XCTAssertEqual(PlatformFontProvider::cacheStats().loads, static_cast<size_t>(1));
+#endif
+}
+
+- (void)testCoreTextExportChecksumsAndLiveBytesSurviveCacheClear {
+    using namespace md;
+    const auto provider = PlatformFontProvider::blobProvider();
+    for (const std::string name : {"PingFangSC-Regular", "HiraginoSans-W3", "AppleSDGothicNeo-Regular", "AppleColorEmoji", "Helvetica"}) {
+        PlatformFontBridgeRequest request;
+        request.kind = PlatformFontBridgeKind::IOSCoreText;
+        request.familyName = name;
+        request.fontStyle = Font::PLAIN;
+        request.fontSize = 14;
+        const auto before = provider(request);
+        XCTAssertTrue(before.isValid());
+        if (!before.isValid()) continue;
+        XCTAssertEqual(before.byteSize() % 4, static_cast<size_t>(0));
+        uint32_t sum = 0;
+        for (size_t offset = 0; offset + 4 <= before.byteSize(); offset += 4) {
+            uint32_t word = 0;
+            for (size_t byte = 0; byte < 4; ++byte) word = (word << 8) | before.bytes()[offset + byte];
+            sum += word;
+        }
+        XCTAssertEqual(sum, static_cast<uint32_t>(0xB1B0AFBAu), @"%s", name.c_str());
+        PlatformFontProvider::clearCache();
+        const auto after = provider(request);
+        XCTAssertTrue(after.isValid());
+        XCTAssertFalse(before.sharesBackingWith(after));
+        XCTAssertEqual(before.fingerprint, after.fingerprint);
+        XCTAssertEqual(before.byteSize(), after.byteSize());
+        if (before.byteSize() == after.byteSize()) XCTAssertEqual(std::memcmp(before.bytes(), after.bytes(), before.byteSize()), 0);
+        TextShaperOptions options; options.fontSize = 14;
+        const auto a = HarfBuzzTextShaper::shapeFontFace("ABC", before.bytes(), before.byteSize(), 0, options, "Latn", {0, 3});
+        const auto b = HarfBuzzTextShaper::shapeFontFace("ABC", after.bytes(), after.byteSize(), 0, options, "Latn", {0, 3});
+        XCTAssertEqual(a.glyphs.size(), b.glyphs.size());
+        XCTAssertEqual(a.advanceX, b.advanceX);
+        for (size_t i = 0; i < std::min(a.glyphs.size(), b.glyphs.size()); ++i) XCTAssertEqual(a.glyphs[i].glyphId, b.glyphs[i].glyphId);
+    }
+}
+
+- (void)testCoreTextFontRegistrationChangesReplaceCachedBytes {
+    using namespace md;
+    const std::string alias = "MarklineFontReuseRegistrationTest";
+    PlatformFontProvider::registerFamily(alias, "Helvetica", "Helvetica-Bold", "Helvetica-Bold");
+    PlatformFontBridgeRequest request;
+    request.kind = PlatformFontBridgeKind::IOSCoreText;
+    request.familyName = alias; request.fontStyle = Font::PLAIN; request.fontSize = 14;
+    const auto first = PlatformFontProvider::blobProvider()(request);
+    XCTAssertTrue(first.isValid());
+    const uint64_t generation = PlatformFontProvider::currentGeneration();
+    PlatformFontProvider::registerFamily(alias, "Helvetica", "Helvetica-Bold", "Helvetica-Bold");
+    const auto same = PlatformFontProvider::blobProvider()(request);
+    XCTAssertEqual(PlatformFontProvider::currentGeneration(), generation);
+    XCTAssertTrue(first.sharesBackingWith(same));
+    PlatformFontProvider::registerFamily(alias, "Courier", "Courier-Bold", "Courier-Bold");
+    const auto changed = PlatformFontProvider::blobProvider()(request);
+    XCTAssertGreaterThan(PlatformFontProvider::currentGeneration(), generation);
+    XCTAssertTrue(changed.isValid());
+    XCTAssertFalse(first.sharesBackingWith(changed));
+    XCTAssertNotEqual(first.fingerprint, changed.fingerprint);
+}
+
+- (void)testClearedCoreTextResolvedTokenDoesNotBecomeSystemFont {
+    using namespace md;
+    PlatformFontCoverageRequest request;
+    request.font.kind = PlatformFontBridgeKind::IOSCoreText;
+    request.font.familyName = "System"; request.font.fontSize = 14;
+    request.font.fontGeneration = PlatformFontProvider::currentGeneration();
+    request.codePoint = 0x1F600; request.script = "Zsye";
+    const auto coverage = PlatformFontProvider::coverageProvider()(request);
+    XCTAssertTrue(coverage.covered);
+    XCTAssertEqual(coverage.resolvedFamilyName.find("CoreTextResolved/"), static_cast<size_t>(0));
+    CTFontRef valid = PlatformFontProvider::createFont(coverage.resolvedFamilyName, Font::PLAIN, 14);
+    XCTAssertTrue(valid != nullptr);
+    if (valid) CFRelease(valid);
+    PlatformFontProvider::clearCache();
+    CTFontRef stale = PlatformFontProvider::createFont(coverage.resolvedFamilyName, Font::PLAIN, 14);
+    XCTAssertTrue(stale == nullptr);
+    if (stale) CFRelease(stale);
+    PlatformFontBridgeRequest blobRequest = request.font;
+    blobRequest.familyName = coverage.resolvedFamilyName;
+    XCTAssertFalse(PlatformFontProvider::blobProvider()(blobRequest).isValid());
+    request.font.fontGeneration = PlatformFontProvider::currentGeneration();
+    XCTAssertTrue(PlatformFontProvider::coverageProvider()(request).covered);
+}
+
+
+- (void)testConcurrentCoreTextCacheClearKeepsReturnedBytesValid {
+    using namespace md;
+    PlatformFontBridgeRequest request;
+    request.kind = PlatformFontBridgeKind::IOSCoreText;
+    request.familyName = "Helvetica"; request.fontStyle = Font::PLAIN; request.fontSize = 14;
+    const auto provider = PlatformFontProvider::blobProvider();
+    const auto expected = provider(request);
+    XCTAssertTrue(expected.isValid());
+    if (!expected.isValid()) return;
+    std::atomic<size_t> waiting{0};
+    std::atomic<bool> start{false}, valid{true};
+    std::vector<std::thread> workers;
+    for (size_t i = 0; i < 4; ++i) workers.emplace_back([&] {
+        @autoreleasepool {
+            waiting.fetch_add(1);
+            while (!start.load()) std::this_thread::yield();
+            for (size_t n = 0; n < 32; ++n) {
+                const auto blob = provider(request);
+                if (!blob.isValid() || blob.byteSize() != expected.byteSize() || blob.fingerprint != expected.fingerprint ||
+                    std::memcmp(blob.bytes(), expected.bytes(), expected.byteSize()) != 0) valid.store(false);
+                std::this_thread::yield();
+            }
+        }
+    });
+    while (waiting.load() != 4) std::this_thread::yield();
+    start.store(true);
+    for (size_t n = 0; n < 32; ++n) {
+        PlatformFontProvider::clearCache();
+        std::this_thread::yield();
+    }
+    for (auto& worker : workers) worker.join();
+    XCTAssertTrue(valid.load());
+    const auto after = provider(request);
+    XCTAssertEqual(expected.fingerprint, after.fingerprint);
+}
+
+@end

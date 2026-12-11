@@ -7,6 +7,7 @@
 //
 
 #include "PlatformFontProvider_iOS.h"
+#include "DiagnosticConfig.h"
 #include "CacheKeyFormatting.h"
 #include "GenerationObserverRegistry.h"
 #include "Font.h"
@@ -75,12 +76,9 @@ public:
             }
             Table table;
             table.tag = tag;
-            const auto *begin = reinterpret_cast<const uint8_t *>(CFDataGetBytePtr(data));
-            table.bytes.assign(begin, begin + CFDataGetLength(data));
-            if (tag == makeTag('h', 'e', 'a', 'd') && table.bytes.size() >= 12) {
-                std::fill(table.bytes.begin() + 8, table.bytes.begin() + 12, 0);
-            }
-            CFRelease(data);
+            // Retain CoreText's immutable table until assembly; avoid a second
+            // owning byte vector for every table.
+            table.data.reset(data);
             tables.push_back(std::move(table));
         }
         CFRelease(availableTables);
@@ -89,10 +87,15 @@ public:
         std::sort(tables.begin(), tables.end(), [](const Table& lhs, const Table& rhs) { return lhs.tag < rhs.tag; });
         const uint16_t tableCount = static_cast<uint16_t>(tables.size());
         size_t cursor = 12 + tables.size() * 16;
+        uint32_t tableChecksums = 0;
         for (Table& table : tables) {
             table.offset = static_cast<uint32_t>(cursor);
-            table.checksum = checksum(table.bytes.data(), table.bytes.size());
-            cursor += alignedSize(table.bytes.size());
+            table.checksum = checksum(table.bytes(), table.size());
+            if (table.tag == makeTag('h', 'e', 'a', 'd') && table.size() >= 12) {
+                table.checksum -= readU32(table.bytes() + 8);
+            }
+            tableChecksums += table.checksum;
+            cursor += alignedSize(table.size());
         }
         if (cursor > std::numeric_limits<uint32_t>::max()) return nullptr;
 
@@ -117,13 +120,18 @@ public:
             writeU32(*result, recordOffset, table.tag);
             writeU32(*result, recordOffset + 4, table.checksum);
             writeU32(*result, recordOffset + 8, table.offset);
-            writeU32(*result, recordOffset + 12, static_cast<uint32_t>(table.bytes.size()));
-            std::copy(table.bytes.begin(), table.bytes.end(), result->begin() + table.offset);
-            if (table.tag == makeTag('h', 'e', 'a', 'd')) headOffset = table.offset;
+            writeU32(*result, recordOffset + 12, static_cast<uint32_t>(table.size()));
+            std::memcpy(result->data() + table.offset, table.bytes(), table.size());
+            if (table.tag == makeTag('h', 'e', 'a', 'd') && table.size() >= 12) {
+                headOffset = table.offset;
+                writeU32(*result, headOffset + 8, 0);
+            }
             recordOffset += 16;
         }
         if (headOffset > 0 && headOffset + 12 <= result->size()) {
-            const uint32_t adjustment = 0xB1B0AFBAu - checksum(result->data(), result->size());
+            // SFNT tables are four-byte aligned and padding is zero. Their
+            // checksums plus the header/directory checksum equal the full sum.
+            const uint32_t adjustment = 0xB1B0AFBAu - (checksum(result->data(), recordOffset) + tableChecksums);
             writeU32(*result, headOffset + 8, adjustment);
         }
         return result;
@@ -148,7 +156,10 @@ private:
         uint32_t tag = 0;
         uint32_t checksum = 0;
         uint32_t offset = 0;
-        std::vector<uint8_t> bytes;
+        std::unique_ptr<const void, decltype(&CFRelease)> data{nullptr, &CFRelease};
+
+        const uint8_t* bytes() const { return CFDataGetBytePtr(static_cast<CFDataRef>(data.get())); }
+        size_t size() const { return static_cast<size_t>(CFDataGetLength(static_cast<CFDataRef>(data.get()))); }
     };
 
     static constexpr uint32_t makeTag(char a, char b, char c, char d) {
@@ -205,17 +216,22 @@ private:
         return std::any_of(tables.begin(), tables.end(), [tag](const Table& table) { return table.tag == tag; });
     }
 
+    static uint32_t readU32(const uint8_t* bytes) {
+        uint32_t word;
+        std::memcpy(&word, bytes, sizeof(word));
+        return CFSwapInt32BigToHost(word);
+    }
+
     static uint32_t checksum(const uint8_t *bytes, size_t size) {
         uint32_t value = 0;
-        for (size_t offset = 0; offset < alignedSize(size); offset += 4) {
-            uint32_t word = 0;
-            for (size_t byte = 0; byte < 4; ++byte) {
-                word <<= 8;
-                if (offset + byte < size) word |= bytes[offset + byte];
-            }
-            value += word;
+        size_t offset = 0;
+        const size_t wholeWords = size & ~size_t(3);
+        for (; offset < wholeWords; offset += 4) value += readU32(bytes + offset);
+        uint32_t tail = 0;
+        for (size_t byte = 0; offset + byte < size; ++byte) {
+            tail |= static_cast<uint32_t>(bytes[offset + byte]) << (24 - byte * 8);
         }
-        return value;
+        return value + tail;
     }
 
     static void writeU16(std::vector<uint8_t>& bytes, size_t offset, uint16_t value) {
@@ -255,10 +271,15 @@ public:
 
     HarfBuzzFontBlob loadBlob(const PlatformFontBridgeRequest& request) {
         HarfBuzzFontBlob blob;
-        CTFontRef font = createFont(request);
+        const ResolvedFont resolved = resolveFont(request);
+        CTFontRef font = createFontInstance(request, resolved);
         if (!font) return blob;
 
-        NSString *key = fontDataCacheKey(request);
+        NSString *key = fontDataCacheKey(request, resolved);
+        // A miss is published only after bytes, axes and fingerprint are ready.
+        // Serialize this small font-data cache so concurrent first users share
+        // one export; clear/rollover cannot race with an in-flight publication.
+        std::lock_guard<std::mutex> loadLock(fontDataLoadMutex_);
         MarklineSharedFontData *entry = [fontDataCache_ objectForKey:key];
         if (entry) {
             fontDiagnostics_.dataHit();
@@ -337,7 +358,8 @@ public:
             if (result.covered) {
                 result.resolvedFamilyName = cached.UTF8String ? std::string(cached.UTF8String) : std::string();
             }
-            result.diagnostic = result.covered ? "CoreText cached concrete font hit" : "CoreText cached cmap miss";
+            if (!result.covered) result.diagnostic = "CoreText cached cmap miss";
+            else MARKLINE_DIAGNOSTIC(result.diagnostic = "CoreText cached concrete font hit");
             return result;
         }
 
@@ -372,7 +394,8 @@ public:
                 }
             }
         }
-        result.diagnostic = result.covered ? "CoreText concrete font resolved" : "CoreText cmap miss";
+        if (!result.covered) result.diagnostic = "CoreText cmap miss";
+        else MARKLINE_DIAGNOSTIC(result.diagnostic = "CoreText concrete font resolved");
         NSString *resolvedName = result.resolvedFamilyName.empty() ? @"" : MLValueBridge::string(result.resolvedFamilyName);
         [fontCoverageCache_ setObject:(resolvedName ?: @"") forKey:key];
         fontDiagnostics_.coverageEvaluated();
@@ -434,39 +457,7 @@ public:
     }
 
     CTFontRef createFont(const PlatformFontBridgeRequest& request) const {
-        const CGFloat size = static_cast<CGFloat>(request.fontSize > 0 ? request.fontSize : 14);
-        if (CTFontRef resolved = createRetainedResolvedFont(request.familyName, size)) {
-            return resolved;
-        }
-        const ResolvedFont resolved = resolveFont(request);
-        CTFontRef base = nullptr;
-        if (resolved.name == "SystemEmoji") {
-            base = createSystemEmojiFont(size);
-        } else if (resolved.name.empty() || resolved.name == "System" || resolved.name == "SystemFallback") {
-            base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, nullptr);
-        } else {
-            NSString *name = resolved.name == "Apple Color Emoji" ? @"AppleColorEmoji"
-                : resolved.name == "Menlo" ? @"Menlo-Regular" : MLValueBridge::string(resolved.name);
-            base = CTFontCreateWithName((__bridge CFStringRef)name, size, nullptr);
-        }
-        if (!base) return nullptr;
-        if (resolved.name == "SystemEmoji") return base;
-
-        CTFontRef styledBase = base;
-        if ((request.fontStyle & Font::BOLD) != 0 && !resolved.hasBoldFace) {
-            CTFontRef bold = CTFontCreateCopyWithSymbolicTraits(styledBase, size, nullptr, kCTFontBoldTrait, kCTFontBoldTrait);
-            if (bold) {
-                CFRelease(styledBase);
-                styledBase = bold;
-            }
-        }
-        if ((request.fontStyle & Font::ITALIC) == 0) return styledBase;
-
-        CTFontRef italic = CTFontCreateCopyWithSymbolicTraits(styledBase, size, nullptr, kCTFontItalicTrait, kCTFontItalicTrait);
-        if (!italic) italic = syntheticOblique(styledBase, size);
-        if (!italic) return styledBase;
-        CFRelease(styledBase);
-        return italic;
+        return createFontInstance(request, resolveFont(request));
     }
 
     CTFontRef createShapingFont(const std::string& stableFontId, CGFloat size, uint64_t fontGeneration) const {
@@ -502,6 +493,43 @@ private:
         std::string name;
         bool hasBoldFace = false;
     };
+
+    CTFontRef createFontInstance(const PlatformFontBridgeRequest& request, const ResolvedFont& resolved) const {
+        const CGFloat size = static_cast<CGFloat>(request.fontSize > 0 ? request.fontSize : 14);
+        if (request.familyName.rfind("CoreTextResolved/", 0) == 0) {
+            // A cleared concrete-font token is stale. Never resolve its opaque
+            // name through CoreText's generic unknown-name fallback.
+            return createRetainedResolvedFont(request.familyName, size);
+        }
+        CTFontRef base = nullptr;
+        if (resolved.name == "SystemEmoji") {
+            base = createSystemEmojiFont(size);
+        } else if (resolved.name.empty() || resolved.name == "System" || resolved.name == "SystemFallback") {
+            base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, nullptr);
+        } else {
+            NSString *name = resolved.name == "Apple Color Emoji" ? @"AppleColorEmoji"
+                : resolved.name == "Menlo" ? @"Menlo-Regular" : MLValueBridge::string(resolved.name);
+            base = CTFontCreateWithName((__bridge CFStringRef)name, size, nullptr);
+        }
+        if (!base) return nullptr;
+        if (resolved.name == "SystemEmoji") return base;
+
+        CTFontRef styledBase = base;
+        if ((request.fontStyle & Font::BOLD) != 0 && !resolved.hasBoldFace) {
+            CTFontRef bold = CTFontCreateCopyWithSymbolicTraits(styledBase, size, nullptr, kCTFontBoldTrait, kCTFontBoldTrait);
+            if (bold) {
+                CFRelease(styledBase);
+                styledBase = bold;
+            }
+        }
+        if ((request.fontStyle & Font::ITALIC) == 0) return styledBase;
+
+        CTFontRef italic = CTFontCreateCopyWithSymbolicTraits(styledBase, size, nullptr, kCTFontItalicTrait, kCTFontItalicTrait);
+        if (!italic) italic = syntheticOblique(styledBase, size);
+        if (!italic) return styledBase;
+        CFRelease(styledBase);
+        return italic;
+    }
 
     static CTFontRef syntheticOblique(CTFontRef font, CGFloat size) {
         if (!font) return nullptr;
@@ -555,7 +583,11 @@ private:
     }
 
     NSString *fontDataCacheKey(const PlatformFontBridgeRequest& request) const {
-        std::string name = resolveFont(request).name;
+        return fontDataCacheKey(request, resolveFont(request));
+    }
+
+    NSString *fontDataCacheKey(const PlatformFontBridgeRequest& request, const ResolvedFont& resolved) const {
+        const std::string& name = resolved.name;
         const char *family = name.empty() ? "System" : name.c_str();
         if (name == "Apple Color Emoji") family = "AppleColorEmoji";
         // CoreText may export size-dependent tables for the same font face.
@@ -663,6 +695,7 @@ private:
     }
 
     void clearCaches(bool resetPurgeCount) {
+        std::lock_guard<std::mutex> loadLock(fontDataLoadMutex_);
         [fontDataCache_ removeAllObjects];
         [fontCoverageCache_ removeAllObjects];
         {
@@ -676,6 +709,7 @@ private:
         fontDiagnostics_.clear(resetPurgeCount);
     }
 
+    std::mutex fontDataLoadMutex_;
     NSCache<NSString *, MarklineSharedFontData *> *fontDataCache_;
     NSCache<NSString *, NSString *> *fontCoverageCache_;
     NSMutableDictionary<NSString *, MarklineResolvedFontDescriptor *> *resolvedFontDescriptors_;
