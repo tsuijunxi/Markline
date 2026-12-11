@@ -18,6 +18,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.PorterDuff
 import android.graphics.Paint.Style
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.TextPaint
@@ -40,6 +41,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 
+/** Bitmap buffer limits for software and pre-Android 10 rendering. Hardware recording uses no viewport bitmap. */
 @Keep
 data class AndroidTextRenderMemoryPolicy(
     val maxBytes: Long = AndroidTextRenderBitmapPool.DEFAULT_MAX_BYTES,
@@ -54,6 +56,7 @@ class Graphics2D @JvmOverloads constructor(
 ) {
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private var canvas: WeakReference<Canvas>? = null
+    private var renderNodeTransaction: AndroidTextRenderNodeTransaction? = null
     private var textTransactionBitmap: Bitmap? = null
     private var textTransactionCanvas: Canvas? = null
     private var textTransactionPool: AndroidTextRenderBitmapPool? = null
@@ -175,7 +178,7 @@ class Graphics2D @JvmOverloads constructor(
     @Keep
     @Suppress("DEPRECATION")
     fun beginTextRenderTransaction(): Int {
-        if (textTransactionBitmap != null) return TEXT_TRANSACTION_ALREADY_ACTIVE
+        if (textTransactionCanvas != null) return TEXT_TRANSACTION_ALREADY_ACTIVE
         val host = canvas?.get() ?: return TEXT_TRANSACTION_CANVAS_UNAVAILABLE
         val deviceBounds = RectF(host.clipBounds)
         val matrix = host.matrix
@@ -188,24 +191,32 @@ class Graphics2D @JvmOverloads constructor(
             return TEXT_TRANSACTION_INVALID_SIZE
         }
         return try {
-            val pool = textRenderBitmapPool
-            val acquired = textTransactionBackend.acquire(pool, transactionWidth, transactionHeight)
-            if (acquired.status == AndroidTextRenderBitmapPool.STATUS_BUDGET_EXCEEDED) {
-                return TEXT_TRANSACTION_BUDGET_EXCEEDED
+            // Record commands on hardware windows instead of allocating a viewport
+            // bitmap. Injected/software backends retain the bitmap transaction path.
+            if (Build.VERSION.SDK_INT >= 29 && host.isHardwareAccelerated && textTransactionBackend === AndroidDefaultTextRenderTransactionBackend) {
+                val transaction = renderNodeTransaction ?: AndroidTextRenderNodeTransaction().also { renderNodeTransaction = it }
+                textTransactionCanvas = transaction.begin(host, bounds, matrix, incrementalTextRendering && pendingTextDamage?.isEmpty == true)
+                return TEXT_TRANSACTION_READY
             }
-            if (acquired.status != AndroidTextRenderBitmapPool.STATUS_READY) {
-                return TEXT_TRANSACTION_ALLOCATION_FAILED
+            val previous = committedTextBitmap
+            val reusable = incrementalTextRendering && previous != null && committedTextBounds == bounds && committedTextMatrix == matrix && pendingTextDamage != null
+            // An empty damage clip cannot mutate pixels. Keep the committed image
+            // and run the normal validation/mount/commit path without a full copy.
+            val unchanged = reusable && pendingTextDamage!!.isEmpty && committedTextPool === textRenderBitmapPool
+            val pool = if (unchanged) committedTextPool ?: textRenderBitmapPool else textRenderBitmapPool
+            val bitmap = if (unchanged) previous!! else {
+                val acquired = textTransactionBackend.acquire(pool, transactionWidth, transactionHeight)
+                if (acquired.status == AndroidTextRenderBitmapPool.STATUS_BUDGET_EXCEEDED) return TEXT_TRANSACTION_BUDGET_EXCEEDED
+                if (acquired.status != AndroidTextRenderBitmapPool.STATUS_READY) return TEXT_TRANSACTION_ALLOCATION_FAILED
+                acquired.bitmap ?: return TEXT_TRANSACTION_ALLOCATION_FAILED
             }
-            val bitmap = acquired.bitmap ?: return TEXT_TRANSACTION_ALLOCATION_FAILED
             val staging = Canvas(bitmap)
             textTransactionBitmap = bitmap
             textTransactionCanvas = staging
             textTransactionPool = pool
             textTransactionBounds = bounds
             textTransactionMatrix = Matrix(matrix)
-            val previous = committedTextBitmap
-            val reusable = incrementalTextRendering && previous != null && committedTextBounds == bounds && committedTextMatrix == matrix && pendingTextDamage != null
-            if (reusable) staging.drawBitmap(previous!!, 0f, 0f, null)
+            if (reusable && !unchanged) staging.drawBitmap(previous!!, 0f, 0f, null)
             val localMatrix = Matrix(matrix)
             localMatrix.postTranslate(-bounds.left.toFloat(), -bounds.top.toFloat())
             staging.setMatrix(localMatrix)
@@ -220,6 +231,9 @@ class Graphics2D @JvmOverloads constructor(
         } catch (_: RuntimeException) {
             discardTextRenderTransaction()
             TEXT_TRANSACTION_ALLOCATION_FAILED
+        } catch (_: OutOfMemoryError) {
+            discardTextRenderTransaction()
+            TEXT_TRANSACTION_ALLOCATION_FAILED
         }
     }
 
@@ -229,10 +243,27 @@ class Graphics2D @JvmOverloads constructor(
             discardTextRenderTransaction()
             return TEXT_TRANSACTION_CANVAS_UNAVAILABLE
         }
+        if (Build.VERSION.SDK_INT >= 29 && renderNodeTransaction?.isActive == true) {
+            return try {
+                renderNodeTransaction!!.commit(host)
+                textTransactionCanvas = null
+                // A software-to-hardware switch no longer needs the old bitmap.
+                val bitmap = committedTextBitmap
+                committedTextBitmap = null
+                committedTextPool?.release(bitmap)
+                committedTextPool = null
+                pendingTextDamage = RectF()
+                TEXT_TRANSACTION_COMMITTED
+            } catch (_: RuntimeException) {
+                discardTextRenderTransaction()
+                TEXT_TRANSACTION_COMMIT_FAILED
+            }
+        }
         val bitmap = textTransactionBitmap ?: return TEXT_TRANSACTION_NOT_ACTIVE
         val pool = textTransactionPool ?: textRenderBitmapPool
         return try {
             textTransactionBackend.commit(host, bitmap, textTransactionBounds.left, textTransactionBounds.top)
+            if (Build.VERSION.SDK_INT >= 29) renderNodeTransaction?.releaseCommitted()
             textTransactionCanvas = null
             textTransactionBitmap = null
             textTransactionPool = null
@@ -249,8 +280,11 @@ class Graphics2D @JvmOverloads constructor(
 
     @Keep
     fun discardTextRenderTransaction() {
+        if (Build.VERSION.SDK_INT >= 29) renderNodeTransaction?.discard()
         textTransactionCanvas = null
-        (textTransactionPool ?: textRenderBitmapPool).release(textTransactionBitmap)
+        if (textTransactionBitmap !== committedTextBitmap) {
+            (textTransactionPool ?: textRenderBitmapPool).release(textTransactionBitmap)
+        }
         textTransactionBitmap = null
         textTransactionPool = null
     }
@@ -258,6 +292,7 @@ class Graphics2D @JvmOverloads constructor(
     private fun retainCommittedTextBitmap(bitmap: Bitmap, pool: AndroidTextRenderBitmapPool) {
         val previousBitmap = committedTextBitmap
         val previousPool = committedTextPool
+        if (previousBitmap === bitmap) return
         committedTextBitmap = bitmap
         committedTextPool = pool
         if (previousBitmap == null || previousPool == null) return
@@ -267,12 +302,14 @@ class Graphics2D @JvmOverloads constructor(
     }
 
     fun releaseCommittedTextBitmap() {
+        if (Build.VERSION.SDK_INT >= 29) renderNodeTransaction?.releaseCommitted()
         val bitmap = committedTextBitmap
         val pool = committedTextPool
         committedTextBitmap = null
         committedTextPool = null
         pendingTextDamage = null
-        pool?.release(bitmap)
+        // An unchanged transaction may borrow this bitmap until commit/discard.
+        if (bitmap !== textTransactionBitmap) pool?.release(bitmap)
     }
 
     @Keep
@@ -540,6 +577,12 @@ class Graphics2D @JvmOverloads constructor(
         private const val MAX_GLYPH_PATH_POINTS = 393216
         private const val MAX_TEXT_TRANSACTION_DIMENSION = 16384
         @Volatile private var textRenderBitmapPool = AndroidTextRenderBitmapPool()
+
+        /** Drops idle images without replacing the pool or invalidating active transactions. */
+        @JvmStatic
+        fun trimTextRenderMemory() {
+            textRenderBitmapPool.trim()
+        }
 
         @JvmStatic
         @Synchronized

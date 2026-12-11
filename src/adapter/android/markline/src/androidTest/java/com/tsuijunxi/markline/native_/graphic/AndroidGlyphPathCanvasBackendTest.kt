@@ -15,8 +15,8 @@ import android.graphics.RectF
 import android.os.Build
 import android.text.TextPaint
 import android.util.Log
-import com.tsuijunxi.markline.api.MarklineInitializer
 import com.tsuijunxi.markline.api.MarklineEngine
+import com.tsuijunxi.markline.api.MarklineInitializer
 import com.tsuijunxi.markline.api.MarklineParam
 import com.tsuijunxi.markline.api.MLSize
 import com.tsuijunxi.markline.native_.utils.screenDensity
@@ -41,6 +41,151 @@ import java.util.concurrent.atomic.AtomicBoolean
 @RunWith(AndroidJUnit4::class)
 class AndroidGlyphPathCanvasBackendTest {
     @Test
+    fun hardwarePixelsPreserveRollbackAndClearRemovedStreamingContent() {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val hostNode = android.graphics.RenderNode("pixel test host").apply { setPosition(0, 0, 100, 200) }
+        val reader = android.media.ImageReader.newInstance(100, 200, android.graphics.PixelFormat.RGBA_8888, 2,
+            android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
+        val renderer = android.graphics.HardwareRenderer().apply { setSurface(reader.surface); setContentRoot(hostNode) }
+        val graphics = Graphics2D(InstrumentationRegistry.getInstrumentation().targetContext)
+        fun snapshot(draw: () -> Unit): Bitmap {
+            val host = hostNode.beginRecording(100, 200)
+            host.drawColor(Color.WHITE)
+            graphics.setCanvas(host)
+            try { draw() } finally { hostNode.endRecording() }
+            renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+            val deadline = android.os.SystemClock.uptimeMillis() + 2000
+            var image = reader.acquireLatestImage()
+            while (image == null && android.os.SystemClock.uptimeMillis() < deadline) {
+                android.os.SystemClock.sleep(10)
+                image = reader.acquireLatestImage()
+            }
+            val acquired = requireNotNull(image)
+            try {
+                val buffer = requireNotNull(acquired.hardwareBuffer)
+                try {
+                    val hardware = requireNotNull(Bitmap.wrapHardwareBuffer(buffer, android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)))
+                    try { return requireNotNull(hardware.copy(Bitmap.Config.ARGB_8888, false)) }
+                    finally { hardware.recycle() }
+                } finally { buffer.close() }
+            } finally { acquired.close() }
+        }
+        try {
+            snapshot {
+                graphics.invalidateTextRender()
+                assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+                graphics.setColor(Color.RED)
+                graphics.record(10, null, floatArrayOf(0f, 0f, 100f, 200f))
+                assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            }.let { bitmap -> try { assertEquals(Color.RED, bitmap.getPixel(50, 50)) } finally { bitmap.recycle() } }
+            snapshot {
+                assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+                assertEquals(0.0, graphics.getTextRenderClip()[2], 0.0)
+                graphics.discardTextRenderTransaction()
+                assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+                assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            }.let { bitmap -> try { assertEquals(Color.RED, bitmap.getPixel(50, 50)) } finally { bitmap.recycle() } }
+            snapshot {
+                graphics.invalidateTextRender(RectF(0f, 0f, 100f, 200f))
+                assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+                graphics.setColor(Color.BLUE)
+                graphics.record(10, null, floatArrayOf(0f, 100f, 100f, 100f))
+                graphics.discardTextRenderTransaction() // Failed candidate must not poison the next revision.
+                assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+                graphics.record(10, null, floatArrayOf(0f, 100f, 100f, 100f))
+                assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            }.let { bitmap ->
+                try {
+                    assertEquals("Removed content must leave no old red pixels", Color.WHITE, bitmap.getPixel(50, 50))
+                    assertEquals(Color.BLUE, bitmap.getPixel(50, 150))
+                } finally { bitmap.recycle() }
+            }
+        } finally {
+            graphics.discardTextRenderTransaction()
+            graphics.releaseCommittedTextBitmap()
+            renderer.destroy()
+            reader.close()
+            hostNode.discardDisplayList()
+        }
+    }
+
+    @Test
+    fun hardwareTransactionDiscardsFailuresAndReusesOnlyCommittedContent() {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val hostNode = android.graphics.RenderNode("transaction test host")
+        val host = hostNode.beginRecording(100, 200)
+        val graphics = Graphics2D(InstrumentationRegistry.getInstrumentation().targetContext, host)
+        try {
+            assertTrue(host.isHardwareAccelerated)
+            graphics.invalidateTextRender()
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertEquals(Graphics2D.TEXT_TRANSACTION_ALREADY_ACTIVE, graphics.beginTextRenderTransaction())
+            graphics.setColor(Color.RED)
+            graphics.record(10, null, floatArrayOf(0f, 0f, 100f, 200f))
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertEquals(0.0, graphics.getTextRenderClip()[2], 0.0)
+            graphics.releaseCommittedTextBitmap() // A live borrow remains valid until commit.
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+
+            graphics.invalidateTextRender(RectF(0f, 100f, 100f, 200f))
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            // Changed hardware revisions re-record the complete viewport, not a list chain.
+            assertEquals(200.0, graphics.getTextRenderClip()[3], 0.0)
+            graphics.record(10, null, floatArrayOf(0f, 100f, 100f, 100f))
+            graphics.discardTextRenderTransaction()
+            graphics.discardTextRenderTransaction()
+            assertEquals(Graphics2D.TEXT_TRANSACTION_NOT_ACTIVE, graphics.commitTextRenderTransaction())
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertEquals(200.0, graphics.getTextRenderClip()[3], 0.0)
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+        } finally {
+            graphics.discardTextRenderTransaction()
+            graphics.releaseCommittedTextBitmap()
+            hostNode.endRecording()
+            hostNode.discardDisplayList()
+        }
+    }
+
+    @Test
+    fun hardwareTransactionInvalidatesForTransformAndCanvasBackendChanges() {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val hostNode = android.graphics.RenderNode("transform test host")
+        val host = hostNode.beginRecording(100, 200)
+        val graphics = Graphics2D(InstrumentationRegistry.getInstrumentation().targetContext, host)
+        val target = Bitmap.createBitmap(100, 200, Bitmap.Config.ARGB_8888)
+        try {
+            graphics.invalidateTextRender()
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            host.translate(0f, -50f)
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertTrue(graphics.getTextRenderClip()[3] > 0.0)
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            host.translate(0f, 50f)
+            graphics.setCanvas(Canvas(target))
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            graphics.setColor(Color.BLUE)
+            graphics.record(10, null, floatArrayOf(0f, 0f, 100f, 200f))
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            assertEquals(Color.BLUE, target.getPixel(50, 100))
+            graphics.setCanvas(host)
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertTrue(graphics.getTextRenderClip()[3] > 0.0)
+            // Losing the hardware canvas at commit fails without publishing partial pixels.
+            graphics.setCanvas(Canvas(target))
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMIT_FAILED, graphics.commitTextRenderTransaction())
+            assertEquals(Color.BLUE, target.getPixel(50, 100))
+        } finally {
+            graphics.discardTextRenderTransaction()
+            graphics.releaseCommittedTextBitmap()
+            hostNode.endRecording()
+            hostNode.discardDisplayList()
+            target.recycle()
+        }
+    }
+
+    @Test
     fun nativePaintingPreservesAllColorBitsAndAlpha() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext.applicationContext as Application
@@ -55,7 +200,7 @@ class AndroidGlyphPathCanvasBackendTest {
                 val canvas = Canvas(bitmap).apply { scale(screenDensity, screenDensity) }
                 val graphics = Graphics2D(context, canvas)
                 try {
-                    instrumentation.runOnMainSync { assertTrue(document.paintDocument(graphics, 0, 0)) }
+                    instrumentation.runOnMainSync { assertTrue(document.paintFullPlan(graphics, 0, 0)) }
                     assertEquals("ARGB must survive the native/Java round trip", color, graphics.getColor())
                     val reference = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
                     try {
@@ -228,6 +373,48 @@ class AndroidGlyphPathCanvasBackendTest {
     }
 
     @Test
+    fun memoryTrimDropsIdleImagesAndPreservesAcquiredAndCommittedImages() {
+        val pool = AndroidTextRenderBitmapPool(4096, 2)
+        val active = pool.acquire(16, 16).bitmap!!
+        val idle = pool.acquire(16, 16).bitmap!!
+        pool.release(idle)
+        pool.trim()
+        assertTrue(idle.isRecycled && !active.isRecycled)
+        assertEquals(0, pool.retainedEntryCount())
+        assertEquals(0L, pool.retainedByteCount())
+        pool.release(active)
+        pool.trim()
+        assertTrue(active.isRecycled)
+
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as android.app.Application
+        MarklineInitializer.init(app)
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        var acquisitions = 0
+        var committed: Bitmap? = null
+        val backend = object : AndroidTextRenderTransactionBackend {
+            override fun acquire(pool: AndroidTextRenderBitmapPool, width: Int, height: Int): AndroidTextRenderBitmapPool.AcquireResult {
+                acquisitions++
+                return pool.acquire(width, height)
+            }
+            override fun commit(host: Canvas, image: Bitmap, originX: Int, originY: Int) { committed = image }
+        }
+        val graphics = Graphics2D(app, Canvas(bitmap), backend)
+        graphics.invalidateTextRender()
+        assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+        assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+        val first = committed!!
+        instrumentation.runOnMainSync { app.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) }
+        assertTrue(!first.isRecycled)
+        assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+        assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+        assertEquals(1, acquisitions) // trim did not replace the pool or invalidate its active image
+        graphics.releaseCommittedTextBitmap()
+        instrumentation.runOnMainSync { app.onLowMemory() }
+        assertTrue(first.isRecycled)
+    }
+
+    @Test
     fun bitmapPoolAndPolicyReplacementSurviveConcurrentLifecycleChurn() {
         val failed = AtomicBoolean(false)
         val start = CountDownLatch(1)
@@ -244,6 +431,8 @@ class AndroidGlyphPathCanvasBackendTest {
                     val reused = pool.acquire(32, 32)
                     if (!reused.reused || reused.bitmap == null || reused.bitmap!!.isRecycled) failed.set(true)
                     pool.release(reused.bitmap)
+                    pool.trim()
+                    if (pool.retainedByteCount() != 0L) failed.set(true)
                 }
                 done.countDown()
             }.start()
@@ -259,6 +448,97 @@ class AndroidGlyphPathCanvasBackendTest {
         done.await()
         Graphics2D.configureTextRenderMemoryPolicy(AndroidTextRenderMemoryPolicy())
         assertTrue(!failed.get())
+    }
+
+    @Test
+    fun unchangedDamageReusesCommittedBitmapWithoutAllocationOrEarlyRelease() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val target = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        var acquisitions = 0
+        var failCommit = false
+        var retained: Bitmap? = null
+        val backend = object : AndroidTextRenderTransactionBackend {
+            override fun acquire(pool: AndroidTextRenderBitmapPool, width: Int, height: Int): AndroidTextRenderBitmapPool.AcquireResult {
+                acquisitions++
+                return pool.acquire(width, height)
+            }
+            override fun commit(host: Canvas, bitmap: Bitmap, originX: Int, originY: Int) {
+                if (failCommit) throw IllegalStateException("injected")
+                retained = bitmap
+                host.drawBitmap(bitmap, originX.toFloat(), originY.toFloat(), null)
+            }
+        }
+        Graphics2D.configureTextRenderMemoryPolicy(AndroidTextRenderMemoryPolicy(maxEntries = 0))
+        try {
+            val graphics = Graphics2D(context, Canvas(target), backend)
+            graphics.invalidateTextRender()
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            graphics.setColor(android.graphics.Color.BLACK)
+            assertEquals(Graphics2D.GLYPH_PATH_DRAWN, graphics.drawGlyphPathCommands(intArrayOf(0, 1, 1, 4), floatArrayOf(4f, 28f, 16f, 4f, 28f, 28f)))
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            val first = retained!!
+            val pixels = IntArray(32 * 32)
+            first.getPixels(pixels, 0, 32, 0, 0, 32, 32)
+            repeat(3) {
+                assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+                assertTrue(graphics.getTextRenderClip().all { it == 0.0 })
+                assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+                assertTrue(retained === first && !first.isRecycled)
+            }
+            assertEquals(1, acquisitions)
+            failCommit = true
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMIT_FAILED, graphics.commitTextRenderTransaction())
+            assertTrue(!first.isRecycled)
+            failCommit = false
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            val after = IntArray(32 * 32)
+            first.getPixels(after, 0, 32, 0, 0, 32, 32)
+            assertTrue(pixels.contentEquals(after))
+            graphics.invalidateTextRender(android.graphics.RectF(0f, 0f, 16f, 16f))
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertEquals(2, acquisitions)
+            graphics.discardTextRenderTransaction()
+            graphics.invalidateTextRender() // unknown damage must leave the reuse path
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertEquals(3, acquisitions)
+            graphics.discardTextRenderTransaction()
+            assertTrue(!first.isRecycled)
+            Graphics2D.configureTextRenderMemoryPolicy(AndroidTextRenderMemoryPolicy(1, 0))
+            assertEquals(Graphics2D.TEXT_TRANSACTION_BUDGET_EXCEEDED, graphics.beginTextRenderTransaction())
+            assertTrue(!first.isRecycled)
+            graphics.releaseCommittedTextBitmap()
+            assertTrue(first.isRecycled)
+        } finally {
+            Graphics2D.configureTextRenderMemoryPolicy(AndroidTextRenderMemoryPolicy())
+        }
+    }
+
+    @Test
+    fun releaseDuringUnchangedTransactionDefersRecyclingUntilDiscard() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val target = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        var committed: Bitmap? = null
+        val backend = object : AndroidTextRenderTransactionBackend {
+            override fun acquire(pool: AndroidTextRenderBitmapPool, width: Int, height: Int) = pool.acquire(width, height)
+            override fun commit(host: Canvas, bitmap: Bitmap, originX: Int, originY: Int) { committed = bitmap }
+        }
+        Graphics2D.configureTextRenderMemoryPolicy(AndroidTextRenderMemoryPolicy(maxEntries = 0))
+        try {
+            val graphics = Graphics2D(context, Canvas(target), backend)
+            graphics.invalidateTextRender()
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            val first = committed!!
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            graphics.releaseCommittedTextBitmap()
+            assertTrue(!first.isRecycled)
+            graphics.discardTextRenderTransaction()
+            assertTrue(first.isRecycled)
+        } finally {
+            Graphics2D.configureTextRenderMemoryPolicy(AndroidTextRenderMemoryPolicy())
+        }
     }
 
     @Test

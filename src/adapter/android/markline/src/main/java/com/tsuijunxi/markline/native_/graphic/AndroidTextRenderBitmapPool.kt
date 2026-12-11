@@ -70,6 +70,12 @@ class AndroidTextRenderBitmapPool @JvmOverloads constructor(maxBytes: Long = DEF
         }
     }
 
+    /** Releases only idle buffers; acquired/committed images stay owned by their caller. */
+    @Synchronized fun trim() {
+        while (available.isNotEmpty()) available.removeFirst().recycle()
+        retainedBytes = 0L
+    }
+
     @Synchronized fun retainedEntryCount(): Int = available.size
     @Synchronized fun retainedByteCount(): Long = retainedBytes
 

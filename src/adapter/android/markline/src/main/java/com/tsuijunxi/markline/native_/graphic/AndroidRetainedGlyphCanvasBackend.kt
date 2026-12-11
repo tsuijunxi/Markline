@@ -22,6 +22,24 @@ object AndroidRetainedGlyphCanvasBackend {
     const val CANVAS_UNAVAILABLE = 3
     const val INVOCATION_FAILED = 4
 
+    private class GlyphApi(val fontClass: Class<*>, val method: java.lang.reflect.Method)
+
+    // Framework lookup is stable for the process. API < 31 returns before this
+    // lazy value is touched; failed lookup preserves the typed fallback result.
+    private val glyphApi: GlyphApi? by lazy {
+        try {
+            val fontClass = Class.forName("android.graphics.fonts.Font")
+            GlyphApi(fontClass, Canvas::class.java.getMethod(
+                "drawGlyphs", IntArray::class.java, Integer.TYPE,
+                FloatArray::class.java, Integer.TYPE, Integer.TYPE, fontClass, Paint::class.java
+            ))
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
     interface FontResolver {
         fun resolve(stableFontId: String, fontGeneration: Long): Any?
     }
@@ -45,14 +63,9 @@ object AndroidRetainedGlyphCanvasBackend {
         if (!boldStrokeWidth.isFinite() || boldStrokeWidth < 0f) return INVOCATION_FAILED
         val font = resolver?.resolve(stableFontId, fontGeneration) ?: return FONT_UNAVAILABLE
         return try {
-            val fontClass = Class.forName("android.graphics.fonts.Font")
-            if (!fontClass.isInstance(font)) return FONT_UNAVAILABLE
-            val method = Canvas::class.java.getMethod(
-                "drawGlyphs",
-                IntArray::class.java, Integer.TYPE,
-                FloatArray::class.java, Integer.TYPE,
-                Integer.TYPE, fontClass, Paint::class.java
-            )
+            val api = glyphApi ?: return INVOCATION_FAILED
+            if (!api.fontClass.isInstance(font)) return FONT_UNAVAILABLE
+            val method = api.method
             val previousStyle = paint.style
             val previousSize = paint.textSize
             val previousSkew = paint.textSkewX

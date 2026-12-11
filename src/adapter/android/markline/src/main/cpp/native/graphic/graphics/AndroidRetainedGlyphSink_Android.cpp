@@ -14,7 +14,7 @@
 #include "JniScopedResource.h"
 
 #include <memory>
-#include <vector>
+#include <type_traits>
 
 namespace md {
 namespace {
@@ -45,15 +45,18 @@ AndroidGlyphDrawSink AndroidRetainedGlyphSinkFactory::create(jobject javaGraphic
         if (!env || !graphics->value || !drawRetainedGlyphs) {
             return AndroidGlyphSinkStatus::CanvasUnavailable;
         }
-        std::vector<jint> ids(request.glyphIds.begin(), request.glyphIds.end());
-        JniScopedLocalRef<jintArray> javaIds(env, env->NewIntArray(static_cast<jsize>(ids.size())));
+        // JNI copies synchronously. Corresponding signed/unsigned integer types
+        // may alias, so no intermediate glyph-id vector is needed.
+        static_assert(std::is_same<std::make_unsigned<jint>::type, uint32_t>::value, "JNI and glyph IDs must have corresponding integer types");
+        const auto count = static_cast<jsize>(request.glyphIds.size());
+        JniScopedLocalRef<jintArray> javaIds(env, env->NewIntArray(count));
         JniScopedLocalRef<jfloatArray> javaPositions(env, env->NewFloatArray(static_cast<jsize>(request.positions.size())));
         JniScopedLocalRef<jstring> javaFontId(env, JNIValueBridge::toJavaString(env, request.stableFontId));
         if (!javaIds.get() || !javaPositions.get() || !javaFontId.get()) {
             jniExceptionPendingAndClear(env);
             return AndroidGlyphSinkStatus::InvocationFailed;
         }
-        env->SetIntArrayRegion(javaIds.get(), 0, static_cast<jsize>(ids.size()), ids.data());
+        env->SetIntArrayRegion(javaIds.get(), 0, count, reinterpret_cast<const jint*>(request.glyphIds.data()));
         env->SetFloatArrayRegion(javaPositions.get(), 0, static_cast<jsize>(request.positions.size()), request.positions.data());
         const jint status = env->CallIntMethod(graphics->value, drawRetainedGlyphs, javaIds.get(), javaPositions.get(), javaFontId.get(),
                                                static_cast<jlong>(request.fontGeneration), static_cast<jfloat>(request.fontSize), static_cast<jfloat>(boldStrokeWidth));
