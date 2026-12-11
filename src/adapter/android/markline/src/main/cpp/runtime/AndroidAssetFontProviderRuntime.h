@@ -20,6 +20,8 @@
 
 namespace md {
 
+struct AndroidFontCoverage;
+
 enum class AndroidAssetFontStatus {
     Ready,
     MissingAssetPath,
@@ -35,6 +37,9 @@ struct AndroidOwnedFontBlob {
     AndroidAssetFontStatus status = AndroidAssetFontStatus::ReadFailed;
     std::string stableFontId;
     std::shared_ptr<const std::vector<uint8_t>> storage;
+    std::shared_ptr<const AndroidFontCoverage> coverage;
+    // Immutable face/bytes only; mutable HarfBuzz fonts and buffers remain per call.
+    std::shared_ptr<const HarfBuzzFontHandle> shapingFont;
     unsigned int faceIndex = 0;
     int unitsPerEm = 0;
     unsigned int glyphCount = 0;
@@ -43,6 +48,7 @@ struct AndroidOwnedFontBlob {
     std::string diagnostic;
 
     bool ready() const;
+    // Shares immutable bytes/face; the font file is not copied.
     HarfBuzzFontBlob harfBuzzBlob() const;
 };
 

@@ -17,6 +17,7 @@
 #include <sstream>
 #include <utility>
 
+void testAndroidRetainedFont(const std::vector<uint8_t>& bytes);
 void testAndroidBoldSynthesis(const std::vector<uint8_t>& bytes);
 void testAndroidAdapterMove() {
     using namespace md;
@@ -289,6 +290,7 @@ int main(int argc, char** argv) {
     std::ifstream input(argv[1], std::ios::binary);
     const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
     assert(!bytes.empty());
+    testAndroidRetainedFont(bytes);
     testAndroidBoldSynthesis(bytes);
     testAndroidAdapterMove();
     if (std::getenv("MARKLINE_FONT_FAMILY_REPORT")) {

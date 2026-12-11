@@ -7,6 +7,7 @@
 //
 
 #include "AndroidFontFallbackResolver.h"
+#include "DiagnosticConfig.h"
 
 #include <algorithm>
 #include <sstream>
@@ -20,6 +21,37 @@ bool AndroidFontFallbackResolution::ready() const {
 
 AndroidFontFallbackResolver::AndroidFontFallbackResolver(std::shared_ptr<const AndroidFontFamilyCatalog> catalog, std::shared_ptr<const std::unordered_map<std::string, AndroidOwnedFontBlob>> fonts, AndroidAssetFontProviderRuntime& runtime, AndroidOwnedFontCoverage coverage)
     : catalog_(std::move(catalog)), fonts_(std::move(fonts)), runtime_(runtime), coverage_(std::move(coverage)) {}
+
+AndroidFontFallbackResolver::RetainedCandidates AndroidFontFallbackResolver::retainedCandidates(const AndroidFontCatalogRequest& request) const {
+    RetainedCandidates result;
+    if (!catalog_ || !fonts_ || coverage_) return result;
+    const auto candidates = catalog_->resolveShared(request);
+    result.reserve(candidates->candidates.size());
+    for (const auto& candidate : candidates->candidates) {
+        const auto found = fonts_->find(candidate.face.stableFontId);
+        if (found == fonts_->end() || !found->second.ready() || found->second.stableFontId != candidate.face.stableFontId) {
+            // Preserve the diagnostic fallback boundary: a covered earlier font
+            // can still succeed, but never skip a missing/mismatched candidate.
+            result.push_back(nullptr);
+            break;
+        }
+        result.push_back(&found->second);
+    }
+    return result;
+}
+
+const AndroidOwnedFontBlob* AndroidFontFallbackResolver::resolveRetained(const RetainedCandidates& candidates, int32_t codePoint) const {
+    if (coverage_ || codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return nullptr;
+    for (const auto* font : candidates) {
+        if (!font) return nullptr;
+        if (runtime_.covers(*font, codePoint)) return font;
+    }
+    return nullptr;
+}
+
+const AndroidOwnedFontBlob* AndroidFontFallbackResolver::resolveRetained(const AndroidFontCatalogRequest& request, int32_t codePoint) const {
+    return resolveRetained(retainedCandidates(request), codePoint);
+}
 
 AndroidFontFallbackResolution AndroidFontFallbackResolver::resolve(const AndroidFontCatalogRequest& request, int32_t codePoint) const {
     AndroidFontFallbackResolution result;
@@ -36,16 +68,16 @@ AndroidFontFallbackResolution AndroidFontFallbackResolver::resolve(const Android
         result.diagnostic = "font catalog unavailable";
         return result;
     }
-    const AndroidFontCatalogResult catalogResult = catalog_->resolve(request);
-    if (!catalogResult.ready()) {
+    const auto catalogResult = catalog_->resolveShared(request);
+    if (!catalogResult->ready()) {
         result.failureKind = AndroidFontFallbackFailureKind::CatalogUnavailable;
-        result.diagnostic = catalogResult.diagnostic;
+        result.diagnostic = catalogResult->diagnostic;
         return result;
     }
 
     bool loadedAny = false;
     bool identityMatchedAny = false;
-    for (const AndroidFontCatalogCandidate& candidate : catalogResult.candidates) {
+    for (const AndroidFontCatalogCandidate& candidate : catalogResult->candidates) {
         AndroidFontFallbackAttempt attempt;
         attempt.candidate = candidate;
         AndroidTypefaceBlobRequest blobRequest;
@@ -82,13 +114,14 @@ AndroidFontFallbackResolution AndroidFontFallbackResolver::resolve(const Android
             continue;
         }
         attempt.covered = coverage_ ? coverage_(attempt.font, codePoint) : runtime_.covers(attempt.font, codePoint);
-        attempt.diagnostic = attempt.covered ? "font cmap covers scalar" : "font cmap misses scalar";
+        if (!attempt.covered) attempt.diagnostic = "font cmap misses scalar";
+        else MARKLINE_DIAGNOSTIC(attempt.diagnostic = "font cmap covers scalar");
         result.attempts.push_back(std::move(attempt));
         if (result.attempts.back().covered) {
             result.selectedFont = result.attempts.back().font;
             result.selectedReason = candidate.reason;
             result.failureKind = AndroidFontFallbackFailureKind::None;
-            result.diagnostic = "font fallback resolved";
+            MARKLINE_DIAGNOSTIC(result.diagnostic = "font fallback resolved");
             return result;
         }
     }

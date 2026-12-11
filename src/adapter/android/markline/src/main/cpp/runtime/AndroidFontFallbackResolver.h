@@ -57,6 +57,16 @@ class AndroidFontFallbackResolver {
 public:
     AndroidFontFallbackResolver(std::shared_ptr<const AndroidFontFamilyCatalog> catalog, std::shared_ptr<const std::unordered_map<std::string, AndroidOwnedFontBlob>> fonts, AndroidAssetFontProviderRuntime& runtime, AndroidOwnedFontCoverage coverage = AndroidOwnedFontCoverage());
 
+    // Bind catalog order and font identities once per style/script run. Borrowed
+    // pointers stay valid while this resolver's immutable font snapshot is alive.
+    using RetainedCandidates = std::vector<const AndroidOwnedFontBlob*>;
+    RetainedCandidates retainedCandidates(const AndroidFontCatalogRequest& request) const;
+    const AndroidOwnedFontBlob* resolveRetained(const RetainedCandidates& candidates, int32_t codePoint) const;
+
+    // Borrowed from this resolver's immutable font snapshot. Null requests the
+    // diagnostic/load/notdef path through resolve(); injected coverage stays there.
+    const AndroidOwnedFontBlob* resolveRetained(const AndroidFontCatalogRequest& request, int32_t codePoint) const;
+
     AndroidFontFallbackResolution resolve(const AndroidFontCatalogRequest& request, int32_t codePoint) const;
 
 private:

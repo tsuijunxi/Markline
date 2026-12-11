@@ -1,0 +1,159 @@
+#include "AndroidFontRunProvider.h"
+#include "HarfBuzzTextShaper.h"
+#include "Font.h"
+#include "AndroidOwnedFontShaper.h"
+
+#include <cassert>
+#include <thread>
+
+void testAndroidRetainedFont(const std::vector<uint8_t>& bytes) {
+    using namespace md;
+    AndroidAssetFontProviderRuntime runtime([&](const std::string&) { return bytes; });
+    AndroidTypefaceBlobRequest descriptor;
+    descriptor.assetPath = "fixture.ttf";
+    descriptor.familyName = "Fixture";
+    const auto font = runtime.load(descriptor);
+    assert(font.ready() && font.coverage);
+    assert(font.shapingFont && font.shapingFont->blob.face);
+    const auto blobA = font.harfBuzzBlob();
+    const auto blobB = font.harfBuzzBlob();
+    assert(blobA.data.empty() && blobA.sharedData == font.storage);
+    assert(blobA.face == blobB.face && blobA.face == font.shapingFont->blob.face);
+    const auto compare = [](const ShapedTextRun& a, const ShapedTextRun& b) {
+        assert(a.text == b.text && a.direction == b.direction && a.advanceX == b.advanceX && a.advanceY == b.advanceY);
+        assert(a.glyphs.size() == b.glyphs.size() && a.clusters.size() == b.clusters.size());
+        for (size_t i = 0; i < a.glyphs.size(); ++i) {
+            const auto& x = a.glyphs[i]; const auto& y = b.glyphs[i];
+            assert(x.glyphId == y.glyphId && x.xAdvance == y.xAdvance && x.yAdvance == y.yAdvance);
+            assert(x.xOffset == y.xOffset && x.yOffset == y.yOffset);
+            assert(x.sourceRange.start == y.sourceRange.start && x.sourceRange.end == y.sourceRange.end);
+        }
+        for (size_t i = 0; i < a.clusters.size(); ++i) {
+            const auto& x = a.clusters[i]; const auto& y = b.clusters[i];
+            assert(x.textStart == y.textStart && x.textEnd == y.textEnd && x.glyphStart == y.glyphStart && x.glyphEnd == y.glyphEnd);
+        }
+    };
+    // Share only the immutable face: concurrent sizes/directions/features must
+    // exactly match independently prepared fonts, including clusters/source maps.
+    std::vector<std::thread> shapers;
+    for (int worker = 0; worker < 4; ++worker) shapers.emplace_back([&, worker] {
+        TextShaperOptions shapeOptions;
+        shapeOptions.fontSize = 11 + worker * 7;
+        shapeOptions.direction = worker % 2 ? TextDirection::RightToLeft : TextDirection::LeftToRight;
+        shapeOptions.features.push_back({"liga", worker % 2 == 0});
+        for (const std::string text : {std::string(u8"office ffi AV café café"), std::string(u8"العربية नमस्ते 中文 😀")}) {
+            const SourceRange range{31, 31 + static_cast<int>(text.size())};
+            const auto original = HarfBuzzTextShaper::shapeFontFace(text, font.storage->data(), font.storage->size(), font.faceIndex, shapeOptions, "Latn", range);
+            for (int repeat = 0; repeat < 8; ++repeat) {
+                const auto retained = AndroidOwnedFontShaper::shape(font, text, shapeOptions, "Latn", range);
+                assert(retained.ready());
+                compare(original, retained.shapedRun);
+            }
+        }
+    });
+    for (auto& thread : shapers) thread.join();
+    std::vector<uint8_t> expected(1024);
+    for (int scalar = 0; scalar < 1024; ++scalar) {
+        expected[scalar] = HarfBuzzTextShaper::fontCoversCodePoint(bytes.data(), bytes.size(), scalar, 0);
+    }
+    std::vector<std::thread> readers;
+    for (int worker = 0; worker < 4; ++worker) readers.emplace_back([&] {
+        for (int scalar = 0; scalar < 1024; ++scalar) assert(runtime.covers(font, scalar) == (expected[scalar] != 0));
+    });
+    for (auto& reader : readers) reader.join();
+    assert(!runtime.covers(font, -1) && !runtime.covers(font, 0x110000));
+
+    auto replaced = font;
+    replaced.storage = std::make_shared<const std::vector<uint8_t>>(bytes);
+    assert(runtime.covers(replaced, 'A') == runtime.covers(font, 'A'));
+    replaced.faceIndex = 1;
+    assert(runtime.covers(replaced, 'A') == HarfBuzzTextShaper::fontCoversCodePoint(
+        bytes.data(), bytes.size(), 'A', 1)); // changed descriptors use the original path
+
+    auto catalog = std::make_shared<AndroidFontFamilyCatalog>();
+    assert(catalog->registerFace(makeAndroidFontCatalogFace(font, {"Latn"}, {"en"}, true)));
+    auto fonts = std::make_shared<std::unordered_map<std::string, AndroidOwnedFontBlob>>();
+    (*fonts)[font.stableFontId] = font;
+    auto fast = std::make_shared<AndroidFontFallbackResolver>(catalog, fonts, runtime);
+    auto diagnostic = std::make_shared<AndroidFontFallbackResolver>(catalog, fonts, runtime,
+        [&](const AndroidOwnedFontBlob& f, int32_t scalar) { return runtime.covers(f, scalar); });
+    AndroidFontCatalogRequest request;
+    request.preferredFamilies = {"Fixture"}; request.weight = 700;
+    assert(fast->resolveRetained(request, 'A') == &fonts->at(font.stableFontId));
+    assert(!fast->resolveRetained(request, 0x10fffd));
+    assert(!diagnostic->resolveRetained(request, 'A'));
+    const auto bound = fast->retainedCandidates(request);
+    assert(!bound.empty() && diagnostic->retainedCandidates(request).empty());
+    for (int32_t scalar = -1; scalar <= 1024; ++scalar) {
+        const auto* selected = fast->resolveRetained(bound, scalar);
+        const auto reference = diagnostic->resolve(request, scalar);
+        if (selected) {
+            assert(reference.ready() && !reference.usedNotdefFallback);
+            assert(selected->stableFontId == reference.selectedFont.stableFontId);
+        } else {
+            assert(!reference.ready() || reference.usedNotdefFallback);
+        }
+    }
+    assert(!fast->resolveRetained(bound, 0xd800));
+    assert(!fast->resolveRetained(bound, 0x110000));
+    assert(!fast->resolveRetained(AndroidFontFallbackResolver::RetainedCandidates{nullptr, &font}, 'A'));
+    assert(fast->resolveRetained(AndroidFontFallbackResolver::RetainedCandidates{&font, nullptr}, 'A') == &font);
+
+    // Two usable fonts must keep catalog priority; a previous font that covers
+    // the next scalar must never replace the first covering candidate.
+    auto secondDescriptor = descriptor;
+    secondDescriptor.assetPath = "second.ttf";
+    secondDescriptor.familyName = "Preferred";
+    const auto secondFont = runtime.load(secondDescriptor);
+    assert(catalog->registerFace(makeAndroidFontCatalogFace(secondFont, {"Latn"}, {"en"})));
+    (*fonts)[secondFont.stableFontId] = secondFont;
+    auto orderedRequest = request;
+    orderedRequest.preferredFamilies = {"Preferred", "Fixture"};
+    const auto ordered = fast->retainedCandidates(orderedRequest);
+    assert(fast->resolveRetained(ordered, 'A')->stableFontId == secondFont.stableFontId);
+    // The already-bound order remains usable; each binding retains its own order.
+    assert(fast->resolveRetained(bound, 'A')->stableFontId == font.stableFontId);
+    std::vector<std::thread> candidateReaders;
+    for (int worker = 0; worker < 4; ++worker) candidateReaders.emplace_back([&] {
+        const auto local = fast->retainedCandidates(orderedRequest);
+        for (int repeat = 0; repeat < 128; ++repeat) {
+            assert(fast->resolveRetained(local, 'A')->stableFontId == secondFont.stableFontId);
+        }
+    });
+    for (auto& reader : candidateReaders) reader.join();
+
+    InlineItem item;
+    item.type = InlineItemType::TextRun;
+    item.text = "A\xf4\x8f\xbf\xbd" "BAB";
+    item.sourceRange = {20, 28};
+    TextShaperOptions options;
+    options.fontSize = 23; options.fontStyle = Font::BOLD;
+    const auto a = AndroidFontRunProvider(fast).build(item, request, options);
+    const auto b = AndroidFontRunProvider(diagnostic).build(item, request, options);
+    assert(a.ready && b.ready && a.runs.size() == b.runs.size());
+    for (size_t i = 0; i < a.runs.size(); ++i) {
+        const auto& x = a.runs[i]; const auto& y = b.runs[i];
+        assert(x.font.stableFontId == y.font.stableFontId && x.font.request.fontSize == y.font.request.fontSize);
+        assert(x.font.request.fontStyle == y.font.request.fontStyle && x.usedNotdefFallback == y.usedNotdefFallback);
+        assert(x.textStart == y.textStart && x.textEnd == y.textEnd && x.script == y.script && x.language == y.language);
+        assert(x.sourceRange.start == y.sourceRange.start && x.sourceRange.end == y.sourceRange.end);
+        const auto& gx = x.shaping.shapedRun.glyphs; const auto& gy = y.shaping.shapedRun.glyphs;
+        assert(gx.size() == gy.size());
+        for (size_t j = 0; j < gx.size(); ++j) {
+            assert(gx[j].glyphId == gy[j].glyphId && gx[j].xAdvance == gy[j].xAdvance && gx[j].xOffset == gy[j].xOffset);
+            assert(gx[j].yAdvance == gy[j].yAdvance && gx[j].yOffset == gy[j].yOffset);
+            assert(gx[j].sourceRange.start == gy[j].sourceRange.start && gx[j].sourceRange.end == gy[j].sourceRange.end);
+        }
+    }
+    assert(fonts->at(font.stableFontId).request.fontSize == font.request.fontSize);
+    auto changed = font;
+    changed.request.fontStyle = Font::BOLD;
+    changed.faceIndex = 1;
+    changed.storage = std::make_shared<const std::vector<uint8_t>>(bytes);
+    assert(!changed.harfBuzzBlob().face && changed.harfBuzzBlob().fontStyle == Font::BOLD);
+    TextShaperOptions changedOptions;
+    const auto rawChanged = HarfBuzzTextShaper::shapeFontFace("AB", bytes.data(), bytes.size(), 1, changedOptions, "Latn", {0, 2});
+    compare(rawChanged, AndroidOwnedFontShaper::shape(changed, "AB", changedOptions, "Latn", {0, 2}).shapedRun);
+    runtime.clear();
+    assert(runtime.covers(font, 'A')); // retained bytes/font survive cache clear
+}

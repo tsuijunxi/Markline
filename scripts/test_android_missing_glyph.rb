@@ -39,6 +39,13 @@ run = lambda do |*command|
   abort "Command failed: #{command.first} (#{status.exitstatus})" unless status.success?
 end
 Dir.mktmpdir('markline-missing-glyph-') do |build|
+  puts 'Compiling Android font candidate cache regression'
+  catalog_binary = File.join(build, 'font-catalog-cache')
+  run.call(ENV.fetch('CXX', 'c++'), '-std=c++14', '-O0', '-UNDEBUG', '-pthread', *flags,
+           File.join(root, 'scripts/tests/android_font_catalog_cache_test.cpp'),
+           File.join(root, runtime, 'AndroidFontFamilyCatalog.cpp'), '-o', catalog_binary)
+  run.call(catalog_binary)
+
   vendor = File.readlines(File.join(root, 'config/markline_production_files.txt'), chomp: true).select do |file|
     file.end_with?('.c') && (file.include?('/libunibreak/') || file.include?('/utf8proc/'))
   end
@@ -50,7 +57,7 @@ Dir.mktmpdir('markline-missing-glyph-') do |build|
   puts 'Compiling real HarfBuzz missing-character regression'
   binary = File.join(build, 'missing-glyph')
   run.call(ENV.fetch('CXX', 'c++'), '-std=c++14', '-O0', '-UNDEBUG', '-pthread', *flags,
-           File.join(root, 'scripts/tests/android_missing_glyph_test.cpp'), File.join(root, 'scripts/tests/android_bold_synthesis_test.cpp'), *sources.map { |file| File.join(root, file) }, *objects, '-o', binary)
+           File.join(root, 'scripts/tests/android_missing_glyph_test.cpp'), File.join(root, 'scripts/tests/android_bold_synthesis_test.cpp'), File.join(root, 'scripts/tests/android_retained_font_test.cpp'), *sources.map { |file| File.join(root, file) }, *objects, '-o', binary)
   run.call(binary, File.join(root, 'src/base/thirdparty/harfbuzz/src/wasm/sample/c/test.ttf'))
   %W[#{runtime}/AndroidParagraphTextRuntimeAdapter.cpp src/base/core/layout/ParagraphFragmentBuilder.cpp].each do |file|
     run.call(ENV.fetch('CXX', 'c++'), '-std=c++14', '-fsyntax-only', *flags, File.join(root, file))

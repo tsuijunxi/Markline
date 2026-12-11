@@ -7,6 +7,7 @@
 //
 
 #include "AndroidFontFamilyCatalog.h"
+#include "DiagnosticConfig.h"
 
 #include <algorithm>
 #include <cctype>
@@ -111,23 +112,34 @@ bool AndroidFontFamilyCatalog::registerFace(AndroidFontCatalogFace face, std::st
         return false;
     }
     facesByStableId_.emplace(face.stableFontId, std::move(face));
+    cachedResults_.clear();
     if (diagnostic) diagnostic->clear();
     return true;
 }
 
 AndroidFontCatalogResult AndroidFontFamilyCatalog::resolve(const AndroidFontCatalogRequest& request) const {
-    AndroidFontCatalogResult result;
+    return *resolveShared(request);
+}
+
+std::shared_ptr<const AndroidFontCatalogResult> AndroidFontFamilyCatalog::resolveShared(const AndroidFontCatalogRequest& request) const {
+    // Hold the existing catalog lock through a miss so a concurrent registration
+    // cannot publish a stale result after invalidating the cache.
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& cached : cachedResults_) {
+        const auto& key = cached->request;
+        if (key.weight == request.weight && key.italic == request.italic && key.emoji == request.emoji &&
+            key.script == request.script && key.locale == request.locale && key.preferredFamilies == request.preferredFamilies) return cached;
+    }
+    auto retained = std::make_shared<AndroidFontCatalogResult>();
+    auto& result = *retained;
     result.request = request;
     const std::string script = normalizeScript(request.script);
     const std::string locale = normalizeLocale(request.locale);
     const int requestedWeight = std::max(1, std::min(1000, request.weight));
 
     std::vector<AndroidFontCatalogFace> snapshot;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        snapshot.reserve(facesByStableId_.size());
-        for (const auto& entry : facesByStableId_) snapshot.push_back(entry.second);
-    }
+    snapshot.reserve(facesByStableId_.size());
+    for (const auto& entry : facesByStableId_) snapshot.push_back(entry.second);
 
     std::string defaultSansFamily;
     for (const AndroidFontCatalogFace& face : snapshot) {
@@ -188,14 +200,18 @@ AndroidFontCatalogResult AndroidFontFamilyCatalog::resolve(const AndroidFontCata
     }
 
     std::sort(ranked.begin(), ranked.end(), [](const RankedFace& lhs, const RankedFace& rhs) {
-        return std::make_tuple(lhs.tier, lhs.familyRank, lhs.styleDistance, lhs.candidate.face.logicalFamily, lhs.candidate.face.assetPath,
+        return std::tie(lhs.tier, lhs.familyRank, lhs.styleDistance, lhs.candidate.face.logicalFamily, lhs.candidate.face.assetPath,
                                lhs.candidate.face.faceIndex, lhs.candidate.face.stableFontId) <
-               std::make_tuple(rhs.tier, rhs.familyRank, rhs.styleDistance, rhs.candidate.face.logicalFamily, rhs.candidate.face.assetPath,
+               std::tie(rhs.tier, rhs.familyRank, rhs.styleDistance, rhs.candidate.face.logicalFamily, rhs.candidate.face.assetPath,
                                rhs.candidate.face.faceIndex, rhs.candidate.face.stableFontId);
     });
     for (RankedFace& item : ranked) result.candidates.push_back(std::move(item.candidate));
-    result.diagnostic = result.ready() ? "ordered font candidates resolved" : (request.emoji ? "no emoji font registered" : "no text font registered");
-    return result;
+    if (!result.ready()) result.diagnostic = request.emoji ? "no emoji font registered" : "no text font registered";
+    else MARKLINE_DIAGNOSTIC(result.diagnostic = "ordered font candidates resolved");
+    constexpr size_t maxCachedRequests = 16;
+    if (cachedResults_.size() == maxCachedRequests) cachedResults_.erase(cachedResults_.begin());
+    cachedResults_.push_back(retained);
+    return retained;
 }
 
 size_t AndroidFontFamilyCatalog::faceCount() const {
@@ -206,6 +222,7 @@ size_t AndroidFontFamilyCatalog::faceCount() const {
 void AndroidFontFamilyCatalog::clear() {
     std::lock_guard<std::mutex> lock(mutex_);
     facesByStableId_.clear();
+    cachedResults_.clear();
 }
 
 }

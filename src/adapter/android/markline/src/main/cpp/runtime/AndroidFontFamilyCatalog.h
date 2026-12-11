@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -72,12 +73,16 @@ public:
 
     bool registerFace(AndroidFontCatalogFace face, std::string* diagnostic = nullptr);
     AndroidFontCatalogResult resolve(const AndroidFontCatalogRequest& request) const;
+    // Immutable candidates are shared by scalar lookups; registration/clear invalidates the cache.
+    std::shared_ptr<const AndroidFontCatalogResult> resolveShared(const AndroidFontCatalogRequest& request) const;
     size_t faceCount() const;
     void clear();
 
 private:
     mutable std::mutex mutex_;
     std::unordered_map<std::string, AndroidFontCatalogFace> facesByStableId_;
+    // A small per-catalog FIFO bounds memory even with arbitrary user font requests.
+    mutable std::vector<std::shared_ptr<const AndroidFontCatalogResult>> cachedResults_;
 };
 
 }

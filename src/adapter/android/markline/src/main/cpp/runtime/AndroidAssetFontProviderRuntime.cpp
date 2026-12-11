@@ -7,8 +7,10 @@
 //
 
 #include "AndroidAssetFontProviderRuntime.h"
+#include "DiagnosticConfig.h"
 
 #include "HarfBuzzTextShaper.h"
+#include "adapters/HarfBuzz.h"
 
 #include <limits>
 #include <memory>
@@ -21,6 +23,49 @@
 #endif
 
 namespace md {
+
+// A coverage-only font is immutable: size/style are applied to separate shaping
+// fonts. Keeping its bytes alive lets concurrent scalar checks share cmap tables.
+struct AndroidFontCoverage {
+    std::shared_ptr<const std::vector<uint8_t>> storage;
+    unsigned int faceIndex;
+#ifdef MARKLINE_HAS_HARFBUZZ
+    hb_font_t* font = nullptr;
+#endif
+
+    AndroidFontCoverage(std::shared_ptr<const std::vector<uint8_t>> bytes, unsigned int index)
+        : storage(std::move(bytes)), faceIndex(index) {
+#ifdef MARKLINE_HAS_HARFBUZZ
+        hb_blob_t* blob = hb_blob_create(reinterpret_cast<const char*>(storage->data()),
+            static_cast<unsigned int>(storage->size()), HB_MEMORY_MODE_READONLY, nullptr, nullptr);
+        hb_face_t* face = hb_face_create(blob, faceIndex);
+        hb_face_make_immutable(face);
+        font = hb_font_create(face);
+        hb_ot_font_set_funcs(font);
+        hb_font_make_immutable(font);
+        hb_face_destroy(face);
+        hb_blob_destroy(blob);
+#endif
+    }
+    AndroidFontCoverage(const AndroidFontCoverage&) = delete;
+    AndroidFontCoverage& operator=(const AndroidFontCoverage&) = delete;
+    ~AndroidFontCoverage() {
+#ifdef MARKLINE_HAS_HARFBUZZ
+        hb_font_destroy(font);
+#endif
+    }
+    bool covers(int32_t codePoint) const {
+#ifdef MARKLINE_HAS_HARFBUZZ
+        if (codePoint < 0 || codePoint > 0x10ffff) return false;
+        hb_codepoint_t glyph = 0;
+        return hb_font_get_nominal_glyph(font, static_cast<hb_codepoint_t>(codePoint), &glyph) && glyph != 0;
+#else
+        (void)codePoint;
+        return false;
+#endif
+    }
+};
+
 namespace {
 
 uint16_t readU16(const std::vector<uint8_t>& bytes, size_t offset, bool* ok) {
@@ -138,7 +183,17 @@ bool AndroidOwnedFontBlob::ready() const {
 
 HarfBuzzFontBlob AndroidOwnedFontBlob::harfBuzzBlob() const {
     if (!ready()) return {};
-    return HarfBuzzFontBlob::fromBytes(request.familyName.empty() ? request.typefaceName : request.familyName, request.fontStyle, unitsPerEm, *storage);
+    HarfBuzzFontBlob blob;
+    blob.familyName = request.familyName.empty() ? request.typefaceName : request.familyName;
+    blob.fontStyle = request.fontStyle;
+    blob.unitsPerEm = unitsPerEm;
+    blob.faceIndex = faceIndex;
+    blob.fingerprint = stableFontId;
+    blob.sharedData = storage;
+    if (shapingFont && shapingFont->blob.sharedData == storage && shapingFont->options.faceIndex == faceIndex) {
+        blob.face = shapingFont->blob.face;
+    }
+    return blob;
 }
 
 AndroidAssetFontProviderRuntime::AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader) : reader(std::move(reader)) {}
@@ -187,12 +242,25 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
             cache[result.stableFontId] = result.storage;
         }
     }
-    result.diagnostic = result.cacheHit ? "Android asset font cache hit" : "Android asset font loaded";
+    result.coverage = std::make_shared<const AndroidFontCoverage>(result.storage, result.faceIndex);
+    auto blob = result.harfBuzzBlob();
+    blob.face = adapters::makeHarfBuzzFace(result.storage, result.faceIndex);
+    HarfBuzzFontRequest shapingRequest;
+    shapingRequest.familyName = blob.familyName;
+    shapingRequest.fontStyle = blob.fontStyle;
+    shapingRequest.fontSize = request.fontSize;
+    shapingRequest.language = request.language;
+    result.shapingFont = std::make_shared<const HarfBuzzFontHandle>(HarfBuzzFontHandle::prepare(shapingRequest, blob));
+    MARKLINE_DIAGNOSTIC(result.diagnostic = result.cacheHit ? "Android asset font cache hit" : "Android asset font loaded");
     return result;
 }
 
 bool AndroidAssetFontProviderRuntime::covers(const AndroidOwnedFontBlob& font, int32_t codePoint) const {
-    return font.ready() && HarfBuzzTextShaper::fontCoversCodePoint(font.storage->data(), font.storage->size(), codePoint, font.faceIndex);
+    if (!font.ready()) return false;
+    if (font.coverage && font.coverage->storage == font.storage && font.coverage->faceIndex == font.faceIndex) {
+        return font.coverage->covers(codePoint);
+    }
+    return HarfBuzzTextShaper::fontCoversCodePoint(font.storage->data(), font.storage->size(), codePoint, font.faceIndex);
 }
 
 size_t AndroidAssetFontProviderRuntime::cachedFontCount() const {
