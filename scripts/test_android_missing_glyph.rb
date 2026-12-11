@@ -57,7 +57,7 @@ Dir.mktmpdir('markline-missing-glyph-') do |build|
   puts 'Compiling real HarfBuzz missing-character regression'
   binary = File.join(build, 'missing-glyph')
   run.call(ENV.fetch('CXX', 'c++'), '-std=c++14', '-O0', '-UNDEBUG', '-pthread', *flags,
-           File.join(root, 'scripts/tests/android_missing_glyph_test.cpp'), File.join(root, 'scripts/tests/android_bold_synthesis_test.cpp'), File.join(root, 'scripts/tests/android_retained_font_test.cpp'), *sources.map { |file| File.join(root, file) }, *objects, '-o', binary)
+           File.join(root, 'scripts/tests/android_missing_glyph_test.cpp'), File.join(root, 'scripts/tests/android_bold_synthesis_test.cpp'), File.join(root, 'scripts/tests/android_retained_font_test.cpp'), File.join(root, 'scripts/tests/unicode_position_lookup_test.cpp'), *sources.map { |file| File.join(root, file) }, *objects, '-o', binary)
   run.call(binary, File.join(root, 'src/base/thirdparty/harfbuzz/src/wasm/sample/c/test.ttf'))
   %W[#{runtime}/AndroidParagraphTextRuntimeAdapter.cpp src/base/core/layout/ParagraphFragmentBuilder.cpp].each do |file|
     run.call(ENV.fetch('CXX', 'c++'), '-std=c++14', '-fsyntax-only', *flags, File.join(root, file))

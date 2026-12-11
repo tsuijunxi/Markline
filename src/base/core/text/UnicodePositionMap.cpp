@@ -22,17 +22,19 @@ size_t utf16Width(int32_t codePoint) {
 }
 
 const UnicodeScalarPositionRecord* recordForUtf8(const UnicodePositionMap& map, size_t offset) {
-    for (const auto& record : map.records) {
-        if (offset >= record.utf8Start && offset < record.utf8End) return &record;
-    }
-    return nullptr;
+    auto next = std::upper_bound(map.records.begin(), map.records.end(), offset,
+        [](size_t value, const UnicodeScalarPositionRecord& record) { return value < record.utf8Start; });
+    if (next == map.records.begin()) return nullptr;
+    const auto& record = *--next;
+    return offset < record.utf8End ? &record : nullptr;
 }
 
 const UnicodeScalarPositionRecord* recordForUtf16(const UnicodePositionMap& map, size_t offset) {
-    for (const auto& record : map.records) {
-        if (offset >= record.utf16Start && offset < record.utf16End) return &record;
-    }
-    return nullptr;
+    auto next = std::upper_bound(map.records.begin(), map.records.end(), offset,
+        [](size_t value, const UnicodeScalarPositionRecord& record) { return value < record.utf16Start; });
+    if (next == map.records.begin()) return nullptr;
+    const auto& record = *--next;
+    return offset < record.utf16End ? &record : nullptr;
 }
 
 }
@@ -69,13 +71,12 @@ size_t UnicodePositionMap::utf8OffsetForScalar(size_t offset) const {
 }
 
 SourceRange UnicodePositionMap::utf8RangeForGrapheme(size_t index) const {
-    SourceRange range;
-    for (const auto& record : records) {
-        if (record.graphemeIndex != index) continue;
-        if (!range.isValid()) range = {static_cast<int>(record.utf8Start), static_cast<int>(record.utf8End)};
-        else range.end = static_cast<int>(record.utf8End);
-    }
-    return range;
+    const auto first = std::lower_bound(records.begin(), records.end(), index,
+        [](const UnicodeScalarPositionRecord& record, size_t value) { return record.graphemeIndex < value; });
+    if (first == records.end() || first->graphemeIndex != index) return SourceRange();
+    const auto end = std::upper_bound(first, records.end(), index,
+        [](size_t value, const UnicodeScalarPositionRecord& record) { return value < record.graphemeIndex; });
+    return {static_cast<int>(first->utf8Start), static_cast<int>((end - 1)->utf8End)};
 }
 
 PlatformTextRange UnicodePositionMap::platformRangeForUtf8(SourceRange range) const {
@@ -88,15 +89,18 @@ PlatformTextRange UnicodePositionMap::platformRangeForUtf8(SourceRange range) co
     output.iosUtf16End = utf16OffsetForUtf8(static_cast<size_t>(range.end), TextOffsetAffinity::Trailing, &endExact);
     output.androidUtf16Start = output.iosUtf16Start;
     output.androidUtf16End = output.iosUtf16End;
-    for (const auto& record : records) {
-        if (record.utf8Start == static_cast<size_t>(range.start)) {
-            output.scalarStart = record.scalarStart;
-            output.graphemeStart = record.graphemeIndex;
-        }
-        if (record.utf8End == static_cast<size_t>(range.end)) {
-            output.scalarEnd = record.scalarEnd;
-            output.graphemeEnd = record.graphemeIndex + 1;
-        }
+    // Scalar and grapheme endpoints require exact byte boundaries. Preserve the
+    // existing zero fields for endpoints inside a scalar (including invalid input).
+    const auto* start = recordForUtf8(*this, static_cast<size_t>(range.start));
+    if (start && start->utf8Start == static_cast<size_t>(range.start)) {
+        output.scalarStart = start->scalarStart;
+        output.graphemeStart = start->graphemeIndex;
+    }
+    const auto end = std::lower_bound(records.begin(), records.end(), static_cast<size_t>(range.end),
+        [](const UnicodeScalarPositionRecord& record, size_t value) { return record.utf8End < value; });
+    if (end != records.end() && end->utf8End == static_cast<size_t>(range.end)) {
+        output.scalarEnd = end->scalarEnd;
+        output.graphemeEnd = end->graphemeIndex + 1;
     }
     if (range.start == range.end && static_cast<size_t>(range.start) == utf8Bytes) {
         output.scalarStart = output.scalarEnd = scalarCount;
