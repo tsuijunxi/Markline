@@ -20,7 +20,7 @@ namespace md {
 struct AndroidOwnedFontShapeResult {
     std::string stableFontId;
     unsigned int faceIndex = 0;
-    std::shared_ptr<const std::vector<uint8_t>> storage;
+    std::shared_ptr<const FontData> storage;
     ShapedTextRun shapedRun;
     bool usedSharedStorage = false;
     bool usedRealShaper = false;

@@ -35,7 +35,7 @@ AndroidOwnedFontShapeResult AndroidOwnedFontShaper::shape(const AndroidOwnedFont
         return result;
     }
     result.usedRealShaper = HarfBuzzTextShaper::available();
-    if (font.shapingFont && font.shapingFont->blob.sharedData == font.storage && font.shapingFont->options.faceIndex == font.faceIndex) {
+    if (font.shapingFont && font.shapingFont->blob.backing == font.storage && font.shapingFont->options.faceIndex == font.faceIndex) {
         result.shapedRun = HarfBuzzTextShaper::shapeFontFace(text, *font.shapingFont, options, script, sourceRange);
     } else {
         result.shapedRun = HarfBuzzTextShaper::shapeFontFace(text, font.storage->data(), font.storage->size(), font.faceIndex, options, script, sourceRange);

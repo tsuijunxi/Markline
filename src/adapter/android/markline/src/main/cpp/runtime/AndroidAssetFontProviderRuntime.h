@@ -36,7 +36,7 @@ struct AndroidOwnedFontBlob {
     AndroidTypefaceBlobRequest request;
     AndroidAssetFontStatus status = AndroidAssetFontStatus::ReadFailed;
     std::string stableFontId;
-    std::shared_ptr<const std::vector<uint8_t>> storage;
+    std::shared_ptr<const FontData> storage;
     std::shared_ptr<const AndroidFontCoverage> coverage;
     // Immutable face/bytes only; mutable HarfBuzz fonts and buffers remain per call.
     std::shared_ptr<const HarfBuzzFontHandle> shapingFont;
@@ -54,9 +54,11 @@ struct AndroidOwnedFontBlob {
 
 using AndroidFontAssetReader = std::function<std::vector<uint8_t>(const std::string& assetPath)>;
 
+using AndroidFontDataMapper = std::function<std::shared_ptr<const FontData>(const std::string& assetPath)>;
+
 class AndroidAssetFontProviderRuntime {
 public:
-    explicit AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader = AndroidFontAssetReader());
+    explicit AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader = AndroidFontAssetReader(), AndroidFontDataMapper mapper = AndroidFontDataMapper());
 
     AndroidOwnedFontBlob load(const AndroidTypefaceBlobRequest& request);
     bool covers(const AndroidOwnedFontBlob& font, int32_t codePoint) const;
@@ -65,8 +67,10 @@ public:
 
 private:
     AndroidFontAssetReader reader;
+    AndroidFontDataMapper mapper;
     mutable std::mutex mutex;
-    std::unordered_map<std::string, std::shared_ptr<const std::vector<uint8_t>>> cache;
+    // Live font snapshots own bytes; the lookup cache must not keep replaced fonts alive.
+    std::unordered_map<std::string, std::weak_ptr<const FontData>> cache;
 };
 
 }

@@ -221,7 +221,9 @@ HarfBuzzFontBlob FontFallbackRuntime::resolveBlob(const PlatformFontBridgeReques
     if (blob.isValid() && blob.fingerprint.empty()) {
         blob.fingerprint = HarfBuzzShapingRequest::computeFontBlobFingerprint(blob);
     }
-    if (blob.isValid() && blob.sharedData) {
+    if (blob.isValid() && blob.backing) {
+        blob.face = adapters::makeHarfBuzzFaceFromData(blob.backing, blob.faceIndex, blob.applyFontTracking);
+    } else if (blob.isValid() && blob.sharedData) {
         blob.face = adapters::makeHarfBuzzFace(blob.sharedData, blob.faceIndex, blob.applyFontTracking);
     }
     const size_t cost = sizeof(blob) + blob.byteSize() + blob.familyName.capacity() + blob.fingerprint.capacity()

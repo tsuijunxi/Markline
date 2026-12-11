@@ -17,25 +17,20 @@
 #include <sstream>
 #include <utility>
 
-#ifdef MARKLINE_HAS_HARFBUZZ
 #include "hb.h"
 #include "hb-ot.h"
-#endif
 
 namespace md {
 
 // A coverage-only font is immutable: size/style are applied to separate shaping
 // fonts. Keeping its bytes alive lets concurrent scalar checks share cmap tables.
 struct AndroidFontCoverage {
-    std::shared_ptr<const std::vector<uint8_t>> storage;
+    std::shared_ptr<const FontData> storage;
     unsigned int faceIndex;
-#ifdef MARKLINE_HAS_HARFBUZZ
     hb_font_t* font = nullptr;
-#endif
 
-    AndroidFontCoverage(std::shared_ptr<const std::vector<uint8_t>> bytes, unsigned int index)
+    AndroidFontCoverage(std::shared_ptr<const FontData> bytes, unsigned int index)
         : storage(std::move(bytes)), faceIndex(index) {
-#ifdef MARKLINE_HAS_HARFBUZZ
         hb_blob_t* blob = hb_blob_create(reinterpret_cast<const char*>(storage->data()),
             static_cast<unsigned int>(storage->size()), HB_MEMORY_MODE_READONLY, nullptr, nullptr);
         hb_face_t* face = hb_face_create(blob, faceIndex);
@@ -45,46 +40,38 @@ struct AndroidFontCoverage {
         hb_font_make_immutable(font);
         hb_face_destroy(face);
         hb_blob_destroy(blob);
-#endif
     }
     AndroidFontCoverage(const AndroidFontCoverage&) = delete;
     AndroidFontCoverage& operator=(const AndroidFontCoverage&) = delete;
     ~AndroidFontCoverage() {
-#ifdef MARKLINE_HAS_HARFBUZZ
         hb_font_destroy(font);
-#endif
     }
     bool covers(int32_t codePoint) const {
-#ifdef MARKLINE_HAS_HARFBUZZ
         if (codePoint < 0 || codePoint > 0x10ffff) return false;
         hb_codepoint_t glyph = 0;
         return hb_font_get_nominal_glyph(font, static_cast<hb_codepoint_t>(codePoint), &glyph) && glyph != 0;
-#else
-        (void)codePoint;
-        return false;
-#endif
     }
 };
 
 namespace {
 
-uint16_t readU16(const std::vector<uint8_t>& bytes, size_t offset, bool* ok) {
+uint16_t readU16(const FontData& bytes, size_t offset, bool* ok) {
     if (offset + 2 > bytes.size()) { *ok = false; return 0; }
     return static_cast<uint16_t>((static_cast<uint16_t>(bytes[offset]) << 8) | bytes[offset + 1]);
 }
 
-uint32_t readU32(const std::vector<uint8_t>& bytes, size_t offset, bool* ok) {
+uint32_t readU32(const FontData& bytes, size_t offset, bool* ok) {
     if (offset + 4 > bytes.size()) { *ok = false; return 0; }
     return (static_cast<uint32_t>(bytes[offset]) << 24) | (static_cast<uint32_t>(bytes[offset + 1]) << 16) | (static_cast<uint32_t>(bytes[offset + 2]) << 8) |
            static_cast<uint32_t>(bytes[offset + 3]);
 }
 
-bool tagEquals(const std::vector<uint8_t>& bytes, size_t offset, const char* tag) {
+bool tagEquals(const FontData& bytes, size_t offset, const char* tag) {
     return offset + 4 <= bytes.size() && bytes[offset] == static_cast<uint8_t>(tag[0]) && bytes[offset + 1] == static_cast<uint8_t>(tag[1]) &&
            bytes[offset + 2] == static_cast<uint8_t>(tag[2]) && bytes[offset + 3] == static_cast<uint8_t>(tag[3]);
 }
 
-int unitsPerEmForFace(const std::vector<uint8_t>& bytes, unsigned int faceIndex, AndroidAssetFontStatus* status) {
+int unitsPerEmForFace(const FontData& bytes, unsigned int faceIndex, AndroidAssetFontStatus* status) {
     bool ok = true;
     size_t sfntOffset = 0;
     if (tagEquals(bytes, 0, "ttcf")) {
@@ -115,10 +102,8 @@ int unitsPerEmForFace(const std::vector<uint8_t>& bytes, unsigned int faceIndex,
     return 0;
 }
 
-bool probeCoverage(const std::vector<uint8_t>& bytes, unsigned int faceIndex, unsigned int& glyphCount, std::string& diagnostic) {
+bool probeCoverage(const FontData& bytes, unsigned int faceIndex, unsigned int& glyphCount, std::string& diagnostic) {
     glyphCount = 0;
-    diagnostic = "Android font coverage probe requires real HarfBuzz";
-#ifdef MARKLINE_HAS_HARFBUZZ
     if (bytes.size() > std::numeric_limits<unsigned int>::max()) return false;
     using Blob = std::unique_ptr<hb_blob_t, decltype(&hb_blob_destroy)>;
     using Face = std::unique_ptr<hb_face_t, decltype(&hb_face_destroy)>;
@@ -167,11 +152,6 @@ bool probeCoverage(const std::vector<uint8_t>& bytes, unsigned int faceIndex, un
         hasMapping = true;
     }
     return hasMapping;
-#else
-    (void)bytes;
-    (void)faceIndex;
-    return false;
-#endif
 }
 
 }
@@ -189,14 +169,15 @@ HarfBuzzFontBlob AndroidOwnedFontBlob::harfBuzzBlob() const {
     blob.unitsPerEm = unitsPerEm;
     blob.faceIndex = faceIndex;
     blob.fingerprint = stableFontId;
-    blob.sharedData = storage;
-    if (shapingFont && shapingFont->blob.sharedData == storage && shapingFont->options.faceIndex == faceIndex) {
+    blob.backing = storage;
+    if (shapingFont && shapingFont->blob.backing == storage && shapingFont->options.faceIndex == faceIndex) {
         blob.face = shapingFont->blob.face;
     }
     return blob;
 }
 
-AndroidAssetFontProviderRuntime::AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader) : reader(std::move(reader)) {}
+AndroidAssetFontProviderRuntime::AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader, AndroidFontDataMapper mapper)
+    : reader(std::move(reader)), mapper(std::move(mapper)) {}
 
 AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypefaceBlobRequest& request) {
     AndroidOwnedFontBlob result;
@@ -207,19 +188,21 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
         result.diagnostic = "asset font requires a path";
         return result;
     }
-    if (!reader) {
+    if (!reader && !mapper) {
         result.status = AndroidAssetFontStatus::ReaderUnavailable;
         result.diagnostic = "Android asset reader unavailable";
         return result;
     }
 
-    std::vector<uint8_t> bytes = reader(request.assetPath);
-    if (bytes.empty()) {
+    auto storage = mapper ? mapper(request.assetPath) : nullptr;
+    if (!storage && reader) storage = FontData::fromVector(std::make_shared<const std::vector<uint8_t>>(reader(request.assetPath)));
+    if (!storage || storage->empty()) {
         result.status = AndroidAssetFontStatus::ReadFailed;
         result.diagnostic = "Android asset font read failed";
         return result;
     }
-    result.stableFontId = AndroidTypefaceBlobBridge::stableFontId(request, bytes);
+    const auto& bytes = *storage;
+    result.stableFontId = AndroidTypefaceBlobBridge::stableFontId(request, bytes.data(), bytes.size());
     result.status = AndroidAssetFontStatus::Ready;
     result.unitsPerEm = unitsPerEmForFace(bytes, request.faceIndex, &result.status);
     if (result.status != AndroidAssetFontStatus::Ready) {
@@ -233,18 +216,21 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
     }
     {
         std::lock_guard<std::mutex> lock(mutex);
+        for (auto it = cache.begin(); it != cache.end();) {
+            if (it->second.expired()) it = cache.erase(it);
+            else ++it;
+        }
         const auto found = cache.find(result.stableFontId);
-        if (found != cache.end()) {
-            result.storage = found->second;
-            result.cacheHit = true;
-        } else {
-            result.storage = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+        if (found != cache.end()) result.storage = found->second.lock();
+        result.cacheHit = static_cast<bool>(result.storage);
+        if (!result.storage) {
+            result.storage = std::move(storage);
             cache[result.stableFontId] = result.storage;
         }
     }
     result.coverage = std::make_shared<const AndroidFontCoverage>(result.storage, result.faceIndex);
     auto blob = result.harfBuzzBlob();
-    blob.face = adapters::makeHarfBuzzFace(result.storage, result.faceIndex);
+    blob.face = adapters::makeHarfBuzzFaceFromData(result.storage, result.faceIndex);
     HarfBuzzFontRequest shapingRequest;
     shapingRequest.familyName = blob.familyName;
     shapingRequest.fontStyle = blob.fontStyle;
@@ -265,7 +251,9 @@ bool AndroidAssetFontProviderRuntime::covers(const AndroidOwnedFontBlob& font, i
 
 size_t AndroidAssetFontProviderRuntime::cachedFontCount() const {
     std::lock_guard<std::mutex> lock(mutex);
-    return cache.size();
+    size_t live = 0;
+    for (const auto& entry : cache) if (!entry.second.expired()) ++live;
+    return live;
 }
 
 void AndroidAssetFontProviderRuntime::clear() {

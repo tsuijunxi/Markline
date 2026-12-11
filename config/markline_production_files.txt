@@ -336,3 +336,4 @@ src/base/thirdparty/mdc4/entity.c
 src/base/thirdparty/mdc4/entity.h
 src/base/thirdparty/mdc4/md4c.c
 src/base/thirdparty/mdc4/md4c.h
+src/base/platform/font/FontData.h

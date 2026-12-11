@@ -224,8 +224,12 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
     };
     std::vector<GroupCapacity> groupCapacities;
     if (coalesceText) groupCapacities.reserve(transaction.paragraphFrame.lines.size());
-    size_t fragmentCapacity = transaction.paragraphFrame.lines.size();
+    size_t fragmentCapacity = 0;
     for (const auto& line : transaction.paragraphFrame.lines) {
+        const bool visible = std::any_of(line.children.begin(), line.children.end(), [](const InlineFrame& frame) {
+            return frame.item.type == InlineItemType::TextRun || frame.item.isAttachment();
+        });
+        if (!visible) ++fragmentCapacity;
         if (!coalesceText) { fragmentCapacity += line.children.size(); continue; }
         const InlineFrame* previous = nullptr;
         for (const auto& frame : line.children) {

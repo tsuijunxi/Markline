@@ -9,6 +9,7 @@
 #pragma once
 
 #include "HarfBuzzTextShaper.h"
+#include "FontData.h"
 #include "InlineItem.h"
 
 #include <cstdint>
@@ -29,6 +30,8 @@ struct HarfBuzzFontBlob {
     std::string fingerprint;
     std::vector<uint8_t> data;
     std::shared_ptr<const std::vector<uint8_t>> sharedData;
+    // Optional immutable shared/mapped backing; legacy vector providers remain supported.
+    std::shared_ptr<const FontData> backing;
     std::shared_ptr<const std::vector<double>> horizontalAdvances;
     // Owned with the existing blob cache; never shared mutable shaping state.
     std::shared_ptr<const adapters::HarfBuzzFace> face;

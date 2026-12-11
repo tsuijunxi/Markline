@@ -33,7 +33,7 @@ void testAndroidAdapterMove() {
     run.font.request.familyName = "adapter-test-family";
     run.font.request.fontSize = 14;
     run.shaping.stableFontId = run.font.stableFontId;
-    run.shaping.storage = std::make_shared<const std::vector<uint8_t>>(1, 0);
+    run.shaping.storage = FontData::fromVector(std::make_shared<const std::vector<uint8_t>>(1, 0));
     run.shaping.usedSharedStorage = run.shaping.usedRealShaper = true;
     run.shaping.shapedRun = FallbackTextShaper().shape(input.item, TextShaperOptions());
     input.runs.push_back(std::move(run));

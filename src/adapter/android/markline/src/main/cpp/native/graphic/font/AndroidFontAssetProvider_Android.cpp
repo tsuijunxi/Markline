@@ -14,9 +14,31 @@
 
 #include <jni.h>
 #include <vector>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace md {
 namespace {
+
+std::shared_ptr<const FontData> mapSystemFont(const std::string& source) {
+    const std::string prefix = "system-font/";
+    if (source.compare(0, prefix.size(), prefix) != 0) return {};
+    const std::string name = source.substr(prefix.size());
+    if (name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos || name.find('\\') != std::string::npos || name.find('\0') != std::string::npos) return {};
+    const std::string path = "/system/fonts/" + name;
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return {};
+    struct stat status{};
+    if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) || status.st_size <= 0 || status.st_size > 64 * 1024 * 1024) { close(fd); return {}; }
+    const size_t size = static_cast<size_t>(status.st_size);
+    void* address = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (address == MAP_FAILED) return {};
+    std::shared_ptr<const void> owner(address, [size](const void* memory) { munmap(const_cast<void*>(memory), size); });
+    return std::make_shared<const FontData>(std::move(owner), static_cast<const uint8_t*>(address), size);
+}
 
 std::vector<uint8_t> readAssetThroughJni(const std::string& assetPath) {
     std::vector<uint8_t> bytes;
@@ -45,7 +67,7 @@ AndroidFontAssetReader AndroidPlatformFontProvider::assetReader() {
 }
 
 AndroidAssetFontProviderRuntime& AndroidPlatformFontProvider::runtime() {
-    static AndroidAssetFontProviderRuntime provider(assetReader());
+    static AndroidAssetFontProviderRuntime provider(assetReader(), mapSystemFont);
     return provider;
 }
 

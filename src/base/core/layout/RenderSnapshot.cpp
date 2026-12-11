@@ -398,7 +398,7 @@ EventPath RenderSnapshot::eventPath(int nodeId) const {
 void RenderSnapshot::buildInteractionIndex() {
     interactionRegions_.clear();
     targetLabels_.clear();
-    interactionRegions_.reserve(fragments_.size());
+    // Plain text has no activation regions; allocate only when one is emitted.
     for (size_t fragmentIndex = 0; fragmentIndex < fragments_.size(); ++fragmentIndex) {
         FrameRenderItem& fragment = fragments_[fragmentIndex];
         const int targetNodeId = matchingInteractionTarget(fragment);

@@ -8,6 +8,7 @@
 
 #include "HarfBuzzFont.h"
 #include "CacheKeyFormatting.h"
+#include "DiagnosticConfig.h"
 
 namespace md {
 namespace {
@@ -46,14 +47,15 @@ bool HarfBuzzFontBlob::isValid() const {
 }
 
 const uint8_t* HarfBuzzFontBlob::bytes() const {
-    return sharedData ? sharedData->data() : data.data();
+    return backing ? backing->data() : (sharedData ? sharedData->data() : data.data());
 }
 
 size_t HarfBuzzFontBlob::byteSize() const {
-    return sharedData ? sharedData->size() : data.size();
+    return backing ? backing->size() : (sharedData ? sharedData->size() : data.size());
 }
 
 bool HarfBuzzFontBlob::sharesBackingWith(const HarfBuzzFontBlob& other) const {
+    if (backing || other.backing) return byteSize() > 0 && bytes() == other.bytes() && byteSize() == other.byteSize();
     return sharedData && sharedData == other.sharedData;
 }
 
@@ -68,7 +70,8 @@ HarfBuzzFontHandle HarfBuzzFontHandle::prepare(const HarfBuzzFontRequest& reques
     handle.options = options;
     handle.options.faceIndex = blob.faceIndex;
     handle.cacheKey = fontCacheKey(request, handle.options, blob);
-    handle.diagnostic = blob.isValid() ? "font handle ready" : "font blob unavailable";
+    if (!blob.isValid()) handle.diagnostic = "font blob unavailable";
+    else MARKLINE_DIAGNOSTIC(handle.diagnostic = "font handle ready");
     return handle;
 }
 

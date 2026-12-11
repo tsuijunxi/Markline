@@ -13,12 +13,12 @@ namespace md { namespace adapters {
 
 #ifdef MARKLINE_HAS_HARFBUZZ
 struct HarfBuzzFace {
-    std::shared_ptr<const std::vector<uint8_t>> data;
+    std::shared_ptr<const FontData> data;
     unsigned int index;
     bool applyFontTracking;
     hb_face_t* value;
 
-    HarfBuzzFace(std::shared_ptr<const std::vector<uint8_t>> bytes, unsigned int faceIndex, hb_face_t* face, bool tracking)
+    HarfBuzzFace(std::shared_ptr<const FontData> bytes, unsigned int faceIndex, hb_face_t* face, bool tracking)
         : data(std::move(bytes)), index(faceIndex), applyFontTracking(tracking), value(face) {}
     ~HarfBuzzFace() { hb_face_destroy(value); }
 };
@@ -164,6 +164,11 @@ GlyphOutlineFormat outlineFormat(hb_face_t* face) {
 
 std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFace(
     std::shared_ptr<const std::vector<uint8_t>> data, unsigned int faceIndex, bool applyFontTracking) {
+    return makeHarfBuzzFaceFromData(FontData::fromVector(std::move(data)), faceIndex, applyFontTracking);
+}
+
+std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFaceFromData(
+    std::shared_ptr<const FontData> data, unsigned int faceIndex, bool applyFontTracking) {
 #ifdef MARKLINE_HAS_HARFBUZZ
     if (!data || data->empty() || data->size() > std::numeric_limits<unsigned int>::max()) return nullptr;
     Blob blob(hb_blob_create(reinterpret_cast<const char*>(data->data()),

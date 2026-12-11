@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FontTypes.h"
+#include "FontData.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +15,8 @@ namespace md { namespace adapters {
 struct HarfBuzzFace;
 std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFace(
     std::shared_ptr<const std::vector<uint8_t>> data, unsigned int faceIndex, bool applyFontTracking = true);
+std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFaceFromData(
+    std::shared_ptr<const FontData> data, unsigned int faceIndex, bool applyFontTracking = true);
 
 struct HarfBuzzShapeOptions {
     int fontSize = 10;

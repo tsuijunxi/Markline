@@ -5,6 +5,10 @@
 
 #include <cassert>
 #include <thread>
+#include <atomic>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <cstring>
 
 void testAndroidRetainedFont(const std::vector<uint8_t>& bytes) {
     using namespace md;
@@ -17,8 +21,27 @@ void testAndroidRetainedFont(const std::vector<uint8_t>& bytes) {
     assert(font.shapingFont && font.shapingFont->blob.face);
     const auto blobA = font.harfBuzzBlob();
     const auto blobB = font.harfBuzzBlob();
-    assert(blobA.data.empty() && blobA.sharedData == font.storage);
+    assert(blobA.data.empty() && blobA.backing == font.storage);
     assert(blobA.face == blobB.face && blobA.face == font.shapingFont->blob.face);
+    // Cache entries do not own bytes after the last font/face has gone away.
+    AndroidAssetFontProviderRuntime retired([&](const std::string&) { return bytes; });
+    std::weak_ptr<const FontData> retiredStorage;
+    {
+        auto active = retired.load(descriptor);
+        retiredStorage = active.storage;
+        auto hit = retired.load(descriptor);
+        assert(hit.cacheHit && hit.storage == active.storage && retired.cachedFontCount() == 1);
+    }
+    assert(retiredStorage.expired() && retired.cachedFontCount() == 0);
+    {
+        auto active = retired.load(descriptor);
+        const auto retainedFace = active.shapingFont->blob.face;
+        retiredStorage = active.storage;
+        active = {};
+        assert(!retiredStorage.expired()); // A HarfBuzz face is an active owner too.
+    }
+    assert(retiredStorage.expired());
+
     const auto compare = [](const ShapedTextRun& a, const ShapedTextRun& b) {
         assert(a.text == b.text && a.direction == b.direction && a.advanceX == b.advanceX && a.advanceY == b.advanceY);
         assert(a.glyphs.size() == b.glyphs.size() && a.clusters.size() == b.clusters.size());
@@ -33,6 +56,48 @@ void testAndroidRetainedFont(const std::vector<uint8_t>& bytes) {
             assert(x.textStart == y.textStart && x.textEnd == y.textEnd && x.glyphStart == y.glyphStart && x.glyphEnd == y.glyphEnd);
         }
     };
+    // A mapped backing has the same font identity and glyphs as a vector. Cache
+    // clear/replacement must not unmap bytes still used by a font or a shaped run.
+    std::atomic<int> unmapped{0};
+    int fallbackReads = 0;
+    AndroidAssetFontProviderRuntime mapped([&](const std::string&) { ++fallbackReads; return bytes; },
+        [&](const std::string& path) -> std::shared_ptr<const FontData> {
+            if (path != "mapped.ttf") return {};
+            void* data = mmap(nullptr, bytes.size(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+            assert(data != MAP_FAILED);
+            std::memcpy(data, bytes.data(), bytes.size());
+            assert(mprotect(data, bytes.size(), PROT_READ) == 0);
+            std::shared_ptr<const void> owner(data, [&](const void* memory) {
+                assert(munmap(const_cast<void*>(memory), bytes.size()) == 0); ++unmapped;
+            });
+            return std::make_shared<const FontData>(std::move(owner), static_cast<const uint8_t*>(data), bytes.size());
+        });
+    auto mappedRequest = descriptor;
+    mappedRequest.assetPath = "mapped.ttf";
+    {
+        auto mappedFont = mapped.load(mappedRequest);
+        auto vectorFont = runtime.load(mappedRequest);
+        assert(mappedFont.ready() && mappedFont.stableFontId == vectorFont.stableFontId && fallbackReads == 0);
+        auto reused = mapped.load(mappedRequest);
+        assert(reused.cacheHit && reused.storage == mappedFont.storage && unmapped == 1);
+        TextShaperOptions mappedOptions;
+        mappedOptions.fontSize = 21;
+        const auto expected = AndroidOwnedFontShaper::shape(vectorFont, "office AV", mappedOptions, "Latn", {7, 16});
+        auto actual = AndroidOwnedFontShaper::shape(mappedFont, "office AV", mappedOptions, "Latn", {7, 16});
+        compare(expected.shapedRun, actual.shapedRun);
+        auto retainedBlob = mappedFont.harfBuzzBlob();
+        auto heldFace = retainedBlob.face;
+        mapped.clear(); mappedFont = {}; reused = {};
+        assert(unmapped == 1 && actual.storage && retainedBlob.backing);
+        HarfBuzzFontRequest retainedRequest;
+        retainedRequest.familyName = "Fixture";
+        const auto handle = HarfBuzzFontHandle::prepare(retainedRequest, retainedBlob);
+        const auto afterClear = HarfBuzzTextShaper::shapeFontFace("office AV", handle, mappedOptions, "Latn", {7, 16});
+        compare(expected.shapedRun, afterClear);
+    }
+    assert(unmapped == 2 && mapped.cachedFontCount() == 0);
+    assert(mapped.load(descriptor).ready() && fallbackReads == 1);
+
     // Share only the immutable face: concurrent sizes/directions/features must
     // exactly match independently prepared fonts, including clusters/source maps.
     std::vector<std::thread> shapers;
@@ -64,7 +129,7 @@ void testAndroidRetainedFont(const std::vector<uint8_t>& bytes) {
     assert(!runtime.covers(font, -1) && !runtime.covers(font, 0x110000));
 
     auto replaced = font;
-    replaced.storage = std::make_shared<const std::vector<uint8_t>>(bytes);
+    replaced.storage = FontData::fromVector(std::make_shared<const std::vector<uint8_t>>(bytes));
     assert(runtime.covers(replaced, 'A') == runtime.covers(font, 'A'));
     replaced.faceIndex = 1;
     assert(runtime.covers(replaced, 'A') == HarfBuzzTextShaper::fontCoversCodePoint(
@@ -149,7 +214,7 @@ void testAndroidRetainedFont(const std::vector<uint8_t>& bytes) {
     auto changed = font;
     changed.request.fontStyle = Font::BOLD;
     changed.faceIndex = 1;
-    changed.storage = std::make_shared<const std::vector<uint8_t>>(bytes);
+    changed.storage = FontData::fromVector(std::make_shared<const std::vector<uint8_t>>(bytes));
     assert(!changed.harfBuzzBlob().face && changed.harfBuzzBlob().fontStyle == Font::BOLD);
     TextShaperOptions changedOptions;
     const auto rawChanged = HarfBuzzTextShaper::shapeFontFace("AB", bytes.data(), bytes.size(), 1, changedOptions, "Latn", {0, 2});

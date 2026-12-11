@@ -11,6 +11,7 @@
 #include "FontTypes.h"
 
 #include <cstdint>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,7 @@ struct AndroidTypefaceBlobRequest {
 class AndroidTypefaceBlobBridge final {
 public:
     static std::string stableFontId(const AndroidTypefaceBlobRequest& request, const std::vector<uint8_t>& bytes);
+    static std::string stableFontId(const AndroidTypefaceBlobRequest& request, const uint8_t* bytes, size_t size);
 };
 
 } // namespace md

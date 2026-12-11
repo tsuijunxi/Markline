@@ -12,9 +12,13 @@
 namespace md {
 
 std::string AndroidTypefaceBlobBridge::stableFontId(const AndroidTypefaceBlobRequest& request, const std::vector<uint8_t>& bytes) {
+    return stableFontId(request, bytes.data(), bytes.size());
+}
+
+std::string AndroidTypefaceBlobBridge::stableFontId(const AndroidTypefaceBlobRequest& request, const uint8_t* bytes, size_t size) {
     uint64_t hash = 1469598103934665603ull;
-    for (uint8_t byte : bytes) {
-        hash ^= byte;
+    for (size_t i = 0; i < size; ++i) {
+        hash ^= bytes[i];
         hash *= 1099511628211ull;
     }
     std::string id;
