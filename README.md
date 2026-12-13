@@ -40,7 +40,7 @@ Markline currently supports iOS and Android. Support for Flutter, Windows, and L
 
 | Component | Requirement |
 | --- | --- |
-| iOS SDK | iOS 12.0+; the sample app targets iOS 15.0+ |
+| iOS SDK | iOS 12.0+ |
 | Android SDK | API 21+ |
 | Shared core | C++14 |
 | Bundled Android build | JDK 11, Gradle 6.1.1, Android Gradle Plugin 3.5.3, Kotlin 1.4.32 |
