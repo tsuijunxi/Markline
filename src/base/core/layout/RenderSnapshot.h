@@ -109,6 +109,8 @@ public:
     TextPublicationOutcome publicationOutcome() const { return publicationOutcome_; }
     const FramePublicationReceipt& publicationReceipt() const { return publicationReceipt_; }
     HitTestResult hitTest(double x, double y) const;
+    // Resolve an owned event target/path without copying an unrelated paint fragment.
+    bool targetAt(double x, double y, EventTarget& target, EventPath& path) const;
     bool targetForIdentifier(int targetIdentifier, EventTarget& target, EventPath& path) const;
     SourceRange sourceRangeAt(double x, double y) const;
     std::vector<FrameRenderItem> fragmentsInSourceRange(SourceRange sourceRange) const;
@@ -123,6 +125,7 @@ private:
     EventTarget eventTarget(int nodeId, const FrameRenderItem* fragment = nullptr) const;
     EventPath eventPath(int nodeId) const;
     void buildInteractionIndex();
+    const FrameRenderItem* fragmentAt(double x, double y) const;
 
     std::vector<FrameRenderItem> fragments_;
     std::vector<BlockContainerPlacement> blockContainerPlacements_;

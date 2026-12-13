@@ -27,7 +27,11 @@ struct BlockContainerMountSpec {
     bool showsCodeLanguage = false;
     bool showsCodeCopyButton = false;
     std::string codeLanguage;
-    std::string codeText;
+    std::shared_ptr<const std::string> codeTextStorage;
+    const std::string& codeText() const {
+        static const std::string empty;
+        return codeTextStorage ? *codeTextStorage : empty;
+    }
 
     bool ready() const;
 };

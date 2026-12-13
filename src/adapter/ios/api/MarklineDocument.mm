@@ -95,7 +95,7 @@
     const auto string = [](const std::string& value) { return [[NSString alloc] initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding] ?: @""; };
     if (blockContainers) for (const auto& host : blockContainers->containers) {
         if (host.spec.kind != md::BlockContainerKind::CodeBlock) continue;
-        [blocks addObject:[[MarklineCodeBlock alloc] initWithIdentifier:string(host.spec.identifier) language:string(host.spec.codeLanguage) content:string(host.spec.codeText)]];
+        [blocks addObject:[[MarklineCodeBlock alloc] initWithIdentifier:string(host.spec.identifier) language:string(host.spec.codeLanguage) content:string(host.spec.codeText())]];
     }
     return blocks;
 }

@@ -226,7 +226,7 @@ AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, ui
             }
         }
         const auto code = codeBlocks.find(item.blockContainerId);
-        if (code != codeBlocks.end()) { node.label = code->second->codeText; node.role = AccessibilityRole::Code; }
+        if (code != codeBlocks.end()) { node.label = code->second->codeText(); node.role = AccessibilityRole::Code; }
         const bool text = !node.interactive && (node.role == AccessibilityRole::Text || node.role == AccessibilityRole::Paragraph || node.role == AccessibilityRole::Heading);
         if (text && previousText && previousOwner == item.nodeId && item.nodeId >= 0) {
             auto& group = snapshot.nodes[previousGroup];

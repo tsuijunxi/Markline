@@ -106,9 +106,10 @@ public:
     PlaybackFrame playbackFrame(double progress, int resumeSource = -1, bool includeText = true) const;
 
     // Stage text for the next commit; existing publications remain unchanged.
-    void setRawContent(const std::string&);
+    // Temporary text transfers its storage; lvalue text remains independent.
+    void setRawContent(std::string);
     /// Stages original source and an optional UTF-8 display boundary for the next commit.
-    void setSourceContent(const std::string&, size_t presentationSourceEnd = std::string::npos);
+    void setSourceContent(std::string, size_t presentationSourceEnd = std::string::npos);
 
     // Retains one publication so tree, plan and blockContainers can be read together.
     std::shared_ptr<const PublishedRenderDocument> publicationSnapshot() const;

@@ -87,9 +87,17 @@ SourceRange ParagraphLayoutTransactionRequest::sourceRange() const {
 }
 
 std::string ParagraphLayoutTransactionRequest::cacheIdentity() const {
+    return cacheIdentityInNamespace({});
+}
+
+std::string ParagraphLayoutTransactionRequest::cacheIdentityInNamespace(const std::string& prefix) const {
     const uint64_t resolvedFontGeneration = fontGeneration == 0 ? generation : fontGeneration;
     std::string identity;
-    identity.reserve(transactionId.size() + fontFamily.size() + providerReceiptDigest.size() + items.size() * 8 + 96);
+    identity.reserve(prefix.size() + (prefix.empty() ? 0 : 1) + transactionId.size() + fontFamily.size() + providerReceiptDigest.size() + items.size() * 8 + 96);
+    if (!prefix.empty()) {
+        identity.append(prefix);
+        identity.push_back('|');
+    }
     appendText(identity, transactionId);
     appendText(identity, fontFamily);
     appendWord(identity, fontStyle);

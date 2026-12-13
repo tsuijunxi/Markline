@@ -35,7 +35,7 @@ BlockContainerMountSpec makeMountSpec(const BlockContainerPlacement& placement) 
     spec.showsCodeLanguage = placement.showsCodeLanguage;
     spec.showsCodeCopyButton = placement.showsCodeCopyButton;
     spec.codeLanguage = placement.codeLanguage;
-    spec.codeText = placement.codeText;
+    spec.codeTextStorage = placement.codeTextStorage;
     const double contentWidth = std::max(spec.frame.width, placement.content.width);
     const double initialOffsetX = placement.rightToLeft ? std::max(0.0, contentWidth - spec.frame.width) : 0.0;
     spec.viewport = BlockViewport::build(contentWidth, std::max(spec.frame.height, placement.content.height), spec.frame.width, spec.frame.height, BlockOverflowMode::Scroll, BlockOverflowMode::Clip, initialOffsetX, 0.0);
@@ -122,9 +122,12 @@ BlockContainerRenderPlanSplit BlockContainerPlanner::split(const RenderPlan& pla
         host.renderPlan.commands.reserve(scrollingCount);
         host.pinnedPlan.commands.reserve(pinnedCount);
         for (const FrameRenderCommand* command : commands->second) {
-            FrameRenderCommand local = *command;
+            FrameRenderCommand local;
+            local.type = command->type;
+            local.frameType = command->frameType;
+            local.fragmentId = command->fragmentId;
+            local.payload = command->payload;
             translateCommandToHost(local, host.spec.frame);
-            local.blockContainerId.clear();
             if (host.spec.pinnedLeadingWidth > 0) {
                 if (local.payload.semantic == RenderSemantic::CodeLineNumber) {
                     appendCommand(host.pinnedPlan, std::move(local));

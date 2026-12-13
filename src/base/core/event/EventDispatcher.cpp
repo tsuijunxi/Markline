@@ -16,10 +16,11 @@ namespace md {
 std::shared_ptr<const ActivateEvent> EventDispatcher::createActivateEvent(const RenderTree& tree, uint64_t documentGeneration, EventPoint documentPoint, EventOrigin origin) const {
     const std::shared_ptr<const RenderSnapshot>& snapshot = tree.renderSnapshot();
     if (!snapshot || documentGeneration == 0) return {};
-    const HitTestResult hit = snapshot->hitTest(documentPoint.x(), documentPoint.y());
-    if (!hit.hasTarget) return {};
+    EventTarget target;
+    EventPath path;
+    if (!snapshot->targetAt(documentPoint.x(), documentPoint.y(), target, path)) return {};
     const uint64_t sequence = nextSequence_.fetch_add(1, std::memory_order_relaxed);
-    return std::make_shared<const ActivateEvent>(sequence, documentGeneration, origin, documentPoint, hit.target, hit.path);
+    return std::make_shared<const ActivateEvent>(sequence, documentGeneration, origin, documentPoint, std::move(target), std::move(path));
 }
 
 std::shared_ptr<const ActivateEvent> EventDispatcher::createActivateEventForTarget(const RenderTree& tree, uint64_t documentGeneration, int targetIdentifier, EventOrigin origin) const {

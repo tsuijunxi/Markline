@@ -35,7 +35,7 @@ SelectionUpdate SelectionController::transition(const SelectionResolver& resolve
     update.focusPoint = focusPoint;
 
     if (phase == SelectionPhase::Cancel) {
-        update.snapshot = snapshot_;
+        update.snapshot = std::move(snapshot_);
         clearLocked(documentGeneration);
         return update;
     }

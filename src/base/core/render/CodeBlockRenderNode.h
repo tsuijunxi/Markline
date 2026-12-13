@@ -34,7 +34,7 @@ public:
 
     void setLanguage(std::string language) { language_ = std::move(language); }
     const std::string& language() const { return language_; }
-    void setCodeText(std::string text) { codeText_ = std::move(text); }
+    void setCodeText(std::string text) { codeText_ = std::make_shared<const std::string>(std::move(text)); }
     std::unique_ptr<RenderNode> clone() const override;
     IntrinsicSize measure(const MeasureContext& context) override;
     void layout(const LayoutContext& context) override;
@@ -44,7 +44,7 @@ private:
     void updateBlockContainer(const LayoutContext& context, double viewportWidth, double gutterWidth, double headerHeight);
 
     std::string language_;
-    std::string codeText_;
+    std::shared_ptr<const std::string> codeText_;
 };
 
 } // namespace md

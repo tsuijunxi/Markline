@@ -334,12 +334,12 @@ public:
     }
 
     void setColor(const std::shared_ptr<md::Color>& color) override { color_ = color; ++stateChangeCount; }
-    std::shared_ptr<md::Color> getColor() override { return color_; }
+    std::shared_ptr<md::Color> getColor() override { ++colorQueryCount; return color_; }
     std::shared_ptr<md::Font> getFont() override { return font_; }
     void setFont(const std::shared_ptr<md::Font>& font) override { font_ = font; ++stateChangeCount; }
     void fillRect(double x, double y, double width, double height) override { ++shapePaintCount; paintedRects.push_back({x, y, width, height}); }
     void fillRoundedRect(double, double, double, double, double, double) override { ++shapePaintCount; }
-    bool draw(const md::GraphicsTextPaint&) override { ++textPaintCount; return true; }
+    bool draw(const md::GraphicsTextPaint& paint) override { ++textPaintCount; lastTextPaint = paint; return true; }
     void draw(const std::shared_ptr<md::View>&) override { ++viewPaintCount; }
 
     md::GlyphPaintResult drawGlyphRun(const md::GlyphRunPaintRequest&, md::PaintMode mode) override {
@@ -351,6 +351,8 @@ public:
         return result;
     }
 
+    md::GraphicsTextPaint lastTextPaint;
+    size_t colorQueryCount = 0;
     size_t textPaintCount = 0;
     size_t glyphPaintCount = 0;
     size_t glyphValidationCount = 0;
@@ -1946,6 +1948,79 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     plan->usesRenderTree = false;
     XCTAssertEqual(plan->validate().status, md::RenderPlanValidationStatus::MissingRenderTree);
     XCTAssertFalse(graphics.paint(plan).publishable);
+}
+
+- (void)testGlyphValidationDoesNotPrepareCanvasColors {
+    const auto document = buildIOSSelectionDocument("Colored glyphs", 240, 16);
+    XCTAssertTrue(document && document->renderPlan());
+    if (!document || !document->renderPlan()) return;
+    auto plan = std::make_shared<md::RenderPlan>(*document->renderPlan());
+    for (auto& command : plan->commands) {
+        if (!command.payload.retainedGlyphRun) continue;
+        command.payload.foregroundColor.reset();
+        command.payload.foregroundRGBA = 0xff123456;
+        command.payload.hasForegroundColor = true;
+    }
+    CountingGraphics graphics;
+    const auto initialColor = std::make_shared<md::Color>();
+    graphics.setColor(initialColor);
+    graphics.stateChangeCount = 0;
+    const auto validation = graphics.paint(plan, 0, 0, nullptr, md::PaintMode::Validate);
+    XCTAssertTrue(validation.publishable);
+    XCTAssertGreaterThan(graphics.glyphValidationCount, size_t(0));
+    XCTAssertEqual(graphics.colorQueryCount, size_t(0));
+    XCTAssertEqual(graphics.stateChangeCount, size_t(0));
+    XCTAssertEqual(graphics.glyphPaintCount, size_t(0));
+    XCTAssertTrue(graphics.getColor() == initialColor);
+
+    const auto drawn = graphics.paint(plan);
+    XCTAssertTrue(drawn.publishable);
+    XCTAssertGreaterThan(graphics.glyphPaintCount, size_t(0));
+    XCTAssertGreaterThan(graphics.stateChangeCount, size_t(0));
+    XCTAssertTrue(graphics.getColor() == initialColor);
+}
+
+- (void)testNativeTextPaintPreservesUnicodeTabsAndSpanBoundaries {
+    for (const bool code : {false, true}) for (const bool styled : {false, true}) {
+        auto plan = std::make_shared<md::RenderPlan>();
+        plan->usesRenderTree = true;
+        md::FrameRenderCommand command;
+        command.type = md::FrameRenderCommandType::DrawText;
+        command.frameType = md::FrameTypeText;
+        command.payload.text = code ? u8"甲\t😀\tZ" : u8"甲😀é";
+        command.payload.semantic = code ? md::RenderSemantic::CodeBlock : md::RenderSemantic::None;
+        command.payload.rect = {1.5, 2.5, 120.0, 20.0};
+        command.payload.visibleRect = command.payload.rect;
+        command.payload.baseline = 18.5;
+        if (styled) {
+            md::FrameRenderTextRun run;
+            run.startByte = code ? 4 : 3;
+            run.endByte = run.startByte + 4; // One emoji is two UTF-16 units.
+            run.foregroundRGBA = 0xff123456;
+            run.hasForegroundColor = true;
+            command.payload.textRuns.push_back(run);
+            ++run.startByte; --run.endByte; // Inside UTF-8: must still be rejected.
+            command.payload.textRuns.push_back(run);
+        }
+        plan->commands.push_back(command);
+        CountingGraphics graphics;
+        const auto result = graphics.paint(plan, 3.0, 5.0);
+        XCTAssertTrue(result.publishable);
+        XCTAssertEqual(graphics.textPaintCount, size_t(1));
+        const auto& paint = graphics.lastTextPaint;
+        XCTAssertEqual(paint.text, code ? std::string(u8"甲  😀  Z") : command.payload.text);
+        XCTAssertEqualWithAccuracy(paint.x, 4.5, 0.001);
+        XCTAssertEqualWithAccuracy(paint.baseline, 23.5, 0.001);
+        XCTAssertEqual(paint.spans.size(), styled ? size_t(1) : size_t(0));
+        if (styled && !paint.spans.empty()) {
+            XCTAssertEqual(paint.spans[0].startUtf16, code ? size_t(3) : size_t(1));
+            XCTAssertEqual(paint.spans[0].endUtf16, code ? size_t(5) : size_t(3));
+            XCTAssertTrue(paint.spans[0].hasForegroundColor);
+            XCTAssertEqual(paint.spans[0].foregroundRGBA, uint32_t(0xff123456));
+        }
+        XCTAssertEqual(plan->commands.front().payload.text, command.payload.text);
+        XCTAssertEqual(plan->commands.front().payload.textRuns.size(), styled ? size_t(2) : size_t(0));
+    }
 }
 
 - (void)testRetainedGlyphFailureNeverReentersNativeTextPainting {
@@ -9392,6 +9467,51 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
 @end
 
 @implementation MarklinePublicationSnapshotXCTest
+- (void)testStagedTextTransfersOwnedStorageAndKeepsPublishedSnapshotsIndependent {
+    const auto tree = atomicPublicationTestTree(100, 20);
+    md::RenderDocument document;
+    std::string raw(4096, 'r');
+    std::string source = "**" + raw + "**" + u8"😀";
+    const auto expectedRaw = raw;
+    const auto expectedSource = source;
+    const size_t firstBoundary = source.size() - std::string(u8"😀").size();
+    document.setRawContent(raw);
+    document.setSourceContent(source, firstBoundary);
+    raw.assign("caller changed raw"); source.assign("caller changed source");
+    XCTAssertTrue(document.commitRenderDocument(atomicPublicationTestPlan(tree, 1), tree));
+    const auto first = document.publicationSnapshot();
+    XCTAssertEqual(first->rawContent, expectedRaw);
+    XCTAssertEqual(first->sourceContent, expectedSource);
+    XCTAssertEqual(first->presentationSourceEnd, firstBoundary);
+
+    std::string ownedRaw(8192, 'v'); ownedRaw.append("\0tail", 5);
+    std::string ownedSource = "# " + ownedRaw + "![waiting";
+    const auto movedRawText = ownedRaw;
+    const auto movedSourceText = ownedSource;
+    const auto* rawBytes = ownedRaw.data();
+    const auto* sourceBytes = ownedSource.data();
+    const size_t secondBoundary = ownedSource.size() - 9;
+    document.setRawContent(std::move(ownedRaw));
+    document.setSourceContent(std::move(ownedSource), secondBoundary);
+    ownedRaw.assign("moved caller changed raw"); ownedSource.assign("moved caller changed source");
+    XCTAssertTrue(document.commitRenderDocument(atomicPublicationTestPlan(tree, 2), tree));
+    const auto second = document.publicationSnapshot();
+    XCTAssertEqual(second->rawContent.data(), rawBytes);
+    XCTAssertEqual(second->sourceContent.data(), sourceBytes);
+    XCTAssertEqual(second->rawContent, movedRawText);
+    XCTAssertEqual(second->sourceContent, movedSourceText);
+    XCTAssertEqual(second->presentationSourceEnd, secondBoundary);
+    XCTAssertEqual(document.getPresentationSourceEnd(), static_cast<int64_t>(secondBoundary));
+    XCTAssertEqual(first->rawContent, expectedRaw);
+    XCTAssertEqual(first->sourceContent, expectedSource);
+
+    document.setSourceContent({}, 0);
+    XCTAssertTrue(document.commitRenderDocument(atomicPublicationTestPlan(tree, 3), tree));
+    XCTAssertTrue(document.getSourceContent().empty());
+    XCTAssertEqual(document.getPresentationSourceEnd(), int64_t(-1));
+    XCTAssertEqual(second->sourceContent, movedSourceText);
+}
+
 - (void)testPlainMainPlanSharesOnlyTheIsolatedPublicationAndSurvivesReplacement {
     auto first = atomicPublicationTestTree(100, 20);
     auto caller = atomicPublicationTestPlan(first, 1);
@@ -13898,7 +14018,7 @@ static std::vector<md::AccessibilityNode> readingNodes(MarklineDocument *documen
                 if (command.payload.semantic == md::RenderSemantic::CodeLineNumber) {
                     XCTAssertEqual(command.payload.foregroundRGBA, 0xff00ff00u); ++numbers;
                 }
-                if (command.payload.codeTokenKind == md::CodeTokenKind::Plain && command.payload.semantic == md::RenderSemantic::CodeBlock) {
+                if (command.type == md::FrameRenderCommandType::DrawText && command.payload.codeTokenKind == md::CodeTokenKind::Plain && command.payload.semantic == md::RenderSemantic::CodeBlock) {
                     XCTAssertEqual(command.payload.foregroundRGBA, next.layoutStyle.codePlainColor); ++colored;
                 }
             }

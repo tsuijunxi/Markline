@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace md {
 namespace {
@@ -76,6 +77,8 @@ RenderPlanTextPaint RenderPlanPainter::resolveTextPaint( const FrameRenderComman
     paint.clipped = payload.clippedByViewport;
     paint.leadingPadding = inlineCode && (!payload.inlineCodePaddingResolved || payload.inlineCodeLeadingPadding) ? kInlineCodeHorizontalPadding : 0.0;
 
+    if (payload.textRuns.empty()) return paint;
+
     const UnicodePositionMap positionMap = UnicodePositionMap::build(paint.text);
     paint.spans.reserve(payload.textRuns.size());
     for (const FrameRenderTextRun& run : payload.textRuns) {
@@ -127,7 +130,7 @@ bool RenderPlanPainter::paintText(const FrameRenderCommand& command) {
     const std::shared_ptr<Color> foreground = foregroundColorFor(command.payload);
     const std::shared_ptr<Color> explicitBackground = backgroundColorFor(command.payload);
     const bool inlineCode = command.payload.semantic == RenderSemantic::InlineCode;
-    const RenderPlanTextPaint textPaint = resolveTextPaint(command);
+    RenderPlanTextPaint textPaint = resolveTextPaint(command);
 
     if (graphics_) {
         const std::shared_ptr<Color> background = inlineCode && command.payload.inlineCodePaddingResolved
@@ -146,7 +149,7 @@ bool RenderPlanPainter::paintText(const FrameRenderCommand& command) {
     }
 
     GraphicsTextPaint paint;
-    paint.text = textPaint.text;
+    paint.text = std::move(textPaint.text);
     paint.x = originX_ + textPaint.rect.x + textPaint.leadingPadding;
     paint.baseline = originY_ + textPaint.baseline;
     paint.clipped = textPaint.clipped;
@@ -154,7 +157,7 @@ bool RenderPlanPainter::paintText(const FrameRenderCommand& command) {
     paint.clipY = originY_ + textPaint.visibleRect.y;
     paint.clipWidth = textPaint.visibleRect.width;
     paint.clipHeight = textPaint.visibleRect.height;
-    paint.spans = textPaint.spans;
+    paint.spans = std::move(textPaint.spans);
     const bool painted = graphics_->draw(paint);
     if (graphics_) {
         if (previousColor) graphics_->setColor(previousColor);
@@ -251,9 +254,12 @@ void RenderPlanPainter::paintCommand(const FrameRenderCommand& command) {
                 break;
             }
 
-            const std::shared_ptr<Color> previousColor = graphics_ ? graphics_->getColor() : nullptr;
-            const std::shared_ptr<Color> foreground = foregroundColorFor(command.payload);
-            if (mode_ == PaintMode::Draw && foreground) graphics_->setColor(foreground);
+            std::shared_ptr<Color> previousColor;
+            if (mode_ == PaintMode::Draw) {
+                previousColor = graphics_->getColor();
+                const auto foreground = foregroundColorFor(command.payload);
+                if (foreground) graphics_->setColor(foreground);
+            }
             const GlyphPaintResult glyph = graphics_->drawGlyphRun(resolveGlyphPaint(command.payload), mode_);
             if (mode_ == PaintMode::Draw && previousColor) graphics_->setColor(previousColor);
 

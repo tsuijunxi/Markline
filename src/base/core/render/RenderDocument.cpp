@@ -310,15 +310,15 @@ int64_t RenderDocument::getPresentationSourceEnd() const {
     return end == std::string::npos ? -1 : static_cast<int64_t>(end);
 }
 
-void RenderDocument::setRawContent(const std::string& content) {
+void RenderDocument::setRawContent(std::string content) {
     std::lock_guard<std::mutex> lock(publicationMutex);
-    pendingRawContent_ = std::make_shared<const std::string>(content);
+    pendingRawContent_ = std::make_shared<const std::string>(std::move(content));
 }
 
-void RenderDocument::setSourceContent(const std::string& content, size_t presentationSourceEnd) {
+void RenderDocument::setSourceContent(std::string content, size_t presentationSourceEnd) {
     std::lock_guard<std::mutex> lock(publicationMutex);
-    pendingSourceContent_ = std::make_shared<const std::string>(content);
-    pendingPresentationSourceEnd_ = presentationSourceEnd < content.size() ? presentationSourceEnd : std::string::npos;
+    pendingSourceContent_ = std::make_shared<const std::string>(std::move(content));
+    pendingPresentationSourceEnd_ = presentationSourceEnd < pendingSourceContent_->size() ? presentationSourceEnd : std::string::npos;
 }
 
 HitTestResult RenderDocument::hitTest(double x, double y) const {

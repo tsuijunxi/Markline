@@ -216,7 +216,7 @@ void CodeBlockRenderNode::updateBlockContainer(const LayoutContext& context, dou
     containerPlacement.showsCodeLanguage = style.showsCodeBlockLanguage;
     containerPlacement.showsCodeCopyButton = style.showsCodeBlockCopyButton;
     containerPlacement.codeLanguage = language_;
-    containerPlacement.codeText = codeText_;
+    containerPlacement.codeTextStorage = codeText_;
     setBlockContainerPlacement(std::move(containerPlacement));
 }
 

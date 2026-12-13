@@ -645,7 +645,10 @@ void testParagraphPunctuationAcrossStyleRuns() {
     std::cout << "paragraph-wide punctuation: inline code, emphasis, links and emergency word wrapping passed\n";
 }
 
+void testCopyPathOwnership();
+
 int main() {
+    testCopyPathOwnership();
     testParagraphPunctuationAcrossStyleRuns();
     {
         md::MarkdownParser html;

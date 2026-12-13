@@ -424,7 +424,7 @@ EventTarget RenderSnapshot::eventTarget(int nodeId, const FrameRenderItem* fragm
     const auto storedLabel = targetLabels_.find(nodeId);
     if (storedLabel != targetLabels_.end()) label = storedLabel->second;
     if (label.empty() && fragment) label = !fragment->accessibilityLabel.empty() ? fragment->accessibilityLabel : fragment->text;
-    return EventTarget(node.nodeId, node.parentNodeId, node.interaction.role(), sourceRange, node.interaction.url(), label, node.interaction.taskMark());
+    return EventTarget(node.nodeId, node.parentNodeId, node.interaction.role(), sourceRange, node.interaction.url(), std::move(label), node.interaction.taskMark());
 }
 
 EventPath RenderSnapshot::eventPath(int nodeId) const {
@@ -478,23 +478,34 @@ void RenderSnapshot::buildInteractionIndex() {
     });
 }
 
+const FrameRenderItem* RenderSnapshot::fragmentAt(double x, double y) const {
+    for (auto item = fragments_.rbegin(); item != fragments_.rend(); ++item) {
+        if (containsPoint(item->rect, x, y)) return &*item;
+    }
+    return nullptr;
+}
+
 HitTestResult RenderSnapshot::hitTest(double x, double y) const {
     HitTestResult result;
-    for (auto item = fragments_.rbegin(); item != fragments_.rend(); ++item) {
-        if (!containsPoint(item->rect, x, y)) continue;
+    if (const auto* item = fragmentAt(x, y)) {
         result.hit = true;
-        result.raw = *item;
-        break;
+        result.raw = *item; // The full value API still owns its fragment after publication changes.
     }
+    result.hasTarget = targetAt(x, y, result.target, result.path);
+    return result;
+}
+
+bool RenderSnapshot::targetAt(double x, double y, EventTarget& target, EventPath& path) const {
+    target = EventTarget();
+    path = EventPath();
     for (auto region = interactionRegions_.rbegin(); region != interactionRegions_.rend(); ++region) {
         if (!containsPoint(region->rect, x, y)) continue;
         const FrameRenderItem* fragment = region->fragmentIndex < fragments_.size() ? &fragments_[region->fragmentIndex] : nullptr;
-        result.target = eventTarget(region->targetNodeId, fragment);
-        result.path = eventPath(region->targetNodeId);
-        result.hasTarget = result.target.valid();
-        if (result.hasTarget) break;
+        target = eventTarget(region->targetNodeId, fragment);
+        path = eventPath(region->targetNodeId);
+        if (target.valid()) return true;
     }
-    return result;
+    return false;
 }
 
 bool RenderSnapshot::targetForIdentifier(int targetIdentifier, EventTarget& target, EventPath& path) const {
@@ -505,8 +516,8 @@ bool RenderSnapshot::targetForIdentifier(int targetIdentifier, EventTarget& targ
 }
 
 SourceRange RenderSnapshot::sourceRangeAt(double x, double y) const {
-    const HitTestResult hit = hitTest(x, y);
-    return hit.hit ? hit.raw.sourceRange : SourceRange();
+    const auto* fragment = fragmentAt(x, y);
+    return fragment ? fragment->sourceRange : SourceRange();
 }
 
 std::vector<FrameRenderItem> RenderSnapshot::fragmentsInSourceRange(SourceRange sourceRange) const {

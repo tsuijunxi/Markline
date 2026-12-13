@@ -599,7 +599,8 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
     result.providerRolloverReceipt = options.providerRolloverReceipt;
     result.finalState = ParagraphLayoutTransactionState::Running;
     const bool cacheableOptions = !optionsCacheKey.empty();
-    const std::string resolvedCacheKey = optionsCacheKey + '|' + request.cacheIdentity();
+    const bool usesCache = cacheableOptions && (request.allowCacheReuse || request.cacheResult);
+    const std::string resolvedCacheKey = usesCache ? request.cacheIdentityInNamespace(optionsCacheKey) : std::string();
 
     if (!textRuntime_ && !options.textRuntimeProvider) {
         result.issues.push_back(makeExecutionIssue(ParagraphLayoutTransactionIssueKind::MissingGlyphBuffer, IssueSeverity::Blocking,
@@ -632,7 +633,7 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
             result.request = request;
             return snapshot;
         }
-        const auto cached = cache_.find(resolvedCacheKey);
+        const auto cached = cacheableOptions && request.allowCacheReuse ? cache_.find(resolvedCacheKey) : cache_.end();
         if (cacheableOptions && request.allowCacheReuse && cached != cache_.end()) {
             if (!providerGenerationIsCurrent(providerGeneration_, request) ||
                 !fontGenerationIsCurrent(request, options) || !providerSnapshotIsCurrent(request, options)) {
@@ -646,10 +647,22 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
                 result.request = request;
                 return snapshot;
             }
-            // A hit needs request-local generation/state; do not mutate a retained publication.
-            result = *cached->second;
+            // Copy the reusable layout, not the old request that would immediately be overwritten.
+            // The value result keeps independent frames; immutable glyph/runtime backing is shared.
+            const auto& previous = *cached->second;
             result.request = request;
-            result.providerRolloverReceipt = options.providerRolloverReceipt;
+            result.textRuntimeResults = previous.textRuntimeResults;
+            result.paragraphFrame = previous.paragraphFrame;
+            result.cancelledBeforePublish = previous.cancelledBeforePublish;
+            result.published = previous.published;
+            result.shapingCommitReady = previous.shapingCommitReady;
+            result.bidiCommitReady = previous.bidiCommitReady;
+            result.fontFallbackCommitReady = previous.fontFallbackCommitReady;
+            result.publicationOutcome = previous.publicationOutcome;
+            result.issues = previous.issues;
+#if defined(DEBUG) && DEBUG
+            result.layoutNanoseconds = previous.layoutNanoseconds;
+#endif
             result.finalState = ParagraphLayoutTransactionState::Reused;
             result.cacheHit = true;
             return snapshot;

@@ -67,7 +67,7 @@ public:
         writer.putBoolean("showsCodeLanguage", spec.showsCodeLanguage);
         writer.putBoolean("showsCodeCopyButton", spec.showsCodeCopyButton);
         writer.putString("codeLanguage", spec.codeLanguage);
-        writer.putString("codeText", spec.codeText);
+        writer.putString("codeText", spec.codeText());
         env_->CallBooleanMethod(list_.get(), listAdd_, map.get());
     }
 

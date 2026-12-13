@@ -312,7 +312,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     const std::string key(identifier.UTF8String ?: "", [identifier lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
     for (const auto& host : blockContainers->containers) {
         if (host.spec.kind != md::BlockContainerKind::CodeBlock || host.spec.identifier != key) continue;
-        const auto& text = host.spec.codeText;
+        const auto& text = host.spec.codeText();
         UIPasteboard.generalPasteboard.string = [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding] ?: @"";
         return YES;
     }

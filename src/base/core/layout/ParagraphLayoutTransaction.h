@@ -67,6 +67,8 @@ struct ParagraphLayoutTransactionRequest {
     SourceRange sourceRange() const;
     // Process-local opaque binary key; not a diagnostic or persistence format.
     std::string cacheIdentity() const;
+    // Builds the same identity in its runtime namespace using one output buffer.
+    std::string cacheIdentityInNamespace(const std::string& prefix) const;
 };
 
 struct ParagraphLayoutTransactionIssue {

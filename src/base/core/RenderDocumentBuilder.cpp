@@ -254,7 +254,8 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
     plan.publicationReceipt.documentGeneration = plan.documentGeneration;
     const DiagnosticTimer sourceTimer;
     document->setRawContent(parser ? parser->getRawContent() : std::string());
-    document->setSourceContent(parser ? parser->sourceContent() : std::string(), presentationSourceEnd_);
+    if (parser) document->setSourceContent(parser->sourceContent(), presentationSourceEnd_);
+    else document->setSourceContent({}, presentationSourceEnd_);
 #if defined(DEBUG) && DEBUG
     buildProfile_.metrics.sourceCopyNanoseconds = sourceTimer.elapsedNanoseconds();
 #endif
