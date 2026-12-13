@@ -137,7 +137,8 @@ MarklineStreamCompletion publish = ^(MarklineStreamUpdate *update) {
 
 Update the host layout as the view's `displayHeight` changes. When leaving the
 screen, call `[self.stream cancel]` and release the stream and view references.
-For paced reveal, use `MarklinePlaybackView`.
+For paced reveal, use `MarklinePlaybackView`; its `adoptDocument` and
+`applyStreamUpdate` use the same document ownership rules.
 
 ## Android Quick Start
 
@@ -172,7 +173,7 @@ compatibility with newer toolchains must be checked separately.
 Initialize once in `Application.onCreate()`:
 
 ```kotlin
-MarklineInitializer.init(this)
+MarklineEngine.init(this)
 ```
 
 The following Activity code assumes a `MarklineView` with ID `marklineView` in
@@ -181,7 +182,6 @@ the content layout. Build after its width is available, then bind on main:
 ```kotlin
 private val buildExecutor = Executors.newSingleThreadExecutor()
 private var disposed = false
-private var document: MarklineDocument? = null
 private var stream: MarklineStream? = null
 private lateinit var markdownView: MarklineView
 
@@ -198,13 +198,7 @@ private fun displayMarkdown(markdown: String) {
         buildExecutor.execute {
             val built = MarklineEngine.buildDocument(param) ?: return@execute
             runOnUiThread {
-                if (disposed) {
-                    built.close()
-                } else {
-                    markdownView.bindMarklineDocument(built)
-                    document?.close()
-                    document = built
-                }
+                if (disposed || !markdownView.adoptDocument(built)) built.close()
             }
         }
     }
@@ -214,7 +208,6 @@ override fun onDestroy() {
     disposed = true
     stream?.close()
     if (::markdownView.isInitialized) markdownView.release()
-    document?.close()
     buildExecutor.shutdown()
     super.onDestroy()
 }
@@ -224,10 +217,12 @@ Import `java.util.concurrent.Executors`, `android.util.TypedValue`, and the
 Markline types from `com.tsuijunxi.markline.api`. This is a single-request example;
 hosts issuing repeated requests should also reject superseded results.
 
-`buildDocument` runs synchronously on its calling thread. A document bound with
-`bindMarklineDocument` stays owned by the caller. Release the view before closing
-that document. If a build finishes after the screen is disposed, close its unused
-result as shown above.
+`buildDocument` runs synchronously on its calling thread. `adoptDocument` transfers
+ownership only when it returns true; replacement and `release()` close accepted
+documents automatically, as with `applyStreamUpdate`. Close rejected or unused
+results yourself. To reuse prepared content in another view, pass `document.retain()`
+to `adoptDocument`; the returned reference shares native layout data and closes
+independently. Keep the source reference open while creating further references.
 
 ### Images
 

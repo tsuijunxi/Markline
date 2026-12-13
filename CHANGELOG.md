@@ -6,6 +6,20 @@ All notable Markline changes are documented here.
 
 ### Changed
 
+- Android now recommends `MarklineEngine.init(application)` for complete setup and
+  `MarklineView.adoptDocument(document)` to transfer a newly built document to its
+  view. Accepted documents close on replacement/release; rejected documents remain
+  caller-owned. Successful `applyStreamUpdate` also transfers ownership. Removed the
+  former public borrowing bind and `MarklineInitializer`; use `document.retain()`
+  when separate views need independently closeable references to prepared content.
+- Android native-handle construction, overflow painting, raw hit maps, accessibility
+  identity plumbing and scheduling/handle diagnostics are now internal Kotlin APIs.
+  Removed the public standalone builder, generator registration, low-level
+  full-document painting and attachment wrapper access APIs. Custom tags are
+  configured only through `MarklineParam.customViews`; document construction and
+  platform mounting remain internal. `MarklinePlaybackView.adoptDocument` now uses
+  the same ownership rules as the ordinary view, replacing its borrowing bind.
+
 - Separated iOS/Android stream profile conversion from session lifecycle code.
   Release updates reuse an empty metrics map and Android skips its detailed-metrics
   JNI call. Font-cache diagnostic counters now have independent Debug-only storage;
