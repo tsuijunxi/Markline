@@ -16,7 +16,7 @@ std::shared_ptr<Color> GraphicsFactory::createColor(int rgb) {
     int green = (rgb >> 8) & 0xFF;
     int blue = (rgb >> 0) & 0xFF;
     return createColor(red, green, blue);
-    
+
 }
 
 std::shared_ptr<Color> GraphicsFactory::createColor(double r, double g, double b) {
@@ -36,7 +36,7 @@ std::shared_ptr<Color> GraphicsFactory::createColor(int rgba, bool hasAlpha) {
     int green = (rgba >> 8) & 0xFF;
     int blue = (rgba >> 0) & 0xFF;
     return createColor(red, green, blue, alpha);
-    
+
 }
 
 }
