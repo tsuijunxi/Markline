@@ -41,7 +41,7 @@ Archive SHA-256: a54a5d8e9380a41fbb762ce367bcbf7704792dfca0d93f1bbca86c5a57902e0
 License: Old MIT style license
 
 HarfBuzz source is bundled under src/base/thirdparty/harfbuzz and is compiled
-only by the opt-in TextEngine package. The upstream license is preserved as COPYING.
+as a required text-engine dependency on iOS and Android. The upstream license is preserved as COPYING.
 
 FriBidi
 Version: 1.0.16
@@ -50,7 +50,7 @@ Archive SHA-256: 1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05
 License: LGPL-2.1-or-later
 
 FriBidi source is bundled under src/base/thirdparty/fribidi and is compiled
-only by the opt-in TextEngine package. The upstream license is preserved as COPYING.
+as a required text-engine dependency on iOS and Android. The upstream license is preserved as COPYING.
 Distributors of TextEngine binaries must complete the LGPL linking and relinking review.
 
 Tree-sitter runtime and grammars

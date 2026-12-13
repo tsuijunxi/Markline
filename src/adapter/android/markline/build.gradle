@@ -47,11 +47,6 @@ android {
             ndk {
                 abiFilters 'armeabi-v7a', 'x86', 'arm64-v8a', 'x86_64' // 测试程序在ndk上跑，需要支持 x86
             }
-            cmake {
-                arguments "-DMARKLINE_ENABLE_HARFBUZZ=ON",
-                          "-DMARKLINE_ENABLE_FRIBIDI=ON",
-                          "-DMARKLINE_ENABLE_TREE_SITTER=ON"
-            }
         }
     }
 

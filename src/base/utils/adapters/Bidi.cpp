@@ -5,15 +5,12 @@
 #include <algorithm>
 #include <numeric>
 
-#ifdef MARKLINE_HAS_FRIBIDI
 #include "fribidi.h"
-#endif
 
 namespace md { namespace adapters {
 
 bool resolveBidi(const std::string& text, BidiResult& result) {
     result = {};
-#ifdef MARKLINE_HAS_FRIBIDI
     const auto decoded = decodeUtf8(text);
     if (decoded.empty()) return false;
     const auto length = static_cast<FriBidiStrIndex>(decoded.size());
@@ -46,11 +43,6 @@ bool resolveBidi(const std::string& text, BidiResult& result) {
     for (const auto index : visualToLogical) result.visualToLogical.push_back(static_cast<size_t>(index));
     result.rightToLeft = FRIBIDI_IS_RTL(base);
     return true;
-#else
-    (void)text;
-    (void)result;
-    return false;
-#endif
 }
 
 bool reorderBidiLine(const std::string& text,
@@ -70,7 +62,6 @@ bool reorderBidiLine(const BidiResult& paragraph, size_t textStart, size_t textE
     const size_t codePointEnd = std::lower_bound(offsets.begin(), offsets.end(), textEnd) - offsets.begin();
     if (codePointStart >= codePointEnd) return false;
 
-#ifdef MARKLINE_HAS_FRIBIDI
     if (paragraph.bidiTypes.size() != paragraph.levels.size()) return false;
     std::vector<FriBidiCharType> types(codePointEnd - codePointStart);
     for (size_t i = 0; i < types.size(); ++i) {
@@ -98,33 +89,6 @@ bool reorderBidiLine(const BidiResult& paragraph, size_t textStart, size_t textE
         visualTextOffsets.push_back(offsets[codePointStart + logical]);
     }
     return true;
-#else
-    std::vector<size_t> order(codePointEnd - codePointStart);
-    std::iota(order.begin(), order.end(), codePointStart);
-    uint8_t maximum = 0;
-    uint8_t lowestOdd = 0xff;
-    for (size_t i = codePointStart; i < codePointEnd; ++i) {
-        maximum = std::max(maximum, paragraph.levels[i]);
-        if ((paragraph.levels[i] & 1u) != 0u) {
-            lowestOdd = std::min(lowestOdd, paragraph.levels[i]);
-        }
-    }
-    if (lowestOdd != 0xff) {
-        for (int level = maximum; level >= lowestOdd; --level) {
-            size_t start = 0;
-            while (start < order.size()) {
-                while (start < order.size() && paragraph.levels[order[start]] < level) ++start;
-                size_t end = start;
-                while (end < order.size() && paragraph.levels[order[end]] >= level) ++end;
-                if (end > start) std::reverse(order.begin() + start, order.begin() + end);
-                start = end;
-            }
-        }
-    }
-    visualTextOffsets.reserve(order.size());
-    for (const size_t logical : order) visualTextOffsets.push_back(offsets[logical]);
-    return true;
-#endif
 }
 
 }}

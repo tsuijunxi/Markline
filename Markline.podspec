@@ -77,6 +77,7 @@ renders it through platform adapters for iOS and Android applications.
   }
   
   s.subspec "Core" do |ss|
+    ss.dependency "Markline/TextEngine"
     ss.source_files = ios_production_files + ios_core_files + [
       "src/base/thirdparty/treesitter/runtime/src/lib.c",
       "src/base/thirdparty/treesitter/json/src/parser.c",
@@ -102,7 +103,6 @@ renders it through platform adapters for iOS and Android applications.
       "src/base/thirdparty/treesitter/c/**/*",
       "src/base/thirdparty/treesitter/cpp/**/*"
     ]
-    ss.compiler_flags = "-DMARKLINE_HAS_TREE_SITTER=1"
     ss.pod_target_xcconfig = {
       "GCC_PREPROCESSOR_DEFINITIONS" => "$(inherited) MARKLINE_HAS_TREE_SITTER=1",
       "HEADER_SEARCH_PATHS" => "$(inherited) ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/runtime/src ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/runtime/include ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/json/include ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/json/src ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/javascript/include/tree-sitter ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/typescript/include/tree-sitter ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/javascript/src ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/typescript/src ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/python/include/tree-sitter ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/python/src ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/c/include/tree-sitter ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/c/src ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/cpp/include/tree-sitter ${PODS_TARGET_SRCROOT}/src/base/thirdparty/treesitter/cpp/src"
@@ -113,7 +113,6 @@ renders it through platform adapters for iOS and Android applications.
   end
 
   s.subspec "TextEngine" do |ss|
-    ss.dependency "Markline/Core"
     ss.source_files = [
       "src/base/thirdparty/harfbuzz/src/harfbuzz.cc",
     ] + fribidi_files
@@ -125,7 +124,6 @@ renders it through platform adapters for iOS and Android applications.
       "src/base/thirdparty/fribidi/COPYING",
     ]
     ss.pod_target_xcconfig = {
-      "GCC_PREPROCESSOR_DEFINITIONS" => "$(inherited) MARKLINE_HAS_HARFBUZZ=1 MARKLINE_HAS_FRIBIDI=1 HAVE_CONFIG_H=1",
       "HEADER_SEARCH_PATHS" => "$(inherited) ${PODS_TARGET_SRCROOT}/src/base/thirdparty/harfbuzz/src ${PODS_TARGET_SRCROOT}/src/base/thirdparty/fribidi/lib",
     }
   end

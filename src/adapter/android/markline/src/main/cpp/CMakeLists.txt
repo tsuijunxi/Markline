@@ -8,8 +8,6 @@ set (CMAKE_CXX_STANDARD 14)
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN YES)
-option(MARKLINE_ENABLE_HARFBUZZ "Enable vendored HarfBuzz shaping" ON)
-option(MARKLINE_ENABLE_FRIBIDI "Enable vendored FriBidi resolution" ON)
 option(MARKLINE_ENABLE_TREE_SITTER "Enable Tree-sitter code highlighting" ON)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffunction-sections -fdata-sections")
 set(CMAKE_CXX_FLAGS "${CMAKE_C_FLAGS}")
@@ -52,31 +50,31 @@ list(REMOVE_DUPLICATES MARKLINE_INCLUDE_DIRS)
 include_directories(${MARKLINE_INCLUDE_DIRS})
 
 set(HARFBUZZ_VENDOR_DIR ${BASE_DIR}/thirdparty/harfbuzz)
-if(MARKLINE_ENABLE_HARFBUZZ AND EXISTS ${HARFBUZZ_VENDOR_DIR}/src/hb.h AND EXISTS ${HARFBUZZ_VENDOR_DIR}/src/harfbuzz.cc)
-    add_definitions(-DMARKLINE_HAS_HARFBUZZ=1)
-    include_directories(${HARFBUZZ_VENDOR_DIR}/src)
-    list(APPEND BASE_SOURCES ${HARFBUZZ_VENDOR_DIR}/src/harfbuzz.cc)
+if(NOT EXISTS ${HARFBUZZ_VENDOR_DIR}/src/hb.h OR NOT EXISTS ${HARFBUZZ_VENDOR_DIR}/src/harfbuzz.cc)
+    message(FATAL_ERROR "Markline requires the vendored HarfBuzz sources")
 endif()
+include_directories(${HARFBUZZ_VENDOR_DIR}/src)
+list(APPEND BASE_SOURCES ${HARFBUZZ_VENDOR_DIR}/src/harfbuzz.cc)
 
 set(FRIBIDI_VENDOR_DIR ${BASE_DIR}/thirdparty/fribidi)
-if(MARKLINE_ENABLE_FRIBIDI AND EXISTS ${FRIBIDI_VENDOR_DIR}/lib/fribidi.h AND EXISTS ${FRIBIDI_VENDOR_DIR}/lib/fribidi-bidi.c)
-    include_directories(${FRIBIDI_VENDOR_DIR}/lib)
-    set(MARKLINE_FRIBIDI_MANIFEST ${PROJECT_DIR}/config/markline_fribidi_files.txt)
-    configure_file(
-        ${MARKLINE_FRIBIDI_MANIFEST}
-        ${CMAKE_CURRENT_BINARY_DIR}/markline_fribidi_files.txt
-        COPYONLY)
-    file(STRINGS ${MARKLINE_FRIBIDI_MANIFEST} FRIBIDI_FILES)
-    set(FRIBIDI_SOURCES "")
-    foreach(RELATIVE_FILE ${FRIBIDI_FILES})
-        if(RELATIVE_FILE MATCHES "\\.c$")
-            list(APPEND FRIBIDI_SOURCES ${PROJECT_DIR}/${RELATIVE_FILE})
-        endif()
-    endforeach()
-    add_library(markline_fribidi SHARED ${FRIBIDI_SOURCES})
-    target_include_directories(markline_fribidi PRIVATE ${FRIBIDI_VENDOR_DIR}/lib)
-    target_compile_definitions(markline_fribidi PRIVATE HAVE_CONFIG_H=1)
+if(NOT EXISTS ${FRIBIDI_VENDOR_DIR}/lib/fribidi.h OR NOT EXISTS ${FRIBIDI_VENDOR_DIR}/lib/fribidi-bidi.c)
+    message(FATAL_ERROR "Markline requires the vendored FriBidi sources")
 endif()
+include_directories(${FRIBIDI_VENDOR_DIR}/lib)
+set(MARKLINE_FRIBIDI_MANIFEST ${PROJECT_DIR}/config/markline_fribidi_files.txt)
+configure_file(
+    ${MARKLINE_FRIBIDI_MANIFEST}
+    ${CMAKE_CURRENT_BINARY_DIR}/markline_fribidi_files.txt
+    COPYONLY)
+file(STRINGS ${MARKLINE_FRIBIDI_MANIFEST} FRIBIDI_FILES)
+set(FRIBIDI_SOURCES "")
+foreach(RELATIVE_FILE ${FRIBIDI_FILES})
+    if(RELATIVE_FILE MATCHES "\\.c$")
+        list(APPEND FRIBIDI_SOURCES ${PROJECT_DIR}/${RELATIVE_FILE})
+    endif()
+endforeach()
+add_library(markline_fribidi SHARED ${FRIBIDI_SOURCES})
+target_include_directories(markline_fribidi PRIVATE ${FRIBIDI_VENDOR_DIR}/lib)
 
 set(TREE_SITTER_VENDOR_DIR ${BASE_DIR}/thirdparty/treesitter)
 if(MARKLINE_ENABLE_TREE_SITTER AND EXISTS ${TREE_SITTER_VENDOR_DIR}/runtime/include/tree_sitter/api.h AND EXISTS ${TREE_SITTER_VENDOR_DIR}/json/src/parser.c)
@@ -171,9 +169,6 @@ find_library( # Sets the name of the path variable.
 # can link multiple libraries, such as libraries you define in this
 # build script, prebuilt third-party libraries, or system libraries.
 
-if(TARGET markline_fribidi)
-    target_compile_definitions(markline PRIVATE MARKLINE_HAS_FRIBIDI=1 HAVE_CONFIG_H=1)
-    target_link_libraries(markline markline_fribidi)
-endif()
+target_link_libraries(markline markline_fribidi)
 
 target_link_libraries(markline ${log-lib})

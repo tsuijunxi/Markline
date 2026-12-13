@@ -19,7 +19,7 @@ abort "production manifest contains duplicates" unless manifest.uniq == manifest
 manifest.each { |path| abort "missing production file: #{path}" unless File.file?(path) }
 includes = ["src/base", "src/base/core"] + manifest.map { |path| File.dirname(path) }.uniq
 flags = includes.flat_map { |path| ["-I", path] }
-flags += ["-DMARKLINE_HAS_HARFBUZZ=1", "-Isrc/base/thirdparty/harfbuzz/src"]
+flags += ["-Isrc/base/thirdparty/harfbuzz/src"]
 cc = Shellwords.split(ENV.fetch("CC", "cc"))
 cxx = Shellwords.split(ENV.fetch("CXX", "c++"))
 

@@ -19,7 +19,7 @@ manifest = File.readlines("config/markline_production_files.txt", chomp: true).r
 abort "production manifest contains duplicates" unless manifest.uniq == manifest
 manifest.each { |path| abort "missing production file: #{path}" unless File.file?(path) }
 includes = ["src/base", "src/base/core"] + manifest.map { |path| File.dirname(path) }.uniq
-flags = includes.flat_map { |path| ["-I", path] }
+flags = (includes + ["src/base/thirdparty/harfbuzz/src", "src/base/thirdparty/fribidi/lib"]).flat_map { |path| ["-I", path] }
 flags += ["-fsanitize=thread", "-g"] if ENV["MARKLINE_THREAD_SANITIZER"] == "1"
 cc = Shellwords.split(ENV.fetch("CC", "cc"))
 cxx = Shellwords.split(ENV.fetch("CXX", "c++"))
@@ -39,6 +39,9 @@ sources = manifest.select do |path|
     File.basename(path) != "RenderPlanPainter.cpp"
 end
 
+sources += File.readlines("config/markline_fribidi_files.txt", chomp: true).select { |path| path.end_with?(".c") }
+sources << "src/base/thirdparty/harfbuzz/src/harfbuzz.cc"
+
 Dir.mktmpdir("markline-entity-mapping-") do |directory|
   objects = sources.select { |path| path.end_with?(".c") }.each_with_index.map do |source, index|
     object = File.join(directory, "vendor-#{index}.o")
@@ -54,7 +57,7 @@ Dir.mktmpdir("markline-entity-mapping-") do |directory|
     "scripts/tests/custom_content_measure_test.cpp",
     "scripts/tests/linked_image_test.cpp",
     "scripts/tests/stream_task_source_mapping_test.cpp",
-    *sources.select { |path| path.end_with?(".cpp") }, *objects, "-o", binary)
+    *sources.select { |path| path.end_with?(".cpp", ".cc") }, *objects, "-o", binary)
   puts run!(binary)
 end
 puts "Markline parser/entity source mapping tests OK"

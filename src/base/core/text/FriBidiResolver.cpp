@@ -52,11 +52,7 @@ BidiParagraph resolveWithFriBidi(SourceRange sourceRange, const adapters::BidiRe
 }
 
 bool FriBidiResolver::available() {
-#ifdef MARKLINE_HAS_FRIBIDI
     return true;
-#else
-    return false;
-#endif
 }
 
 BidiParagraph FriBidiResolver::resolve(const std::string& text, SourceRange sourceRange) const {
