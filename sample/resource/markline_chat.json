@@ -1,13 +1,14 @@
 {
   "schemaVersion": 1,
   "chunkSizes": [
-    12,
-    28,
-    80,
     8,
-    160
+    12,
+    10,
+    14,
+    6
   ],
-  "intervalMillis": 180,
+  "intervalMillis": 50,
+  "androidIntervalMillis": 100,
   "turns": [
     {
       "question": "为什么聊天回答适合用 Markdown？",
