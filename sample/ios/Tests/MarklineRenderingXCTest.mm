@@ -1779,6 +1779,48 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertGreaterThan(result.culledCommands, static_cast<size_t>(0));
 }
 
+- (void)testPaintViewportDoesNotRetainNavigationTransitionClipping {
+    MarklineParam *param = [MarklineParam new];
+    param.content = [@"Viewport return: **text** and `inline code`.\n\n" stringByPaddingToLength:6000 withString:@"More text after navigation.\n\n" startingAtIndex:0];
+    param.fontName = @"PingFangSC";
+    param.fontSize = 14;
+    param.maxWidth = 300;
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+    XCTAssertNotNil(document);
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
+    UIViewController *controller = [UIViewController new];
+    window.rootViewController = controller;
+    UIView *transition = [[UIView alloc] initWithFrame:CGRectMake(-90, 0, 300, 220)];
+    transition.clipsToBounds = YES;
+    [controller.view addSubview:transition];
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:transition.bounds];
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [transition addSubview:scroll];
+    MarklineView *view = [[MarklineView alloc] initWithDocument:document];
+    view.frame = CGRectMake(0, 0, 300, document.height);
+    [scroll addSubview:view];
+    scroll.contentSize = view.bounds.size;
+    window.hidden = NO;
+    @try {
+        for (CGFloat translation : {CGFloat(-90), CGFloat(90)}) {
+            transition.frame = CGRectMake(translation, 0, 300, 220);
+            scroll.contentOffset = CGPointMake(0, 1234);
+            [view setNeedsLayout];
+            [view layoutIfNeeded];
+            UIView *surface = view.paintSurface;
+            // The compositor clips the moving page; do not bake that temporary clip into its backing surface.
+            XCTAssertEqualWithAccuracy(CGRectGetMinX(surface.frame), 0, 0.01);
+            XCTAssertEqualWithAccuracy(CGRectGetWidth(surface.frame), 300, 0.01);
+            XCTAssertEqualWithAccuracy(CGRectGetMinY(surface.bounds), 1234, 0.5);
+            XCTAssertLessThanOrEqual(CGRectGetHeight(surface.bounds), 221);
+            transition.frame = CGRectMake(0, 0, 300, 220);
+            // Returning does not scroll or relayout the document itself.
+            XCTAssertEqualWithAccuracy(CGRectGetMinX(surface.frame), 0, 0.01);
+            XCTAssertEqualWithAccuracy(CGRectGetWidth(surface.frame), 300, 0.01);
+        }
+    } @finally { window.hidden = YES; }
+}
+
 - (void)testPaintSurfaceTracksViewportWithoutChangingDocumentCoordinates {
     MarklineParam *param = [MarklineParam new];
     NSMutableString *content = [NSMutableString string];
@@ -16178,6 +16220,49 @@ static NSString *MLSearchDemoTestSource(void) {
         [self waitForTheme:UIUserInterfaceStyleLight controller:controller document:hasDocument];
     }
 }
+- (void)testLargeMessageReturnsFromAnimatedSearchWithoutCropping {
+    for (NSNumber *mode in @[@(UIUserInterfaceStyleLight), @(UIUserInterfaceStyleDark)]) {
+        UIUserInterfaceStyle style = (UIUserInterfaceStyle)mode.integerValue;
+        self.window.overrideUserInterfaceStyle = style;
+        MLDetailViewController *detail = [MLDetailViewController new];
+        detail.title = @"大消息测试";
+        detail.plistName = @"markline_production_gallery.plist";
+        detail.combinesSamples = YES;
+        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:detail];
+        self.window.rootViewController = navigation;
+        [self waitForTheme:style controller:detail document:YES];
+        for (NSUInteger cycle = 0; cycle < 2; ++cycle) {
+            if (cycle) detail.tableView.contentOffset = CGPointMake(0, 900);
+            MLTableViewCell *cell = (MLTableViewCell *)detail.tableView.visibleCells.firstObject;
+            MarklineView *body = [cell valueForKey:@"marklineView"];
+            XCTAssertNotNil(body);
+            const CGPoint offset = detail.tableView.contentOffset;
+            [detail performSelector:NSSelectorFromString(@"showSearch")];
+            UIViewController *search = navigation.topViewController;
+            XCTAssertTrue([search isKindOfClass:MLSearchViewController.class]);
+            [self waitForTheme:style controller:search document:YES];
+            NSPredicate *settled = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+                return navigation.transitionCoordinator == nil;
+            }];
+            [self waitForExpectations:@[[self expectationForPredicate:settled evaluatedWithObject:navigation handler:nil]] timeout:10];
+            [navigation popViewControllerAnimated:YES];
+            [self waitForExpectations:@[[self expectationForPredicate:settled evaluatedWithObject:navigation handler:nil]] timeout:10];
+            XCTAssertEqual(navigation.topViewController, detail);
+            XCTAssertEqualWithAccuracy(detail.tableView.contentOffset.y, offset.y, 0.5);
+            // Check the retained surface before taking a snapshot; do not force a document relayout or scroll.
+            XCTAssertEqualWithAccuracy(CGRectGetMinX(body.paintSurface.frame), 0, 0.01);
+            XCTAssertEqualWithAccuracy(CGRectGetWidth(body.paintSurface.frame), CGRectGetWidth(body.bounds), 0.5);
+            XCTAssertLessThanOrEqual(CGRectGetHeight(body.paintSurface.frame), CGRectGetHeight(detail.tableView.bounds) + 1);
+            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:self.window.bounds];
+            UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                [self.window drawViewHierarchyInRect:self.window.bounds afterScreenUpdates:YES];
+            }];
+            NSString *name = [NSString stringWithFormat:@"markline-search-return-%@-%lu.png", style == UIUserInterfaceStyleDark ? @"dark" : @"light", (unsigned long)cycle];
+            [UIImagePNGRepresentation(image) writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:name] atomically:YES];
+        }
+    }
+}
+
 - (void)testStreamingThemeSwitchPreservesAcceptedSourceAndChunkPosition {
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     MLPerformanceViewController *controller = [MLPerformanceViewController new];
@@ -16304,6 +16389,90 @@ static NSString *MLSearchDemoTestSource(void) {
     }];
     [self waitForExpectations:@[done] timeout:15];
     XCTAssertEqual(before.loads, md::PlatformFontProvider::cacheStats().loads);
+}
+
+@end
+
+
+@interface MarklineBackgroundCompositingXCTest : XCTestCase
+@end
+
+@implementation MarklineBackgroundCompositingXCTest
+
+- (NSData *)pixelsForView:(MarklineView *)view controller:(UIViewController *)controller {
+    [view setNeedsLayout];
+    [view layoutIfNeeded];
+    [view.paintSurface.layer displayIfNeeded];
+    const size_t width = 160, height = 80;
+    NSMutableData *pixels = [NSMutableData dataWithLength:width * height * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels.mutableBytes, width, height, 8, width * 4, space,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextTranslateCTM(context, 0, height);
+    CGContextScaleCTM(context, 1, -1);
+    [controller.view.layer renderInContext:context];
+    CGContextRelease(context);
+    CGColorSpaceRelease(space);
+    return pixels;
+}
+
+- (MarklineDocument *)documentWithText:(NSString *)text background:(UIColor *)background {
+    MarklineParam *param = [MarklineParam new];
+    param.content = text;
+    param.fontName = @"PingFangSC";
+    param.fontSize = 24;
+    param.maxWidth = 160;
+    param.foregroundColor = UIColor.whiteColor;
+    param.backgroundColor = background;
+    return [MarklineEngine buildDocumentWithParam:param];
+}
+
+- (void)testBackgroundIsCompositedOnceOverTheHost {
+    NSArray<UIColor *> *backgrounds = @[UIColor.whiteColor, UIColor.blackColor, UIColor.clearColor,
+        [UIColor colorWithRed:1 green:0 blue:0 alpha:0.25]];
+    const int expected[][3] = {{255,255,255}, {0,0,0}, {0,0,255}, {64,0,191}};
+    for (NSUInteger index = 0; index < backgrounds.count; ++index) {
+        UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0,0,160,80)];
+        UIViewController *controller = [UIViewController new];
+        window.rootViewController = controller;
+        controller.view.backgroundColor = UIColor.blueColor;
+        MarklineView *view = [[MarklineView alloc] initWithDocument:[self documentWithText:@"Text" background:backgrounds[index]]];
+        view.frame = window.bounds;
+        [controller.view addSubview:view];
+        window.hidden = NO;
+        @try {
+            NSData *pixels = [self pixelsForView:view controller:controller];
+            const uint8_t *pixel = (const uint8_t *)pixels.bytes + (60 * 160 + 150) * 4;
+            for (size_t channel = 0; channel < 3; ++channel)
+                XCTAssertEqualWithAccuracy(pixel[channel], expected[index][channel], 2, @"background case %lu", (unsigned long)index);
+        } @finally { window.hidden = YES; }
+    }
+}
+
+- (void)testRebindingShorterTextClearsPreviousTransparentPaint {
+    UIColor *background = [UIColor colorWithRed:1 green:0 blue:0 alpha:0.25];
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0,0,160,80)];
+    UIViewController *controller = [UIViewController new];
+    window.rootViewController = controller;
+    controller.view.backgroundColor = UIColor.blueColor;
+    MarklineView *view = [[MarklineView alloc] initWithDocument:[self documentWithText:@"MMMMMMMM" background:background]];
+    view.frame = window.bounds;
+    [controller.view addSubview:view];
+    window.hidden = NO;
+    @try {
+        NSData *longText = [self pixelsForView:view controller:controller];
+        MarklineDocument *shortDocument = [self documentWithText:@"I" background:background];
+        XCTAssertTrue([view bindDocument:shortDocument]);
+        view.frame = window.bounds;
+        NSData *rebound = [self pixelsForView:view controller:controller];
+        XCTAssertNotEqualObjects(longText, rebound);
+        [view removeFromSuperview];
+        MarklineView *fresh = [[MarklineView alloc] initWithDocument:shortDocument];
+        fresh.frame = window.bounds;
+        [controller.view addSubview:fresh];
+        NSData *expected = [self pixelsForView:fresh controller:controller];
+        XCTAssertEqualObjects(rebound, expected);
+    } @finally { window.hidden = YES; }
 }
 
 @end

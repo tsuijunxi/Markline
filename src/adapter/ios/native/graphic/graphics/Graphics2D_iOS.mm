@@ -26,6 +26,16 @@ CGRect Graphics2D_iOS::visibleRect(UIView* view) {
     return CGRectIsNull(visible) ? CGRectZero : visible;
 }
 
+CGRect Graphics2D_iOS::paintViewportRect(UIView* view) {
+    CGRect viewport = view.bounds;
+    for (UIView* ancestor = view.superview; ancestor; ancestor = ancestor.superview) {
+        if ([ancestor isKindOfClass:UIScrollView.class] && ancestor.clipsToBounds) {
+            viewport = CGRectIntersection(viewport, [view convertRect:ancestor.bounds fromView:ancestor]);
+        }
+    }
+    return CGRectIsNull(viewport) ? CGRectZero : viewport;
+}
+
 RenderPlanPaintResult Graphics2D_iOS::paint(const std::shared_ptr<const RenderPlan>& requestedPlan, double originX, double originY, const FrameRect* clip, PaintMode mode) {
     // Custom-view callbacks can replace the host's current plan during painting.
     const std::shared_ptr<const RenderPlan> plan = requestedPlan;

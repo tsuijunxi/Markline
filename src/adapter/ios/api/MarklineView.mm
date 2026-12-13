@@ -110,7 +110,6 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 @property (nonatomic, copy) void (^documentBoundHandler)(MarklineDocument *);
 @property std::shared_ptr<md::RenderDocument> document;
 @property std::shared_ptr<md::Graphics2D_iOS> graphics;
-@property std::shared_ptr<md::Color_iOS> background;
 @property std::shared_ptr<md::Color_iOS> foreground;
 
 @property (nonatomic, strong) UILongPressGestureRecognizer *longPressGesture;
@@ -669,7 +668,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (void)updateVisiblePaintRect {
-    const CGRect visible = md::Graphics2D_iOS::visibleRect(self);
+    const CGRect visible = md::Graphics2D_iOS::paintViewportRect(self);
     if (CGRectEqualToRect(visible, _lastVisibleRect)) return;
     _lastVisibleRect = visible;
     CGRect paintRect = visible;
@@ -706,8 +705,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     // setup color
     _foreground = md::ValueBridge::color(_param.foregroundColor ?: [UIColor blackColor]);
     _graphics->setColor(_foreground);
-    _background = md::ValueBridge::color(_param.backgroundColor ?: [UIColor whiteColor]);
-    self.backgroundColor = _param.backgroundColor;
+    self.backgroundColor = _param.backgroundColor ?: UIColor.whiteColor;
 }
 
 - (void)blockContainerView:(BlockContainerView *)host didTapContentPoint:(CGPoint)point {
@@ -1143,13 +1141,13 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 
     CGContextRef context = UIGraphicsGetCurrentContext();
     if (!context) return;
-    CGContextClipToRect(context, md::Graphics2D_iOS::visibleRect(self));
+    CGContextClipToRect(context, md::Graphics2D_iOS::paintViewportRect(self));
     if (self.summaryLineLimit > 0 && _summaryInfo.truncated) CGContextClipToRect(context, CGRectMake(0, 0, self.bounds.size.width, self.summaryContentHeight));
     CGAffineTransform transform = CGAffineTransformTranslate(CGAffineTransformIdentity, 0.0f, self.bounds.size.height);
     transform = CGAffineTransformScale(transform, 1.0f, -1.0f);
     CGContextSetTextMatrix(context, transform);
-    CGContextSetFillColorWithColor(context, _background->_color);
-    CGContextFillRect(context, rect);
+    // The host owns background compositing. Keep the paint surface transparent
+    // so text-only drawing can use a compact backing without blending it twice.
 
     const auto plan = _document->getMainRenderPlan();
     if (plan) {

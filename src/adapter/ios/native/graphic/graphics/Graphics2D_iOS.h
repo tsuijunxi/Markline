@@ -54,6 +54,9 @@ private:
 public:
     RenderPlanPaintResult paint(const std::shared_ptr<const RenderPlan>& plan, double originX = 0.0, double originY = 0.0, const FrameRect* clip = nullptr, PaintMode mode = PaintMode::Draw) override;
     static CGRect visibleRect(UIView* view);
+    // Conservative raster viewport. Navigation/window occlusion belongs to UIKit compositing,
+    // not a persistent backing-surface clip. Nested scrolling bounds still constrain the work.
+    static CGRect paintViewportRect(UIView* view);
 
     Graphics2D_iOS(CGContextRef context, CGFloat scale);
     Graphics2D_iOS(CGContextRef context);

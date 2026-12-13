@@ -53,7 +53,7 @@
 
     CGContextRef context = UIGraphicsGetCurrentContext();
     if (!context) return;
-    CGContextClipToRect(context, md::Graphics2D_iOS::visibleRect(self));
+    CGContextClipToRect(context, md::Graphics2D_iOS::paintViewportRect(self));
     if (self.pinnedLeadingInset > 0 || self.headerInset > 0) {
         const CGFloat offsetX = [self.superview isKindOfClass:UIScrollView.class] ? self.superview.bounds.origin.x : 0;
         CGContextClipToRect(context, CGRectMake(offsetX + self.pinnedLeadingInset, self.headerInset,
