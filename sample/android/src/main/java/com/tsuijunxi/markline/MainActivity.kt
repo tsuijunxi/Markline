@@ -33,6 +33,11 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(this@MainActivity, MarklineChatActivity::class.java)) }
         }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         addLargeMessageItem()
+        linearLayout.addView(TextView(this).apply {
+            text = "业务组合卡片"; textSize = 14f; setTextColor(sampleTheme().foreground)
+            setPadding(20, 20.dp2px(), 20, 20.dp2px())
+            setOnClickListener { startActivity(Intent(this@MainActivity, MarklineBusinessCardActivity::class.java)) }
+        }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     private fun addLargeMessageItem() {

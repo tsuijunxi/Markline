@@ -10,6 +10,7 @@
 #import "MLDetailViewController.h"
 #import "MLPerformanceViewController.h"
 #import "MLChatViewController.h"
+#import "MLBusinessCardViewController.h"
 #import "MLTextBenchmarkViewController.h"
 #import <Markline/Markline.h>
 #include <string>
@@ -23,6 +24,12 @@
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    static BOOL cardStarted = NO;
+    if (!cardStarted && [NSProcessInfo.processInfo.arguments containsObject:@"--markline-business-card"]) {
+        cardStarted = YES;
+        [self.navigationController pushViewController:[MLBusinessCardViewController new] animated:NO];
+        return;
+    }
     static BOOL benchmarkStarted = NO;
     if (@available(iOS 16.0, *)) {
         if (!benchmarkStarted && [NSProcessInfo.processInfo.arguments containsObject:@"--markline-text-benchmark"]) {
@@ -36,7 +43,7 @@
     [super viewDidLoad];
     self.title = @"Markline Demo (Objective-C)";
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"UITableViewCell"];
-    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试", @"文字性能对比（三个口径）"].mutableCopy;
+    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试", @"文字性能对比（三个口径）", @"业务组合卡片"].mutableCopy;
     
 }
 
@@ -97,6 +104,10 @@
             if (@available(iOS 16.0, *)) {
                 [self.navigationController pushViewController:[MLTextBenchmarkViewController new] animated:YES];
             }
+            break;
+        }
+        case 6: {
+            [self.navigationController pushViewController:[MLBusinessCardViewController new] animated:YES];
             break;
         }
         default:

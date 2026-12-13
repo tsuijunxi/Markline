@@ -42,6 +42,7 @@
 		C01103010000000000000005 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C01103010000000000000006 /* WebKit.framework */; };
 		C01103010000000000000007 /* wrapper.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C01103010000000000000008 /* wrapper.framework */; };
 		F8C8A95F8BCF67E5E7DE5E77 /* MarklineChatDemoXCTest.m in Sources */ = {isa = PBXBuildFile; fileRef = DCF15A683C6B63CF75E281E7 /* MarklineChatDemoXCTest.m */; };
+		B125CA120000000000000001 /* MLBusinessCardViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = B125CA120000000000000003 /* MLBusinessCardViewController.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -112,6 +113,8 @@
 		C01103010000000000000006 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		C01103010000000000000008 /* wrapper.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = wrapper.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		DCF15A683C6B63CF75E281E7 /* MarklineChatDemoXCTest.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MarklineChatDemoXCTest.m; sourceTree = "<group>"; };
+		B125CA120000000000000002 /* MLBusinessCardViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLBusinessCardViewController.h; sourceTree = "<group>"; };
+		B125CA120000000000000003 /* MLBusinessCardViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MLBusinessCardViewController.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -200,6 +203,8 @@
 				91E65F7E29C6089700F3B92B /* MLTableViewCell.mm */,
 				91E65F8029C609A300F3B92B /* MLDetailViewController.h */,
 				91E65F8129C609A300F3B92B /* MLDetailViewController.mm */,
+				B125CA120000000000000002 /* MLBusinessCardViewController.h */,
+				B125CA120000000000000003 /* MLBusinessCardViewController.m */,
 				C01101010000000000000003 /* MLSearchViewController.h */,
 				C01101010000000000000002 /* MLSearchViewController.m */,
 				91A9E1AA29E8091900552149 /* MLPerformanceViewController.h */,
@@ -454,6 +459,7 @@
 				91E65F7F29C6089700F3B92B /* MLTableViewCell.mm in Sources */,
 				91A9E1AC29E8091900552149 /* MLPerformanceViewController.m in Sources */,
 				91E65F8229C609A300F3B92B /* MLDetailViewController.mm in Sources */,
+				B125CA120000000000000001 /* MLBusinessCardViewController.m in Sources */,
 				C01101010000000000000001 /* MLSearchViewController.m in Sources */,
 				6003F59E195388D20070C39A /* MLAppDelegate.m in Sources */,
 				C01102010000000000000001 /* MLSceneDelegate.m in Sources */,
