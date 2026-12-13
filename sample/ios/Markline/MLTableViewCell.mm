@@ -25,7 +25,8 @@
                     UITextField *textField = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, w, h-d)];
                     textField.font = [UIFont systemFontOfSize:12];
                     textField.text = attributes[@"base"];
-                    textField.backgroundColor = [UIColor yellowColor];
+                    textField.backgroundColor = UIColor.tertiarySystemFillColor;
+                    textField.textColor = UIColor.labelColor;
                     return textField;
                 };
                 return param;
@@ -59,6 +60,7 @@ static NSInteger const MLToastViewTag = 0x4D4B544F;
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(nullable NSString *)reuseIdentifier {
     if (self = [super initWithStyle:style reuseIdentifier:reuseIdentifier]) {
+        self.backgroundColor = UIColor.systemBackgroundColor;
     }
     return self;
 }

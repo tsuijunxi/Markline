@@ -1,5 +1,6 @@
 #import "MLTextBenchmarkViewController.h"
 #import <Markline/Markline.h>
+#import "MLSampleTheme.h"
 #import <QuartzCore/QuartzCore.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <os/signpost.h>
@@ -169,7 +170,7 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Markline / UITextView / YYText";
-    self.view.backgroundColor = UIColor.whiteColor;
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
     self.results = [NSMutableArray array];
     self.runID = NSUUID.UUID.UUIDString;
     self.pairCount = MLBenchmarkCount(NSProcessInfo.processInfo.arguments);
@@ -201,7 +202,7 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
         [self.videoHeartbeat addAnimation:pulse forKey:@"sampling-heartbeat"];
     }
     self.viewport = [UIView new];
-    self.viewport.backgroundColor = UIColor.whiteColor;
+    self.viewport.backgroundColor = UIColor.systemBackgroundColor;
     self.viewport.clipsToBounds = YES;
     [self.view addSubview:self.viewport];
     [MarklineEngine registerFont:@"PingFangSC" regularName:@"PingFangSC-Regular" semiBoldName:@"PingFangSC-Semibold" boldName:@"PingFangSC-Bold"];
@@ -352,7 +353,7 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
         style.paragraphSpacing = 11.7;
         style.alignment = NSTextAlignmentNatural;
         text = [[NSAttributedString alloc] initWithString:[self.pairParagraphs componentsJoinedByString:@"\n"] attributes:@{
-            NSFontAttributeName:[UIFont fontWithName:@"PingFangSC-Regular" size:14], NSParagraphStyleAttributeName:style, NSForegroundColorAttributeName:UIColor.blackColor}];
+            NSFontAttributeName:[UIFont fontWithName:@"PingFangSC-Regular" size:14], NSParagraphStyleAttributeName:style, NSForegroundColorAttributeName:[UIColor.labelColor resolvedColorWithTraitCollection:self.traitCollection]}];
     } else {
         param = [MarklineParam new];
         NSString *source = [self.pairParagraphs componentsJoinedByString:@"\n\n"];
@@ -362,6 +363,7 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
         param.maxWidth = width; param.fontName = @"PingFangSC"; param.fontSize = 14;
         param.lineSpace = 0.5; param.align = MarklineAlignNatural;
         param.enableSemanticContentRightToLeft = NO;
+        MLSampleApplyTheme(param, self.traitCollection);
     }
     if (self.videoMode) {
         // Commit the empty viewport and an independently animated marker at
@@ -394,6 +396,36 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
     [self loadCaseWithParam:param attributedText:text engine:engine];
 }
 
+- (void)refreshThemeInView:(UIView *)view {
+    if ([view isKindOfClass:MarklineView.class]) {
+        MarklineParam *param = [self.validationDocument.param copy];
+        if (param) {
+            MLSampleApplyTheme(param, self.traitCollection);
+            [(MarklineView *)view updateAppearanceWithParam:param completion:nil];
+        }
+        return;
+    }
+    if ([view isKindOfClass:UITextView.class] || [view isKindOfClass:YYTextView.class]) {
+        NSAttributedString *original = [(id)view attributedText];
+        if (original.length) {
+            NSMutableAttributedString *text = [original mutableCopy];
+            [text addAttribute:NSForegroundColorAttributeName value:[UIColor.labelColor resolvedColorWithTraitCollection:self.traitCollection] range:NSMakeRange(0, text.length)];
+            [(id)view setAttributedText:text];
+        }
+        return;
+    }
+    for (UIView *child in view.subviews) [self refreshThemeInView:child];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (!previous || ![self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous]) return;
+    // A theme change introduces extra work; do not count this case as a clean measurement.
+    self.currentResult[@"themeChanged"] = @YES;
+    self.currentResult[@"valid"] = @NO;
+    [self refreshThemeInView:self.viewport];
+}
+
 - (void)loadCaseWithParam:(MarklineParam *)param attributedText:(NSAttributedString *)text engine:(NSString *)engine {
     BOOL native = [engine isEqualToString:@"UITextView"];
     CGFloat width = self.viewport.bounds.size.width;
@@ -423,7 +455,7 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
         UITextView *view = [UITextView textViewUsingTextLayoutManager:YES];
         view.frame = self.viewport.bounds;
         view.editable = NO; view.selectable = YES; view.dataDetectorTypes = UIDataDetectorTypeNone;
-        view.backgroundColor = UIColor.whiteColor;
+        view.backgroundColor = UIColor.systemBackgroundColor;
         view.textContainerInset = UIEdgeInsetsZero;
         view.textContainer.lineFragmentPadding = 0;
         view.textContainer.widthTracksTextView = NO;
@@ -459,7 +491,7 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
         view.editable = NO; view.selectable = YES;
         view.dataDetectorTypes = UIDataDetectorTypeNone;
         view.textParser = nil;
-        view.backgroundColor = UIColor.whiteColor;
+        view.backgroundColor = UIColor.systemBackgroundColor;
         view.textContainerInset = UIEdgeInsetsZero;
         view.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
         creationSeconds = CACurrentMediaTime() - creationStart;

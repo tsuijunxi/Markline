@@ -10,12 +10,14 @@
 #import "MLTableViewCell.h"
 #import "MLSearchViewController.h"
 #import <Markline/Markline.h>
+#import "MLSampleTheme.h"
 
 @interface MLDetailViewController () <MLTableViewCellDelegate>
 @property (nonatomic, strong) UILabel *label;
 @property (nonatomic, strong) UIActivityIndicatorView *loadingView;
 @property (nonatomic, strong) NSMutableArray<MLTableViewCellModel *> *dataSource;
 @property (nonatomic, strong) UIFont *font;
+@property (nonatomic) NSUInteger buildGeneration;
 @end
 
 @implementation MLDetailViewController
@@ -24,7 +26,7 @@
     [super viewDidLoad];
     [MarklineEngine registerFont:@"PingFangSC" regularName:@"PingFangSC-Regular" semiBoldName:@"PingFangSC-Semibold" boldName:@"PingFangSC-Bold"];
     
-    self.view.backgroundColor = [UIColor whiteColor];
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSearch target:self action:@selector(showSearch)];
     self.navigationItem.rightBarButtonItem.accessibilityLabel = @"正文搜索";
     [self showTableView];
@@ -35,8 +37,18 @@
     [self loadData];
 }
 
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (previous && [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous]) [self loadData];
+}
+
 - (void)loadData {
+    NSUInteger generation = ++self.buildGeneration;
+    UITraitCollection *traits = self.traitCollection;
     [self.loadingView startAnimating];
+    // Snapshot theme on the main thread; workers receive concrete colors.
+    MarklineParam *appearance = [MarklineParam new];
+    MLSampleApplyTheme(appearance, traits);
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         self.font = [UIFont systemFontOfSize:16];
         NSString *plistPath = [[NSBundle mainBundle] pathForResource:self.plistName ofType:nil];
@@ -49,14 +61,21 @@
             MLTableViewCellModel *model = [[MLTableViewCellModel alloc] init];
             model.rawString = rawString;
             model.index = idx + 1;
+            model.param.foregroundColor = appearance.foregroundColor;
+            model.param.backgroundColor = appearance.backgroundColor;
+            model.param.layoutStyle = appearance.layoutStyle;
             model.document = [MarklineEngine buildDocumentWithParam:model.param];
             model.height = 24 + (model.document ? model.document.height : 0);
             [dataSource addObject:model];
         }];
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != self.buildGeneration) return;
+            CGPoint offset = self.tableView.contentOffset;
             self.dataSource = dataSource;
             self.navigationItem.rightBarButtonItem.enabled = dataSource.count > 0;
             [self.tableView reloadData];
+            [self.tableView layoutIfNeeded];
+            self.tableView.contentOffset = offset;
             [self.loadingView stopAnimating];
         });
     });

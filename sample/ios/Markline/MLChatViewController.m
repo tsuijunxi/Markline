@@ -8,6 +8,7 @@
 
 #import "MLChatViewController.h"
 #import <Markline/Markline.h>
+#import "MLSampleTheme.h"
 #import <math.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -56,7 +57,7 @@
         [self.contentView addSubview:_bubble];
         _text = [UILabel new]; _text.font = [UIFont systemFontOfSize:16]; _text.numberOfLines = 0;
         [_bubble addSubview:_text];
-        _status = [UILabel new]; _status.font = [UIFont systemFontOfSize:12]; _status.textColor = UIColor.grayColor;
+        _status = [UILabel new]; _status.font = [UIFont systemFontOfSize:12]; _status.textColor = UIColor.secondaryLabelColor;
         [_bubble addSubview:_status];
         _answerCopyButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [_answerCopyButton setTitle:@"复制" forState:UIControlStateNormal];
@@ -82,10 +83,10 @@
         self.playback.contentView.delegate = delegate;
     }
     self.message = message;
-    self.bubble.backgroundColor = message.assistant ? UIColor.whiteColor : [UIColor colorWithRed:0.18 green:0.39 blue:0.83 alpha:1];
+    self.bubble.backgroundColor = message.assistant ? UIColor.systemBackgroundColor : [UIColor colorWithRed:0.18 green:0.39 blue:0.83 alpha:1];
     self.status.hidden = !message.assistant; self.answerCopyButton.hidden = !message.assistant;
     self.status.text = [@"Markline · " stringByAppendingString:message.status ?: @""];
-    self.text.textColor = message.assistant ? UIColor.grayColor : UIColor.whiteColor;
+    self.text.textColor = message.assistant ? UIColor.secondaryLabelColor : UIColor.whiteColor;
     self.text.text = message.assistant ? @"正在准备回答…" : message.source;
     self.text.hidden = message.assistant && message.displayHeight > 0;
     self.markdown.hidden = message.document.height <= 0;
@@ -156,7 +157,7 @@
 }
 - (void)viewDidLoad {
     [super viewDidLoad]; self.title = @"QA 聊天";
-    self.view.backgroundColor = [UIColor colorWithWhite:0.96 alpha:1];
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     self.messages = [NSMutableArray array]; self.following = YES;
     self.buildQueue = dispatch_queue_create("markline.chat.history", DISPATCH_QUEUE_SERIAL);
     NSURL *url = [NSBundle.mainBundle URLForResource:@"markline_chat" withExtension:@"json"];
@@ -173,7 +174,7 @@
     self.table.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     [self.table registerClass:MLChatCell.class forCellReuseIdentifier:@"chat"];
     [self.view addSubview:self.table];
-    self.composer = [UIView new]; self.composer.backgroundColor = UIColor.whiteColor; [self.view addSubview:self.composer];
+    self.composer = [UIView new]; self.composer.backgroundColor = UIColor.systemBackgroundColor; [self.view addSubview:self.composer];
     self.input = [UITextField new]; self.input.placeholder = @"输入问题，或直接发送示例问题";
     self.input.font = [UIFont systemFontOfSize:15]; self.input.borderStyle = UITextBorderStyleRoundedRect;
     self.input.returnKeyType = UIReturnKeySend; self.input.delegate = self;
@@ -182,7 +183,7 @@
     self.stop = [self button:@"停止" action:@selector(stopAnswer)];
     self.retry = [self button:@"重试" action:@selector(retryAnswer)];
     self.latest = [self button:@"回到底部" action:@selector(jumpToLatest)];
-    self.hint = [UILabel new]; self.hint.font = [UIFont systemFontOfSize:11]; self.hint.textColor = UIColor.grayColor;
+    self.hint = [UILabel new]; self.hint.font = [UIFont systemFontOfSize:11]; self.hint.textColor = UIColor.secondaryLabelColor;
     for (UIView *v in @[self.send, self.stop, self.retry, self.latest, self.hint]) [self.composer addSubview:v];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardChanged:) name:UIKeyboardWillChangeFrameNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stopAnswer) name:UIApplicationWillResignActiveNotification object:nil];
@@ -232,11 +233,11 @@
         custom.renderFunc = ^UIView *(NSDictionary *info, double w, double h, double d) {
             UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, h+d)];
             label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium]; label.textAlignment = NSTextAlignmentCenter;
-            label.text = info[@"content"] ?: @"等待确认"; label.textColor = [UIColor colorWithRed:0.08 green:0.4 blue:0.31 alpha:1];
-            label.backgroundColor = [UIColor colorWithRed:0.87 green:0.96 blue:0.92 alpha:1];
+            label.text = info[@"content"] ?: @"等待确认"; label.textColor = MLSampleBadgeForeground();
+            label.backgroundColor = MLSampleBadgeBackground();
             label.layer.cornerRadius = 5; label.clipsToBounds = YES; return label;
         }; return custom;
-    }; return param;
+    }; MLSampleApplyTheme(param, self.traitCollection); return param;
 }
 - (MLChatMessage *)message:(BOOL)assistant source:(NSString *)source fixture:(NSInteger)fixture {
     MLChatMessage *message = [MLChatMessage new]; message.identifier = NSUUID.UUID.UUIDString;
@@ -334,6 +335,44 @@
     [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
     [self pump]; [self scheduleRefresh]; [self updateControls];
 }
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (!previous || ![self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous]) return;
+    for (MLChatMessage *message in self.messages) {
+        if (!message.assistant) continue;
+        if (message == self.active && !message.inputFinished) {
+            // Re-seed the stream with all accepted input; keep its remaining chunk index and timer.
+            BOOL finishing = message.finishing;
+            NSString *status = message.status;
+            [message.stream cancel];
+            MarklineStream *source = [[MarklineStream alloc] initWithParam:[self param:@""]];
+            message.stream = source;
+            message.awaiting = YES;
+            message.finishing = NO;
+            NSUInteger generation = message.generation, epoch = self.epoch;
+            NSString *identifier = message.identifier;
+            __weak typeof(self) weakSelf = self;
+            [source replaceContent:message.source completion:^(MarklineStreamUpdate *update) {
+                MLChatViewController *owner = weakSelf;
+                MLChatMessage *current = [owner messageForIdentifier:identifier];
+                if (!owner || owner.epoch != epoch || current.stream != source || current.generation != generation) return;
+                if (update.published) {
+                    [current.playback bindDocument:update.document];
+                    [current.playback showAll];
+                }
+                [owner accept:update source:source identifier:identifier generation:generation epoch:epoch];
+                if (finishing && owner.active == current) [owner finishActive:status];
+            }];
+        } else {
+            [message.playback showAll];
+            [message.playback releaseContent];
+            message.playback = nil;
+            [self rebuild:message];
+        }
+    }
+    [self.table reloadData];
+}
+
 - (void)pump {
     MLChatMessage *message = self.active;
     if (!message || message.awaiting || message.finishing) return;

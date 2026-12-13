@@ -1,5 +1,6 @@
 #import "MLBusinessCardViewController.h"
 #import <Markline/Markline.h>
+#import "MLSampleTheme.h"
 #import <math.h>
 
 /// Main-thread render phase. Business owns gallery/buttons, Markline renders the body slot.
@@ -18,10 +19,10 @@
 }
 - (instancetype)initWithWidth:(CGFloat)width height:(CGFloat)height expanded:(BOOL)expanded onExpand:(dispatch_block_t)onExpand {
     if ((self = [super initWithFrame:CGRectMake(0, 0, width, height)])) {
-        self.backgroundColor = UIColor.whiteColor;
+        self.backgroundColor = UIColor.systemBackgroundColor;
         self.layer.cornerRadius = 14;
         self.layer.borderWidth = 1;
-        self.layer.borderColor = [UIColor colorWithWhite:0.88 alpha:1].CGColor;
+        self.layer.borderColor = UIColor.separatorColor.CGColor;
         _onExpand = [onExpand copy];
         _gallery = [UIScrollView new];
         _gallery.showsHorizontalScrollIndicator = NO;
@@ -55,6 +56,7 @@
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
+    self.layer.borderColor = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection].CGColor;
     CGFloat inner = self.bounds.size.width - 32;
     _gallery.frame = CGRectMake(16, 16, inner, 128);
     for (NSUInteger index = 0; index < _images.count; ++index) _images[index].frame = CGRectMake(index * 218, 0, 208, 128);
@@ -86,7 +88,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"业务组合卡片";
-    self.view.backgroundColor = [UIColor colorWithRed:245/255.0 green:247/255.0 blue:250/255.0 alpha:1];
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     _worker = dispatch_queue_create("com.markline.sample.business-card", DISPATCH_QUEUE_SERIAL);
     _scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
     _scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -100,10 +102,17 @@
     if (width > 32 && fabs(width - _requestedWidth) > 0.5) { _requestedWidth = width; [self rebuild]; }
 }
 
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (previous && [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous] && _requestedWidth > 32) [self rebuild];
+}
+
 - (void)rebuild {
     CGFloat width = _requestedWidth;
     NSUInteger generation = ++_generation;
     BOOL expanded = _expanded;
+    MarklineParam *appearance = [MarklineParam new];
+    MLSampleApplyTheme(appearance, self.traitCollection);
     __weak typeof(self) weakSelf = self;
     dispatch_async(_worker, ^{
         @autoreleasepool {
@@ -139,8 +148,9 @@
             param.content = [NSString stringWithFormat:@"# 业务组合卡片\n\n这段文字属于同一份 Markdown，可以从这里连续选择到卡片正文。\n\n<business-card id=\"trip\">\n<image-gallery />\n<markdown id=\"description\">\n\n## 周末山野计划\n\n**集合时间：** 周六 08:30，*轻装出发*。\n\n- 顶部图片可以左右滑动。\n- 中间正文支持 **粗体**、*斜体*、列表和 `行内代码`。\n- 底部两个按钮完全由业务处理。\n\n> 山野有约，一起走进自然。%@\n\n</markdown>\n<action-buttons />\n</business-card>\n\n卡片后的正文也属于同一文档，选区和复制顺序保持连续。", extra];
             param.maxWidth = width;
             param.fontSize = 16;
-            param.foregroundColor = [UIColor colorWithRed:31/255.0 green:41/255.0 blue:55/255.0 alpha:1];
-            param.backgroundColor = UIColor.whiteColor;
+            param.foregroundColor = appearance.foregroundColor;
+            param.backgroundColor = appearance.backgroundColor;
+            param.layoutStyle = appearance.layoutStyle;
             param.allowedCustomHTMLTags = @[@"business-card"];
             param.generatefunc = ^CustomViewParam *(NSString *name, NSDictionary *attributes) { return [name isEqualToString:@"business-card"] ? binding : nil; };
             MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
@@ -154,7 +164,7 @@
                 }
                 [owner->_documentView removeFromSuperview];
                 owner->_documentView = [[MarklineView alloc] initWithDocument:document];
-                owner->_documentView.backgroundColor = UIColor.whiteColor;
+                owner->_documentView.backgroundColor = UIColor.systemBackgroundColor;
                 owner->_documentView.frame = CGRectMake(16, 16, width, document.height);
                 [owner->_scroll addSubview:owner->_documentView];
                 owner->_scroll.contentSize = CGSizeMake(owner->_scroll.bounds.size.width, document.height + 40);

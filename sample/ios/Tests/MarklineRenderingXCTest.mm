@@ -16023,3 +16023,166 @@ static NSString *MLSearchDemoTestSource(void) {
 }
 
 @end
+
+
+@interface MarklineSampleThemeXCTest : XCTestCase
+@property (nonatomic, strong) UIWindow *window;
+@property (nonatomic, strong) UIViewController *previousRoot;
+@property (nonatomic) UIUserInterfaceStyle previousStyle;
+@end
+
+@implementation MarklineSampleThemeXCTest
+- (void)setUp {
+    [super setUp];
+    self.continueAfterFailure = NO;
+    self.window = UIApplication.sharedApplication.keyWindow;
+    XCTAssertNotNil(self.window);
+    self.previousRoot = self.window.rootViewController;
+    self.previousStyle = self.window.overrideUserInterfaceStyle;
+}
+- (void)tearDown {
+    self.window.rootViewController = self.previousRoot;
+    self.window.overrideUserInterfaceStyle = self.previousStyle;
+    [super tearDown];
+}
+- (BOOL)isDark:(UIColor *)color {
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    return (r + g + b) / 3 < 0.5;
+}
+- (MarklineParam *)renderedParam:(UIViewController *)controller {
+    if ([controller isKindOfClass:MLDetailViewController.class]) {
+        MLTableViewCellModel *model = [[controller valueForKey:@"dataSource"] firstObject];
+        return model.document.param;
+    }
+    if ([controller isKindOfClass:MLSearchViewController.class]) return [[controller valueForKey:@"document"] param];
+    if ([controller isKindOfClass:MLPerformanceViewController.class]) {
+        MarklinePlaybackView *playback = [controller valueForKey:@"marklineView"];
+        return [playback.contentView valueForKey:@"param"];
+    }
+    if ([controller isKindOfClass:NSClassFromString(@"MLChatViewController")]) {
+        for (id message in [controller valueForKey:@"messages"]) {
+            MarklineDocument *document = [message valueForKey:@"document"];
+            if (document) return document.param;
+        }
+        return nil;
+    }
+    if ([controller isKindOfClass:NSClassFromString(@"MLBusinessCardViewController")]) {
+        return [[controller valueForKey:@"documentView"] valueForKey:@"param"];
+    }
+    return nil;
+}
+- (void)waitForTheme:(UIUserInterfaceStyle)style controller:(UIViewController *)controller document:(BOOL)hasDocument {
+    [self.window layoutIfNeeded];
+    NSPredicate *ready = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        MarklineParam *param = [self renderedParam:controller];
+        BOOL dark = style == UIUserInterfaceStyleDark;
+        return controller.traitCollection.userInterfaceStyle == style && (!hasDocument ||
+            (param && [self isDark:param.backgroundColor] == dark && [self isDark:param.foregroundColor] != dark &&
+             param.layoutStyle.tableBackgroundColor == (dark ? 0xff171a21 : 0xffffffff)));
+    }];
+    [self waitForExpectations:@[[self expectationForPredicate:ready evaluatedWithObject:controller handler:nil]] timeout:45];
+}
+- (void)testEverySamplePageFollowsDarkLightAndReturnTransitions {
+    NSArray *names = @[@"MLViewController", @"samples", @"large-message", @"MLPerformanceViewController", @"MLChatViewController", @"search", @"MLBusinessCardViewController", @"MLTextBenchmarkViewController"];
+    for (NSString *name in names) {
+        self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        UIViewController *controller;
+        if ([name isEqualToString:@"samples"] || [name isEqualToString:@"large-message"]) {
+            MLDetailViewController *detail = [MLDetailViewController new];
+            detail.plistName = @"markline_production_gallery.plist";
+            detail.combinesSamples = [name isEqualToString:@"large-message"];
+            controller = detail;
+        } else if ([name isEqualToString:@"search"]) {
+            MarklineParam *param = [MarklineParam new];
+            param.content = @"# Search theme\n\n| Column | Value |\n| --- | --- |\n| text | **bold** |\n\n```json\n{\"ready\": true}\n```";
+            controller = [[MLSearchViewController alloc] initWithParam:param];
+        } else {
+            controller = [[NSClassFromString(name) alloc] init];
+        }
+        XCTAssertNotNil(controller);
+        [controller loadViewIfNeeded];
+        if ([name isEqualToString:@"MLTextBenchmarkViewController"]) [controller setValue:@YES forKey:@"started"];
+        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:controller];
+        self.window.rootViewController = navigation;
+        BOOL hasDocument = ![name isEqualToString:@"MLViewController"] && ![name isEqualToString:@"MLTextBenchmarkViewController"];
+        for (NSNumber *mode in @[@(UIUserInterfaceStyleDark), @(UIUserInterfaceStyleLight), @(UIUserInterfaceStyleDark)]) {
+            UIUserInterfaceStyle style = (UIUserInterfaceStyle)mode.integerValue;
+            self.window.overrideUserInterfaceStyle = style;
+            [self waitForTheme:style controller:controller document:hasDocument];
+            UIColor *background = [controller.view.backgroundColor resolvedColorWithTraitCollection:controller.traitCollection];
+            XCTAssertEqual([self isDark:background], style == UIUserInterfaceStyleDark, @"%@ background", name);
+            NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"markline-theme-%@-%@.png", name, style == UIUserInterfaceStyleDark ? @"dark" : @"light"]];
+            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:self.window.bounds];
+            UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                [self.window drawViewHierarchyInRect:self.window.bounds afterScreenUpdates:YES];
+            }];
+            [UIImagePNGRepresentation(image) writeToFile:path atomically:YES];
+        }
+        // A covered page must also receive the current appearance when returning.
+        UIViewController *cover = [UIViewController new];
+        cover.view.backgroundColor = UIColor.systemBackgroundColor;
+        [navigation pushViewController:cover animated:NO];
+        self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+        [navigation popViewControllerAnimated:NO];
+        [self waitForTheme:UIUserInterfaceStyleLight controller:controller document:hasDocument];
+    }
+}
+- (void)testStreamingThemeSwitchPreservesAcceptedSourceAndChunkPosition {
+    self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+    MLPerformanceViewController *controller = [MLPerformanceViewController new];
+    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:controller];
+    [self waitForTheme:UIUserInterfaceStyleLight controller:controller document:YES];
+    [controller performSelector:NSSelectorFromString(@"appendNextChunk")];
+    NSPredicate *idle = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        return ![[object valueForKey:@"awaitingUpdate"] boolValue];
+    }];
+    [self waitForExpectations:@[[self expectationForPredicate:idle evaluatedWithObject:controller handler:nil]] timeout:20];
+    NSString *before = [[controller valueForKey:@"stream"] content];
+    NSUInteger index = [[controller valueForKey:@"nextChunkIndex"] unsignedIntegerValue];
+    XCTAssertGreaterThan(before.length, 0u);
+    self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [self waitForTheme:UIUserInterfaceStyleDark controller:controller document:YES];
+    [self waitForExpectations:@[[self expectationForPredicate:idle evaluatedWithObject:controller handler:nil]] timeout:20];
+    XCTAssertEqualObjects([[controller valueForKey:@"stream"] content], before);
+    XCTAssertEqual([[controller valueForKey:@"nextChunkIndex"] unsignedIntegerValue], index);
+    [controller performSelector:NSSelectorFromString(@"appendNextChunk")];
+    [self waitForExpectations:@[[self expectationForPredicate:idle evaluatedWithObject:controller handler:nil]] timeout:20];
+    NSString *after = [[controller valueForKey:@"stream"] content];
+    XCTAssertTrue([after hasPrefix:before]);
+    XCTAssertGreaterThan(after.length, before.length);
+    [self waitForTheme:UIUserInterfaceStyleDark controller:controller document:YES];
+}
+- (void)testChatThemeSwitchContinuesTheSameAnswer {
+    self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+    UIViewController *controller = [[NSClassFromString(@"MLChatViewController") alloc] init];
+    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:controller];
+    [self waitForTheme:UIUserInterfaceStyleLight controller:controller document:YES];
+    [controller performSelector:NSSelectorFromString(@"sendQuestion")];
+    id message = [controller valueForKey:@"active"];
+    XCTAssertNotNil(message);
+    [[controller valueForKey:@"timer"] invalidate];
+    [controller setValue:nil forKey:@"timer"];
+    NSPredicate *idle = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        return ![[object valueForKey:@"awaiting"] boolValue] && [[object valueForKey:@"source"] length] > 0;
+    }];
+    [self waitForExpectations:@[[self expectationForPredicate:idle evaluatedWithObject:message handler:nil]] timeout:20];
+    NSString *before = [message valueForKey:@"source"];
+    NSUInteger index = [[message valueForKey:@"nextChunk"] unsignedIntegerValue];
+    self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [self.window layoutIfNeeded];
+    [self waitForExpectations:@[[self expectationForPredicate:idle evaluatedWithObject:message handler:nil]] timeout:20];
+    XCTAssertEqual([controller valueForKey:@"active"], message);
+    XCTAssertEqualObjects([message valueForKey:@"source"], before);
+    XCTAssertEqualObjects([[message valueForKey:@"stream"] content], before);
+    XCTAssertEqual([[message valueForKey:@"nextChunk"] unsignedIntegerValue], index);
+    [controller performSelector:NSSelectorFromString(@"pump")];
+    [self waitForExpectations:@[[self expectationForPredicate:idle evaluatedWithObject:message handler:nil]] timeout:20];
+    NSString *after = [message valueForKey:@"source"];
+    XCTAssertTrue([after hasPrefix:before]);
+    XCTAssertGreaterThan(after.length, before.length);
+    MarklineDocument *document = [message valueForKey:@"document"];
+    XCTAssertTrue([self isDark:document.param.backgroundColor]);
+    [controller performSelector:NSSelectorFromString(@"stopAnswer")];
+}
+@end

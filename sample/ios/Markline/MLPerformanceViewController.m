@@ -8,6 +8,7 @@
 
 #import "MLPerformanceViewController.h"
 #import <Markline/Markline.h>
+#import "MLSampleTheme.h"
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 
@@ -197,7 +198,7 @@
             label.font = font;
             label.textAlignment = NSTextAlignmentCenter;
             label.textColor = [UIColor colorWithRed:0.08 green:0.40 blue:0.31 alpha:1.0];
-            badge.backgroundColor = [UIColor colorWithRed:0.87 green:0.96 blue:0.92 alpha:1.0];
+            badge.backgroundColor = MLSampleBadgeBackground();
             badge.layer.cornerRadius = 4.0;
             badge.layer.masksToBounds = YES;
             badge.accessibilityIdentifier = @"stream-demo-badge";
@@ -206,6 +207,7 @@
         };
         return custom;
     };
+    MLSampleApplyTheme(self.param, self.traitCollection);
     self.stream = [[MarklineStream alloc] initWithParam:self.param renderObjectReuseEnabled:self.reuseSwitch.isOn];
 
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:self.param];
@@ -274,6 +276,32 @@
     NSString *chunk = self.chunks[self.nextChunkIndex++];
     __weak typeof(self) weakSelf = self;
     [stream appendChunk:chunk completion:^(MarklineStreamUpdate *update) { [weakSelf consumeUpdate:update fromStream:stream]; }];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (!previous || ![self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous] || !self.stream) return;
+    NSString *content = self.stream.content;
+    BOOL finished = self.stream.closed;
+    [self.stream cancel];
+    MLSampleApplyTheme(self.param, self.traitCollection);
+    MarklineStream *source = [[MarklineStream alloc] initWithParam:self.param renderObjectReuseEnabled:self.reuseSwitch.isOn];
+    self.stream = source;
+    self.awaitingUpdate = YES;
+    __weak typeof(self) weakSelf = self;
+    [source replaceContent:content completion:^(MarklineStreamUpdate *update) {
+        MLPerformanceViewController *owner = weakSelf;
+        if (!owner || owner.stream != source) return;
+        if (update.published) {
+            [owner.marklineView bindDocument:update.document];
+            [owner.marklineView showAll];
+        }
+        [owner consumeUpdate:update fromStream:source];
+        if (finished) {
+            owner.awaitingUpdate = YES;
+            [source finishWithCompletion:^(MarklineStreamUpdate *final) { [weakSelf consumeUpdate:final fromStream:source]; }];
+        }
+    }];
 }
 
 - (void)reuseModeChanged:(UISwitch *)sender {

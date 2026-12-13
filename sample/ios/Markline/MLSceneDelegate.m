@@ -16,7 +16,7 @@
 
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[[MLViewController alloc] init]];
-    self.window.backgroundColor = UIColor.whiteColor;
+    self.window.backgroundColor = UIColor.systemBackgroundColor;
     [self.window makeKeyAndVisible];
 }
 

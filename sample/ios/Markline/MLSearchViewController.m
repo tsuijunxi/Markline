@@ -8,6 +8,7 @@
 
 #import "MLSearchViewController.h"
 #import <Markline/Markline.h>
+#import "MLSampleTheme.h"
 
 @interface MLSearchViewController () <UISearchBarDelegate>
 @property (nonatomic, strong) MarklineParam *sourceParam;
@@ -92,6 +93,15 @@
     [self.searchBar resignFirstResponder];
 }
 
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (previous && [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous]) {
+        ++self.buildRevision;
+        self.requestedWidth = 0;
+        [self.view setNeedsLayout];
+    }
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGFloat width = CGRectGetWidth(self.view.safeAreaLayoutGuide.layoutFrame) - 32;
@@ -103,6 +113,7 @@
     self.statusLabel.text = @"构建中";
     MarklineParam *param = [self.sourceParam copy];
     param.maxWidth = width;
+    MLSampleApplyTheme(param, self.traitCollection);
     __weak typeof(self) weakSelf = self;
     [self.worker addOperationWithBlock:^{
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
