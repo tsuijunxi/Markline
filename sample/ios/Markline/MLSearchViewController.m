@@ -10,6 +10,7 @@
 #import <Markline/Markline.h>
 
 @interface MLSearchViewController () <UISearchBarDelegate>
+@property (nonatomic, strong) MarklineParam *sourceParam;
 @property (nonatomic, strong) UISearchBar *searchBar;
 @property (nonatomic, strong) UISwitch *caseSwitch;
 @property (nonatomic, strong) UILabel *statusLabel;
@@ -24,6 +25,13 @@
 @end
 
 @implementation MLSearchViewController
+
+- (instancetype)initWithParam:(MarklineParam *)param {
+    if ((self = [super initWithNibName:nil bundle:nil])) {
+        _sourceParam = [param copy];
+    }
+    return self;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -93,10 +101,8 @@
     ++self.searchRevision;
     [self.marklineView clearSearchHighlights];
     self.statusLabel.text = @"构建中";
-    MarklineParam *param = [[MarklineParam alloc] init];
-    param.content = [self source];
+    MarklineParam *param = [self.sourceParam copy];
     param.maxWidth = width;
-    param.fontSize = 16;
     __weak typeof(self) weakSelf = self;
     [self.worker addOperationWithBlock:^{
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
@@ -173,17 +179,6 @@
             controller.statusLabel.text = [NSString stringWithFormat:@"%lu 处匹配", (unsigned long)matches.count];
         });
     }];
-}
-
-- (NSString *)source {
-    return @"# Markline 文档\n\n"
-        @"共享排版内核负责字形、换行与基线，平台负责画布和原生控件。\n\n"
-        @"阅读 **排版原理** 与 [Guide](https://example.com/source-only \"metadata-only\")。\n\n"
-        @"Guide 记录构建参数、布局结果和文档生命周期。\n\n"
-        @"## 多语言\n\nStraße 与 STRASSE；组合重音 é；中文和 العربية 123。\n\n"
-        @"## 阶段\n\n| 内容 | 参考 |\n| --- | --- |\n| 字体与换行 | Guide |\n| 片段与索引 | 排版结果 |\n\n"
-        @"## 代码\n\n```kotlin\nval title = \"Guide\"\nval paragraph = \"排版\"\n```\n\n"
-        @"文档发布后，绘制和交互使用同一版排版结果。";
 }
 
 - (void)dealloc {

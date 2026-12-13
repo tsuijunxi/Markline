@@ -31,6 +31,7 @@
     self.loadingView = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
     self.loadingView.center = CGPointMake([UIScreen mainScreen].bounds.size.width * 0.5, [UIScreen mainScreen].bounds.size.height * 0.5 - 88);
     [self.view addSubview:self.loadingView];
+    self.navigationItem.rightBarButtonItem.enabled = NO;
     [self loadData];
 }
 
@@ -54,6 +55,7 @@
         }];
         dispatch_async(dispatch_get_main_queue(), ^{
             self.dataSource = dataSource;
+            self.navigationItem.rightBarButtonItem.enabled = dataSource.count > 0;
             [self.tableView reloadData];
             [self.loadingView stopAnimating];
         });
@@ -61,7 +63,15 @@
 }
 
 - (void)showSearch {
-    [self.navigationController pushViewController:[[MLSearchViewController alloc] init] animated:YES];
+    if (self.dataSource.count == 0) return;
+    // Include every sample on this page, including rows outside the viewport.
+    NSMutableArray<NSString *> *contents = [NSMutableArray arrayWithCapacity:self.dataSource.count];
+    for (MLTableViewCellModel *model in self.dataSource) {
+        [contents addObject:model.rawString];
+    }
+    MarklineParam *param = [self.dataSource.firstObject.param copy];
+    param.content = [contents componentsJoinedByString:@"\n\n"];
+    [self.navigationController pushViewController:[[MLSearchViewController alloc] initWithParam:param] animated:YES];
 }
 
 - (void)showTableView {
