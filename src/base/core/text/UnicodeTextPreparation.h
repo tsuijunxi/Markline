@@ -24,7 +24,12 @@ enum class UnicodeScript {
     Hebrew,
     Arabic,
     Devanagari,
-    Emoji
+    Emoji,
+    Bengali,
+    Tamil,
+    Telugu,
+    Thai,
+    Malayalam
 };
 
 struct UnicodeTextSegment {

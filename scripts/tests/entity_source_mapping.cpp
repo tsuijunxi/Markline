@@ -7,6 +7,8 @@
 //
 
 #include "MarkdownParser.h"
+#include <set>
+#include "UnicodeUtil.h"
 #include "ThSyntaxNode.h"
 #include "RenderPlan.h"
 #include <cmath>
@@ -559,7 +561,68 @@ static void testTypedTableAlignment() {
     check(legacy.align == md::Align::Center, "external table attributes no longer supported");
 }
 
+void testParagraphPunctuationAcrossStyleRuns() {
+    md::ParagraphLayoutTransactionExecutor executor(nullptr);
+    md::ParagraphLayoutTransactionExecutionOptions options;
+    options.textRuntimeProvider = [](const md::InlineItem& item, const md::FontFallbackRuntimeOptions& input) {
+        md::FontFallbackRuntimeResult result;
+        result.item = item;
+        result.ready = result.bidiSourceMapReady = result.fontFallbackCommitReady = result.fontIdentityReady = true;
+        result.completeTextCoverage = true;
+        result.committedShapingTransactionCount = 1;
+        md::FontFallbackRuntimeRun run;
+        run.text = item.text;
+        run.textEnd = item.text.size(); run.sourceRange = item.sourceRange;
+        run.stableFontId = "punctuation-fixture";
+        run.font.familyName = "punctuation-fixture"; run.font.fontSize = input.shaperOptions.fontSize;
+        auto shaping = std::make_shared<md::HarfBuzzAdapterResult>();
+        shaping->shapedRun = md::FallbackTextShaper().shape(item, input.shaperOptions);
+        run.shaping = std::move(shaping); result.runs.push_back(std::move(run));
+        return result;
+    };
+    const std::vector<std::string> samples = {
+        u8"中间正文支持 **粗体**、*斜体*、列表和 `行内代码`。",
+        u8"点击**展开正文**，它会跟随卡片高度变化向下移动。",
+        u8"甲乙（**内容**），后文。甲乙【*内容*】！",
+        u8"甲乙[路线](https://example.com)，然后出发。",
+        "abcdefghijklmnopqrstuvwx.",
+        "before **abcdefghijklmnopqrstuvwx**! after",
+        u8"普通正文，标点。下一句话！最后结束？"
+    };
+    const std::set<int32_t> closing = {',', '.', '!', '?', ':', ';', ')', ']', '}', 0x3001, 0x3002, 0xff0c, 0xff01, 0xff1f, 0xff1a, 0xff1b, 0xff09, 0x3011, 0x2019, 0x201d};
+    const std::set<int32_t> opening = {'(', '[', '{', 0xff08, 0x3010, 0x2018, 0x201c};
+    for (const auto& source : samples) {
+        md::MarkdownParser parser; parser.parse(source);
+        const auto items = md::buildInlineItems(*parser.rootNode());
+        for (int width = 32; width <= 180; width += 4) {
+            md::ParagraphLayoutTransactionRequest request;
+            request.transactionId = "punctuation/" + std::to_string(width);
+            request.items = items; request.fontFamily = "punctuation-fixture";
+            request.fontSize = 10; request.lineHeight = 14; request.maxWidth = width;
+            request.allowCacheReuse = false; request.cacheResult = false;
+            const auto result = executor.execute(request, options);
+            check(result.ready(), "punctuation fixture did not publish");
+            std::string all;
+            for (const auto& line : result.paragraphFrame.lines) {
+                std::string text;
+                for (const auto& frame : line.children) text += frame.item.text;
+                all += text;
+                const auto points = md::decodeUtf8(text);
+                size_t first = 0, end = points.size();
+                while (first < end && (points[first].value == ' ' || points[first].value == '\t')) ++first;
+                while (end > first && (points[end - 1].value == ' ' || points[end - 1].value == '\t')) --end;
+                if (first == end) continue;
+                check(!closing.count(points[first].value), "prohibited line start at width " + std::to_string(width) + ": " + text);
+                check(!opening.count(points[end - 1].value), "prohibited line end at width " + std::to_string(width) + ": " + text);
+            }
+            check(all == parser.getRawContent(), "punctuation wrapping lost or changed visible text");
+        }
+    }
+    std::cout << "paragraph-wide punctuation: inline code, emphasis, links and emergency word wrapping passed\n";
+}
+
 int main() {
+    testParagraphPunctuationAcrossStyleRuns();
     testCustomContentMeasurement();
     testNumericGlyphVersionContract();
     testTypedTableAlignment();

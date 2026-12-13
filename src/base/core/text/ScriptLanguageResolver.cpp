@@ -25,6 +25,11 @@ std::string ScriptLanguageResolver::languageFor(UnicodeScript script, const Scri
         case UnicodeScript::Arabic: return options.arabicLanguage.empty() ? options.defaultLanguage : options.arabicLanguage;
         case UnicodeScript::Hebrew: return options.hebrewLanguage.empty() ? options.defaultLanguage : options.hebrewLanguage;
         case UnicodeScript::Devanagari: return options.devanagariLanguage.empty() ? options.defaultLanguage : options.devanagariLanguage;
+        case UnicodeScript::Bengali: return "bn";
+        case UnicodeScript::Tamil: return "ta";
+        case UnicodeScript::Telugu: return "te";
+        case UnicodeScript::Thai: return "th";
+        case UnicodeScript::Malayalam: return "ml";
         case UnicodeScript::Emoji: return options.emojiLanguage.empty() ? options.defaultLanguage : options.emojiLanguage;
         case UnicodeScript::Common:
         case UnicodeScript::Unknown:
@@ -62,11 +67,17 @@ std::vector<ScriptLanguageRun> ScriptLanguageResolver::resolveRuns(const InlineI
     size_t currentStart = prepared.segments.front().textStart;
     for (const auto& segment : prepared.segments) {
         UnicodeScript nextScript = segment.script;
-        if (options.keepCommonWithPreviousScript && isNeutralScript(nextScript) && !runs.empty()) {
-            nextScript = currentScript;
-        }
-        if (options.keepCommonWithPreviousScript && isNeutralScript(nextScript) && !isNeutralScript(currentScript)) {
-            nextScript = currentScript;
+        if (options.keepCommonWithPreviousScript && isNeutralScript(nextScript) &&
+            (!runs.empty() || !isNeutralScript(currentScript))) {
+            const int32_t scalar = segment.codePoint;
+            const bool emojiControl = scalar == 0x200C || scalar == 0x200D ||
+                (scalar >= 0xFE00 && scalar <= 0xFE0F) ||
+                (scalar >= 0xE0100 && scalar <= 0xE01EF) ||
+                (scalar >= 0xE0020 && scalar <= 0xE007F);
+            // Keep emoji controls with the base, but use text fonts for following
+            // spaces/punctuation; color fonts can give spaces a full emoji advance.
+            nextScript = currentScript == UnicodeScript::Emoji && !emojiControl
+                ? UnicodeScript::Common : currentScript;
         }
         if (nextScript != currentScript) {
             appendRun(runs, currentScript, currentStart, segment.textStart, item, options);

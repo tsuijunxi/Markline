@@ -380,10 +380,40 @@ void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClu
     paragraph.lines.push_back(std::move(line));
 }
 
+// Emergency wrapping may split a long word, but must retain grapheme safety
+// and the Unicode punctuation rules at either side. Ideographs isolate those
+// edge rules from the unbreakable word itself; this runs only on the emergency path.
+bool emergencyBoundaryAllowed(const TransactionClusterUnit& left, const TransactionClusterUnit& right) {
+    const auto& a = left.item.text;
+    const auto& b = right.item.text;
+    if (!a.empty() && !b.empty() && !LineBreakResolver::isClusterSafeOffset(a + b, a.size())) return false;
+    const std::string ideograph = "\xE4\xB8\xAD";
+    const auto allowed = [](const std::string& text, size_t offset) {
+        const auto breaks = LineBreakResolver::collectClusterSafe(text);
+        return std::any_of(breaks.begin(), breaks.end(), [offset](const BreakOpportunity& point) {
+            return point.offset == offset && point.strength != BreakStrength::None;
+        });
+    };
+    return (a.empty() || allowed(a + ideograph, a.size())) &&
+           (b.empty() || allowed(ideograph + b, ideograph.size()));
+}
+
 ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector<FontFallbackRuntimeResult>>& runtimeOwner, const std::vector<InlineItem>& requestItems, const ParagraphBidiContext& bidiContext, double maxWidth, double lineHeight, Align align, bool wrapLines, double tabWidth, bool useUnicodeLineBreaks, bool emergencyBreakLongRuns) {
     ParagraphFrame paragraph;
     paragraph.bidiParagraph = bidiContext.bidi.paragraph;
     const auto& runtimes = *runtimeOwner;
+    // Style/font runs do not create line-break boundaries. Resolve against the
+    // complete visible paragraph, then map its UTF-8 offsets back to shaped clusters.
+    const auto paragraphBreaks = wrapLines && useUnicodeLineBreaks
+        ? LineBreakResolver::collectClusterSafe(bidiContext.text) : std::vector<BreakOpportunity>();
+    const auto applyBreak = [&](TransactionClusterUnit& unit, size_t paragraphOffset) {
+        const auto first = std::lower_bound(paragraphBreaks.begin(), paragraphBreaks.end(), paragraphOffset,
+            [](const BreakOpportunity& point, size_t offset) { return point.offset < offset; });
+        for (auto point = first; point != paragraphBreaks.end() && point->offset == paragraphOffset; ++point) {
+            unit.allowBreakAfter = unit.allowBreakAfter || point->strength == BreakStrength::Allow;
+            unit.mustBreakAfter = unit.mustBreakAfter || point->strength == BreakStrength::Must;
+        }
+    };
 
     std::vector<TransactionClusterUnit> logicalUnits;
     size_t unitCapacity = requestItems.size();
@@ -406,21 +436,19 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
             unit.attachmentDepth = sourceItem.depth;
             unit.logicalStart = sourceItem.sourceRange.isValid() ? static_cast<size_t>(sourceItem.sourceRange.start) : sequentialOffset;
             unit.logicalEnd = sourceItem.sourceRange.isValid() ? static_cast<size_t>(sourceItem.sourceRange.end) : sequentialOffset + 1;
-            unit.allowBreakAfter = sourceItem.isAttachment() || sourceItem.type == InlineItemType::SoftBreak || sourceItem.type == InlineItemType::Glue;
+            unit.allowBreakAfter = !useUnicodeLineBreaks && (sourceItem.isAttachment() || sourceItem.type == InlineItemType::SoftBreak || sourceItem.type == InlineItemType::Glue);
             // Match Markline's existing SpecNode rendering semantics: source line
             // breaks remain visible instead of becoming zero-width joins.
             unit.mustBreakAfter = sourceItem.type == InlineItemType::HardBreak || sourceItem.type == InlineItemType::SoftBreak;
             unit.paragraphTextStart = itemSpan.start;
             unit.paragraphTextEnd = itemSpan.end;
+            applyBreak(unit, itemSpan.end);
             sequentialOffset = unit.logicalEnd;
             continue;
         }
         if (runtimeIndex >= runtimes.size()) break;
         const size_t currentRuntimeIndex = runtimeIndex++;
         const auto& runtime = runtimes[currentRuntimeIndex];
-        // The resolver already returns offsets in order; retain that flat result.
-        const auto breaks = wrapLines && useUnicodeLineBreaks
-            ? LineBreakResolver::collectClusterSafe(runtime.item.text) : std::vector<BreakOpportunity>();
         for (size_t runIndex = 0; runIndex < runtime.runs.size(); ++runIndex) {
             const auto& run = runtime.runs[runIndex];
             InlineItem shapedItem = sourceItem.sliceText(run.textStart, run.textEnd);
@@ -440,12 +468,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
                 unit.paragraphTextStart = itemSpan.start + localStart;
                 unit.paragraphTextEnd = std::min(itemSpan.end, itemSpan.start + localEnd);
                 unit.mustBreakAfter = isCharacter(clusterItem.text, '\n');
-                auto boundary = std::lower_bound(breaks.begin(), breaks.end(), localEnd,
-                    [](const BreakOpportunity& opportunity, size_t offset) { return opportunity.offset < offset; });
-                for (; boundary != breaks.end() && boundary->offset == localEnd; ++boundary) {
-                    unit.allowBreakAfter = unit.allowBreakAfter || boundary->strength == BreakStrength::Allow;
-                    unit.mustBreakAfter = unit.mustBreakAfter || boundary->strength == BreakStrength::Must;
-                }
+                applyBreak(unit, unit.paragraphTextEnd);
                 unit.item = std::move(clusterItem);
             };
             // Alias immutable runtime storage, not the transaction (which owns its frames).
@@ -519,12 +542,13 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
                 lineUnits.erase(lineUnits.begin(), lineUnits.begin() + breakCount);
                 updateLineBreakState(lineUnits, lineWidth, lastBreakCount, tabWidth);
             } else if (emergencyBreakLongRuns) {
-                auto* overflow = lineUnits.back();
-                lineUnits.pop_back();
-                appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines);
-                lineUnits.clear();
-                lineUnits.push_back(overflow);
-                updateLineBreakState(lineUnits, lineWidth, lastBreakCount, tabWidth);
+                size_t emergencyCount = lineUnits.size() - 1;
+                while (emergencyCount > 0 && !emergencyBoundaryAllowed(*lineUnits[emergencyCount - 1], *lineUnits[emergencyCount])) --emergencyCount;
+                if (emergencyCount > 0) {
+                    appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines, emergencyCount);
+                    lineUnits.erase(lineUnits.begin(), lineUnits.begin() + emergencyCount);
+                    updateLineBreakState(lineUnits, lineWidth, lastBreakCount, tabWidth);
+                }
             }
         }
         if (mustBreakAfter) {
