@@ -60,12 +60,12 @@ FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(const Inline
         run.font.familyName = std::move(source.font.request.familyName);
         run.font.fontStyle = source.font.request.fontStyle;
         run.font.fontSize = source.font.request.fontSize;
-        run.stableFontId = std::move(source.font.stableFontId);
         run.font.role = source.script == UnicodeScript::Emoji ? FontFallbackRole::Emoji : FontFallbackRole::Fallback;
         run.script = source.script;
         run.direction = source.direction;
         run.embeddingLevel = source.embeddingLevel;
         HarfBuzzAdapterResult shaping;
+        shaping.retainedFont.cacheKey = std::move(source.font.stableFontId);
         const bool committed = source.shaping.ready();
         shaping.shapedRun = std::move(source.shaping.shapedRun);
         shaping.backend = HarfBuzzAdapterBackend::RealHarfBuzz;
@@ -86,7 +86,7 @@ FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(const Inline
         result.runs.push_back(std::move(run));
     }
     result.fontIdentityReady = !result.runs.empty() && std::all_of(result.runs.begin(), result.runs.end(), [](const FontFallbackRuntimeRun& run) {
-            return !run.stableFontId.empty() && run.sourceRange.isValid() && !run.font.familyName.empty();
+            return !run.stableFontId().empty() && run.sourceRange.isValid() && !run.font.familyName.empty();
         });
     result.fontFallbackCommitReady = result.completeTextCoverage && result.fontIdentityReady;
     if (!result.completeTextCoverage) {

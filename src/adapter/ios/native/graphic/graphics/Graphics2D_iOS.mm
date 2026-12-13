@@ -154,7 +154,7 @@ GlyphPaintResult Graphics2D_iOS::drawGlyphRun(const GlyphRunPaintRequest& reques
     if (!fontResolver_) return result;
 
     const GlyphRunPaintContract& contract = *request.run;
-    ResolvedGlyphFont resolved = fontResolver_(request.stableFontId, contract.fontSize, request.fontGeneration);
+    ResolvedGlyphFont resolved = fontResolver_(request.stableFontId, contract.textPaint.fontSize, request.fontGeneration);
     if (!resolved.font) return result;
     if (resolved.stableFontId != request.stableFontId || resolved.fontGeneration != request.fontGeneration || (!_context && mode == PaintMode::Draw)) {
         CFRelease(resolved.font);

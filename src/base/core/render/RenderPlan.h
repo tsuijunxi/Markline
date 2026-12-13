@@ -43,55 +43,48 @@ enum class FrameRenderCommandType {
     Skip
 };
 
-struct FrameRenderPayload {
+struct FrameRenderPayload : FrameTextPaintStorage {
+    // Keep naturally aligned storage together; byte flags occupy the tail without packing.
     FrameRect rect = {0, 0, 0, 0};
     FrameRect visibleRect = {0, 0, 0, 0};
     double baseline = 0;
-    std::string text;
-    RenderSemantic semantic = RenderSemantic::None;
-    CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
-#if defined(DEBUG) && DEBUG
-    std::string styleToken;
-#endif
-    std::string fontName;
-    double fontSize = 0.0;
-    int fontStyle = 0;
-    bool inlineCodePaddingResolved = false;
-    bool inlineCodeLeadingPadding = false;
-    bool inlineCodeTrailingPadding = false;
-    std::vector<FrameRenderTextRun> textRuns;
-    // Resolved cross-platform paint color. Platform backends only materialize it.
-    uint32_t foregroundRGBA = 0;
-    bool hasForegroundColor = false;
-    uint32_t backgroundRGBA = 0;
-    bool hasBackgroundColor = false;
+    // Resolved table geometry consumed by RenderPlanPainter.
+    double borderWidth = 0.0;
+    // Offset from immutable retained glyph coordinates into this plan's space.
+    double glyphOffsetX = 0.0;
+    double glyphOffsetY = 0.0;
+
     std::shared_ptr<Color> foregroundColor;
     std::shared_ptr<Color> backgroundColor;
     // Only image/custom-view commands own sizing data; plan copies share it.
     std::shared_ptr<const ResourceSizingRequest> resourceSizing;
-    bool clippedByViewport = false;
-    // Resolved table geometry and paint values consumed by RenderPlanPainter.
-    FrameRect contentRect = {0, 0, 0, 0};
-    double borderWidth = 0.0;
-    bool hasTablePaintPayload = false;
-    uint32_t tableBackgroundRGBA = 0;
-    uint32_t tableBorderRGBA = 0;
     std::shared_ptr<Color> tableBorderColor;
-    // Offset from immutable retained glyph coordinates into this plan's space.
-    double glyphOffsetX = 0.0;
-    double glyphOffsetY = 0.0;
-    uint32_t glyphSchemaVersion = 0;
-    std::string stableFontId;
-    uint64_t fontGeneration = 0;
-    uint64_t providerRolloverGeneration = 0;
-    uint64_t providerRolloverSequence = 0;
-    bool containsColorGlyphs = false;
     std::shared_ptr<const GlyphRunPaintContract> retainedGlyphRun;
     std::shared_ptr<View> platformView;
+
+    RenderSemantic semantic = RenderSemantic::None;
+    CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
+    // Resolved cross-platform paint colors. Platform backends only materialize them.
+    uint32_t foregroundRGBA = 0;
+    uint32_t backgroundRGBA = 0;
+    uint32_t tableBackgroundRGBA = 0;
+    uint32_t tableBorderRGBA = 0;
+
+    bool inlineCodePaddingResolved = false;
+    bool inlineCodeLeadingPadding = false;
+    bool inlineCodeTrailingPadding = false;
+    bool hasForegroundColor = false;
+    bool hasBackgroundColor = false;
+    bool clippedByViewport = false;
+    bool hasTablePaintPayload = false;
 
     bool hasTextPayload() const;
     bool hasResourcePayload() const;
     bool hasRetainedGlyphPayload() const;
+
+#if defined(DEBUG) && DEBUG
+    std::string styleToken;
+#endif
 };
 
 struct FrameRenderCommand {

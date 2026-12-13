@@ -36,8 +36,8 @@ bool hasCombiningMark(const std::string& text) {
 
 bool isSelectable(const FrameRenderItem& item) {
     return (item.type == FrameTypeText || item.type == FrameTypeInline) && item.semantic != RenderSemantic::CodeLineNumber && item.semantic != RenderSemantic::ListMarker &&
-           !item.text.empty() && item.sourceRange.isValid() && item.rect.height > 0.0 &&
-           (item.rect.width > 0.0 || (item.retainedGlyphRun && hasCombiningMark(item.text)));
+           !item.textData().text.empty() && item.sourceRange.isValid() && item.rect.height > 0.0 &&
+           (item.rect.width > 0.0 || (item.retainedGlyphRun && hasCombiningMark(item.textData().text)));
 }
 
 double displayWeight(const std::string& text) {
@@ -91,10 +91,10 @@ bool appendRetainedClusterUnits(const FrameRenderItem& item, int structuralBound
     if (!run || run->clusters.empty() || run->glyphs.empty()) return false;
 
     for (const GlyphPaintCluster& cluster : run->clusters) {
-        if (cluster.utf8Start >= run->text.size() || cluster.utf8End <= cluster.utf8Start) continue;
-        const size_t textEnd = std::min(cluster.utf8End, run->text.size());
-        const size_t glyphEnd = std::min(cluster.glyphEnd, run->glyphs.size());
-        const size_t glyphStart = std::min(cluster.glyphStart, glyphEnd);
+        if (cluster.utf8Start >= run->textPaint.text.size() || cluster.utf8End <= cluster.utf8Start) continue;
+        const size_t textEnd = std::min<size_t>(cluster.utf8End, run->textPaint.text.size());
+        const size_t glyphEnd = std::min<size_t>(cluster.glyphEnd, run->glyphs.size());
+        const size_t glyphStart = std::min<size_t>(cluster.glyphStart, glyphEnd);
         if (glyphStart >= glyphEnd) continue;
 
         double left = std::numeric_limits<double>::max();
@@ -112,7 +112,7 @@ bool appendRetainedClusterUnits(const FrameRenderItem& item, int structuralBound
         }
         if (!sourceRange.isValid()) continue;
 
-        const std::string text = run->text.substr(cluster.utf8Start, textEnd - cluster.utf8Start);
+        const std::string text = run->textPaint.text.substr(cluster.utf8Start, textEnd - cluster.utf8Start);
         const bool mappedSource = sourceRange.end - sourceRange.start != static_cast<int>(text.size());
         const bool zeroAdvanceMark = right - left <= 0.01 && hasCombiningMark(text);
         if (right - left <= 0.01 && !zeroAdvanceMark) continue;
@@ -143,13 +143,13 @@ void appendFragmentUnits(const FrameRenderItem& item, int structuralBoundaryId, 
     if (appendRetainedClusterUnits(item, structuralBoundaryId, units)) return;
 
     const int rangeLength = item.sourceRange.end - item.sourceRange.start;
-    const std::vector<std::pair<size_t, size_t>> ranges = graphemeRanges(item.text);
-    const bool canSplit = ranges.size() > 1 && rangeLength == static_cast<int>(item.text.size());
+    const std::vector<std::pair<size_t, size_t>> ranges = graphemeRanges(item.textData().text);
+    const bool canSplit = ranges.size() > 1 && rangeLength == static_cast<int>(item.textData().text.size());
     if (!canSplit) {
         TextGeometryUnit unit;
         unit.rect = item.rect;
         unit.sourceRange = item.sourceRange;
-        unit.text = item.text;
+        unit.text = item.textData().text;
         unit.blockContainerId = item.blockContainerId;
         unit.baseline = item.baseline;
         unit.lineIndex = item.lineIndex;
@@ -166,7 +166,7 @@ void appendFragmentUnits(const FrameRenderItem& item, int structuralBoundaryId, 
     std::vector<double> weights;
     weights.reserve(ranges.size());
     for (const auto& range : ranges) {
-        const double weight = displayWeight(item.text.substr(range.first, range.second - range.first));
+        const double weight = displayWeight(item.textData().text.substr(range.first, range.second - range.first));
         weights.push_back(weight);
         totalWeight += weight;
     }
@@ -182,7 +182,7 @@ void appendFragmentUnits(const FrameRenderItem& item, int structuralBoundaryId, 
         TextGeometryUnit unit;
         unit.rect = {unitX, item.rect.y, width, item.rect.height};
         unit.sourceRange = sourceRange;
-        unit.text = item.text.substr(range.first, range.second - range.first);
+        unit.text = item.textData().text.substr(range.first, range.second - range.first);
         unit.blockContainerId = item.blockContainerId;
         unit.baseline = item.baseline;
         unit.lineIndex = item.lineIndex;

@@ -46,6 +46,7 @@ Dir.mktmpdir("markline-core-boundaries-") do |directory|
     src/base/core/layout/ResourceSizing.cpp
     src/base/core/layout/ResourceSizeRegistry.cpp
     src/base/core/layout/InlineItem.cpp
+    src/base/core/render/GlyphRunPaint.cpp
     src/base/core/text/TextShaper.cpp
     src/base/core/text/UnicodePositionMap.cpp
     src/base/core/text/UnicodeTextPreparation.cpp

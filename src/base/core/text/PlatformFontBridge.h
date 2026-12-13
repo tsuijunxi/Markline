@@ -46,7 +46,9 @@ struct PlatformFontCoverageResult {
     // present, shaping and painting must use this family instead of the
     // originally requested alias (for example, SystemFallback).
     std::string resolvedFamilyName;
+#if defined(DEBUG) && DEBUG
     std::string diagnostic;
+#endif
 };
 
 struct PlatformProviderMetadata {

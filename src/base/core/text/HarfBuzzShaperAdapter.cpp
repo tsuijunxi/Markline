@@ -20,17 +20,17 @@ HarfBuzzAdapterResult HarfBuzzShaperAdapter::shape(const std::string& text, cons
     const HarfBuzzFontProvider& fontProvider, const HarfBuzzAdapterOptions& adapterOptions) {
     HarfBuzzAdapterResult result;
     HarfBuzzFontBlob blob = fontProvider ? fontProvider(fontRequest) : HarfBuzzFontBlob();
-    result.fontHandle = HarfBuzzFontHandle::prepare(fontRequest, std::move(blob), adapterOptions.lifecycleOptions);
+    auto fontHandle = HarfBuzzFontHandle::prepare(fontRequest, std::move(blob), adapterOptions.lifecycleOptions);
     result.requestedSourceRange = adapterOptions.sourceRange;
-    const auto& family = result.fontHandle.request.familyName.empty() ? shaperOptions.fontName : result.fontHandle.request.familyName;
-    const bool requestReady = !text.empty() && !family.empty() && result.fontHandle.blob.isValid();
+    const auto& family = fontHandle.request.familyName.empty() ? shaperOptions.fontName : fontHandle.request.familyName;
+    const bool requestReady = !text.empty() && !family.empty() && fontHandle.blob.isValid();
 
-    result.attemptedRealShaper = result.fontHandle.valid() && requestReady;
+    result.attemptedRealShaper = fontHandle.valid() && requestReady;
     if (result.attemptedRealShaper) {
         TextShaperOptions resolvedOptions = shaperOptions;
-        resolvedOptions.horizontalAdvances = result.fontHandle.blob.horizontalAdvances;
+        resolvedOptions.horizontalAdvances = fontHandle.blob.horizontalAdvances;
         // The handle carries instance axes/policy even without a cached face.
-        result.shapedRun = HarfBuzzTextShaper::shapeFontFace(text, result.fontHandle,
+        result.shapedRun = HarfBuzzTextShaper::shapeFontFace(text, fontHandle,
             resolvedOptions, adapterOptions.script, adapterOptions.sourceRange);
         result.usedRealShaper = !result.shapedRun.empty();
     }
@@ -51,7 +51,7 @@ HarfBuzzAdapterResult HarfBuzzShaperAdapter::shape(const std::string& text, cons
     if (result.usedRealShaper) {
         result.diagnostic = "real harfbuzz shaper used";
     } else if (result.usedFallback) {
-        if (!result.fontHandle.valid()) {
+        if (!fontHandle.valid()) {
             result.diagnostic = "font handle unavailable; fallback shaper used";
         } else if (!requestReady) {
             result.diagnostic = "shaping request incomplete; fallback shaper used";
@@ -63,6 +63,7 @@ HarfBuzzAdapterResult HarfBuzzShaperAdapter::shape(const std::string& text, cons
     }
 #endif
 
+    result.retainedFont = HarfBuzzRetainedFont::retain(std::move(fontHandle));
     return result;
 }
 

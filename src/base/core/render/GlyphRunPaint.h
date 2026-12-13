@@ -15,6 +15,7 @@
 #define GlyphRunPaint_h
 
 #include "TextShaper.h"
+#include "RenderTypes.h"
 
 #include <cstdint>
 #include <memory>
@@ -25,30 +26,34 @@ namespace md {
 
 struct InlineFrameItem;
 
+// Absolute paint positions already include both shaping advances. Retain the
+// horizontal advance for selection bounds; no per-glyph vertical advance is needed.
 struct GlyphPaintSpan {
     uint32_t glyphId = 0;
     double x = 0.0;
     double y = 0.0;
     double xAdvance = 0.0;
-    double yAdvance = 0.0;
     SourceRange sourceRange;
 };
 
 // Paint and selection consume UTF-8/glyph ranges. Full platform-coordinate
 // mappings remain available through ShapedTextRun::writeClusterMappings.
 struct GlyphPaintCluster {
-    size_t utf8Start = 0;
-    size_t utf8End = 0;
-    size_t glyphStart = 0;
-    size_t glyphEnd = 0;
+    uint32_t utf8Start = 0;
+    uint32_t utf8End = 0;
+    uint32_t glyphStart = 0;
+    uint32_t glyphEnd = 0;
     SourceRange sourceRange;
+
+    GlyphPaintCluster() = default;
+    GlyphPaintCluster(size_t start, size_t end, size_t firstGlyph, size_t lastGlyph, SourceRange source = {})
+        : utf8Start(checkedClusterIndex(start)), utf8End(checkedClusterIndex(end)),
+          glyphStart(checkedClusterIndex(firstGlyph)), glyphEnd(checkedClusterIndex(lastGlyph)), sourceRange(source) {}
 };
 
 struct GlyphRunPaintContract {
-    std::string text;
-    std::string fontName;
-    int fontStyle = 0;
-    int fontSize = 10;
+    FrameTextPaintData textPaint;
+    GlyphRunPaintContract() { textPaint.fontSize = 10.0; }
     TextDirection direction = TextDirection::LeftToRight;
     double originX = 0.0;
     double baselineY = 0.0;

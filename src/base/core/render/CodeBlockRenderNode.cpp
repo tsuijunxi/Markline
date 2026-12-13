@@ -188,14 +188,15 @@ FrameRenderItem CodeBlockRenderNode::makeLineNumberItem(size_t lineIndex, size_t
                  std::min(line.rect().height, RenderNodeLayoutSupport::lineHeight(context))};
     item.baseline = line.rect().y + line.baseline();
     item.lineIndex = static_cast<int>(lineIndex);
-    item.text = std::move(number);
+    auto& textPaint = item.editTextData();
+    textPaint.text = std::move(number);
 #if defined(DEBUG) && DEBUG
     item.styleToken = "code.block.line-number";
 #endif
     item.semantic = RenderSemantic::CodeLineNumber;
-    item.fontName = context.fontName;
-    item.fontSize = context.fontSize;
-    item.fontStyle = Font::PLAIN;
+    textPaint.fontName = context.fontName;
+    textPaint.fontSize = context.fontSize;
+    textPaint.fontStyle = Font::PLAIN;
     item.foregroundRGBA = style.codeLineNumberRGBA;
     item.hasForegroundColor = true;
     item.sourceRange = sourceRange_;

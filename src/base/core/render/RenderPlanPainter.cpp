@@ -66,27 +66,27 @@ RenderPlanTextPaint RenderPlanPainter::resolveTextPaint( const FrameRenderComman
     const bool inlineCode = payload.semantic == RenderSemantic::InlineCode;
 
     RenderPlanTextPaint paint;
-    paint.text = code ? CodeTextLayout::expandTabs(payload.text) : payload.text;
+    paint.text = code ? CodeTextLayout::expandTabs(payload.textData().text) : payload.textData().text;
     paint.rect = payload.rect;
     paint.visibleRect = payload.visibleRect;
     paint.baseline = payload.baseline;
-    paint.fontName = payload.fontName.empty() ? ((code && !inlineCode) ? "monospace" : plan_.fontName) : payload.fontName;
+    paint.fontName = payload.textData().fontName.empty() ? ((code && !inlineCode) ? "monospace" : plan_.fontName) : payload.textData().fontName;
     if (paint.fontName.empty()) paint.fontName = "Serif";
-    paint.fontSize = std::max(1, static_cast<int>(std::lround(payload.fontSize > 0.0 ? payload.fontSize : plan_.fontSize)));
-    paint.fontStyle = (code && !inlineCode) ? Font::PLAIN : (payload.fontStyle != 0 ? payload.fontStyle : Font::PLAIN);
+    paint.fontSize = std::max(1, static_cast<int>(std::lround(payload.textData().fontSize > 0.0 ? payload.textData().fontSize : plan_.fontSize)));
+    paint.fontStyle = (code && !inlineCode) ? Font::PLAIN : (payload.textData().fontStyle != 0 ? payload.textData().fontStyle : Font::PLAIN);
     paint.clipped = payload.clippedByViewport;
     paint.leadingPadding = inlineCode && (!payload.inlineCodePaddingResolved || payload.inlineCodeLeadingPadding) ? kInlineCodeHorizontalPadding : 0.0;
 
-    if (payload.textRuns.empty()) return paint;
+    if (payload.textData().textRuns.empty()) return paint;
 
     const UnicodePositionMap positionMap = UnicodePositionMap::build(paint.text);
-    paint.spans.reserve(payload.textRuns.size());
-    for (const FrameRenderTextRun& run : payload.textRuns) {
-        const size_t sourceStart = std::min(run.startByte, payload.text.size());
-        const size_t sourceEnd = std::min(run.endByte, payload.text.size());
+    paint.spans.reserve(payload.textData().textRuns.size());
+    for (const FrameRenderTextRun& run : payload.textData().textRuns) {
+        const size_t sourceStart = std::min(run.startByte, payload.textData().text.size());
+        const size_t sourceEnd = std::min(run.endByte, payload.textData().text.size());
         if (sourceEnd <= sourceStart) continue;
-        const size_t renderedStart = code ? CodeTextLayout::expandTabs(payload.text.substr(0, sourceStart)).size() : sourceStart;
-        const size_t renderedEnd = code ? CodeTextLayout::expandTabs(payload.text.substr(0, sourceEnd)).size() : sourceEnd;
+        const size_t renderedStart = code ? CodeTextLayout::expandTabs(payload.textData().text.substr(0, sourceStart)).size() : sourceStart;
+        const size_t renderedEnd = code ? CodeTextLayout::expandTabs(payload.textData().text.substr(0, sourceEnd)).size() : sourceEnd;
         const PlatformTextRange range = positionMap.platformRangeForUtf8({static_cast<int>(renderedStart), static_cast<int>(renderedEnd)});
         if (!range.exact) continue;
         TextSpan span;
@@ -102,11 +102,11 @@ RenderPlanTextPaint RenderPlanPainter::resolveTextPaint( const FrameRenderComman
 GlyphRunPaintRequest RenderPlanPainter::resolveGlyphPaint(const FrameRenderPayload& payload) const {
     GlyphRunPaintRequest request;
     request.run = payload.retainedGlyphRun;
-    request.stableFontId = payload.stableFontId;
-    request.fontGeneration = payload.fontGeneration;
-    request.providerRolloverGeneration = payload.providerRolloverGeneration;
-    request.providerRolloverSequence = payload.providerRolloverSequence;
-    request.containsColorGlyphs = payload.containsColorGlyphs;
+    request.stableFontId = payload.textData().stableFontId;
+    request.fontGeneration = payload.textData().fontGeneration;
+    request.providerRolloverGeneration = payload.textData().providerRolloverGeneration;
+    request.providerRolloverSequence = payload.textData().providerRolloverSequence;
+    request.containsColorGlyphs = payload.textData().containsColorGlyphs;
     request.originX = originX_ + payload.glyphOffsetX;
     request.originY = originY_ + payload.glyphOffsetY;
     return request;

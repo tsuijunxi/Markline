@@ -538,11 +538,11 @@ static void testNumericGlyphVersionContract() {
     glyphs->glyphs.resize(1);
     md::FrameRenderPayload payload;
     payload.retainedGlyphRun = glyphs;
-    payload.fontGeneration = 1;
+    payload.editTextData().fontGeneration = 1;
     check(!payload.hasRetainedGlyphPayload(), "unversioned glyph payload was accepted");
-    payload.glyphSchemaVersion = md::kGlyphPaintSchemaVersion;
+    payload.editTextData().glyphSchemaVersion = md::kGlyphPaintSchemaVersion;
     check(payload.hasRetainedGlyphPayload(), "current glyph version was rejected");
-    payload.glyphSchemaVersion = md::kGlyphPaintSchemaVersion + 1;
+    payload.editTextData().glyphSchemaVersion = md::kGlyphPaintSchemaVersion + 1;
     check(!payload.hasRetainedGlyphPayload(), "unknown glyph version was accepted");
 }
 
@@ -597,9 +597,10 @@ void testParagraphPunctuationAcrossStyleRuns() {
         result.committedShapingTransactionCount = 1;
         md::FontFallbackRuntimeRun run;
         run.textEnd = item.text.size(); run.sourceRange = item.sourceRange;
-        run.stableFontId = "punctuation-fixture";
+
         run.font.familyName = "punctuation-fixture"; run.font.fontSize = input.shaperOptions.fontSize;
         auto shaping = std::make_shared<md::HarfBuzzAdapterResult>();
+        shaping->retainedFont.cacheKey = "punctuation-fixture";
         shaping->shapedRun = md::FallbackTextShaper().shape(item, input.shaperOptions);
         run.shaping = std::move(shaping); result.runs.push_back(std::move(run));
         return result;
@@ -629,7 +630,7 @@ void testParagraphPunctuationAcrossStyleRuns() {
             std::string all;
             for (const auto& line : result.paragraphFrame.lines) {
                 std::string text;
-                for (const auto& frame : line.children) text += frame.item.text;
+                for (const auto& frame : line.children) { const auto slice = frame.item.text(); text.append(slice.data(), slice.size()); }
                 all += text;
                 const auto points = md::decodeUtf8(text);
                 size_t first = 0, end = points.size();
@@ -646,8 +647,10 @@ void testParagraphPunctuationAcrossStyleRuns() {
 }
 
 void testCopyPathOwnership();
+void testInlineFrameGeometry();
 
 int main() {
+    testInlineFrameGeometry();
     testCopyPathOwnership();
     testParagraphPunctuationAcrossStyleRuns();
     {

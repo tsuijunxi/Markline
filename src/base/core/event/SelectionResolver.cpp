@@ -298,7 +298,7 @@ TextSummary SelectionResolver::summarize(const RenderSnapshot& layout, const std
     for (const auto& item : layout.fragments()) {
         if (item.isContainerChrome) continue;
         const bool attachment = item.type == FrameTypeCustomView;
-        const bool blankCode = (item.type == FrameTypeLine || (item.type == FrameTypeText && item.text.empty())) && isCodeSemantic(item.semantic);
+        const bool blankCode = (item.type == FrameTypeLine || (item.type == FrameTypeText && item.textData().text.empty())) && isCodeSemantic(item.semantic);
         if ((!isSelectable(item) && !attachment && !blankCode) || item.rect.height <= 0.0) continue;
         rows.push_back({item.rect.y, item.rect.y + item.rect.height});
     }
@@ -327,7 +327,7 @@ TextSummary SelectionResolver::summarize(const RenderSnapshot& layout, const std
     auto units = collectUnits(layout, summary.contentHeight);
     for (const auto& item : layout.fragments()) {
         if (item.type != FrameTypeCustomView || item.rect.y + item.rect.height > summary.contentHeight + 0.01 || item.rect.width <= 0 || !item.sourceRange.isValid()) continue;
-        const auto& label = item.accessibilityLabel.empty() ? item.text : item.accessibilityLabel;
+        const auto& label = item.accessibilityLabel.empty() ? item.textData().text : item.accessibilityLabel;
         if (label.empty()) continue;
         TextGeometryUnit unit;
         unit.text = label;

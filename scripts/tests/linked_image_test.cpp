@@ -170,7 +170,7 @@ void testLinkedImages() {
     }
     md::FrameRenderItem text;
     text.type = md::FrameTypeText;
-    text.text = "plain text";
+    text.editTextData().text = "plain text";
     const auto plain = md::RenderCommandFactory::commandFor(text);
     require(!plain.payload.resourceSizing && !plain.payload.hasResourcePayload(), "text retained image sizing data");
     std::cout << "linked image: 7 parser/layout/hitTest/accessibility/resource cases and 2 blocked-source fallbacks passed\n";

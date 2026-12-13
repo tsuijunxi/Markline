@@ -29,20 +29,29 @@ bool GlyphRunPaintContract::requiresPlatformTextFallback() const {
 
 void GlyphRunPaintContract::append(const GlyphRunPaintContract& next) {
     if (next.glyphs.empty() || next.clusters.empty()) return;
+    // Check the complete merge before modifying either retained buffer.
+    checkedClusterIndexAdd(checkedClusterIndex(glyphs.size()), next.glyphs.size());
+    checkedClusterIndexAdd(checkedClusterIndex(textPaint.text.size()), next.textPaint.text.size());
+    for (const auto& cluster : next.clusters) {
+        checkedClusterIndexAdd(cluster.glyphStart, glyphs.size());
+        checkedClusterIndexAdd(cluster.glyphEnd, glyphs.size());
+        checkedClusterIndexAdd(cluster.utf8Start, textPaint.text.size());
+        checkedClusterIndexAdd(cluster.utf8End, textPaint.text.size());
+    }
     if (glyphs.empty() || clusters.empty()) { *this = next; return; }
     const size_t glyphOffset = glyphs.size();
     const size_t clusterOffset = clusters.size();
-    const size_t byteOffset = text.size();
+    const size_t byteOffset = textPaint.text.size();
     glyphs.insert(glyphs.end(), next.glyphs.begin(), next.glyphs.end());
     clusters.insert(clusters.end(), next.clusters.begin(), next.clusters.end());
     for (size_t index = clusterOffset; index < clusters.size(); ++index) {
         auto& cluster = clusters[index];
-        cluster.glyphStart += glyphOffset;
-        cluster.glyphEnd += glyphOffset;
-        cluster.utf8Start += byteOffset;
-        cluster.utf8End += byteOffset;
+        cluster.glyphStart += static_cast<uint32_t>(glyphOffset);
+        cluster.glyphEnd += static_cast<uint32_t>(glyphOffset);
+        cluster.utf8Start += static_cast<uint32_t>(byteOffset);
+        cluster.utf8End += static_cast<uint32_t>(byteOffset);
     }
-    text += next.text;
+    textPaint.text += next.textPaint.text;
     advanceX += next.advanceX;
     advanceY += next.advanceY;
     sourceRange.end = next.sourceRange.end;
@@ -93,7 +102,9 @@ void GlyphRunPaintContract::reset(const InlineFrameItem& item, const TextShaperO
         }
         return;
     }
-    text = item.text; fontName = options.fontName; fontStyle = options.fontStyle; fontSize = options.fontSize;
+    const auto slice = item.text();
+    checkedClusterIndex(slice.size());
+    textPaint.text.assign(slice.data(), slice.size()); textPaint.fontName = options.fontName; textPaint.fontStyle = options.fontStyle; textPaint.fontSize = options.fontSize;
     originX = x; baselineY = baseline; advanceX = item.width; advanceY = 0;
     glyphs.clear(); clusters.clear(); sourceRange = {}; hasResolvedGlyphIds = false;
     if (!item.shapedText || item.shapedClusterIndex >= item.shapedText->clusters.size()) return;
@@ -101,8 +112,9 @@ void GlyphRunPaintContract::reset(const InlineFrameItem& item, const TextShaperO
     const auto range = item.glyphRange();
     const size_t start = range.first, end = range.second;
     direction = run.direction;
+    checkedClusterIndex(end - start);
     glyphs.reserve(end - start);
-    clusters.push_back({0, item.text.size(), 0, end - start, item.sourceRange});
+    clusters.push_back({0, slice.size(), 0, end - start, item.sourceRange});
     double cursorX = x, cursorY = baseline;
     bool resolved = end > start;
     for (size_t index = start; index < end; ++index) {
@@ -110,7 +122,7 @@ void GlyphRunPaintContract::reset(const InlineFrameItem& item, const TextShaperO
         GlyphPaintSpan span;
         span.glyphId = glyph.glyphId;
         span.x = cursorX + glyph.xOffset; span.y = cursorY + glyph.yOffset;
-        span.xAdvance = glyph.xAdvance; span.yAdvance = glyph.yAdvance;
+        span.xAdvance = glyph.xAdvance;
         span.sourceRange = !glyph.sourceRange.isValid() ? item.sourceRange : item.bindSource(glyph.sourceRange);
         glyphs.push_back(span);
         if (span.sourceRange.isValid()) {
@@ -124,11 +136,13 @@ void GlyphRunPaintContract::reset(const InlineFrameItem& item, const TextShaperO
 }
 
 void GlyphRunPaintContract::reset(const ShapedTextRun& run, const TextShaperOptions& options, double originX, double baselineY) {
+    checkedClusterIndex(run.text.size());
+    checkedClusterIndex(run.glyphs.size());
     auto& contract = *this;
-    contract.text = run.text;
-    contract.fontName = options.fontName;
-    contract.fontStyle = options.fontStyle;
-    contract.fontSize = options.fontSize;
+    contract.textPaint.text = run.text;
+    contract.textPaint.fontName = options.fontName;
+    contract.textPaint.fontStyle = options.fontStyle;
+    contract.textPaint.fontSize = options.fontSize;
     contract.direction = run.direction;
     contract.originX = originX;
     contract.baselineY = baselineY;
@@ -154,7 +168,6 @@ void GlyphRunPaintContract::reset(const ShapedTextRun& run, const TextShaperOpti
         span.x = cursorX + glyph.xOffset;
         span.y = cursorY + glyph.yOffset;
         span.xAdvance = glyph.xAdvance;
-        span.yAdvance = glyph.yAdvance;
         span.sourceRange = sourceRangeForGlyph(run, i);
         contract.glyphs.push_back(span);
 

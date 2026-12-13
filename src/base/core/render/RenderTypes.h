@@ -17,6 +17,7 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace md {
 
@@ -96,60 +97,89 @@ struct MarkdownRegionSource {
     SourceRange ownerRange;
 };
 
-struct FrameRenderItem {
-    int id = -1;
-    int parentId = -1;
-    int nodeId = -1;
-    std::string stableNodeId;
-    int interactionTargetId = -1;
-    std::string interactionOwnerId;
-    FrameType type = FrameTypeUnknown;
+// Immutable text/font values shared by fragments, glyph runs and drawing commands.
+struct FrameTextPaintData {
+    std::string text;
+    std::vector<FrameRenderTextRun> textRuns;
+    std::string fontName;
+    std::string stableFontId;
+    double fontSize = 0.0;
+    uint64_t fontGeneration = 0;
+    uint64_t providerRolloverGeneration = 0;
+    uint64_t providerRolloverSequence = 0;
+    int fontStyle = 0;
+    uint32_t glyphSchemaVersion = 0;
+    bool containsColorGlyphs = false;
+};
+
+class FrameTextPaintStorage {
+public:
+    const FrameTextPaintData& textData() const {
+        static const FrameTextPaintData empty;
+        return textData_ ? *textData_ : empty;
+    }
+
+    // Detach before editing so retained publications and copied plans stay immutable.
+    FrameTextPaintData& editTextData() {
+        auto owned = std::make_shared<FrameTextPaintData>(textData());
+        textData_ = owned;
+        return *owned;
+    }
+
+    void setTextData(std::shared_ptr<const FrameTextPaintData> data) { textData_ = std::move(data); }
+    void shareTextData(const FrameTextPaintStorage& other) { textData_ = other.textData_; }
+
+private:
+    std::shared_ptr<const FrameTextPaintData> textData_;
+};
+
+struct FrameRenderItem : FrameTextPaintStorage {
+    // Group naturally aligned storage before 4-byte fields and byte flags.
     FrameRect rect;
     double baseline = 0.0;
-    int lineIndex = -1;
-    int paintOrder = 0;
-    HitRegionRole role = HitRegionRoleNone;
+    double borderWidth = 0.0;
+    // UTF-8 start in the decoded paragraph text, independent of source ranges.
+    size_t decodedTextOffset = std::numeric_limits<size_t>::max();
+
+    std::string stableNodeId;
+    std::string interactionOwnerId;
     std::string url;
     // Image resource identity is independent of the activation URL.
     std::string imageResourceId;
     std::string taskMark;
-    std::string text;
-    std::vector<FrameRenderTextRun> textRuns;
     std::string accessibilityLabel;
-    RenderSemantic semantic = RenderSemantic::None;
-    CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
+    std::string blockContainerId;
 #if defined(DEBUG) && DEBUG
     std::string styleToken;
 #endif
-    std::string fontName;
-    double fontSize = 0.0;
-    int fontStyle = 0;
+    std::shared_ptr<Color> foregroundColor;
+    std::shared_ptr<Color> backgroundColor;
+    std::shared_ptr<Color> borderColor;
+    std::shared_ptr<View> platformView;
+    std::shared_ptr<const GlyphRunPaintContract> retainedGlyphRun;
+    std::shared_ptr<const MarkdownRegionSource> markdownRegion;
+
+    int id = -1;
+    int parentId = -1;
+    int nodeId = -1;
+    int interactionTargetId = -1;
+    FrameType type = FrameTypeUnknown;
+    int lineIndex = -1;
+    int paintOrder = 0;
+    HitRegionRole role = HitRegionRoleNone;
+    RenderSemantic semantic = RenderSemantic::None;
+    CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
+    uint32_t foregroundRGBA = 0;
+    uint32_t backgroundRGBA = 0;
+    SourceRange sourceRange;
+
     bool inlineCodePaddingResolved = false;
     bool inlineCodeLeadingPadding = false;
     bool inlineCodeTrailingPadding = false;
-    uint32_t foregroundRGBA = 0;
     bool hasForegroundColor = false;
-    uint32_t backgroundRGBA = 0;
     bool hasBackgroundColor = false;
-    std::shared_ptr<Color> foregroundColor;
-    std::shared_ptr<Color> backgroundColor;
-    double borderWidth = 0.0;
-    std::shared_ptr<Color> borderColor;
-    SourceRange sourceRange;
-    std::shared_ptr<View> platformView;
-    uint32_t glyphSchemaVersion = 0;
-    std::string stableFontId;
-    uint64_t fontGeneration = 0;
-    uint64_t providerRolloverGeneration = 0;
-    uint64_t providerRolloverSequence = 0;
-    bool containsColorGlyphs = false;
     // Visual-only chrome; the body remains selectable child fragments.
     bool isContainerChrome = false;
-    std::shared_ptr<const GlyphRunPaintContract> retainedGlyphRun;
-    std::shared_ptr<const MarkdownRegionSource> markdownRegion;
-    std::string blockContainerId;
-    // UTF-8 start in the decoded paragraph text, independent of source ranges.
-    size_t decodedTextOffset = std::numeric_limits<size_t>::max();
 
     bool hasPayload() const {
         return role != HitRegionRoleNone;

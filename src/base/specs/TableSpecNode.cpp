@@ -27,7 +27,9 @@ void appendTableCell(const std::shared_ptr<md::SpecNode>& element, md::TableRowR
     if (!element) return;
     std::unique_ptr<md::TableCellRenderNode> cell = std::make_unique<md::TableCellRenderNode>(alignment);
     cell->setSourceRange(element->sourceRange);
+#if defined(DEBUG) && DEBUG
     cell->setStyleToken(header ? "table.header" : "table.cell");
+#endif
     cell->setSemantic(header ? RenderSemantic::TableHeader : RenderSemantic::TableCell);
     std::unique_ptr<md::RenderNode> content = element->buildRenderNode();
     if (content) cell->appendChild(std::move(content));

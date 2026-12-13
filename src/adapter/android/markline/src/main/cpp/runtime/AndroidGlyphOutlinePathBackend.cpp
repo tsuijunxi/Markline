@@ -113,8 +113,8 @@ AndroidGlyphPathPaintResult AndroidGlyphPathBackend::paint(const GlyphRunPaintRe
         drawRequest.stableFontId = paintRequest.stableFontId;
         drawRequest.fontGeneration = paintRequest.fontGeneration;
         drawRequest.glyphId = glyph.glyphId;
-        drawRequest.boldStrokeWidth = androidSyntheticBoldStrokeWidth(contract.fontSize, contract.fontStyle, outline.fontWeight, paintRequest.containsColorGlyphs);
-        const double scale = static_cast<double>(contract.fontSize) / outline.unitsPerEm;
+        drawRequest.boldStrokeWidth = androidSyntheticBoldStrokeWidth(contract.textPaint.fontSize, contract.textPaint.fontStyle, outline.fontWeight, paintRequest.containsColorGlyphs);
+        const double scale = static_cast<double>(contract.textPaint.fontSize) / outline.unitsPerEm;
         const double x = paintRequest.originX + glyph.x;
         const double y = paintRequest.originY + glyph.y;
         drawRequest.commands.reserve(outline.commands.size());

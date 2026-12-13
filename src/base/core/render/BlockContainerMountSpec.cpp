@@ -74,8 +74,6 @@ void translateCommandToHost(FrameRenderCommand& command, const FrameRect& hostFr
     command.payload.rect.y -= hostFrame.y;
     command.payload.visibleRect.x -= hostFrame.x;
     command.payload.visibleRect.y -= hostFrame.y;
-    command.payload.contentRect.x -= hostFrame.x;
-    command.payload.contentRect.y -= hostFrame.y;
     command.payload.visibleRect = command.payload.rect;
     command.payload.clippedByViewport = false;
     command.payload.baseline -= hostFrame.y;

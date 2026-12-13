@@ -21,7 +21,9 @@ std::unique_ptr<RenderNode> InlineCodeSpecNode::buildRenderNode(const RenderNode
     std::unique_ptr<RenderNode> object = content_ ? content_->buildRenderNode() : nullptr;
     if (!object) return {};
     std::unique_ptr<InlineRenderNode> code = std::make_unique<InlineRenderNode>(renderMetadata(overrides));
+#if defined(DEBUG) && DEBUG
     code->setStyleToken("code.inline");
+#endif
     code->setSemantic(RenderSemantic::InlineCode);
     code->appendChild(std::move(object));
     return code;

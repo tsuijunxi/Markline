@@ -19,7 +19,9 @@ TextDecorationRenderNode::TextDecorationRenderNode(std::unique_ptr<RenderNode> c
     if (content) {
         applyDecorationStyle(*content, decoration);
         if (!sourceRange_.isValid()) setSourceRange(content->sourceRange());
+#if defined(DEBUG) && DEBUG
         setStyleToken(content->styleToken());
+#endif
         setSemantic(content->semantic());
     }
     appendChild(std::move(content));
@@ -37,9 +39,7 @@ std::unique_ptr<RenderNode> TextDecorationRenderNode::clone() const {
 void TextDecorationRenderNode::applyDecorationStyle(RenderNode& object, TextDecoration decoration) {
 #if defined(DEBUG) && DEBUG
     const std::string suffix = decoration == TextDecoration::Underline ? ".underline" : ".strikethrough";
-#if defined(DEBUG) && DEBUG
     std::string style = object.styleToken();
-#endif
     if (style.find(suffix) == std::string::npos) object.setStyleToken(style.empty() ? "text" + suffix : style + suffix);
     for (const auto& child : object.children()) {
         if (child) applyDecorationStyle(*child, decoration);

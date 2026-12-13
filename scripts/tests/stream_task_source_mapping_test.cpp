@@ -73,10 +73,11 @@ std::shared_ptr<md::ParagraphLayoutRuntime> runtime() {
         md::FontFallbackRuntimeRun run;
         run.textEnd = item.text.size();
         run.sourceRange = item.sourceRange;
-        run.stableFontId = "stream-task-fixture";
+
         run.font.familyName = "stream-task-fixture";
         run.font.fontSize = options.shaperOptions.fontSize;
         auto shaping = std::make_shared<md::HarfBuzzAdapterResult>();
+        shaping->retainedFont.cacheKey = "stream-task-fixture";
         shaping->shapedRun = md::FallbackTextShaper().shape(item, options.shaperOptions);
         run.shaping = std::move(shaping);
         result.runs.push_back(std::move(run));
@@ -267,7 +268,7 @@ void testRenderHotPaths() {
     scan.commands.clear();
     require(scan.retainedGlyphSummary().commandCount == 0, "copied mutable plan trusted frozen glyph summary");
     scan = *plan;
-    scan.commands.front().payload.fontSize = NAN;
+    scan.commands.front().payload.editTextData().fontSize = NAN;
     require(!scan.validationForPaint().ready(), "copied mutable plan trusted frozen validation");
     auto specialPlan = std::make_shared<md::RenderPlan>(*plan);
     md::FrameRenderCommand native;

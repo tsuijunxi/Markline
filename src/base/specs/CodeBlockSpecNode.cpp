@@ -25,7 +25,9 @@ std::unique_ptr<RenderNode> CodeBlockSpecNode::buildRenderNode(const RenderNodeM
     std::unique_ptr<CodeBlockRenderNode> code = std::make_unique<CodeBlockRenderNode>(renderMetadata(overrides));
     code->setLanguage(language_);
     code->setCodeText(source_);
+#if defined(DEBUG) && DEBUG
     code->setStyleToken("code.block");
+#endif
 
     const std::vector<CodeTokenInput> tokens = CodeSyntaxHighlighter::tokens(language_, source_);
     trace.highlighted();

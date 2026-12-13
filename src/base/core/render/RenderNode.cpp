@@ -39,6 +39,7 @@ FrameType RenderNode::frameTypeForKind(RenderNodeKind kind) {
 
 namespace {
 
+#if defined(DEBUG) && DEBUG
 std::string resolvedStyleToken(const std::string& local, const std::string& inherited) {
     // Diagnostic label composition only; semantic and font state are inherited separately.
     if (local.empty()) return inherited;
@@ -47,6 +48,7 @@ std::string resolvedStyleToken(const std::string& local, const std::string& inhe
     }
     return local;
 }
+#endif
 
 } // namespace
 
@@ -62,17 +64,18 @@ FrameRenderItem RenderNode::renderItem(const FrameRect& absoluteRect, int id, in
     item.role = role();
     item.url = url();
     item.taskMark = taskMark();
-    item.text = text_;
-    item.textRuns = textRuns_;
+    auto& textPaint = item.editTextData();
+    textPaint.text = text_;
+    textPaint.textRuns = textRuns_;
     item.accessibilityLabel = text_;
 #if defined(DEBUG) && DEBUG
     item.styleToken = resolvedStyleToken(styleToken_, inheritedStyle);
 #endif
     item.semantic = semantic_ == RenderSemantic::None ? inheritedSemantic : semantic_;
     if (hasResolvedEnvironment_) {
-        item.fontName = resolvedEnvironment_.fontName;
-        item.fontSize = resolvedEnvironment_.fontSize;
-        item.fontStyle = resolvedEnvironment_.fontStyle;
+        textPaint.fontName = resolvedEnvironment_.fontName;
+        textPaint.fontSize = resolvedEnvironment_.fontSize;
+        textPaint.fontStyle = resolvedEnvironment_.fontStyle;
     }
     if (item.semantic == RenderSemantic::InlineCode) {
         item.rect.x -= kInlineCodeHorizontalPadding;
@@ -87,7 +90,7 @@ FrameRenderItem RenderNode::renderItem(const FrameRect& absoluteRect, int id, in
     item.borderWidth = borderWidth_;
     item.borderColor = borderColor_;
     item.sourceRange = sourceRange_;
-    item.interactionOwnerId = interaction_.ownerId();
+    item.interactionOwnerId = interaction().ownerId();
     item.platformView = platformView_;
     return item;
 }
@@ -108,17 +111,23 @@ FrameRenderItem RenderNode::renderLocalItem(const FrameRect& objectRect, FrameRe
     if (item.role == HitRegionRoleNone) item.role = role();
     if (item.url.empty()) item.url = url();
     if (item.taskMark.empty()) item.taskMark = taskMark();
-    if (item.text.empty()) item.text = text_;
-    if (inheritTextRuns && item.textRuns.empty()) item.textRuns = textRuns_;
+    const bool inheritText = item.textData().text.empty() && !text_.empty();
+    const bool inheritRuns = inheritTextRuns && item.textData().textRuns.empty() && !textRuns_.empty();
+    const bool inheritFont = item.textData().fontName.empty() && hasResolvedEnvironment_;
+    if (inheritText || inheritRuns || inheritFont) {
+        auto& textPaint = item.editTextData();
+        if (inheritText) textPaint.text = text_;
+        if (inheritRuns) textPaint.textRuns = textRuns_;
+        if (inheritFont) {
+            textPaint.fontName = resolvedEnvironment_.fontName;
+            textPaint.fontSize = resolvedEnvironment_.fontSize;
+            textPaint.fontStyle = resolvedEnvironment_.fontStyle;
+        }
+    }
 #if defined(DEBUG) && DEBUG
     if (item.styleToken.empty()) item.styleToken = resolvedStyleToken(styleToken_, inheritedStyle);
 #endif
     if (item.semantic == RenderSemantic::None) item.semantic = semantic_ == RenderSemantic::None ? inheritedSemantic : semantic_;
-    if (item.fontName.empty() && hasResolvedEnvironment_) {
-        item.fontName = resolvedEnvironment_.fontName;
-        item.fontSize = resolvedEnvironment_.fontSize;
-        item.fontStyle = resolvedEnvironment_.fontStyle;
-    }
     if (!item.hasForegroundColor) {
         item.foregroundRGBA = hasForegroundColor_ ? foregroundRGBA_ : 0;
         item.hasForegroundColor = hasForegroundColor_;
@@ -131,7 +140,7 @@ FrameRenderItem RenderNode::renderLocalItem(const FrameRect& objectRect, FrameRe
     if (!item.backgroundColor) item.backgroundColor = backgroundColor_;
     if (item.borderWidth <= 0.0) item.borderWidth = borderWidth_;
     if (!item.borderColor) item.borderColor = borderColor_;
-    if (item.interactionOwnerId.empty()) item.interactionOwnerId = interaction_.ownerId();
+    if (item.interactionOwnerId.empty()) item.interactionOwnerId = interaction().ownerId();
     if (!item.platformView) item.platformView = platformView_;
     if (item.baseline <= 0.0) item.baseline = baseline_ > 0.0 ? baseline_ : objectRect.height * 0.8;
     item.baseline += objectRect.y;
@@ -151,7 +160,7 @@ LayoutEnvironment RenderNode::resolveEnvironment(const LayoutEnvironment& inheri
     if (resolved.lineHeight > 0.0) resolved.lineHeight *= typographyScale;
     if (foregroundColor_) {
         resolved.foreground = foregroundColor_;
-    } else if (interaction_.role() == HitRegionRoleLink && resolved.markdownStyle && resolved.markdownStyle->linkForegroundColor) {
+    } else if (interaction().role() == HitRegionRoleLink && resolved.markdownStyle && resolved.markdownStyle->linkForegroundColor) {
         resolved.foreground = resolved.markdownStyle->linkForegroundColor;
     }
     if (backgroundColor_) resolved.background = backgroundColor_;
@@ -180,9 +189,7 @@ void RenderNode::cloneInto(RenderNode& target) const {
     target.text_ = text_;
     target.textRuns_ = textRuns_;
 #if defined(DEBUG) && DEBUG
-#if defined(DEBUG) && DEBUG
     target.styleToken_ = styleToken_;
-#endif
 #endif
     target.semantic_ = semantic_;
     target.foregroundRGBA_ = foregroundRGBA_;

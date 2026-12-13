@@ -19,6 +19,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -26,21 +28,37 @@ namespace md {
 
 struct GlyphPosition {
     uint32_t glyphId = 0;
+    // Only set for glyph 0 emitted by the explicit missing-character policy.
+    bool notdefFallback = false;
     double xOffset = 0.0;
     double yOffset = 0.0;
     double xAdvance = 0.0;
     double yAdvance = 0.0;
     SourceRange sourceRange;
-    // Only set for glyph 0 emitted by the explicit missing-character policy.
-    bool notdefFallback = false;
 };
 
+// Cluster offsets are local to a run, not process-sized addresses.
+inline uint32_t checkedClusterIndex(size_t value) {
+    if (value > std::numeric_limits<uint32_t>::max()) throw std::length_error("cluster index exceeds 32-bit range");
+    return static_cast<uint32_t>(value);
+}
+
+inline uint32_t checkedClusterIndexAdd(uint32_t value, size_t offset) {
+    if (offset > std::numeric_limits<uint32_t>::max() - value) throw std::length_error("cluster index addition exceeds 32-bit range");
+    return value + static_cast<uint32_t>(offset);
+}
+
 struct TextCluster {
-    size_t textStart = 0;
-    size_t textEnd = 0;
-    size_t glyphStart = 0;
-    size_t glyphEnd = 0;
+    uint32_t textStart = 0;
+    uint32_t textEnd = 0;
+    uint32_t glyphStart = 0;
+    uint32_t glyphEnd = 0;
     SourceRange sourceRange;
+
+    TextCluster() = default;
+    TextCluster(size_t start, size_t end, size_t firstGlyph, size_t lastGlyph, SourceRange source = {})
+        : textStart(checkedClusterIndex(start)), textEnd(checkedClusterIndex(end)),
+          glyphStart(checkedClusterIndex(firstGlyph)), glyphEnd(checkedClusterIndex(lastGlyph)), sourceRange(source) {}
 };
 
 struct TextClusterMapping {

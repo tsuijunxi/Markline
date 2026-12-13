@@ -52,7 +52,9 @@ std::unique_ptr<RenderNode> ListItemSpecNode::buildRenderNode(const RenderNodeMe
     }
     std::unique_ptr<LeafRenderNode> markerFrame = std::make_unique<LeafRenderNode>(IntrinsicSize{}, RenderNodeKind::Text);
     markerFrame->setText(marker);
+#if defined(DEBUG) && DEBUG
     markerFrame->setStyleToken("list.marker");
+#endif
     markerFrame->setSemantic(RenderSemantic::ListMarker);
     markerFrame->setSourceRange(taskMarkRange.isValid() ? taskMarkRange : sourceRange);
     item->appendChild(std::move(markerFrame));

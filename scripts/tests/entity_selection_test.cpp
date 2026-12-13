@@ -44,7 +44,7 @@ md::FrameRenderItem fragment(const md::InlineItem& item, md::ShapedTextRun shape
                             const std::string& font, size_t decodedOffset, int line = 0) {
     md::FrameRenderItem result;
     result.type = md::FrameTypeText;
-    result.text = item.text;
+    result.editTextData().text = item.text;
     result.sourceRange = item.sourceRange;
     result.rect = {x, line * 20.0, shaped.advanceX, 16};
     result.baseline = line * 20.0 + 12;
@@ -117,11 +117,11 @@ void testEntitySelection() {
         const std::string source = "A![private alt](private.png)B";
         md::FrameRenderItem a, image, b;
         a.type = b.type = md::FrameTypeText;
-        a.text = "A"; a.sourceRange = {0, 1}; a.rect = {0, 0, 10, 16};
+        a.editTextData().text = "A"; a.sourceRange = {0, 1}; a.rect = {0, 0, 10, 16};
         image.type = md::FrameTypeCustomView; image.imageResourceId = "private.png";
-        image.text = "private alt"; image.sourceRange = {1, static_cast<int>(source.size()) - 1};
+        image.editTextData().text = "private alt"; image.sourceRange = {1, static_cast<int>(source.size()) - 1};
         image.rect = {10, 0, 80, 100};
-        b.text = "B"; b.sourceRange = {static_cast<int>(source.size()) - 1, static_cast<int>(source.size())};
+        b.editTextData().text = "B"; b.sourceRange = {static_cast<int>(source.size()) - 1, static_cast<int>(source.size())};
         b.rect = {90, 0, 10, 16};
         const auto layout = snapshot({a, image, b});
         md::SelectionResolver resolver(*layout, source);
@@ -149,8 +149,8 @@ void testEntitySelection() {
         const std::string source = "alpha\n\nbeta";
         md::FrameRenderItem first, last;
         first.type = last.type = md::FrameTypeText;
-        first.text = "alpha"; first.sourceRange = {0, 5}; first.rect = {0, 0, 50, 16};
-        last.text = "beta"; last.sourceRange = {7, 11}; last.rect = {0, 100, 40, 16};
+        first.editTextData().text = "alpha"; first.sourceRange = {0, 5}; first.rect = {0, 0, 50, 16};
+        last.editTextData().text = "beta"; last.sourceRange = {7, 11}; last.rect = {0, 100, 40, 16};
         const auto layout = snapshot({first, last});
         md::SelectionResolver resolver(*layout, source);
         md::SelectionController controller;

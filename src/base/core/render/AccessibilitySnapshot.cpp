@@ -105,7 +105,7 @@ static AccessibilityNode makeAccessibilityNode(const FrameRenderItem& item) {
     node.paintOrder = item.paintOrder;
     node.interactive = item.role != HitRegionRoleNone;
     node.url = item.url;
-    node.label = item.accessibilityLabel.empty() ? item.text : item.accessibilityLabel;
+    node.label = item.accessibilityLabel.empty() ? item.textData().text : item.accessibilityLabel;
     if (!item.imageResourceId.empty()) node.imageResourceIds.push_back(item.imageResourceId);
     else if (item.role == HitRegionRoleImage && !item.url.empty()) node.imageResourceIds.push_back(item.url);
     node.checked = item.taskMark == "x" || item.taskMark == "X";
@@ -183,7 +183,7 @@ AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, ui
     for (const auto& item : frameTree.queryIndex()) fragments[item.id] = &item;
     std::unordered_set<int> payloadParents;
     for (const auto& item : frameTree.queryIndex()) {
-        if (item.text.empty() && item.accessibilityLabel.empty()) continue;
+        if (item.textData().text.empty() && item.accessibilityLabel.empty()) continue;
         for (int parent = item.parentId; parent >= 0;) {
             payloadParents.insert(parent);
             const auto found = fragments.find(parent);
@@ -200,7 +200,7 @@ AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, ui
             snapshot.nodes.push_back(std::move(container));
             continue;
         }
-        if (code || !item.text.empty() || !item.accessibilityLabel.empty() || item.role != HitRegionRoleNone) readingItems.push_back(&item);
+        if (code || !item.textData().text.empty() || !item.accessibilityLabel.empty() || item.role != HitRegionRoleNone) readingItems.push_back(&item);
         else snapshot.nodes.push_back(makeAccessibilityNode(item));
     }
     std::stable_sort(readingItems.begin(), readingItems.end(), [](const FrameRenderItem* left, const FrameRenderItem* right) {

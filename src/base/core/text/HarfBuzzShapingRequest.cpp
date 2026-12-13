@@ -122,9 +122,7 @@ HarfBuzzShapingRequest HarfBuzzShapingRequest::build(const std::string& text, co
     request.features = sortedFeatures(std::move(request.features));
 #if defined(DEBUG) && DEBUG
     request.stableKey = requestKey(request);
-#endif
     if (!request.canShape()) request.diagnostic = "missing text, font family, or font blob";
-#if defined(DEBUG) && DEBUG
     else request.diagnostic = "shaping request ready";
 #endif
     return request;

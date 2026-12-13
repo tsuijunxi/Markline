@@ -32,12 +32,12 @@ const FontFallbackRuntimeRun* runtimeRunForFrame(const ParagraphLayoutTransactio
     return frame.runIndex < runs.size() ? &runs[frame.runIndex] : nullptr;
 }
 
-bool batchableFrame(const InlineFrame& frame) {
+bool batchableFrame(const InlineFrame& frame, TextSlice text) {
     const auto& style = frame.item.semantics().style;
-    if (frame.item.type != InlineItemType::TextRun || frame.item.text.empty() || !(frame.width >= 0.0) || style.code ||
+    if (frame.item.type != InlineItemType::TextRun || text.empty() || !(frame.width >= 0.0) || style.code ||
         style.underline || style.strikethrough || !frame.hasShapedText()) return false;
     const auto& shaped = frame.shapedText();
-    return shaped.direction == TextDirection::LeftToRight && (frame.item.isClusterSlice() || shaped.text == frame.item.text);
+    return shaped.direction == TextDirection::LeftToRight && (frame.item.isClusterSlice() || text.equals(shaped.text));
 }
 
 // Both frames have already passed batchableFrame in the caller.
@@ -45,11 +45,11 @@ bool adjacentBatchableFrames(const InlineFrame& left, const InlineFrame& right, 
     if (left.runtimeIndex != right.runtimeIndex || left.runIndex != right.runIndex) {
         const auto* a = runtimeRunForFrame(transaction, left);
         const auto* b = runtimeRunForFrame(transaction, right);
-        if (!a || !b || a->stableFontId.empty() || a->stableFontId != b->stableFontId ||
+        if (!a || !b || a->stableFontId().empty() || a->stableFontId() != b->stableFontId() ||
             a->font.familyName != b->font.familyName || a->font.fontStyle != b->font.fontStyle || a->font.fontSize != b->font.fontSize) return false;
         // A matching alias/key alone does not prove two provider faces agree.
-        if (!a->shapingResult().fontHandle.blob.sharesBackingWith(b->shapingResult().fontHandle.blob) ||
-            a->shapingResult().fontHandle.options.faceIndex != b->shapingResult().fontHandle.options.faceIndex) return false;
+        if (!a->shapingResult().retainedFont.sharesBackingWith(b->shapingResult().retainedFont) ||
+            a->shapingResult().retainedFont.faceIndex != b->shapingResult().retainedFont.faceIndex) return false;
     }
     // Clusters of one source inline item share immutable semantic storage.
     // Keep the value comparison for equivalent fields from independent owners.
@@ -60,11 +60,15 @@ bool adjacentBatchableFrames(const InlineFrame& left, const InlineFrame& right, 
         sameSemantics = a.style == b.style && a.role == b.role && a.url == b.url &&
             a.taskMark == b.taskMark && a.interactionOwnerId == b.interactionOwnerId && a.stableNodeId == b.stableNodeId;
     }
-    return sameSemantics && left.sourceRange.isValid() && right.sourceRange.isValid() && left.sourceRange.end == right.sourceRange.start &&
+    // Each edge is stored as float. Sum in double and allow only storage rounding.
+    const double rightEdge = static_cast<double>(left.x) + left.width;
+    const double edgeTolerance = std::max(1e-6, std::numeric_limits<float>::epsilon() *
+        (std::abs(static_cast<double>(left.x)) + std::abs(static_cast<double>(left.width)) + std::abs(static_cast<double>(right.x))));
+    return sameSemantics && left.item.sourceRange.isValid() && right.item.sourceRange.isValid() && left.item.sourceRange.end == right.item.sourceRange.start &&
         left.decodedTextOffset != std::numeric_limits<size_t>::max() &&
-        left.decodedTextOffset + left.item.text.size() == right.decodedTextOffset &&
-        left.baseline == right.baseline && left.y == right.y && left.height + left.depth == right.height + right.depth &&
-        std::abs(left.x + left.width - right.x) < 1e-6;
+        left.decodedTextOffset + left.item.text().size() == right.decodedTextOffset &&
+        left.baseline == right.baseline && left.y == right.y && static_cast<double>(left.height) + left.depth == static_cast<double>(right.height) + right.depth &&
+        std::abs(rightEdge - right.x) <= edgeTolerance;
 }
 
 void addIssue(ParagraphFragmentProjection& projection, ParagraphFragmentIssueKind kind, SourceRange range) {
@@ -108,11 +112,11 @@ void appendDecorationFragment(ParagraphFragmentProjection& projection, const Inl
         const double right = std::max(fragment->rect.x + fragment->rect.width, rect.x + rect.width);
         fragment->rect.x = std::min(fragment->rect.x, rect.x);
         fragment->rect.width = right - fragment->rect.x;
-        if (frame.sourceRange.isValid()) {
-            if (!fragment->sourceRange.isValid()) fragment->sourceRange = frame.sourceRange;
+        if (frame.item.sourceRange.isValid()) {
+            if (!fragment->sourceRange.isValid()) fragment->sourceRange = frame.item.sourceRange;
             else {
-                fragment->sourceRange.start = std::min(fragment->sourceRange.start, frame.sourceRange.start);
-                fragment->sourceRange.end = std::max(fragment->sourceRange.end, frame.sourceRange.end);
+                fragment->sourceRange.start = std::min(fragment->sourceRange.start, frame.item.sourceRange.start);
+                fragment->sourceRange.end = std::max(fragment->sourceRange.end, frame.item.sourceRange.end);
             }
         }
         return;
@@ -132,7 +136,7 @@ void appendDecorationFragment(ParagraphFragmentProjection& projection, const Inl
     rule.styleToken = style;
 #endif
     rule.semantic = semantic;
-    rule.sourceRange = frame.sourceRange;
+    rule.sourceRange = frame.item.sourceRange;
     rule.foregroundColor = color;
     projection.fragments.push_back(std::move(rule));
 }
@@ -149,7 +153,7 @@ void appendInlineCodeBackgrounds(ParagraphFragmentProjection& projection, const 
         const InlineFrame& first = line.children[start];
         const InlineFrame& last = line.children[end - 1];
         const double left = first.x - (first.inlineCodeLeadingPadding ? kInlineCodeHorizontalPadding : 0.0);
-        const double right = last.x + last.width - (last.inlineCodeTrailingPadding ? kInlineCodeOuterSpacing : 0.0);
+        const double right = static_cast<double>(last.x) + last.width - (last.inlineCodeTrailingPadding ? kInlineCodeOuterSpacing : 0.0);
 
         FrameRenderItem background;
         background.id = fragmentId++;
@@ -165,9 +169,9 @@ void appendInlineCodeBackgrounds(ParagraphFragmentProjection& projection, const 
         background.url = first.item.semantics().url;
         background.taskMark = first.item.semantics().taskMark;
         background.interactionOwnerId = first.item.semantics().interactionOwnerId;
-        background.sourceRange = first.sourceRange;
+        background.sourceRange = first.item.sourceRange;
         for (size_t index = start + 1; index < end; ++index) {
-            const SourceRange& range = line.children[index].sourceRange;
+            const SourceRange& range = line.children[index].item.sourceRange;
             if (!range.isValid()) continue;
             if (!background.sourceRange.isValid()) background.sourceRange = range;
             else {
@@ -184,7 +188,7 @@ void appendInlineCodeBackgrounds(ParagraphFragmentProjection& projection, const 
 } // namespace
 
 bool ParagraphFragmentProjection::ready() const {
-    const size_t textFragmentCount = static_cast<size_t>(std::count_if(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeInline && !fragment.text.empty(); }));
+    const size_t textFragmentCount = static_cast<size_t>(std::count_if(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeInline && !fragment.textData().text.empty(); }));
     const bool hasAttachment = std::any_of(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeCustomView; });
     const bool textReady = retainedRunCount == textFragmentCount && (textFragmentCount == 0 || glyphCount > 0);
     const bool hasBlankLine = std::any_of(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeLine; });
@@ -242,7 +246,8 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
         if (!coalesceText) { fragmentCapacity += line.children.size(); continue; }
         const InlineFrame* previous = nullptr;
         for (const auto& frame : line.children) {
-            const bool batchable = batchableFrame(frame);
+            const auto text = frame.item.text();
+            const bool batchable = batchableFrame(frame, text);
             const bool startsGroup = !batchable || !previous || !adjacentBatchableFrames(*previous, frame, transaction);
             if (startsGroup) ++fragmentCapacity;
             if (batchable) {
@@ -250,13 +255,13 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
                 const auto range = frame.item.glyphRange();
                 const size_t glyphs = range.second - range.first;
                 const size_t clusters = frame.item.isClusterSlice() ? 1 : shaped.clusters.size();
-                if (startsGroup) groupCapacities.push_back({&frame, &frame, glyphs, clusters, frame.item.text.size()});
+                if (startsGroup) groupCapacities.push_back({&frame, &frame, glyphs, clusters, text.size()});
                 else {
                     auto& capacity = groupCapacities.back();
                     capacity.last = &frame;
                     capacity.glyphs += glyphs;
                     capacity.clusters += clusters;
-                    capacity.textBytes += frame.item.text.size();
+                    capacity.textBytes += text.size();
                 }
             }
             previous = batchable ? &frame : nullptr;
@@ -292,6 +297,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             projection.fragments.push_back(std::move(blank));
         }
         for (const InlineFrame& frame : line.children) {
+            const auto text = frame.item.text();
             const GroupCapacity* capacity = nullptr;
             if (nextGroup < groupCapacities.size() && groupCapacities[nextGroup].first == &frame) {
                 capacity = &groupCapacities[nextGroup++];
@@ -306,10 +312,10 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
                 item.id = fragmentId++;
                 item.type = FrameTypeCustomView;
                 item.stableNodeId = frame.item.semantics().stableNodeId;
-                item.rect = {frame.x, frame.y, frame.width, frame.height + frame.depth};
+                item.rect = {frame.x, frame.y, frame.width, static_cast<double>(frame.height) + frame.depth};
                 item.baseline = frame.baseline;
                 item.lineIndex = static_cast<int>(lineIndex);
-                item.sourceRange = frame.sourceRange;
+                item.sourceRange = frame.item.sourceRange;
                 item.interactionOwnerId = frame.item.semantics().interactionOwnerId;
                 item.role = frame.item.semantics().role;
                 item.url = frame.item.semantics().url;
@@ -318,18 +324,18 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
                     if (source != frame.item.semantics().metadata.end()) item.imageResourceId = source->second;
                 }
                 item.taskMark = frame.item.semantics().taskMark;
-                allSourceRangesReady = allSourceRangesReady && frame.sourceRange.isValid();
+                allSourceRangesReady = allSourceRangesReady && frame.item.sourceRange.isValid();
                 projection.fragments.push_back(std::move(item));
                 continue;
             }
             if (frame.item.type != InlineItemType::TextRun) continue;
             if (!frame.hasShapedText()) {
-                addIssue(projection, ParagraphFragmentIssueKind::MissingRetainedGlyphRun, frame.sourceRange);
+                addIssue(projection, ParagraphFragmentIssueKind::MissingRetainedGlyphRun, frame.item.sourceRange);
                 continue;
             }
             const FontFallbackRuntimeRun* runtimeRun = runtimeRunForFrame(transaction, frame);
-            if (!runtimeRun || runtimeRun->stableFontId.empty()) {
-                addIssue(projection, ParagraphFragmentIssueKind::MissingFontIdentity, frame.sourceRange);
+            if (!runtimeRun || runtimeRun->stableFontId().empty()) {
+                addIssue(projection, ParagraphFragmentIssueKind::MissingFontIdentity, frame.item.sourceRange);
                 continue;
             }
             TextShaperOptions options;
@@ -340,15 +346,15 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             options.direction = shaped.direction;
             glyphRun.reset(frame.item, options, frame.x + paintOffsetX, frame.baseline + paintOffsetY);
             if (glyphRun.empty()) {
-                addIssue(projection, ParagraphFragmentIssueKind::MissingRetainedGlyphRun, frame.sourceRange);
+                addIssue(projection, ParagraphFragmentIssueKind::MissingRetainedGlyphRun, frame.item.sourceRange);
                 continue;
             }
             if (!glyphRun.hasResolvedGlyphIds) {
-                addIssue(projection, ParagraphFragmentIssueKind::UnresolvedGlyphId, frame.sourceRange);
+                addIssue(projection, ParagraphFragmentIssueKind::UnresolvedGlyphId, frame.item.sourceRange);
                 continue;
             }
-            if (!sourceRangesAgree(glyphRun.sourceRange, frame.sourceRange)) {
-                addIssue(projection, ParagraphFragmentIssueKind::SourceRangeMismatch, frame.sourceRange);
+            if (!sourceRangesAgree(glyphRun.sourceRange, frame.item.sourceRange)) {
+                addIssue(projection, ParagraphFragmentIssueKind::SourceRangeMismatch, frame.item.sourceRange);
                 continue;
             }
 
@@ -361,12 +367,11 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             allSourceRangesReady = allSourceRangesReady && glyphRun.sourceRange.isValid();
             const bool batchable = activeGroup && !glyphRun.clusters.empty();
             if (batchable && previousFrame && previousGlyphs && previousFragment + 1 == projection.fragments.size() &&
-                (consecutive ? !capacity : adjacentBatchableFrames(*previousFrame, frame, transaction)) && projection.fragments[previousFragment].containsColorGlyphs == containsColorGlyphs) {
+                (consecutive ? !capacity : adjacentBatchableFrames(*previousFrame, frame, transaction)) && projection.fragments[previousFragment].textData().containsColorGlyphs == containsColorGlyphs) {
                 previousGlyphs->append(glyphRun);
                 auto& previous = projection.fragments[previousFragment];
-                previous.text += frame.item.text;
-                previous.rect.width += frame.width;
-                previous.sourceRange.end = frame.sourceRange.end;
+                previous.rect.width = static_cast<double>(frame.x) + frame.width - previous.rect.x;
+                previous.sourceRange.end = frame.item.sourceRange.end;
                 previousFrame = &frame;
                 continue;
             }
@@ -374,7 +379,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             FrameRenderItem item;
             item.id = fragmentId++;
             item.type = FrameTypeInline;
-            item.rect = {frame.x - (frame.inlineCodeLeadingPadding ? kInlineCodeHorizontalPadding : 0.0), frame.y, frame.width - (frame.inlineCodeLeadingPadding ? kInlineCodeOuterSpacing : 0.0) - (frame.inlineCodeTrailingPadding ? kInlineCodeOuterSpacing : 0.0), frame.height + frame.depth};
+            item.rect = {frame.x - (frame.inlineCodeLeadingPadding ? kInlineCodeHorizontalPadding : 0.0), frame.y, frame.width - (frame.inlineCodeLeadingPadding ? kInlineCodeOuterSpacing : 0.0) - (frame.inlineCodeTrailingPadding ? kInlineCodeOuterSpacing : 0.0), static_cast<double>(frame.height) + frame.depth};
             item.baseline = frame.baseline;
             item.lineIndex = static_cast<int>(lineIndex);
             item.paintOrder = item.id;
@@ -382,36 +387,35 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             item.url = frame.item.semantics().url;
             item.taskMark = frame.item.semantics().taskMark;
             item.interactionOwnerId = frame.item.semantics().interactionOwnerId;
-            item.text = frame.item.text;
 #if defined(DEBUG) && DEBUG
             item.styleToken = styleTokenFor(frame.item.semantics().style);
 #endif
             item.semantic = frame.item.semantics().style.code ? RenderSemantic::InlineCode : RenderSemantic::None;
-            item.fontName = runtimeRun->font.familyName;
-            item.fontSize = runtimeRun->font.fontSize;
-            item.fontStyle = runtimeRun->font.fontStyle;
+            glyphRun.textPaint.fontName = runtimeRun->font.familyName;
+            glyphRun.textPaint.fontSize = runtimeRun->font.fontSize;
+            glyphRun.textPaint.fontStyle = runtimeRun->font.fontStyle;
             item.inlineCodePaddingResolved = true;
             item.inlineCodeLeadingPadding = frame.inlineCodeLeadingPadding;
             item.inlineCodeTrailingPadding = frame.inlineCodeTrailingPadding;
-            item.sourceRange = frame.sourceRange;
+            item.sourceRange = frame.item.sourceRange;
             item.decodedTextOffset = frame.decodedTextOffset;
             if (frame.item.semantics().role == HitRegionRoleLink && environment.markdownStyle) item.foregroundColor = environment.markdownStyle->linkForegroundColor;
-            item.glyphSchemaVersion = kGlyphPaintSchemaVersion;
-            item.stableFontId = runtimeRun->stableFontId;
-            item.fontGeneration = projection.fontGeneration;
-            item.providerRolloverGeneration = projection.providerRolloverReceipt.generation;
-            item.providerRolloverSequence = projection.providerRolloverReceipt.sequence;
-            item.containsColorGlyphs = containsColorGlyphs;
+            glyphRun.textPaint.glyphSchemaVersion = kGlyphPaintSchemaVersion;
+            glyphRun.textPaint.stableFontId = runtimeRun->stableFontId();
+            glyphRun.textPaint.fontGeneration = projection.fontGeneration;
+            glyphRun.textPaint.providerRolloverGeneration = projection.providerRolloverReceipt.generation;
+            glyphRun.textPaint.providerRolloverSequence = projection.providerRolloverReceipt.sequence;
+            glyphRun.textPaint.containsColorGlyphs = containsColorGlyphs;
             auto retainedGlyphs = std::make_shared<GlyphRunPaintContract>(std::move(glyphRun));
             if (capacity) {
                 retainedGlyphs->glyphs.reserve(capacity->glyphs);
                 retainedGlyphs->clusters.reserve(capacity->clusters);
-                retainedGlyphs->text.reserve(capacity->textBytes);
-                item.text.reserve(capacity->textBytes);
+                retainedGlyphs->textPaint.text.reserve(capacity->textBytes);
             }
+            item.setTextData(std::shared_ptr<const FrameTextPaintData>(retainedGlyphs, &retainedGlyphs->textPaint));
             item.retainedGlyphRun = retainedGlyphs;
             ++projection.retainedRunCount;
-            allPayloadsImmutable = allPayloadsImmutable && item.retainedGlyphRun && item.glyphSchemaVersion == kGlyphPaintSchemaVersion && item.fontGeneration > 0;
+            allPayloadsImmutable = allPayloadsImmutable && item.retainedGlyphRun && item.textData().glyphSchemaVersion == kGlyphPaintSchemaVersion && item.textData().fontGeneration > 0;
             const size_t textFragmentIndex = projection.fragments.size();
             projection.fragments.push_back(std::move(item));
             previousFrame = batchable ? &frame : nullptr;

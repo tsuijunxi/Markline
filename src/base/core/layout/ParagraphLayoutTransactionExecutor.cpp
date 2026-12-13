@@ -251,16 +251,17 @@ double unitAdvance(const TransactionClusterUnit& unit) {
 }
 
 // This path examines every cluster; avoid a string/strlen call for one byte.
-bool isCharacter(const std::string& text, char character) {
-    return text.size() == 1 && text.front() == character;
+bool isCharacter(TextSlice text, char character) {
+    return text.size() == 1 && text.data()[0] == character;
 }
 
 bool isBreakableSpace(const TransactionClusterUnit& unit) {
-    return unit.allowBreakAfter && !unit.item.semantics().style.code && (isCharacter(unit.item.text, ' ') || isCharacter(unit.item.text, '\t'));
+    const auto text = unit.item.text();
+    return unit.allowBreakAfter && !unit.item.semantics().style.code && (isCharacter(text, ' ') || isCharacter(text, '\t'));
 }
 
 void resolveTabAdvance(TransactionClusterUnit& unit, double x, double tabWidth) {
-    if (tabWidth > 0.0 && unit.item.type == InlineItemType::Glue && isCharacter(unit.item.text, '\t')) {
+    if (tabWidth > 0.0 && unit.item.type == InlineItemType::Glue && isCharacter(unit.item.text(), '\t')) {
         const double remainder = std::fmod(std::max(0.0, x), tabWidth);
         unit.item.width = tabWidth - remainder;
     }
@@ -353,17 +354,18 @@ void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClu
         frame.inlineCodeLeadingPadding = leadingCodePadding;
         frame.inlineCodeTrailingPadding = trailingCodePadding;
         frame.x = x + (leadingCodePadding ? kInlineCodeOuterSpacing + kInlineCodeHorizontalPadding : 0.0);
-        frame.baseline = line.y + line.baseline + unit.item.semantics().style.baselineOffset(lineHeight);
+        const double baseline = line.y + line.baseline + unit.item.semantics().style.baselineOffset(lineHeight);
+        frame.baseline = static_cast<float>(baseline);
         // Recompute these few scalar values; only final frame geometry is retained.
         const auto unitMetrics = unitVerticalMetrics(unit, lineHeight);
-        frame.y = frame.baseline - unitMetrics.baseline;
-        frame.width = unitAdvance(unit) + (leadingCodePadding ? kInlineCodeOuterSpacing + kInlineCodeHorizontalPadding : 0.0) +
+        frame.y = static_cast<float>(baseline - unitMetrics.baseline);
+        const double advance = unitAdvance(unit) + (leadingCodePadding ? kInlineCodeOuterSpacing + kInlineCodeHorizontalPadding : 0.0) +
             (trailingCodePadding ? kInlineCodeHorizontalPadding + kInlineCodeOuterSpacing : 0.0);
+        frame.width = static_cast<float>(advance);
         frame.height = unit.item.isAttachment() ? unit.attachmentHeight : unitMetrics.lineHeight;
         frame.depth = unit.item.isAttachment() ? unit.attachmentDepth : 0.0;
-        frame.sourceRange = unit.item.sourceRange;
         frame.item = std::move(unit.item);
-        x += frame.width;
+        x += advance;
         previousCode = code;
     }
     line.width = x;
@@ -384,9 +386,16 @@ void appendTransactionLine(ParagraphFrame& paragraph, std::vector<TransactionClu
 // and the Unicode punctuation rules at either side. Ideographs isolate those
 // edge rules from the unbreakable word itself; this runs only on the emergency path.
 bool emergencyBoundaryAllowed(const TransactionClusterUnit& left, const TransactionClusterUnit& right) {
-    const auto& a = left.item.text;
-    const auto& b = right.item.text;
-    if (!a.empty() && !b.empty() && !LineBreakResolver::isClusterSafeOffset(a + b, a.size())) return false;
+    const auto a = left.item.text();
+    const auto b = right.item.text();
+    const auto join = [](TextSlice left, TextSlice right) {
+        std::string text;
+        text.reserve(left.size() + right.size());
+        text.append(left.data(), left.size());
+        text.append(right.data(), right.size());
+        return text;
+    };
+    if (!a.empty() && !b.empty() && !LineBreakResolver::isClusterSafeOffset(join(a, b), a.size())) return false;
     const std::string ideograph = "\xE4\xB8\xAD";
     const auto allowed = [](const std::string& text, size_t offset) {
         const auto breaks = LineBreakResolver::collectClusterSafe(text);
@@ -394,8 +403,8 @@ bool emergencyBoundaryAllowed(const TransactionClusterUnit& left, const Transact
             return point.offset == offset && point.strength != BreakStrength::None;
         });
     };
-    return (a.empty() || allowed(a + ideograph, a.size())) &&
-           (b.empty() || allowed(ideograph + b, ideograph.size()));
+    return (a.empty() || allowed(join(a, {ideograph.data(), ideograph.size()}), a.size())) &&
+           (b.empty() || allowed(join({ideograph.data(), ideograph.size()}, b), ideograph.size()));
 }
 
 ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector<FontFallbackRuntimeResult>>& runtimeOwner, const std::vector<InlineItem>& requestItems, const ParagraphBidiContext& bidiContext, double maxWidth, double lineHeight, Align align, bool wrapLines, double tabWidth, bool useUnicodeLineBreaks, bool emergencyBreakLongRuns) {
@@ -426,7 +435,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
     for (size_t itemIndex = 0; itemIndex < requestItems.size(); ++itemIndex) {
         const InlineItem& sourceItem = requestItems[itemIndex];
         const ParagraphTextSpan itemSpan = itemIndex < bidiContext.itemSpans.size() ? bidiContext.itemSpans[itemIndex] : ParagraphTextSpan();
-        const auto metadata = std::make_shared<const InlineFrameMetadata>(sourceItem);
+        const auto metadata = std::make_shared<const InlineFrameMetadata>(sourceItem, sourceItem.type != InlineItemType::TextRun);
         if (sourceItem.type != InlineItemType::TextRun || sourceItem.text.empty()) {
             if (sourceItem.type == InlineItemType::Penalty) continue;
             logicalUnits.emplace_back();
@@ -467,7 +476,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
                 unit.level = run.embeddingLevel;
                 unit.paragraphTextStart = itemSpan.start + localStart;
                 unit.paragraphTextEnd = std::min(itemSpan.end, itemSpan.start + localEnd);
-                unit.mustBreakAfter = isCharacter(clusterItem.text, '\n');
+                unit.mustBreakAfter = isCharacter(clusterItem.text(), '\n');
                 applyBreak(unit, unit.paragraphTextEnd);
                 unit.item = std::move(clusterItem);
             };
@@ -479,9 +488,8 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
             for (size_t clusterIndex = 0; clusterIndex < shaped.clusters.size(); ++clusterIndex) {
                 const auto& cluster = shaped.clusters[clusterIndex];
                 if (cluster.textStart >= shapedItem.text.size() || cluster.textEnd <= cluster.textStart) continue;
-                const size_t textEnd = std::min(cluster.textEnd, shapedItem.text.size());
+                const size_t textEnd = std::min<size_t>(cluster.textEnd, shapedItem.text.size());
                 InlineFrameItem clusterItem;
-                clusterItem.text = shapedItem.text.substr(cluster.textStart, textEnd - cluster.textStart);
                 clusterItem.width = shaped.advanceForCluster(cluster);
                 clusterItem.sourceRange = shapedItem.sourceRangeForTextRange(cluster.textStart, textEnd);
                 clusterItem.shapedSourceOffset = !shapedItem.textSourceRanges.empty() ? InlineFrameItem::mappedSourceOffset : run.sourceRangeOffset;
@@ -512,7 +520,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
     double lineWidth = 0.0;
     size_t lastBreakCount = 0;
     for (auto& unit : logicalUnits) {
-        if (isCharacter(unit.item.text, '\n')) {
+        if (isCharacter(unit.item.text(), '\n')) {
             appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines);
             lineUnits.clear();
             lineWidth = 0.0;
@@ -533,7 +541,7 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
         // Tabs advance to a stop. Carry and recompute an overflowing tab;
         // only ordinary spaces may hang past the line's ink width.
         const bool trailingSpace = bidiContext.bidi.paragraph.baseDirection != TextDirection::RightToLeft &&
-            isBreakableSpace(unit) && isCharacter(unit.item.text, ' ');
+            isBreakableSpace(unit) && isCharacter(unit.item.text(), ' ');
         if (wrapLines && lineUnits.size() > 1 && lineWidth > maxWidth && !trailingSpace) {
             const size_t breakCount = lastBreakCount < lineUnits.size() ? lastBreakCount : previousBreakCount;
             if (breakCount > 0) {

@@ -20,6 +20,8 @@ std::string fontCacheKey(const HarfBuzzFontRequest& request, const HarfBuzzFontL
     key.append("|style=").append(std::to_string(request.fontStyle));
     key.append("|size=").append(std::to_string(request.fontSize)).append("|lang=");
     cachekey::appendField(key, request.language);
+    key.append("|source=");
+    cachekey::appendField(key, blob.fingerprint);
     key.append("|face=").append(std::to_string(options.faceIndex));
     key.append("|scale=").append(std::to_string(options.xScale)).append("x").append(std::to_string(options.yScale));
     for (const auto& axis : options.variations) {
@@ -43,7 +45,7 @@ std::string fontCacheKey(const HarfBuzzFontRequest& request, const HarfBuzzFontL
 }
 
 bool HarfBuzzFontBlob::isValid() const {
-    return !familyName.empty() && unitsPerEm > 0 && byteSize() > 0;
+    return !familyName.empty() && unitsPerEm > 0 && (byteSize() > 0 || (face && !fingerprint.empty()));
 }
 
 const uint8_t* HarfBuzzFontBlob::bytes() const {
@@ -55,6 +57,7 @@ size_t HarfBuzzFontBlob::byteSize() const {
 }
 
 bool HarfBuzzFontBlob::sharesBackingWith(const HarfBuzzFontBlob& other) const {
+    if (face && face == other.face) return true;
     if (backing || other.backing) return byteSize() > 0 && bytes() == other.bytes() && byteSize() == other.byteSize();
     return sharedData && sharedData == other.sharedData;
 }
@@ -76,6 +79,32 @@ HarfBuzzFontHandle HarfBuzzFontHandle::prepare(const HarfBuzzFontRequest& reques
     else handle.diagnostic = "font handle ready";
 #endif
     return handle;
+}
+
+const uint8_t* HarfBuzzRetainedFont::bytes() const {
+    return backing ? backing->data() : (sharedData ? sharedData->data() : data.data());
+}
+
+size_t HarfBuzzRetainedFont::byteSize() const {
+    return backing ? backing->size() : (sharedData ? sharedData->size() : data.size());
+}
+
+bool HarfBuzzRetainedFont::sharesBackingWith(const HarfBuzzRetainedFont& other) const {
+    if (face && face == other.face) return true;
+    if (backing || other.backing) return byteSize() > 0 && bytes() == other.bytes() && byteSize() == other.byteSize();
+    return sharedData && sharedData == other.sharedData;
+}
+
+HarfBuzzRetainedFont HarfBuzzRetainedFont::retain(HarfBuzzFontHandle&& handle) {
+    HarfBuzzRetainedFont retained;
+    retained.sourceValid = handle.valid();
+    retained.faceIndex = handle.options.faceIndex;
+    retained.cacheKey = std::move(handle.cacheKey);
+    retained.backing = std::move(handle.blob.backing);
+    retained.sharedData = std::move(handle.blob.sharedData);
+    retained.face = std::move(handle.blob.face);
+    retained.data = std::move(handle.blob.data);
+    return retained;
 }
 
 HarfBuzzFontBlob HarfBuzzFontBlob::fromBytes(const std::string& familyName, int fontStyle, int unitsPerEm, const std::vector<uint8_t>& data) {

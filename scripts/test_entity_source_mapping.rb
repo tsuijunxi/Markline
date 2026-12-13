@@ -60,6 +60,7 @@ Dir.mktmpdir("markline-entity-mapping-") do |directory|
     "scripts/tests/parser_concurrency_test.cpp",
     "scripts/tests/entity_selection_test.cpp",
     "scripts/tests/copy_path_ownership_test.cpp",
+    "scripts/tests/inline_frame_geometry_test.cpp",
     "scripts/tests/custom_content_measure_test.cpp",
     "scripts/tests/linked_image_test.cpp",
     "scripts/tests/stream_task_source_mapping_test.cpp",

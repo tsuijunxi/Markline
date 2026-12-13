@@ -29,9 +29,11 @@ struct HarfBuzzShapingRequest {
     int yScale = 0;
     std::string fontBlobFingerprint;
     std::vector<OpenTypeFeature> features;
-    // Diagnostic serialization only; populated in debug builds.
+#if defined(DEBUG) && DEBUG
+    // Diagnostic serialization only; never used as a shaping/cache identity.
     std::string stableKey;
     std::string diagnostic;
+#endif
 
     bool canShape() const;
     static HarfBuzzShapingRequest build(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontHandle& fontHandle,

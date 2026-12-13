@@ -430,7 +430,7 @@ static NSMutableDictionary *MLCNative(MarklineDocument *document, NSString *iden
         const auto tree = core->getRenderTree();
         if (tree) for (const auto& frame : tree->queryIndex()) {
             if (frame.type != md::FrameTypeCustomView || frame.imageResourceId.empty()) continue;
-            [images addObject:@{@"alt": MLCString(frame.accessibilityLabel.empty() ? frame.text : frame.accessibilityLabel), @"url": MLCString(frame.imageResourceId), @"width": MLCNumber(frame.rect.width), @"height": MLCNumber(frame.rect.height)}];
+            [images addObject:@{@"alt": MLCString(frame.accessibilityLabel.empty() ? frame.textData().text : frame.accessibilityLabel), @"url": MLCString(frame.imageResourceId), @"width": MLCNumber(frame.rect.width), @"height": MLCNumber(frame.rect.height)}];
         }
         auto plan = core->renderPlan();
         if (!plan || !plan->validate().ready()) MLCError(errors, @"Native render plan validation failed");

@@ -35,12 +35,14 @@ struct LayoutProjection {
     RenderBuildMetrics* metrics = nullptr;
 };
 
+#if defined(DEBUG) && DEBUG
 std::string resolvedStyleToken(const std::string& local, const std::string& inherited) {
     // Keep diagnostic labels readable without using them to resolve layout or paint behavior.
     if (local.empty()) return inherited;
     if (inherited.rfind("heading.", 0) == 0 && local.rfind("heading.", 0) != 0) return inherited + "." + local;
     return local;
 }
+#endif
 
 std::string blockContainerIdentifier(const BlockContainerPlacement& placement, SourceRange sourceRange, size_t index) {
     if (!placement.identifier.empty()) return placement.identifier;
@@ -76,13 +78,13 @@ void inheritEnvironment(FrameRenderItem& item, uint32_t foreground, bool hasFore
 bool canMergeGlyphs(const FrameRenderItem& left, const FrameRenderItem& right) {
     return left.type == FrameTypeInline && right.type == FrameTypeInline && left.retainedGlyphRun && right.retainedGlyphRun &&
         left.retainedGlyphRun->direction == TextDirection::LeftToRight && right.retainedGlyphRun->direction == TextDirection::LeftToRight &&
-        left.sourceRange.end == right.sourceRange.start && left.decodedTextOffset + left.text.size() == right.decodedTextOffset &&
-        left.stableFontId == right.stableFontId && left.fontGeneration == right.fontGeneration && left.fontSize == right.fontSize && left.containsColorGlyphs == right.containsColorGlyphs &&
-        left.fontStyle == right.fontStyle && left.semantic == right.semantic && left.codeTokenKind == right.codeTokenKind && left.foregroundRGBA == right.foregroundRGBA &&
-        left.fontName == right.fontName && left.lineIndex == right.lineIndex &&
+        left.sourceRange.end == right.sourceRange.start && left.decodedTextOffset + left.textData().text.size() == right.decodedTextOffset &&
+        left.textData().stableFontId == right.textData().stableFontId && left.textData().fontGeneration == right.textData().fontGeneration && left.textData().fontSize == right.textData().fontSize && left.textData().containsColorGlyphs == right.textData().containsColorGlyphs &&
+        left.textData().fontStyle == right.textData().fontStyle && left.semantic == right.semantic && left.codeTokenKind == right.codeTokenKind && left.foregroundRGBA == right.foregroundRGBA &&
+        left.textData().fontName == right.textData().fontName && left.lineIndex == right.lineIndex &&
         left.role == right.role && left.url == right.url && left.taskMark == right.taskMark &&
         left.interactionOwnerId == right.interactionOwnerId && left.stableNodeId == right.stableNodeId &&
-        left.accessibilityLabel == right.accessibilityLabel && left.textRuns.empty() && right.textRuns.empty() &&
+        left.accessibilityLabel == right.accessibilityLabel && left.textData().textRuns.empty() && right.textData().textRuns.empty() &&
         left.hasForegroundColor == right.hasForegroundColor && left.foregroundColor == right.foregroundColor &&
         left.baseline == right.baseline && left.rect.y == right.rect.y && left.rect.height == right.rect.height &&
         std::abs(left.rect.x + left.rect.width - right.rect.x) < 1e-6;
@@ -145,7 +147,7 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
         const FrameRect localRect = local.rect;
         const bool resolvesParagraphRun = !object.textRuns().empty();
 #if defined(DEBUG) && DEBUG
-        if (projection.metrics && resolvesParagraphRun && local.textRuns.empty()) projection.metrics->avoidedTextRunCount += owner->textRuns().size();
+        if (projection.metrics && resolvesParagraphRun && local.textData().textRuns.empty()) projection.metrics->avoidedTextRunCount += owner->textRuns().size();
 #endif
         // Do not copy a whole run list that the offset-based resolver immediately discards.
         FrameRenderItem item = owner->renderLocalItem(absoluteRect, std::move(local), nextId++, nextPaintOrder++, inheritedStyle, !resolvesParagraphRun, semantic);
@@ -160,7 +162,7 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
             item.foregroundColor.reset();
         }
         if (resolvesParagraphRun) {
-            item.textRuns.clear();
+            if (!item.textData().textRuns.empty()) item.editTextData().textRuns.clear();
             const size_t offset = item.decodedTextOffset;
             const auto& runs = object.textRuns();
             auto run = std::upper_bound(runs.begin(), runs.end(), offset, [](size_t byte, const FrameRenderTextRun& value) { return byte < value.startByte; });
@@ -186,7 +188,8 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
             if (pending.retainedGlyphRun && canMergeGlyphs(pending, item)) {
                 if (!pendingGlyphs) pendingGlyphs = std::make_shared<GlyphRunPaintContract>(*pending.retainedGlyphRun);
                 pendingGlyphs->append(*item.retainedGlyphRun);
-                pending.text += item.text;
+                pending.retainedGlyphRun = pendingGlyphs;
+                pending.setTextData(std::shared_ptr<const FrameTextPaintData>(pendingGlyphs, &pendingGlyphs->textPaint));
                 pending.rect.width += item.rect.width;
                 pending.sourceRange.end = item.sourceRange.end;
             } else {
@@ -423,7 +426,7 @@ EventTarget RenderSnapshot::eventTarget(int nodeId, const FrameRenderItem* fragm
     std::string label;
     const auto storedLabel = targetLabels_.find(nodeId);
     if (storedLabel != targetLabels_.end()) label = storedLabel->second;
-    if (label.empty() && fragment) label = !fragment->accessibilityLabel.empty() ? fragment->accessibilityLabel : fragment->text;
+    if (label.empty() && fragment) label = !fragment->accessibilityLabel.empty() ? fragment->accessibilityLabel : fragment->textData().text;
     return EventTarget(node.nodeId, node.parentNodeId, node.interaction.role(), sourceRange, node.interaction.url(), std::move(label), node.interaction.taskMark());
 }
 
@@ -469,7 +472,7 @@ void RenderSnapshot::buildInteractionIndex() {
         region.fragmentIndex = fragmentIndex;
         interactionRegions_.push_back(region);
 
-        const std::string& fragmentLabel = fragment.accessibilityLabel.empty() ? fragment.text : fragment.accessibilityLabel;
+        const std::string& fragmentLabel = fragment.accessibilityLabel.empty() ? fragment.textData().text : fragment.accessibilityLabel;
         std::string& targetLabel = targetLabels_[targetNodeId];
         if (!fragmentLabel.empty()) targetLabel += fragmentLabel;
     }

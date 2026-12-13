@@ -182,11 +182,11 @@ size_t cacheBytes(const HarfBuzzAdapterResult& value) {
     // Shared font backing is accounted by the blob cache, not once per text entry.
     size_t bytes = sizeof(value) + value.shapedRun.text.capacity();
     bytes += value.shapedRun.glyphs.capacity() * sizeof(GlyphPosition) + value.shapedRun.clusters.capacity() * sizeof(TextCluster);
-    bytes += value.fontHandle.blob.data.capacity();
+    bytes += value.retainedFont.data.capacity();
 #if defined(DEBUG) && DEBUG
-    bytes += value.diagnostic.capacity() + value.fontHandle.diagnostic.capacity();
+    bytes += value.diagnostic.capacity();
 #endif
-    bytes += value.fontHandle.cacheKey.capacity() + value.fontHandle.request.familyName.capacity();
+    bytes += value.retainedFont.cacheKey.capacity();
     return bytes;
 }
 
@@ -308,7 +308,8 @@ PlatformFontCoverageResult FontFallbackRuntime::resolveCoverage(const PlatformFo
     } else {
         result.request = request;
         const HarfBuzzFontBlob blob = resolveBlob(request.font, options);
-        result.covered = blob.isValid() && HarfBuzzTextShaper::fontCoversCodePoint(blob.bytes(), blob.byteSize(), request.codePoint, blob.faceIndex);
+        result.covered = blob.isValid() && (blob.face ? adapters::harfBuzzFaceCoversCodePoint(blob.face, request.codePoint)
+            : HarfBuzzTextShaper::fontCoversCodePoint(blob.bytes(), blob.byteSize(), request.codePoint, blob.faceIndex));
         if (result.covered) result.resolvedFamilyName = request.font.familyName;
     }
 
@@ -497,19 +498,16 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeResolvedParagraph(const Inli
                     const auto source = item.sourceRangeForTextRange(
                         runtimeRun.textStart + cluster.textStart, runtimeRun.textStart + cluster.textEnd);
                     ranges->clusters.push_back(source);
-                    for (size_t glyph = cluster.glyphStart; glyph < std::min(cluster.glyphEnd, shaped.glyphs.size()); ++glyph)
+                    for (size_t glyph = cluster.glyphStart; glyph < std::min<size_t>(cluster.glyphEnd, shaped.glyphs.size()); ++glyph)
                         ranges->glyphs[glyph] = source;
                 }
                 runtimeRun.sourceRanges = std::move(ranges);
             }
+#if defined(DEBUG) && DEBUG
             const uint64_t shapingNanoseconds = shapingTimer.elapsedNanoseconds();
-#if defined(DEBUG) && DEBUG
             result.profile.fontResolutionNanoseconds += blobNanoseconds;
-#endif
-#if defined(DEBUG) && DEBUG
             result.profile.shapingNanoseconds += shapingNanoseconds - std::min(shapingNanoseconds, blobNanoseconds);
 #endif
-            runtimeRun.stableFontId = runtimeRun.shapingResult().fontHandle.cacheKey;
             result.usedRealShaping = result.usedRealShaping || runtimeRun.shapingResult().usedRealShaper;
             result.usedFallbackShaping = result.usedFallbackShaping || runtimeRun.shapingResult().usedFallback;
             if (runtimeRun.shapingResult().productionTransactionCommitted) ++result.committedShapingTransactionCount;
@@ -524,7 +522,7 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeResolvedParagraph(const Inli
 
     result.completeTextCoverage = coveredBytes == item.text.size();
     result.fontIdentityReady = !result.runs.empty() && std::all_of(result.runs.begin(), result.runs.end(), [](const FontFallbackRuntimeRun& run) {
-            return run.shapingResult().fontHandle.valid() && run.stableFontId == run.shapingResult().fontHandle.cacheKey && run.sourceRange.isValid();
+            return run.shapingResult().retainedFont.valid() && !run.stableFontId().empty() && run.sourceRange.isValid();
         });
     result.fontFallbackCommitReady = result.completeTextCoverage && result.fontIdentityReady && result.missingGlyphCount == 0;
     if (!result.completeTextCoverage) result.issues.push_back("runtime runs do not cover the complete UTF-8 input");

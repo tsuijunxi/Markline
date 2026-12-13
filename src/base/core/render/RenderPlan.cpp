@@ -29,8 +29,8 @@ bool finiteRect(const FrameRect& rect) {
 
 bool hasValidGeometry(const FrameRenderCommand& command) {
     const FrameRenderPayload& payload = command.payload;
-    if (!finiteRect(payload.rect) || !finiteRect(payload.visibleRect) || !finiteRect(payload.contentRect) || !std::isfinite(payload.baseline) ||
-        !std::isfinite(payload.fontSize) || !std::isfinite(payload.borderWidth) ||
+    if (!finiteRect(payload.rect) || !finiteRect(payload.visibleRect) || !std::isfinite(payload.baseline) ||
+        !std::isfinite(payload.textData().fontSize) || !std::isfinite(payload.borderWidth) ||
         !std::isfinite(payload.glyphOffsetX) || !std::isfinite(payload.glyphOffsetY)) return false;
     return !payload.resourceSizing || payload.resourceSizing->placeholderSize.isValid();
 }
@@ -53,13 +53,13 @@ FrameRect united(const FrameRect& a, const FrameRect& b) {
 
 bool sameGlyphs(const std::shared_ptr<const GlyphRunPaintContract>& a, const std::shared_ptr<const GlyphRunPaintContract>& b) {
     if (a == b) return true;
-    if (!a || !b || a->fontName != b->fontName || a->fontStyle != b->fontStyle || a->fontSize != b->fontSize ||
+    if (!a || !b || a->textPaint.fontName != b->textPaint.fontName || a->textPaint.fontStyle != b->textPaint.fontStyle || a->textPaint.fontSize != b->textPaint.fontSize ||
         a->originX != b->originX || a->baselineY != b->baselineY || a->hasResolvedGlyphIds != b->hasResolvedGlyphIds ||
-        a->direction != b->direction || a->text != b->text || a->glyphs.size() != b->glyphs.size()) return false;
+        a->direction != b->direction || a->textPaint.text != b->textPaint.text || a->glyphs.size() != b->glyphs.size()) return false;
     for (size_t index = 0; index < a->glyphs.size(); ++index) {
         const GlyphPaintSpan& x = a->glyphs[index];
         const GlyphPaintSpan& y = b->glyphs[index];
-        if (x.glyphId != y.glyphId || x.x != y.x || x.y != y.y || x.xAdvance != y.xAdvance || x.yAdvance != y.yAdvance) return false;
+        if (x.glyphId != y.glyphId || x.x != y.x || x.y != y.y || x.xAdvance != y.xAdvance) return false;
     }
     return true;
 }
@@ -72,19 +72,19 @@ bool samePaint(const FrameRenderCommand& left, const FrameRenderCommand& right) 
     const FrameRenderPayload& a = left.payload;
     const FrameRenderPayload& b = right.payload;
     if (left.type != right.type || left.frameType != right.frameType || !sameRect(a.rect, b.rect) || !sameRect(a.visibleRect, b.visibleRect) ||
-        a.baseline != b.baseline || a.text != b.text || a.semantic != b.semantic || a.codeTokenKind != b.codeTokenKind || a.fontName != b.fontName || a.fontSize != b.fontSize ||
-        a.fontStyle != b.fontStyle || a.inlineCodePaddingResolved != b.inlineCodePaddingResolved || a.inlineCodeLeadingPadding != b.inlineCodeLeadingPadding ||
+        a.baseline != b.baseline || a.textData().text != b.textData().text || a.semantic != b.semantic || a.codeTokenKind != b.codeTokenKind || a.textData().fontName != b.textData().fontName || a.textData().fontSize != b.textData().fontSize ||
+        a.textData().fontStyle != b.textData().fontStyle || a.inlineCodePaddingResolved != b.inlineCodePaddingResolved || a.inlineCodeLeadingPadding != b.inlineCodeLeadingPadding ||
         a.inlineCodeTrailingPadding != b.inlineCodeTrailingPadding || a.foregroundRGBA != b.foregroundRGBA || a.hasForegroundColor != b.hasForegroundColor ||
         a.backgroundRGBA != b.backgroundRGBA || a.hasBackgroundColor != b.hasBackgroundColor || !sameColor(a.foregroundColor, b.foregroundColor) ||
         !sameColor(a.backgroundColor, b.backgroundColor) || a.clippedByViewport != b.clippedByViewport || a.borderWidth != b.borderWidth ||
         a.hasTablePaintPayload != b.hasTablePaintPayload || a.tableBackgroundRGBA != b.tableBackgroundRGBA || a.tableBorderRGBA != b.tableBorderRGBA ||
-        !sameColor(a.tableBorderColor, b.tableBorderColor) || a.stableFontId != b.stableFontId || a.glyphSchemaVersion != b.glyphSchemaVersion ||
-        a.fontGeneration != b.fontGeneration || a.providerRolloverGeneration != b.providerRolloverGeneration || a.providerRolloverSequence != b.providerRolloverSequence ||
-        a.containsColorGlyphs != b.containsColorGlyphs || a.glyphOffsetX != b.glyphOffsetX || a.glyphOffsetY != b.glyphOffsetY || a.platformView != b.platformView || a.textRuns.size() != b.textRuns.size() ||
+        !sameColor(a.tableBorderColor, b.tableBorderColor) || a.textData().stableFontId != b.textData().stableFontId || a.textData().glyphSchemaVersion != b.textData().glyphSchemaVersion ||
+        a.textData().fontGeneration != b.textData().fontGeneration || a.textData().providerRolloverGeneration != b.textData().providerRolloverGeneration || a.textData().providerRolloverSequence != b.textData().providerRolloverSequence ||
+        a.textData().containsColorGlyphs != b.textData().containsColorGlyphs || a.glyphOffsetX != b.glyphOffsetX || a.glyphOffsetY != b.glyphOffsetY || a.platformView != b.platformView || a.textData().textRuns.size() != b.textData().textRuns.size() ||
         !sameGlyphs(a.retainedGlyphRun, b.retainedGlyphRun)) return false;
-    for (size_t index = 0; index < a.textRuns.size(); ++index) {
-        const FrameRenderTextRun& x = a.textRuns[index];
-        const FrameRenderTextRun& y = b.textRuns[index];
+    for (size_t index = 0; index < a.textData().textRuns.size(); ++index) {
+        const FrameRenderTextRun& x = a.textData().textRuns[index];
+        const FrameRenderTextRun& y = b.textData().textRuns[index];
         if (x.startByte != y.startByte || x.endByte != y.endByte || x.codeTokenKind != y.codeTokenKind || x.foregroundRGBA != y.foregroundRGBA ||
             x.hasForegroundColor != y.hasForegroundColor || x.backgroundRGBA != y.backgroundRGBA || x.hasBackgroundColor != y.hasBackgroundColor) return false;
     }
@@ -100,7 +100,7 @@ FrameRect FrameRenderCommand::paintBounds() const {
     FrameRect bounds = united(payload.rect, payload.visibleRect);
     if (type == FrameRenderCommandType::DrawText && payload.hasTextPayload()) {
         // Include overhangs and diacritics outside the logical advance box.
-        const double padding = (payload.fontSize > 0.0 ? payload.fontSize : 14.0) * 2.0;
+        const double padding = (payload.textData().fontSize > 0.0 ? payload.textData().fontSize : 14.0) * 2.0;
         bounds = {bounds.x - padding, bounds.y - padding, bounds.width + padding * 2.0, bounds.height + padding * 2.0};
     }
     return bounds;
@@ -122,7 +122,7 @@ FrameRenderCommandType RenderCommandFactory::typeFor(const FrameRenderItem& item
     switch (item.type) {
         case FrameTypeText:
         case FrameTypeInline:
-            if (item.text.empty()) return FrameRenderCommandType::DrawContainer;
+            if (item.textData().text.empty()) return FrameRenderCommandType::DrawContainer;
             return FrameRenderCommandType::DrawText;
         case FrameTypeRule:
             return FrameRenderCommandType::DrawRule;
@@ -150,7 +150,7 @@ FrameRenderCommandType RenderCommandFactory::typeFor(const FrameRenderItem& item
 }
 
 bool FrameRenderPayload::hasTextPayload() const {
-    return !text.empty();
+    return !textData().text.empty();
 }
 
 bool FrameRenderPayload::hasResourcePayload() const {
@@ -263,9 +263,9 @@ RenderPlanGlyphSummary RenderPlan::retainedGlyphSummary() const {
     for (const FrameRenderCommand& command : commands) {
         if (!command.payload.hasRetainedGlyphPayload()) continue;
         if (summary.fontGeneration == 0) {
-            summary.fontGeneration = command.payload.fontGeneration;
-            summary.providerRolloverGeneration = command.payload.providerRolloverGeneration;
-            summary.providerRolloverSequence = command.payload.providerRolloverSequence;
+            summary.fontGeneration = command.payload.textData().fontGeneration;
+            summary.providerRolloverGeneration = command.payload.textData().providerRolloverGeneration;
+            summary.providerRolloverSequence = command.payload.textData().providerRolloverSequence;
         }
         ++summary.commandCount;
         summary.glyphCount += command.payload.retainedGlyphRun->glyphs.size();
@@ -298,7 +298,7 @@ RenderPlanViewportResult RenderPlan::viewportResult(double viewportWidth, double
 }
 
 bool FrameRenderPayload::hasRetainedGlyphPayload() const {
-    return glyphSchemaVersion == kGlyphPaintSchemaVersion && retainedGlyphRun && !retainedGlyphRun->empty() && fontGeneration > 0;
+    return textData().glyphSchemaVersion == kGlyphPaintSchemaVersion && retainedGlyphRun && !retainedGlyphRun->empty() && textData().fontGeneration > 0;
 }
 
 bool FrameRenderCommand::canRenderDirectly() const {
@@ -350,16 +350,12 @@ FrameRenderPayload RenderCommandFactory::payloadFor(const FrameRenderItem& item)
     payload.rect = item.rect;
     payload.visibleRect = item.rect;
     payload.baseline = item.baseline;
-    payload.text = item.text;
-    payload.textRuns = item.textRuns;
+    payload.shareTextData(item);
 #if defined(DEBUG) && DEBUG
     payload.styleToken = item.styleToken;
 #endif
     payload.semantic = item.semantic;
     payload.codeTokenKind = item.codeTokenKind;
-    payload.fontName = item.fontName;
-    payload.fontSize = item.fontSize;
-    payload.fontStyle = item.fontStyle;
     payload.inlineCodePaddingResolved = item.inlineCodePaddingResolved;
     payload.inlineCodeLeadingPadding = item.inlineCodeLeadingPadding;
     payload.inlineCodeTrailingPadding = item.inlineCodeTrailingPadding;
@@ -370,18 +366,11 @@ FrameRenderPayload RenderCommandFactory::payloadFor(const FrameRenderItem& item)
     payload.foregroundColor = item.foregroundColor;
     payload.backgroundColor = item.backgroundColor;
     payload.platformView = item.platformView;
-    payload.glyphSchemaVersion = item.glyphSchemaVersion;
-    payload.stableFontId = item.stableFontId;
-    payload.fontGeneration = item.fontGeneration;
-    payload.providerRolloverGeneration = item.providerRolloverGeneration;
-    payload.providerRolloverSequence = item.providerRolloverSequence;
-    payload.containsColorGlyphs = item.containsColorGlyphs;
     payload.retainedGlyphRun = item.retainedGlyphRun;
     if (item.type == FrameTypeCustomView || item.role == HitRegionRoleImage) {
         payload.resourceSizing = std::make_shared<const ResourceSizingRequest>(resourceSizing(item));
     }
     if (item.type == FrameTypeTableCell) {
-        payload.contentRect = item.rect;
         payload.borderWidth = item.borderWidth > 0.0 ? item.borderWidth : 1.0;
         payload.hasTablePaintPayload = true;
         payload.tableBackgroundRGBA = item.hasBackgroundColor ? item.backgroundRGBA : (item.semantic == RenderSemantic::TableHeader ? 0xfff3f4f6 : 0xffffffff);

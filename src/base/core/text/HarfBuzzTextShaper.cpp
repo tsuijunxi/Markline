@@ -36,6 +36,8 @@ std::vector<GlyphRecord> shapeRecords(const std::string& text, const uint8_t* fo
 
 ShapedTextRun HarfBuzzTextShaper::mapGlyphs(const std::string& text, const std::vector<GlyphRecord>& glyphs, const TextShaperOptions& options,
     SourceRange sourceRange) {
+    checkedClusterIndex(text.size());
+    checkedClusterIndex(glyphs.size());
     ShapedTextRun run;
     run.text = text;
     run.direction = options.direction;
@@ -78,7 +80,7 @@ ShapedTextRun HarfBuzzTextShaper::mapGlyphs(const std::string& text, const std::
         run.advanceY += record.yAdvance;
 
         if (!run.clusters.empty() && run.clusters.back().textStart == start) {
-            run.clusters.back().glyphEnd = index + 1;
+            run.clusters.back().glyphEnd = checkedClusterIndexAdd(checkedClusterIndex(index), 1);
         } else {
             run.clusters.push_back({start, end, index, index + 1, range});
         }

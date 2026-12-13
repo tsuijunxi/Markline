@@ -17,7 +17,9 @@ std::shared_ptr<LineBreakSpecNode> LineBreakSpecNode::get() {
 
 std::unique_ptr<RenderNode> LineBreakSpecNode::buildRenderNode(const RenderNodeMetadata& overrides) const {
     std::unique_ptr<LeafRenderNode> object = std::make_unique<LeafRenderNode>(IntrinsicSize{0.0, 0.0, 18.0}, RenderNodeKind::Text, renderMetadata(overrides));
+#if defined(DEBUG) && DEBUG
     object->setStyleToken("line-break");
+#endif
     object->setSemantic(RenderSemantic::LineBreak);
     return object;
 }

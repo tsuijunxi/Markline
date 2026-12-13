@@ -12,6 +12,7 @@
 #include "BlockViewport.h"
 #include "ResourceSizeRegistry.h"
 #include "HarfBuzzGlyphRunProduction.h"
+#include "GlyphRunPaint.h"
 #include "HarfBuzz.h"
 #include "ScriptLanguageResolver.h"
 #include "UnicodePositionMap.h"
@@ -140,8 +141,9 @@ static void testProductionContract(const char* fontPath) {
                 fontRequest.familyName = family;
                 const auto source = available ? provider : HarfBuzzFontProvider{};
                 const auto result = HarfBuzzShaperAdapter::shape(text, {}, fontRequest, source, options);
-                const auto fullRequest = HarfBuzzShapingRequest::build(text, {}, result.fontHandle, options.script, options.sourceRange);
-                assert(result.attemptedRealShaper == (result.fontHandle.valid() && fullRequest.canShape()));
+                const auto handle = HarfBuzzFontHandle::prepare(fontRequest, source ? source(fontRequest) : HarfBuzzFontBlob(), options.lifecycleOptions);
+                const auto fullRequest = HarfBuzzShapingRequest::build(text, {}, handle, options.script, options.sourceRange);
+                assert(result.attemptedRealShaper == (result.retainedFont.valid() && fullRequest.canShape()));
                 assert(result.requestedSourceRange.start == options.sourceRange.start);
                 assert(result.requestedSourceRange.end == options.sourceRange.end);
             }
@@ -510,8 +512,43 @@ static void testSingleScalarMappingWithoutTemporaryDecode() {
     }
 }
 
+static void testCompactClusterIndices() {
+    static_assert(sizeof(TextCluster) == 24, "compact shaping cluster");
+    static_assert(sizeof(GlyphPaintCluster) == 24, "compact paint cluster");
+    const auto max = std::numeric_limits<uint32_t>::max();
+    assert(checkedClusterIndex(max) == max);
+    assert(checkedClusterIndexAdd(max - 1, 1) == max);
+    bool overflow = false;
+    try { checkedClusterIndexAdd(max, 1); } catch (const std::length_error&) { overflow = true; }
+    assert(overflow);
+    if (sizeof(size_t) > sizeof(uint32_t)) {
+        overflow = false;
+        try { TextCluster cluster(0, size_t(max) + 1, 0, 1); (void)cluster; }
+        catch (const std::length_error&) { overflow = true; }
+        assert(overflow);
+        overflow = false;
+        try { GlyphPaintCluster cluster(0, 1, 0, size_t(max) + 1); (void)cluster; }
+        catch (const std::length_error&) { overflow = true; }
+        assert(overflow);
+    }
+    GlyphRunPaintContract left, right;
+    left.textPaint.text = right.textPaint.text = "a";
+    left.glyphs.resize(1); right.glyphs.resize(1);
+    left.clusters.push_back({0, 1, 0, 1});
+    right.clusters.push_back({0, 1, 0, max});
+    overflow = false;
+    try { left.append(right); } catch (const std::length_error&) { overflow = true; }
+    assert(overflow && left.textPaint.text == "a" && left.glyphs.size() == 1 && left.clusters.size() == 1);
+    right.clusters.front().glyphEnd = 1;
+    left.append(right);
+    assert(left.textPaint.text == "aa" && left.glyphs.size() == 2);
+    assert(left.clusters.back().glyphStart == 1 && left.clusters.back().glyphEnd == 2);
+    assert(left.clusters.back().utf8Start == 1 && left.clusters.back().utf8End == 2);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
+    testCompactClusterIndices();
     testSingleScalarMappingWithoutTemporaryDecode();
     testCacheKeyFormatting();
     testBuildAccessGuard();

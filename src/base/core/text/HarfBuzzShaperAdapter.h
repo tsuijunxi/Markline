@@ -30,7 +30,7 @@ struct HarfBuzzAdapterOptions {
 };
 
 struct HarfBuzzAdapterResult {
-    HarfBuzzFontHandle fontHandle;
+    HarfBuzzRetainedFont retainedFont;
     // Validation needs the source binding, not a copied shaping request.
     SourceRange requestedSourceRange;
     ShapedTextRun shapedRun;

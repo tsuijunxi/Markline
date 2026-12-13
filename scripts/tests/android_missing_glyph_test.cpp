@@ -54,7 +54,7 @@ void testAndroidAdapterMove() {
     assert(input.runs.front().font.request.familyName == family && input.runs.front().font.stableFontId == fontID);
     assert(input.runs.front().shaping.diagnostic == diagnostic);
     assert(borrowed.runs.front().font.familyName == family && borrowed.runs.front().font.familyName.data() != familyBuffer);
-    assert(borrowed.runs.front().stableFontId == fontID && borrowed.runs.front().stableFontId.data() != fontIDBuffer);
+    assert(borrowed.runs.front().stableFontId() == fontID && borrowed.runs.front().stableFontId().data() != fontIDBuffer);
 #if defined(DEBUG) && DEBUG
     assert(borrowed.runs.front().shapingResult().diagnostic == diagnostic && borrowed.runs.front().shapingResult().diagnostic.data() != diagnosticBuffer);
 #endif
@@ -68,7 +68,7 @@ void testAndroidAdapterMove() {
     assert(shaped.glyphs.data() == glyphs && shaped.clusters.data() == clusters);
     assert(shaped.glyphs.size() == 2 && moved.runs.front().glyphSourceRange(0).start == 10);
     assert(moved.runs.front().font.familyName == family && moved.runs.front().font.familyName.data() == familyBuffer);
-    assert(moved.runs.front().stableFontId == fontID && moved.runs.front().stableFontId.data() == fontIDBuffer);
+    assert(moved.runs.front().stableFontId() == fontID && moved.runs.front().stableFontId().data() == fontIDBuffer);
 #if defined(DEBUG) && DEBUG
     assert(moved.runs.front().shapingResult().diagnostic == diagnostic && moved.runs.front().shapingResult().diagnostic.data() == diagnosticBuffer);
 #endif

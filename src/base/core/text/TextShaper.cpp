@@ -27,7 +27,7 @@ bool ShapedTextRun::empty() const {
 
 double ShapedTextRun::advanceForCluster(const TextCluster& cluster) const {
     double advance = 0.0;
-    const size_t glyphEnd = std::min(cluster.glyphEnd, glyphs.size());
+    const size_t glyphEnd = std::min<size_t>(cluster.glyphEnd, glyphs.size());
     for (size_t glyphIndex = cluster.glyphStart; glyphIndex < glyphEnd; ++glyphIndex) {
         advance += glyphs[glyphIndex].xAdvance;
     }
@@ -91,7 +91,7 @@ InlineItem ShapedTextRun::itemForCluster(const InlineItem& item, const TextClust
 InlineItem ShapedTextRun::itemForCluster(const InlineItem& item, const TextCluster& cluster,
     std::shared_ptr<ShapedTextRun> storage) const {
     if (item.type != InlineItemType::TextRun || cluster.textStart >= item.text.size() || cluster.textEnd <= cluster.textStart) return item;
-    const size_t textEnd = std::min(cluster.textEnd, item.text.size());
+    const size_t textEnd = std::min<size_t>(cluster.textEnd, item.text.size());
     InlineItem clusterItem = item.sliceText(cluster.textStart, textEnd);
     clusterItem.width = advanceForCluster(cluster);
     if (item.textSourceRanges.empty()) {
@@ -103,15 +103,15 @@ InlineItem ShapedTextRun::itemForCluster(const InlineItem& item, const TextClust
     shapedCluster->direction = direction;
     shapedCluster->advanceX = clusterItem.width;
     shapedCluster->verticalMetrics = verticalMetrics;
-    const size_t glyphEnd = std::min(cluster.glyphEnd, glyphs.size());
-    const size_t glyphStart = std::min(cluster.glyphStart, glyphEnd);
+    const size_t glyphEnd = std::min<size_t>(cluster.glyphEnd, glyphs.size());
+    const size_t glyphStart = std::min<size_t>(cluster.glyphStart, glyphEnd);
     shapedCluster->glyphs.insert(shapedCluster->glyphs.end(), glyphs.begin() + glyphStart, glyphs.begin() + glyphEnd);
     if (!item.textSourceRanges.empty()) {
         for (auto& glyph : shapedCluster->glyphs) glyph.sourceRange = clusterItem.sourceRange;
     }
     TextCluster localCluster;
-    localCluster.textEnd = clusterItem.text.size();
-    localCluster.glyphEnd = shapedCluster->glyphs.size();
+    localCluster.textEnd = checkedClusterIndex(clusterItem.text.size());
+    localCluster.glyphEnd = checkedClusterIndex(shapedCluster->glyphs.size());
     localCluster.sourceRange = clusterItem.sourceRange;
     shapedCluster->clusters.push_back(localCluster);
     clusterItem.shapedText = std::move(shapedCluster);
@@ -137,6 +137,7 @@ std::vector<InlineItem> ShapedTextRun::splitInlineItem(const InlineItem& item) c
 FallbackTextShaper::FallbackTextShaper(GlyphAdvanceFunc advanceFunc) : advanceFunc(advanceFunc) {}
 
 ShapedTextRun FallbackTextShaper::shape(const InlineItem& item, const TextShaperOptions& options) const {
+    checkedClusterIndex(item.text.size());
     ShapedTextRun run;
     run.text = item.text;
     run.direction = options.direction;
@@ -161,10 +162,10 @@ ShapedTextRun FallbackTextShaper::shape(const InlineItem& item, const TextShaper
         glyph.sourceRange = range;
 
         TextCluster cluster;
-        cluster.textStart = codePoint.offset;
-        cluster.textEnd = codePoint.offset + byteLength;
-        cluster.glyphStart = run.glyphs.size();
-        cluster.glyphEnd = run.glyphs.size() + 1;
+        cluster.textStart = checkedClusterIndex(codePoint.offset);
+        cluster.textEnd = checkedClusterIndex(codePoint.offset + byteLength);
+        cluster.glyphStart = checkedClusterIndex(run.glyphs.size());
+        cluster.glyphEnd = checkedClusterIndexAdd(checkedClusterIndex(run.glyphs.size()), 1);
         cluster.sourceRange = range;
 
         run.glyphs.push_back(glyph);

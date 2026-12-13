@@ -53,7 +53,9 @@ Dir.mktmpdir("markline-diagnostics-") do |directory|
     abort "#{name}: error log unexpectedly removed" unless output.include?("jni-error-")
     unless name.start_with?("debug")
       bytes = File.binread(binary)
-      abort "#{name}: diagnostic strings remain in binary" if bytes.include?("[MarklineCode]") || bytes.include?("[MarklineParse]") || bytes.include?("jni-debug-")
+      diagnostic_strings = ["[MarklineCode]", "[MarklineParse]", "jni-debug-", "font coverage provider unavailable",
+                            "font misses codepoint", "font covers codepoint", "missing text, font family, or font blob", "shaping request ready"]
+      abort "#{name}: diagnostic strings remain in binary" if diagnostic_strings.any? { |value| bytes.include?(value) }
     end
     puts "#{name}: trace isolation, metrics, font counters, JNI argument evaluation and binary strings OK"
   end

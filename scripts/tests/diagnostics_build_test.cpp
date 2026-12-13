@@ -25,10 +25,18 @@
 
 template<class T> auto hasDiagnostic(int) -> decltype(&T::diagnostic, std::true_type{});
 template<class T> std::false_type hasDiagnostic(...);
+template<class T> auto hasStableKey(int) -> decltype(&T::stableKey, std::true_type{});
+template<class T> std::false_type hasStableKey(...);
 #if defined(DEBUG) && DEBUG
+static_assert(decltype(hasDiagnostic<md::HarfBuzzShapingRequest>(0))::value, "Debug retains shaping diagnostics");
+static_assert(decltype(hasDiagnostic<md::PlatformFontCoverageResult>(0))::value, "Debug retains coverage diagnostics");
+static_assert(decltype(hasStableKey<md::HarfBuzzShapingRequest>(0))::value, "Debug retains the serialized request key");
 static_assert(decltype(hasDiagnostic<md::HarfBuzzFontHandle>(0))::value, "Debug retains font diagnostics");
 static_assert(decltype(hasDiagnostic<md::HarfBuzzAdapterResult>(0))::value, "Debug retains adapter diagnostics");
 #else
+static_assert(!decltype(hasDiagnostic<md::HarfBuzzShapingRequest>(0))::value, "Release removes shaping diagnostics");
+static_assert(!decltype(hasDiagnostic<md::PlatformFontCoverageResult>(0))::value, "Release removes coverage diagnostics");
+static_assert(!decltype(hasStableKey<md::HarfBuzzShapingRequest>(0))::value, "Release removes the serialized request key");
 static_assert(!decltype(hasDiagnostic<md::HarfBuzzFontHandle>(0))::value, "Release removes font diagnostics");
 static_assert(!decltype(hasDiagnostic<md::HarfBuzzAdapterResult>(0))::value, "Release must not retain the diagnostic member");
 #endif
@@ -71,7 +79,7 @@ int main(int argc, const char*[]) {
     disabledCode.highlighted();
     disabledCode.lineCompleted();
     disabledCode.finish("disabled-before-enable", 1, 1);
-    // Success diagnostics disappear in Release without changing coverage or shaping inputs.
+    // Diagnostic storage disappears in Release; coverage and shaping decisions remain available.
     const auto coverage = md::PlatformFontBridge::resolveCoverage({}, [](const md::PlatformFontCoverageRequest&) {
         md::PlatformFontCoverageResult result;
         result.covered = true;
@@ -88,14 +96,18 @@ int main(int argc, const char*[]) {
 #if defined(DEBUG) && DEBUG
     assert(!coverage.diagnostic.empty() && !handle.diagnostic.empty() && !shaping.diagnostic.empty());
     assert(!shaping.stableKey.empty());
-#else
-    assert(coverage.diagnostic.empty() && shaping.diagnostic.empty());
-    assert(shaping.stableKey.empty());
 #endif
-    assert(!md::PlatformFontBridge::resolveCoverage({}).diagnostic.empty());
-    assert(!md::PlatformFontBridge::resolveCoverage({}, [](const md::PlatformFontCoverageRequest&) {
+    md::PlatformFontCoverageRequest coverageRequest;
+    coverageRequest.codePoint = 0x4e2d;
+    const auto unavailableCoverage = md::PlatformFontBridge::resolveCoverage(coverageRequest);
+    const auto missedCoverage = md::PlatformFontBridge::resolveCoverage(coverageRequest, [](const md::PlatformFontCoverageRequest&) {
         return md::PlatformFontCoverageResult();
-    }).diagnostic.empty());
+    });
+    assert(!unavailableCoverage.covered && !missedCoverage.covered);
+    assert(unavailableCoverage.request.codePoint == coverageRequest.codePoint && missedCoverage.request.codePoint == coverageRequest.codePoint);
+#if defined(DEBUG) && DEBUG
+    assert(!unavailableCoverage.diagnostic.empty() && !missedCoverage.diagnostic.empty());
+#endif
     const auto invalidHandle = md::HarfBuzzFontHandle::prepare(fontRequest, {});
     assert(!invalidHandle.valid());
 #if defined(DEBUG) && DEBUG
@@ -103,7 +115,10 @@ int main(int argc, const char*[]) {
 #endif
 
     const auto invalidRequest = md::HarfBuzzShapingRequest::build("", {}, invalidHandle);
-    assert(!invalidRequest.canShape() && !invalidRequest.diagnostic.empty());
+    assert(!invalidRequest.canShape());
+#if defined(DEBUG) && DEBUG
+    assert(!invalidRequest.diagnostic.empty());
+#endif
     md::DiagnosticTimer timer;
     md::RenderBuildMetrics metrics;
 #if defined(DEBUG) && DEBUG

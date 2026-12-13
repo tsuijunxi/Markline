@@ -47,12 +47,13 @@ inline md::ParagraphLayoutTransactionResult transaction(bool separateRuntimes = 
         run.textStart = index;
         run.textEnd = index + 1;
         run.sourceRange = item.sourceRange;
-        run.stableFontId = index == 0 ? "font-A" : "font-B";
+
         run.font.familyName = index == 0 ? "FamilyA" : "FamilyB";
         run.font.fontSize = index == 0 ? 14 : 22;
         run.font.fontStyle = index == 0 ? md::Font::PLAIN : md::Font::BOLD;
         run.font.role = index == 0 ? md::FontFallbackRole::Primary : md::FontFallbackRole::Emoji;
         auto shaping = std::make_shared<md::HarfBuzzAdapterResult>();
+        shaping->retainedFont.cacheKey = index == 0 ? "font-A" : "font-B";
         shaping->shapedRun = shaped;
         run.shaping = std::move(shaping);
         auto& runtime = (*runtimes)[separateRuntimes ? index : 0];
@@ -61,7 +62,6 @@ inline md::ParagraphLayoutTransactionResult transaction(bool separateRuntimes = 
         md::InlineFrame frame;
         frame.item = item;
         frame.item.shapedText = std::make_shared<const md::ShapedTextRun>(shaped);
-        frame.sourceRange = item.sourceRange;
         frame.runtimeIndex = separateRuntimes ? index : 0;
         frame.runIndex = separateRuntimes ? 0 : index;
         frame.decodedTextOffset = index == 0 ? 11 : 12;
@@ -88,13 +88,13 @@ inline bool exactFontAndOffsetProvenance(bool separateRuntimes) {
     if (!projection.ready() || projection.fragments.size() != 2) return false;
     const auto& second = projection.fragments[0];
     const auto& first = projection.fragments[1];
-    return first.text == second.text && first.sourceRange.start == second.sourceRange.start &&
-        first.sourceRange.end == second.sourceRange.end && first.stableFontId == "font-A" &&
-        second.stableFontId == "font-B" && first.fontName == "FamilyA" && second.fontName == "FamilyB" &&
-        first.fontSize == 14 && second.fontSize == 22 && first.fontStyle == md::Font::PLAIN &&
-        second.fontStyle == md::Font::BOLD && !first.containsColorGlyphs && second.containsColorGlyphs &&
+    return first.textData().text == second.textData().text && first.sourceRange.start == second.sourceRange.start &&
+        first.sourceRange.end == second.sourceRange.end && first.textData().stableFontId == "font-A" &&
+        second.textData().stableFontId == "font-B" && first.textData().fontName == "FamilyA" && second.textData().fontName == "FamilyB" &&
+        first.textData().fontSize == 14 && second.textData().fontSize == 22 && first.textData().fontStyle == md::Font::PLAIN &&
+        second.textData().fontStyle == md::Font::BOLD && !first.textData().containsColorGlyphs && second.textData().containsColorGlyphs &&
         first.retainedGlyphRun->glyphs.front().glyphId == 101 && second.retainedGlyphRun->glyphs.front().glyphId == 202 &&
-        first.retainedGlyphRun->fontName == first.fontName && second.retainedGlyphRun->fontName == second.fontName &&
+        first.retainedGlyphRun->textPaint.fontName == first.textData().fontName && second.retainedGlyphRun->textPaint.fontName == second.textData().fontName &&
         first.decodedTextOffset == 11 && second.decodedTextOffset == 12;
 }
 
@@ -170,7 +170,7 @@ inline bool combinedDecorationsConsumeStyle() {
     size_t texts = 0;
     for (const auto& item : projection.fragments) {
         if (item.type != md::FrameTypeRule) {
-            if (!item.text.empty()) {
+            if (!item.textData().text.empty()) {
                 ++texts;
 #if defined(DEBUG) && DEBUG
                 if (item.styleToken != "text.strikethrough.underline") return false;
@@ -255,10 +255,10 @@ inline bool sharedClusterPaintMatchesSplitReference() {
             const auto expected = md::GlyphRunPaintContract::build(*local.shapedText, options, 37, 91);
             md::GlyphRunPaintContract actual;
             actual.reset(item, options, 37, 91);
-            if (actual.text != expected.text || actual.direction != expected.direction || actual.advanceX != expected.advanceX || actual.advanceY != expected.advanceY || actual.hasResolvedGlyphIds != expected.hasResolvedGlyphIds || actual.sourceRange.start != expected.sourceRange.start || actual.sourceRange.end != expected.sourceRange.end || actual.glyphs.size() != expected.glyphs.size() || actual.clusters.size() != expected.clusters.size()) return false;
+            if (actual.textPaint.text != expected.textPaint.text || actual.direction != expected.direction || actual.advanceX != expected.advanceX || actual.advanceY != expected.advanceY || actual.hasResolvedGlyphIds != expected.hasResolvedGlyphIds || actual.sourceRange.start != expected.sourceRange.start || actual.sourceRange.end != expected.sourceRange.end || actual.glyphs.size() != expected.glyphs.size() || actual.clusters.size() != expected.clusters.size()) return false;
             for (size_t i = 0; i < actual.glyphs.size(); ++i) {
                 const auto& a = actual.glyphs[i]; const auto& b = expected.glyphs[i];
-                if (std::tie(a.glyphId,a.x,a.y,a.xAdvance,a.yAdvance,a.sourceRange.start,a.sourceRange.end) != std::tie(b.glyphId,b.x,b.y,b.xAdvance,b.yAdvance,b.sourceRange.start,b.sourceRange.end)) return false;
+                if (std::tie(a.glyphId,a.x,a.y,a.xAdvance,a.sourceRange.start,a.sourceRange.end) != std::tie(b.glyphId,b.x,b.y,b.xAdvance,b.sourceRange.start,b.sourceRange.end)) return false;
             }
             for (size_t i = 0; i < actual.clusters.size(); ++i) {
                 const auto& a = actual.clusters[i]; const auto& b = expected.clusters[i];

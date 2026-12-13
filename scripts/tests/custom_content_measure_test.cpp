@@ -106,8 +106,9 @@ void testSameDocumentContainers() {
         result.ready = result.bidiSourceMapReady = result.fontFallbackCommitReady = result.fontIdentityReady = true;
         result.completeTextCoverage = true; result.committedShapingTransactionCount = 1;
         md::FontFallbackRuntimeRun run; run.textEnd = item.text.size(); run.sourceRange = item.sourceRange;
-        run.stableFontId = "container-fixture"; run.font.familyName = "container-fixture"; run.font.fontSize = options.shaperOptions.fontSize;
-        auto shaped = std::make_shared<md::HarfBuzzAdapterResult>(); shaped->shapedRun = md::FallbackTextShaper().shape(item, options.shaperOptions);
+         run.font.familyName = "container-fixture"; run.font.fontSize = options.shaperOptions.fontSize;
+        auto shaped = std::make_shared<md::HarfBuzzAdapterResult>();
+        shaped->retainedFont.cacheKey = "container-fixture"; shaped->shapedRun = md::FallbackTextShaper().shape(item, options.shaperOptions);
         run.shaping = shaped; result.runs.push_back(std::move(run)); return result;
     };
     builder->setParagraphLayoutRuntime(std::make_shared<md::ParagraphLayoutRuntime>(executor, options, md::ParagraphLayoutRuntime::nextDocumentGeneration(), 1));
@@ -131,7 +132,7 @@ void testSameDocumentContainers() {
     assert(cross.selectedText.find("Body bold & code.") != std::string::npos);
     assert(inside[0].fragments.front().rect.x >= 16);
     for (const auto& item : snapshot->fragments()) if (item.isContainerChrome)
-        assert(item.type == md::FrameTypeCustomView && item.text.empty());
+        assert(item.type == md::FrameTypeCustomView && item.textData().text.empty());
     const auto playback = md::PlaybackPlan::build(*snapshot);
     const double playbackTotal = playback.frame(0).total;
     bool partialBody = false;

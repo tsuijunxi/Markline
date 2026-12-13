@@ -44,18 +44,20 @@ PlatformFontCoverageResult PlatformFontBridge::resolveCoverage(const PlatformFon
 
     if (!provider) {
         result.request = request;
+#if defined(DEBUG) && DEBUG
         result.diagnostic = "font coverage provider unavailable";
+#endif
         return result;
     }
 
     result = provider(request);
     result.request = request;
+#if defined(DEBUG) && DEBUG
     if (result.diagnostic.empty()) {
         if (!result.covered) result.diagnostic = "font misses codepoint";
-#if defined(DEBUG) && DEBUG
         else result.diagnostic = "font covers codepoint";
-#endif
     }
+#endif
     return result;
 }
 

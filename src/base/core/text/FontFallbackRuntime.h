@@ -53,13 +53,15 @@ struct FontFallbackRuntimeRun {
     size_t textEnd = 0;
     SourceRange sourceRange;
     FontFallbackCandidate font;
-    std::string stableFontId;
     UnicodeScript script = UnicodeScript::Unknown;
     TextDirection direction = TextDirection::LeftToRight;
     unsigned int embeddingLevel = 0;
     std::shared_ptr<const HarfBuzzAdapterResult> shaping;
     int sourceRangeOffset = 0;
     std::shared_ptr<const ShapingSourceRanges> sourceRanges;
+
+    // The immutable shaping owner retains the font identity for this run.
+    const std::string& stableFontId() const { return shapingResult().retainedFont.cacheKey; }
 
     const HarfBuzzAdapterResult& shapingResult() const {
         if (shaping) return *shaping;
