@@ -14,18 +14,36 @@
 
 namespace md {
 jlongArray AndroidStreamProfileBridge::renderPayload(JNIEnv* env, StreamRenderStatus status, const StreamRenderResult& result, jlong documentHandle, const StreamBuildProfile& profile, bool hasProfile) {
-    const jlong values[] = {static_cast<jlong>(status), static_cast<jlong>(result.revision()), result.finalUpdate() ? 1L : 0L, documentHandle,
+    jlong values[] = {static_cast<jlong>(status), static_cast<jlong>(result.revision()), result.finalUpdate() ? 1L : 0L, documentHandle,
         hasProfile ? 1L : 0L, static_cast<jlong>(profile.parse.mode), static_cast<jlong>(profile.parse.inputBytes),
         static_cast<jlong>(profile.parse.parsedBytes), static_cast<jlong>(profile.parse.blockCount),
         static_cast<jlong>(profile.parse.reusedAstBlockCount), static_cast<jlong>(profile.reusedRenderObjectBlockCount),
-        static_cast<jlong>(profile.parse.parseNanoseconds), static_cast<jlong>(profile.layoutNanoseconds),
+        0, 0,
         static_cast<jlong>(profile.totalNanoseconds), profile.renderObjectReuseEnabled ? 1L : 0L,
-        static_cast<jlong>(profile.reuseCheckNanoseconds), static_cast<jlong>(profile.cloneNanoseconds),
-        static_cast<jlong>(profile.renderObjectBuildNanoseconds), static_cast<jlong>(profile.measureLayoutNanoseconds),
-        static_cast<jlong>(profile.publicationNanoseconds),
-        static_cast<jlong>(profile.layoutSetupNanoseconds), static_cast<jlong>(profile.measureNanoseconds), static_cast<jlong>(profile.placementNanoseconds), static_cast<jlong>(profile.nodeIdentityNanoseconds), static_cast<jlong>(profile.fragmentProjectionNanoseconds), static_cast<jlong>(profile.interactionIndexNanoseconds),
-        static_cast<jlong>(profile.parse.parserNanoseconds), static_cast<jlong>(profile.parse.astCloneNanoseconds), static_cast<jlong>(profile.parse.snapshotNanoseconds),
+        0, 0,
+        0, 0,
+        0,
+        0, 0, 0, 0, 0, 0,
+        0, 0, 0,
         static_cast<jlong>(profile.prepareNanoseconds), static_cast<jlong>(profile.baselineCommitNanoseconds)};
+#if defined(DEBUG) && DEBUG
+    values[11] = static_cast<jlong>(profile.parse.parseNanoseconds);
+    values[26] = static_cast<jlong>(profile.parse.parserNanoseconds);
+    values[27] = static_cast<jlong>(profile.parse.astCloneNanoseconds);
+    values[28] = static_cast<jlong>(profile.parse.snapshotNanoseconds);
+    values[12] = static_cast<jlong>(profile.layoutNanoseconds);
+    values[15] = static_cast<jlong>(profile.reuseCheckNanoseconds);
+    values[16] = static_cast<jlong>(profile.cloneNanoseconds);
+    values[17] = static_cast<jlong>(profile.renderObjectBuildNanoseconds);
+    values[18] = static_cast<jlong>(profile.measureLayoutNanoseconds);
+    values[19] = static_cast<jlong>(profile.publicationNanoseconds);
+    values[20] = static_cast<jlong>(profile.layoutSetupNanoseconds);
+    values[21] = static_cast<jlong>(profile.measureNanoseconds);
+    values[22] = static_cast<jlong>(profile.placementNanoseconds);
+    values[23] = static_cast<jlong>(profile.nodeIdentityNanoseconds);
+    values[24] = static_cast<jlong>(profile.fragmentProjectionNanoseconds);
+    values[25] = static_cast<jlong>(profile.interactionIndexNanoseconds);
+#endif
     const jsize count = static_cast<jsize>(sizeof(values) / sizeof(values[0]));
     jlongArray payload = env->NewLongArray(count);
     if (payload) env->SetLongArrayRegion(payload, 0, count, values);

@@ -37,6 +37,7 @@ struct RenderBuildInputs final {
 class RenderDocumentBuilder {
 public:
     struct BuildProfile final {
+#if defined(DEBUG) && DEBUG
         uint64_t reuseCheckNanoseconds = 0;
         uint64_t cloneNanoseconds = 0;
         uint64_t renderObjectBuildNanoseconds = 0;
@@ -48,6 +49,7 @@ public:
         uint64_t fragmentProjectionNanoseconds = 0;
         uint64_t interactionIndexNanoseconds = 0;
         uint64_t publicationNanoseconds = 0;
+#endif
         RenderBuildMetrics metrics;
     };
 

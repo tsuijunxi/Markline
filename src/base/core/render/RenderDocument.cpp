@@ -116,10 +116,12 @@ bool RenderDocument::commitRenderDocument(const std::shared_ptr<const RenderPlan
 #endif
     const DiagnosticTimer freezeTimer;
     const auto frozen = plan ? std::make_shared<const RenderPlan>(*plan) : nullptr;
+#if defined(DEBUG) && DEBUG
     if (metrics) {
         metrics->planFreezeNanoseconds = freezeTimer.elapsedNanoseconds();
         metrics->copiedCommandCount = frozen ? frozen->commands.size() : 0;
     }
+#endif
     return publishRenderDocument(frozen, tree, metrics, rejectionReason);
 }
 
@@ -129,10 +131,12 @@ bool RenderDocument::commitRenderDocument(RenderPlan&& plan, const std::shared_p
 #endif
     const DiagnosticTimer freezeTimer;
     const auto frozen = std::make_shared<const RenderPlan>(std::move(plan));
+#if defined(DEBUG) && DEBUG
     if (metrics) {
         metrics->planFreezeNanoseconds = freezeTimer.elapsedNanoseconds();
         metrics->copiedCommandCount = 0;
     }
+#endif
     return publishRenderDocument(frozen, tree, metrics, rejectionReason);
 }
 
@@ -149,7 +153,9 @@ bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPla
     const DiagnosticTimer validationTimer;
     const RenderPlanValidationResult validation = publishedPlan->validate();
     if (validation.ready()) publishedPlan->prepareForPainting(validation);
+#if defined(DEBUG) && DEBUG
     if (metrics) metrics->planValidationNanoseconds += validationTimer.elapsedNanoseconds();
+#endif
     if (!validation.ready()) return reject(validation.machineReason);
     const DiagnosticTimer blockContainerTimer;
 
@@ -164,6 +170,7 @@ bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPla
     }
 
     const DiagnosticTimer swapTimer;
+#if defined(DEBUG) && DEBUG
     if (metrics) {
         metrics->blockContainerSplitNanoseconds = publishedBlockContainers ? blockContainerTimer.elapsedNanoseconds() : 0;
         metrics->blockContainerCount = publishedBlockContainers ? publishedBlockContainers->containers.size() : 0;
@@ -172,6 +179,7 @@ bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPla
             for (const auto& host : publishedBlockContainers->containers) metrics->copiedCommandCount += host.renderPlan.commands.size() + host.pinnedPlan.commands.size();
         }
     }
+#endif
 
     std::lock_guard<std::mutex> lock(publicationMutex);
     const std::shared_ptr<const RenderTree> targetTree = tree ? tree : (publishedDocument ? publishedDocument->tree : nullptr);
@@ -179,7 +187,9 @@ bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPla
         publishedPlan->sourceRenderSnapshot != targetTree->renderSnapshot()) return reject("render-tree-plan-mismatch");
     publishedDocument = std::make_shared<const PublishedRenderDocument>(PublishedRenderDocument{targetTree, publishedPlan, publishedBlockContainers, pendingRawContent_, pendingSourceContent_, pendingPresentationSourceEnd_});
     selectionController_.invalidate(publishedPlan->documentGeneration);
+#if defined(DEBUG) && DEBUG
     if (metrics) metrics->publicationSwapNanoseconds = swapTimer.elapsedNanoseconds();
+#endif
     return true;
 }
 std::shared_ptr<const RenderPlan> RenderDocument::renderPlan() const {

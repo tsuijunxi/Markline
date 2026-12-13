@@ -106,7 +106,9 @@ struct ParagraphLayoutTransactionResult {
     bool fontFallbackCommitReady = false;
     GenerationObserverNotification providerRolloverReceipt;
     TextPublicationOutcome publicationOutcome = TextPublicationOutcome::Discarded;
+#if defined(DEBUG) && DEBUG
     uint64_t layoutNanoseconds = 0;
+#endif
     std::vector<ParagraphLayoutTransactionIssue> issues;
 
     bool ready() const;

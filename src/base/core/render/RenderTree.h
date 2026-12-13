@@ -19,9 +19,11 @@ namespace md {
 class RenderTree {
 public:
     struct BuildProfile final {
+#if defined(DEBUG) && DEBUG
         uint64_t nodeIdentityNanoseconds = 0;
         uint64_t fragmentProjectionNanoseconds = 0;
         uint64_t interactionIndexNanoseconds = 0;
+#endif
         RenderBuildMetrics metrics;
     };
 

@@ -65,10 +65,13 @@ struct HarfBuzzFontHandle {
     HarfBuzzFontBlob blob;
     HarfBuzzFontLifecycleOptions options;
     std::string cacheKey;
+#if defined(DEBUG) && DEBUG
     std::string diagnostic;
+#endif
 
     bool valid() const;
-    static HarfBuzzFontHandle prepare(const HarfBuzzFontRequest& request, const HarfBuzzFontBlob& blob,
+    // Moves temporary font storage; lvalue callers keep an independent blob copy.
+    static HarfBuzzFontHandle prepare(const HarfBuzzFontRequest& request, HarfBuzzFontBlob blob,
         const HarfBuzzFontLifecycleOptions& options = HarfBuzzFontLifecycleOptions());
 };
 

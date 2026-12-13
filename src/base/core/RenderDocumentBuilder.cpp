@@ -75,19 +75,31 @@ bool samePaintInputs(const LayoutEnvironment& a, const LayoutEnvironment& b) {
 
 class ReusedBlockSpecNode final : public SpecNode {
 public:
-    ReusedBlockSpecNode(std::shared_ptr<const RenderNode> prototype, uint64_t& cloneNanoseconds) : prototype_(std::move(prototype)), cloneNanoseconds_(cloneNanoseconds) {}
+    ReusedBlockSpecNode(std::shared_ptr<const RenderNode> prototype, RenderDocumentBuilder::BuildProfile& profile) : prototype_(std::move(prototype)) {
+#if defined(DEBUG) && DEBUG
+        profile_ = &profile;
+#else
+        (void)profile;
+#endif
+    }
 
     std::unique_ptr<RenderNode> buildRenderNode(const RenderNodeMetadata& = {}) const override {
         const DiagnosticTimer timer;
         std::unique_ptr<RenderNode> block = prototype_->clone();
         block->setReusesCommittedLayout(true);
-        cloneNanoseconds_ += timer.elapsedNanoseconds();
+#if defined(DEBUG) && DEBUG
+        profile_->cloneNanoseconds += timer.elapsedNanoseconds();
+#endif
+
         return block;
     }
 
 private:
     std::shared_ptr<const RenderNode> prototype_;
-    uint64_t& cloneNanoseconds_;
+#if defined(DEBUG) && DEBUG
+    RenderDocumentBuilder::BuildProfile* profile_ = nullptr;
+#endif
+
 };
 
 } // namespace
@@ -199,16 +211,24 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
                 if (!sameGeometry) context.reusableSourcePrefixEnd = 0;
             }
         }
+#if defined(DEBUG) && DEBUG
         buildProfile_.layoutSetupNanoseconds = setupTimer.elapsedNanoseconds();
+#endif
         const DiagnosticTimer constructionTimer;
         std::unique_ptr<RenderNode> root = createRenderRoot(inputs);
+#if defined(DEBUG) && DEBUG
         buildProfile_.renderObjectBuildNanoseconds = constructionTimer.elapsedNanoseconds();
+#endif
         const DiagnosticTimer layoutTimer;
         const std::shared_ptr<const RenderTree> tree = layout(std::move(root), context);
+#if defined(DEBUG) && DEBUG
         buildProfile_.measureLayoutNanoseconds = layoutTimer.elapsedNanoseconds();
+#endif
         const DiagnosticTimer publicationTimer;
         std::shared_ptr<RenderDocument> document = publish(tree);
+#if defined(DEBUG) && DEBUG
         buildProfile_.publicationNanoseconds = publicationTimer.elapsedNanoseconds();
+#endif
         return document;
     } catch (const TextMeasurementError& error) {
         reusedBlockRenderObjectCount_ = 0;
@@ -222,8 +242,8 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
     std::shared_ptr<RenderDocument> document = std::make_shared<RenderDocument>();
     const DiagnosticTimer commandTimer;
     RenderPlan plan = tree->buildRenderPlan();
-    buildProfile_.metrics.commandBuildNanoseconds = commandTimer.elapsedNanoseconds();
 #if defined(DEBUG) && DEBUG
+    buildProfile_.metrics.commandBuildNanoseconds = commandTimer.elapsedNanoseconds();
     buildProfile_.metrics.commandCount = plan.commands.size();
 #endif
     plan.fontSize = mBuildParam ? mBuildParam->fontSize : 14.0;
@@ -235,7 +255,9 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
     const DiagnosticTimer sourceTimer;
     document->setRawContent(parser ? parser->getRawContent() : std::string());
     document->setSourceContent(parser ? parser->sourceContent() : std::string(), presentationSourceEnd_);
+#if defined(DEBUG) && DEBUG
     buildProfile_.metrics.sourceCopyNanoseconds = sourceTimer.elapsedNanoseconds();
+#endif
     if (paragraphLayoutRuntime_ && !paragraphLayoutRuntime_->fontGenerationIsCurrent()) return rejectBuild("publish", "font-generation-changed");
     std::string rejectionReason;
     if (!document->commitRenderDocument(std::move(plan), tree, &buildProfile_.metrics, &rejectionReason)) {
@@ -288,16 +310,22 @@ std::shared_ptr<const RenderTree> RenderDocumentBuilder::layout(std::unique_ptr<
     LayoutContext layoutContext = measureContext;
     const DiagnosticTimer measureTimer;
     root->measure(measureContext);
+#if defined(DEBUG) && DEBUG
     buildProfile_.measureNanoseconds = measureTimer.elapsedNanoseconds();
+#endif
     const DiagnosticTimer placementTimer;
     root->layout(layoutContext);
+#if defined(DEBUG) && DEBUG
     buildProfile_.placementNanoseconds = placementTimer.elapsedNanoseconds();
+#endif
     RenderTree::BuildProfile treeProfile;
     std::shared_ptr<const RenderTree> tree = RenderTree::build(std::move(root), &treeProfile);
+#if defined(DEBUG) && DEBUG
     buildProfile_.nodeIdentityNanoseconds = treeProfile.nodeIdentityNanoseconds;
     buildProfile_.fragmentProjectionNanoseconds = treeProfile.fragmentProjectionNanoseconds;
     buildProfile_.interactionIndexNanoseconds = treeProfile.interactionIndexNanoseconds;
     buildProfile_.metrics = treeProfile.metrics;
+#endif
     return tree;
 }
 
@@ -323,11 +351,13 @@ std::unique_ptr<RenderNode> RenderDocumentBuilder::createRenderRoot(const Render
                 const auto* paragraph = dynamic_cast<const ParagraphRenderNode*>(prototype);
                 reusable = paragraph && paragraph->hasParagraphSpacing() == (index + 1 < rootNode->mChildren.size());
             }
+#if defined(DEBUG) && DEBUG
             buildProfile_.reuseCheckNanoseconds += timer.elapsedNanoseconds();
+#endif
         }
         if (reusable) {
             // Keep the published root alive until the referenced block is cloned.
-            children.push_back(std::make_shared<ReusedBlockSpecNode>(std::shared_ptr<const RenderNode>(previousRoot, prototype), buildProfile_.cloneNanoseconds));
+            children.push_back(std::make_shared<ReusedBlockSpecNode>(std::shared_ptr<const RenderNode>(previousRoot, prototype), buildProfile_));
             ++reusedBlockRenderObjectCount_;
         } else {
             const std::shared_ptr<SpecNode> element = node->buildSpecNode();

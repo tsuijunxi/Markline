@@ -19,9 +19,11 @@ std::unique_ptr<RenderNode> HeadingSpecNode::buildRenderNode(const RenderNodeMet
     std::unique_ptr<RenderNode> content = base ? base->buildRenderNode(level >= 1 && level <= 6 ? renderMetadata(overrides) : overrides) : std::unique_ptr<RenderNode>();
     if (!content || level < 1 || level > 6) return content;
 
+#if defined(DEBUG) && DEBUG
     const std::string headingStyle = "heading.h" + std::to_string(level);
     const std::string contentStyle = content->styleToken();
     content->setStyleToken(contentStyle.empty() ? headingStyle : headingStyle + "." + contentStyle);
+#endif
     content->setHeadingLevel(level);
     return content;
 }

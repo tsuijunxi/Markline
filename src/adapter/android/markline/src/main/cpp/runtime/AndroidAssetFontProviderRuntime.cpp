@@ -101,7 +101,7 @@ int unitsPerEmForFace(const FontData& bytes, unsigned int faceIndex, AndroidAsse
     return 0;
 }
 
-bool probeCoverage(const FontData& bytes, unsigned int faceIndex, unsigned int& glyphCount, std::string& diagnostic) {
+bool probeCoverage(const FontData& bytes, unsigned int faceIndex, unsigned int& glyphCount, AndroidFontCoverageFailure& failure) {
     glyphCount = 0;
     if (bytes.size() > std::numeric_limits<unsigned int>::max()) return false;
     using Blob = std::unique_ptr<hb_blob_t, decltype(&hb_blob_destroy)>;
@@ -112,7 +112,7 @@ bool probeCoverage(const FontData& bytes, unsigned int faceIndex, unsigned int& 
         HB_MEMORY_MODE_READONLY, nullptr, nullptr), hb_blob_destroy);
     Face face(hb_face_create(blob.get(), faceIndex), hb_face_destroy);
     glyphCount = hb_face_get_glyph_count(face.get());
-    diagnostic = "Android font maxp has no usable glyph count";
+    failure = AndroidFontCoverageFailure::InvalidGlyphCount;
     if (glyphCount == 0) return false;
 
     Blob maxp(hb_face_reference_table(face.get(), HB_TAG('m', 'a', 'x', 'p')), hb_blob_destroy);
@@ -126,7 +126,7 @@ bool probeCoverage(const FontData& bytes, unsigned int faceIndex, unsigned int& 
         declaredCount != glyphCount) return false;
 
     Blob cmap(hb_face_reference_table(face.get(), HB_TAG('c', 'm', 'a', 'p')), hb_blob_destroy);
-    diagnostic = "Android font cmap is missing, malformed or has no supported nominal mappings";
+    failure = AndroidFontCoverageFailure::InvalidCmap;
     data = reinterpret_cast<const uint8_t*>(hb_blob_get_data(cmap.get(), &length));
     if (!data || length < 4 || data[0] != 0 || data[1] != 0) return false;
     const unsigned int recordCount = (static_cast<unsigned int>(data[2]) << 8) | data[3];
@@ -145,11 +145,12 @@ bool probeCoverage(const FontData& bytes, unsigned int faceIndex, unsigned int& 
         hb_codepoint_t glyph = 0;
         if (!hb_font_get_nominal_glyph(font.get(), scalar, &glyph) || glyph == 0) continue;
         if (glyph >= glyphCount) {
-            diagnostic = "Android font cmap references a glyph outside maxp glyph count";
+            failure = AndroidFontCoverageFailure::OutOfRangeGlyph;
             return false;
         }
         hasMapping = true;
     }
+    if (hasMapping) failure = AndroidFontCoverageFailure::None;
     return hasMapping;
 }
 
@@ -175,6 +176,31 @@ HarfBuzzFontBlob AndroidOwnedFontBlob::harfBuzzBlob() const {
     return blob;
 }
 
+const char* AndroidOwnedFontBlob::diagnostic() const {
+    switch (status) {
+        case AndroidAssetFontStatus::MissingAssetPath: return "asset font requires a path";
+        case AndroidAssetFontStatus::ReaderUnavailable: return "Android asset reader unavailable";
+        case AndroidAssetFontStatus::ReadFailed: return "Android asset font read failed";
+        case AndroidAssetFontStatus::InvalidSfnt:
+        case AndroidAssetFontStatus::InvalidFaceIndex: return "Android asset is not a usable SFNT face";
+        case AndroidAssetFontStatus::InvalidCoverage:
+            switch (coverageFailure) {
+                case AndroidFontCoverageFailure::InvalidGlyphCount: return "Android font maxp has no usable glyph count";
+                case AndroidFontCoverageFailure::InvalidCmap: return "Android font cmap is missing, malformed or has no supported nominal mappings";
+                case AndroidFontCoverageFailure::OutOfRangeGlyph: return "Android font cmap references a glyph outside maxp glyph count";
+                case AndroidFontCoverageFailure::None: return "Android font coverage probe failed";
+            }
+            break;
+        case AndroidAssetFontStatus::Ready:
+#if defined(DEBUG) && DEBUG
+            return cacheHit ? "Android asset font cache hit" : "Android asset font loaded";
+#else
+            return "";
+#endif
+    }
+    return "Android font coverage probe failed";
+}
+
 AndroidAssetFontProviderRuntime::AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader, AndroidFontDataMapper mapper)
     : reader(std::move(reader)), mapper(std::move(mapper)) {}
 
@@ -184,12 +210,10 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
     result.faceIndex = request.faceIndex;
     if (request.assetPath.empty()) {
         result.status = AndroidAssetFontStatus::MissingAssetPath;
-        result.diagnostic = "asset font requires a path";
         return result;
     }
     if (!reader && !mapper) {
         result.status = AndroidAssetFontStatus::ReaderUnavailable;
-        result.diagnostic = "Android asset reader unavailable";
         return result;
     }
 
@@ -197,7 +221,6 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
     if (!storage && reader) storage = FontData::fromVector(std::make_shared<const std::vector<uint8_t>>(reader(request.assetPath)));
     if (!storage || storage->empty()) {
         result.status = AndroidAssetFontStatus::ReadFailed;
-        result.diagnostic = "Android asset font read failed";
         return result;
     }
     const auto& bytes = *storage;
@@ -205,10 +228,9 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
     result.status = AndroidAssetFontStatus::Ready;
     result.unitsPerEm = unitsPerEmForFace(bytes, request.faceIndex, &result.status);
     if (result.status != AndroidAssetFontStatus::Ready) {
-        result.diagnostic = "Android asset is not a usable SFNT face";
         return result;
     }
-    result.coverageProbeReady = probeCoverage(bytes, request.faceIndex, result.glyphCount, result.diagnostic);
+    result.coverageProbeReady = probeCoverage(bytes, request.faceIndex, result.glyphCount, result.coverageFailure);
     if (!result.coverageProbeReady) {
         result.status = AndroidAssetFontStatus::InvalidCoverage;
         return result;
@@ -235,10 +257,7 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
     shapingRequest.fontStyle = blob.fontStyle;
     shapingRequest.fontSize = request.fontSize;
     shapingRequest.language = request.language;
-    result.shapingFont = std::make_shared<const HarfBuzzFontHandle>(HarfBuzzFontHandle::prepare(shapingRequest, blob));
-#if defined(DEBUG) && DEBUG
-    result.diagnostic = result.cacheHit ? "Android asset font cache hit" : "Android asset font loaded";
-#endif
+    result.shapingFont = std::make_shared<const HarfBuzzFontHandle>(HarfBuzzFontHandle::prepare(shapingRequest, std::move(blob)));
     return result;
 }
 

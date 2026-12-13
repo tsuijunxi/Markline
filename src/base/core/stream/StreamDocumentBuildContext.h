@@ -31,6 +31,7 @@ struct StreamBuildProfile final {
     StreamParseProfile parse;
     bool renderObjectReuseEnabled = true;
     size_t reusedRenderObjectBlockCount = 0;
+#if defined(DEBUG) && DEBUG
     uint64_t reuseCheckNanoseconds = 0;
     uint64_t cloneNanoseconds = 0;
     uint64_t renderObjectBuildNanoseconds = 0;
@@ -43,10 +44,13 @@ struct StreamBuildProfile final {
     uint64_t interactionIndexNanoseconds = 0;
     uint64_t publicationNanoseconds = 0;
     uint64_t layoutNanoseconds = 0;
+#endif
     uint64_t prepareNanoseconds = 0;
     uint64_t baselineCommitNanoseconds = 0;
     uint64_t totalNanoseconds = 0;
+#if defined(DEBUG) && DEBUG
     RenderBuildMetrics metrics;
+#endif
 };
 
 struct StreamPreparedDocument final {

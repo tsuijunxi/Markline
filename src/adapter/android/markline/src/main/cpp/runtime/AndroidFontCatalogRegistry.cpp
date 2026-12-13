@@ -48,7 +48,7 @@ AndroidFontCatalogInstallResult AndroidFontCatalogRegistry::replace(const Androi
         request.italic = face.italic;
         AndroidOwnedFontBlob loaded = runtime_.load(request);
         if (!loaded.ready()) {
-            result.diagnostic = "font manifest asset failed: " + face.assetPath + ": " + loaded.diagnostic;
+            result.diagnostic = "font manifest asset failed: " + face.assetPath + ": " + loaded.diagnostic();
             return result;
         }
         if (!face.expectedStableFontId.empty() && face.expectedStableFontId != loaded.stableFontId) {

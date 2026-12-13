@@ -166,7 +166,9 @@ void CodeBlockRenderNode::layout(const LayoutContext& context) {
     FrameRenderItem& background = paintItems.front();
     background.type = FrameTypeCode;
     background.rect = {0.0, 0.0, rect_.width, rect_.height};
+#if defined(DEBUG) && DEBUG
     background.styleToken = "code.block";
+#endif
     background.semantic = RenderSemantic::CodeBlock;
     background.sourceRange = sourceRange_;
     setLocalRenderItems(std::move(paintItems));
@@ -187,7 +189,9 @@ FrameRenderItem CodeBlockRenderNode::makeLineNumberItem(size_t lineIndex, size_t
     item.baseline = line.rect().y + line.baseline();
     item.lineIndex = static_cast<int>(lineIndex);
     item.text = std::move(number);
+#if defined(DEBUG) && DEBUG
     item.styleToken = "code.block.line-number";
+#endif
     item.semantic = RenderSemantic::CodeLineNumber;
     item.fontName = context.fontName;
     item.fontSize = context.fontSize;

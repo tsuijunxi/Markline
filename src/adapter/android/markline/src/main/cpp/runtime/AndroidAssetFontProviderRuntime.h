@@ -32,6 +32,9 @@ enum class AndroidAssetFontStatus {
     InvalidCoverage
 };
 
+// Only coverage failures need more detail than AndroidAssetFontStatus.
+enum class AndroidFontCoverageFailure { None, InvalidGlyphCount, InvalidCmap, OutOfRangeGlyph };
+
 struct AndroidOwnedFontBlob {
     AndroidTypefaceBlobRequest request;
     AndroidAssetFontStatus status = AndroidAssetFontStatus::ReadFailed;
@@ -45,7 +48,10 @@ struct AndroidOwnedFontBlob {
     unsigned int glyphCount = 0;
     bool coverageProbeReady = false;
     bool cacheHit = false;
-    std::string diagnostic;
+    AndroidFontCoverageFailure coverageFailure = AndroidFontCoverageFailure::None;
+
+    // Static descriptions are generated on demand; no per-font string allocation.
+    const char* diagnostic() const;
 
     bool ready() const;
     // Shares immutable bytes/face; the font file is not copied.

@@ -36,7 +36,9 @@ void RuleRenderNode::layout(const LayoutContext& context) {
     FrameRenderItem rule;
     rule.type = FrameTypeRule;
     rule.rect = {0.0, verticalMargin_, width, thickness_};
+#if defined(DEBUG) && DEBUG
     rule.styleToken = "rule";
+#endif
     rule.semantic = RenderSemantic::HorizontalRule;
     localRenderItems_ = {std::move(rule)};
 }

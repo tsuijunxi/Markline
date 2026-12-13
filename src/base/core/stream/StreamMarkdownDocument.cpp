@@ -96,23 +96,31 @@ size_t fencedBlockStart(const std::string& content, const std::shared_ptr<Syntax
 
 StreamParsedDocument StreamMarkdownDocument::prepare(const std::string& content, RenderDocumentBuilder& builder) {
     const DiagnosticTimer start;
+#if defined(DEBUG) && DEBUG
     StreamParseProfile attempted;
+#endif
     std::string fallbackReason;
     if (canParseIncrementally(content, builder, fallbackReason)) {
         StreamParsedDocument incremental = parseIncrementally(content, builder);
         if (incremental.ready()) {
+#if defined(DEBUG) && DEBUG
             incremental.profile.parseNanoseconds = start.elapsedNanoseconds();
+#endif
             return incremental;
         }
+#if defined(DEBUG) && DEBUG
         attempted = incremental.profile;
+#endif
         fallbackReason = incremental.profile.fallbackReason.empty() ? "incremental-parse-invalid" : incremental.profile.fallbackReason;
     }
     const StreamParseMode mode = baselineRoot_ && !fallbackReason.empty() ? StreamParseMode::FullFallback : StreamParseMode::Full;
     auto document = parseFull(content, builder, mode, std::move(fallbackReason));
+#if defined(DEBUG) && DEBUG
     document.profile.parserNanoseconds += attempted.parserNanoseconds;
     document.profile.astCloneNanoseconds += attempted.astCloneNanoseconds;
     document.profile.snapshotNanoseconds += attempted.snapshotNanoseconds;
     document.profile.parseNanoseconds = start.elapsedNanoseconds();
+#endif
     return document;
 }
 
@@ -122,18 +130,24 @@ StreamParsedDocument StreamMarkdownDocument::parseFull(const std::string& conten
     const uint64_t parserNanoseconds = start.elapsedNanoseconds();
     StreamParsedDocument document;
     document.content = content;
+#if defined(DEBUG) && DEBUG
     document.profile.parserNanoseconds = parserNanoseconds;
+#endif
     document.parserGeneration = builder.parserGeneration();
     document.root = builder.parsedRootNode();
     if (document.root) document.root->snapshotBuildParams(builder.buildParam());
     const DiagnosticTimer snapshotStart;
     document.snapshot = StreamDocumentSnapshot::capture(content, document.root);
+#if defined(DEBUG) && DEBUG
     document.profile.snapshotNanoseconds = snapshotStart.elapsedNanoseconds();
+#endif
     document.profile.mode = mode;
     document.profile.inputBytes = content.size();
     document.profile.parsedBytes = content.size();
     document.profile.blockCount = document.snapshot.blocks().size();
+#if defined(DEBUG) && DEBUG
     document.profile.parseNanoseconds = start.elapsedNanoseconds();
+#endif
     document.profile.fallbackReason = std::move(fallbackReason);
     return document;
 }
@@ -147,14 +161,20 @@ StreamParsedDocument StreamMarkdownDocument::parseIncrementally(const std::strin
         document.parserGeneration = builder.parserGeneration();
         const DiagnosticTimer cloneStart;
         document.root = baselineRoot_->cloneWithBuildParam(builder.buildParam());
+#if defined(DEBUG) && DEBUG
         document.profile.astCloneNanoseconds = cloneStart.elapsedNanoseconds();
+#endif
         const DiagnosticTimer snapshotStart;
         document.snapshot = baselineSnapshot_;
+#if defined(DEBUG) && DEBUG
         document.profile.snapshotNanoseconds = snapshotStart.elapsedNanoseconds();
+#endif
         document.profile.mode = StreamParseMode::Reused;
         document.profile.blockCount = baselineSnapshot_.blocks().size();
         document.profile.reusedAstBlockCount = document.profile.blockCount;
+#if defined(DEBUG) && DEBUG
         document.profile.parseNanoseconds = start.elapsedNanoseconds();
+#endif
         builder.adoptParsedRootNode(document.root, document.content);
         return document;
     }
@@ -179,7 +199,9 @@ StreamParsedDocument StreamMarkdownDocument::parseIncrementally(const std::strin
     const std::string fragment = content.substr(fragmentStart);
     const DiagnosticTimer parserStart;
     builder.parse(fragment);
+#if defined(DEBUG) && DEBUG
     document.profile.parserNanoseconds = parserStart.elapsedNanoseconds();
+#endif
     std::shared_ptr<SyntaxNode> suffixRoot = builder.parsedRootNode();
     if (!suffixRoot || suffixRoot->mChildren.empty()) {
         document.profile.fallbackReason = "empty-incremental-tail";
@@ -203,7 +225,9 @@ StreamParsedDocument StreamMarkdownDocument::parseIncrementally(const std::strin
     for (size_t index = 0; index < reusableBlockCount; ++index) {
         children.push_back(baselineRoot_->mChildren[index]->cloneWithBuildParam(builder.buildParam()));
     }
+#if defined(DEBUG) && DEBUG
     document.profile.astCloneNanoseconds = cloneStart.elapsedNanoseconds();
+#endif
     children.insert(children.end(), suffixRoot->mChildren.begin(), suffixRoot->mChildren.end());
     suffixRoot->replaceChildren(std::move(children));
     suffixRoot->finalizeSubtreeIdentity("0", reusableBlockCount);
@@ -215,7 +239,9 @@ StreamParsedDocument StreamMarkdownDocument::parseIncrementally(const std::strin
     }
     const DiagnosticTimer snapshotStart;
     document.snapshot = StreamDocumentSnapshot::capture(content, document.root, &baselineSnapshot_, reusableBlockCount);
+#if defined(DEBUG) && DEBUG
     document.profile.snapshotNanoseconds = snapshotStart.elapsedNanoseconds();
+#endif
     if (document.snapshot.nodeCount() > builder.parserLimits().maxNodeCount) {
         document.root.reset();
         document.profile.fallbackReason = "incremental-node-budget-exceeded";
@@ -230,7 +256,9 @@ StreamParsedDocument StreamMarkdownDocument::parseIncrementally(const std::strin
     document.profile.parsedBytes = fragment.size();
     document.profile.blockCount = document.snapshot.blocks().size();
     document.profile.reusedAstBlockCount = reusableBlockCount;
+#if defined(DEBUG) && DEBUG
     document.profile.parseNanoseconds = start.elapsedNanoseconds();
+#endif
     builder.adoptParsedRootNode(document.root, document.content);
     return document;
 }

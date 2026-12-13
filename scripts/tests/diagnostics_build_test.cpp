@@ -13,6 +13,9 @@
 #include "DiagnosticTimer.h"
 #include "FontCacheDiagnostics.h"
 #include "StreamDocumentBuildContext.h"
+#include "RenderDocumentBuilder.h"
+#include "ParagraphLayoutTransaction.h"
+#include "RenderPlan.h"
 #include "jni_log.h"
 #include "AndroidOpaqueHandleRegistry.h"
 #include <cassert>
@@ -23,9 +26,27 @@
 template<class T> auto hasDiagnostic(int) -> decltype(&T::diagnostic, std::true_type{});
 template<class T> std::false_type hasDiagnostic(...);
 #if defined(DEBUG) && DEBUG
+static_assert(decltype(hasDiagnostic<md::HarfBuzzFontHandle>(0))::value, "Debug retains font diagnostics");
 static_assert(decltype(hasDiagnostic<md::HarfBuzzAdapterResult>(0))::value, "Debug retains adapter diagnostics");
 #else
+static_assert(!decltype(hasDiagnostic<md::HarfBuzzFontHandle>(0))::value, "Release removes font diagnostics");
 static_assert(!decltype(hasDiagnostic<md::HarfBuzzAdapterResult>(0))::value, "Release must not retain the diagnostic member");
+#endif
+
+template<class T> auto hasStyleToken(int) -> decltype(&T::styleToken, std::true_type{});
+template<class T> std::false_type hasStyleToken(...);
+template<class T> auto hasLayoutTiming(int) -> decltype(&T::layoutNanoseconds, std::true_type{});
+template<class T> std::false_type hasLayoutTiming(...);
+#if defined(DEBUG) && DEBUG
+static_assert(decltype(hasStyleToken<md::FrameRenderItem>(0))::value, "Debug fragment label");
+static_assert(decltype(hasLayoutTiming<md::ParagraphLayoutTransactionResult>(0))::value, "Debug layout timing");
+#else
+static_assert(!decltype(hasStyleToken<md::FrameRenderItem>(0))::value, "Release has no fragment label");
+static_assert(!decltype(hasStyleToken<md::FrameRenderTextRun>(0))::value, "Release has no run label");
+static_assert(!decltype(hasStyleToken<md::FrameRenderPayload>(0))::value, "Release has no command label");
+static_assert(!decltype(hasLayoutTiming<md::ParagraphLayoutTransactionResult>(0))::value, "Release has no layout timing");
+static_assert(sizeof(md::RenderBuildMetrics) == 1, "Release metrics have no storage");
+static_assert(sizeof(md::RenderDocumentBuilder::BuildProfile) == 1, "Release builder profile has no storage");
 #endif
 
 int __android_log_print(int, const char*, const char* format, ...) {
@@ -68,7 +89,7 @@ int main(int argc, const char*[]) {
     assert(!coverage.diagnostic.empty() && !handle.diagnostic.empty() && !shaping.diagnostic.empty());
     assert(!shaping.stableKey.empty());
 #else
-    assert(coverage.diagnostic.empty() && handle.diagnostic.empty() && shaping.diagnostic.empty());
+    assert(coverage.diagnostic.empty() && shaping.diagnostic.empty());
     assert(shaping.stableKey.empty());
 #endif
     assert(!md::PlatformFontBridge::resolveCoverage({}).diagnostic.empty());
@@ -76,12 +97,18 @@ int main(int argc, const char*[]) {
         return md::PlatformFontCoverageResult();
     }).diagnostic.empty());
     const auto invalidHandle = md::HarfBuzzFontHandle::prepare(fontRequest, {});
-    assert(!invalidHandle.valid() && !invalidHandle.diagnostic.empty());
+    assert(!invalidHandle.valid());
+#if defined(DEBUG) && DEBUG
+    assert(!invalidHandle.diagnostic.empty());
+#endif
+
     const auto invalidRequest = md::HarfBuzzShapingRequest::build("", {}, invalidHandle);
     assert(!invalidRequest.canShape() && !invalidRequest.diagnostic.empty());
     md::DiagnosticTimer timer;
     md::RenderBuildMetrics metrics;
+#if defined(DEBUG) && DEBUG
     metrics.commandCount = 17;
+#endif
     int effects = 0;
 #if defined(DEBUG) && DEBUG
     ++effects;

@@ -18,8 +18,10 @@ namespace md {
 	std::unique_ptr<RenderNode> ItalicSpecNode::buildRenderNode(const RenderNodeMetadata& overrides) const {
 		std::unique_ptr<RenderNode> object = base ? base->buildRenderNode(renderMetadata(overrides)) : nullptr;
 		if (!object) return nullptr;
+#if defined(DEBUG) && DEBUG
 			const std::string style = object->styleToken();
 			object->setStyleToken(style.empty() ? "text.italic" : style + ".italic");
+#endif
 			object->addFontStyle(Font::ITALIC);
 		return object;
 	}

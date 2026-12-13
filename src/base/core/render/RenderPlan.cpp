@@ -352,7 +352,9 @@ FrameRenderPayload RenderCommandFactory::payloadFor(const FrameRenderItem& item)
     payload.baseline = item.baseline;
     payload.text = item.text;
     payload.textRuns = item.textRuns;
+#if defined(DEBUG) && DEBUG
     payload.styleToken = item.styleToken;
+#endif
     payload.semantic = item.semantic;
     payload.codeTokenKind = item.codeTokenKind;
     payload.fontName = item.fontName;

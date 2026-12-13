@@ -96,9 +96,11 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     if (renderObjectReuseEnabled_) {
         const DiagnosticTimer checkTimer;
         prepared.difference = snapshot.differenceFrom(baseline);
+#if defined(DEBUG) && DEBUG
         prepared.profile.reuseCheckNanoseconds = checkTimer.elapsedNanoseconds();
+#endif
     }
-    size_t reusableSourceBlocks = prepared.profile.parse.reusedAstBlockCount;
+    size_t reusableSourceBlocks = prepared.parsedDocument.profile.reusedAstBlockCount;
     if (prepared.presentation.pending()) reusableSourceBlocks = std::min(reusableSourceBlocks, blocksBefore(snapshot, static_cast<int>(prepared.presentation.sourceEnd)));
     // An unchanged source can still reveal a previously hidden tail when finish() arrives.
     if (publishedPresentationEnd_ >= 0) reusableSourceBlocks = std::min(reusableSourceBlocks, blocksBefore(baseline, publishedPresentationEnd_));
@@ -111,8 +113,11 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     inputs.paragraphRuntime = runtime_->forkForNextDocument();
     const DiagnosticTimer layoutTimer;
     prepared.document = builder_->buildParsed(std::move(inputs));
+#if defined(DEBUG) && DEBUG
     prepared.profile.layoutNanoseconds = layoutTimer.elapsedNanoseconds();
+#endif
     prepared.profile.reusedRenderObjectBlockCount = builder_->reusedBlockRenderObjectCount();
+#if defined(DEBUG) && DEBUG
     const RenderDocumentBuilder::BuildProfile& build = builder_->buildProfile();
     prepared.profile.reuseCheckNanoseconds += build.reuseCheckNanoseconds;
     prepared.profile.cloneNanoseconds = build.cloneNanoseconds;
@@ -126,6 +131,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     prepared.profile.interactionIndexNanoseconds = build.interactionIndexNanoseconds;
     prepared.profile.publicationNanoseconds = build.publicationNanoseconds;
     prepared.profile.metrics = build.metrics;
+#endif
     prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
     prepared.profile.prepareNanoseconds = prepared.profile.totalNanoseconds;
 #if defined(DEBUG) && DEBUG

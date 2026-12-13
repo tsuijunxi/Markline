@@ -38,7 +38,7 @@ struct AndroidFontFallbackAttempt {
     bool loaded = false;
     bool stableIdentityMatched = false;
     bool covered = false;
-    std::string diagnostic;
+    const char* diagnostic() const;
 };
 
 struct AndroidFontFallbackResolution {

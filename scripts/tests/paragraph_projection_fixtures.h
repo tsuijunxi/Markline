@@ -172,7 +172,9 @@ inline bool combinedDecorationsConsumeStyle() {
         if (item.type != md::FrameTypeRule) {
             if (!item.text.empty()) {
                 ++texts;
+#if defined(DEBUG) && DEBUG
                 if (item.styleToken != "text.strikethrough.underline") return false;
+#endif
             }
             continue;
         }

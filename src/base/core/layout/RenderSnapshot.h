@@ -24,8 +24,9 @@ namespace md {
 class RenderNode;
 
 // Debug-only nanoseconds and work counts for one build, not lifetime totals.
-// Release builds leave these zero and values() returns an empty map.
+// Release omits the fields and values() returns an empty map.
 struct RenderBuildMetrics {
+#if defined(DEBUG) && DEBUG
     uint64_t paragraphProjectionNanoseconds = 0;
     uint64_t headingResolutionNanoseconds = 0;
     uint64_t nodeCollectionNanoseconds = 0;
@@ -49,6 +50,7 @@ struct RenderBuildMetrics {
     uint64_t blockContainerCount = 0;
     uint64_t copiedCommandCount = 0;
     uint64_t avoidedTextRunCount = 0;
+#endif
     std::unordered_map<std::string, uint64_t> values() const;
 };
 
@@ -87,8 +89,10 @@ struct HitTestResult {
 class RenderSnapshot final {
 public:
     struct BuildProfile final {
+#if defined(DEBUG) && DEBUG
         uint64_t fragmentProjectionNanoseconds = 0;
         uint64_t interactionIndexNanoseconds = 0;
+#endif
         RenderBuildMetrics metrics;
     };
 

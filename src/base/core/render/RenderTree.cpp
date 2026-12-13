@@ -69,11 +69,13 @@ RenderTree::RenderTree(std::shared_ptr<const RenderNode> root, BuildProfile* pro
     if (!root_) return;
     RenderSnapshot::BuildProfile snapshotProfile;
     renderSnapshot_ = RenderSnapshot::build(*root_, profile ? &snapshotProfile : nullptr);
+#if defined(DEBUG) && DEBUG
     if (profile) {
         profile->fragmentProjectionNanoseconds = snapshotProfile.fragmentProjectionNanoseconds;
         profile->interactionIndexNanoseconds = snapshotProfile.interactionIndexNanoseconds;
         profile->metrics = snapshotProfile.metrics;
     }
+#endif
 }
 
 std::shared_ptr<const RenderTree> RenderTree::build(std::unique_ptr<RenderNode> root, BuildProfile* profile) {
@@ -88,13 +90,16 @@ std::shared_ptr<const RenderTree> RenderTree::build(std::unique_ptr<RenderNode> 
         std::unordered_set<std::string> usedStableIds;
         assignNodeIdentities(*root, -1, std::string(), 0, usedStableIds, nextNodeId);
     }
+#if defined(DEBUG) && DEBUG
     if (profile) profile->nodeIdentityNanoseconds = identityTimer.elapsedNanoseconds();
+#endif
     RenderBuildMetrics projectionMetrics;
     const DiagnosticTimer projectionTimer;
     prepareParagraphProjections(*root, 0, 0, false, projectionMetrics);
     const auto preparationNanoseconds = projectionTimer.elapsedNanoseconds();
     std::shared_ptr<const RenderNode> sharedRoot(std::move(root));
     auto tree = std::shared_ptr<const RenderTree>(new RenderTree(std::move(sharedRoot), profile));
+#if defined(DEBUG) && DEBUG
     if (profile) {
         profile->fragmentProjectionNanoseconds += preparationNanoseconds;
         profile->metrics.paragraphProjectionNanoseconds += projectionMetrics.paragraphProjectionNanoseconds;
@@ -104,6 +109,7 @@ std::shared_ptr<const RenderTree> RenderTree::build(std::unique_ptr<RenderNode> 
         profile->metrics.reusedFragmentCount = projectionMetrics.reusedFragmentCount;
         profile->metrics.reusedGlyphCount = projectionMetrics.reusedGlyphCount;
     }
+#endif
     return tree;
 }
 

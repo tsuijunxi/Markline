@@ -7,6 +7,7 @@
 //
 
 #include "HarfBuzzShaperAdapter.h"
+#include <utility>
 
 
 namespace md {
@@ -19,7 +20,7 @@ HarfBuzzAdapterResult HarfBuzzShaperAdapter::shape(const std::string& text, cons
     const HarfBuzzFontProvider& fontProvider, const HarfBuzzAdapterOptions& adapterOptions) {
     HarfBuzzAdapterResult result;
     HarfBuzzFontBlob blob = fontProvider ? fontProvider(fontRequest) : HarfBuzzFontBlob();
-    result.fontHandle = HarfBuzzFontHandle::prepare(fontRequest, blob, adapterOptions.lifecycleOptions);
+    result.fontHandle = HarfBuzzFontHandle::prepare(fontRequest, std::move(blob), adapterOptions.lifecycleOptions);
     result.requestedSourceRange = adapterOptions.sourceRange;
     const auto& family = result.fontHandle.request.familyName.empty() ? shaperOptions.fontName : result.fontHandle.request.familyName;
     const bool requestReady = !text.empty() && !family.empty() && result.fontHandle.blob.isValid();
@@ -27,7 +28,7 @@ HarfBuzzAdapterResult HarfBuzzShaperAdapter::shape(const std::string& text, cons
     result.attemptedRealShaper = result.fontHandle.valid() && requestReady;
     if (result.attemptedRealShaper) {
         TextShaperOptions resolvedOptions = shaperOptions;
-        resolvedOptions.horizontalAdvances = blob.horizontalAdvances;
+        resolvedOptions.horizontalAdvances = result.fontHandle.blob.horizontalAdvances;
         // The handle carries instance axes/policy even without a cached face.
         result.shapedRun = HarfBuzzTextShaper::shapeFontFace(text, result.fontHandle,
             resolvedOptions, adapterOptions.script, adapterOptions.sourceRange);

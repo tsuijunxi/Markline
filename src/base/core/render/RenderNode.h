@@ -105,7 +105,14 @@ public:
     const std::string& stableNodeId() const { return stableNodeId_; }
     const std::string& text() const { return text_; }
     const std::vector<FrameRenderTextRun>& textRuns() const { return textRuns_; }
-    const std::string& styleToken() const { return styleToken_; }
+    const std::string& styleToken() const {
+#if defined(DEBUG) && DEBUG
+        return styleToken_;
+#else
+        static const std::string empty;
+        return empty;
+#endif
+    }
     RenderSemantic semantic() const { return semantic_; }
     uint32_t foregroundRGBA() const { return foregroundRGBA_; }
     bool hasForegroundColor() const { return hasForegroundColor_; }
@@ -135,7 +142,13 @@ public:
     void setIntrinsicSize(IntrinsicSize size) { intrinsicSize_ = size; }
     void setText(std::string text) { text_ = std::move(text); }
     void setTextRuns(std::vector<FrameRenderTextRun> runs) { textRuns_ = std::move(runs); }
-    void setStyleToken(std::string token) { styleToken_ = std::move(token); }
+    void setStyleToken(std::string token) {
+#if defined(DEBUG) && DEBUG
+        styleToken_ = std::move(token);
+#else
+        (void)token;
+#endif
+    }
     void setSemantic(RenderSemantic semantic) { semantic_ = semantic; }
     void setForegroundColor(uint32_t rgba) {
         foregroundRGBA_ = rgba;
@@ -189,7 +202,9 @@ protected:
     std::string stableNodeId_;
     std::string text_;
     std::vector<FrameRenderTextRun> textRuns_;
+#if defined(DEBUG) && DEBUG
     std::string styleToken_;
+#endif
     RenderSemantic semantic_ = RenderSemantic::None;
     uint32_t foregroundRGBA_ = 0;
     bool hasForegroundColor_ = false;

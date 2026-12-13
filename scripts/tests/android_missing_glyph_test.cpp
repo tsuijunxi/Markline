@@ -297,7 +297,7 @@ bool rejectDamagedFonts(const std::vector<uint8_t>& original) {
             << " coversA=" << runtime.covers(loaded, 'A') << " rawShapedGlyphs=" << raw.glyphs.size()
             << " rawGlyphZero=" << (!raw.glyphs.empty() && raw.glyphs.front().glyphId == 0)
             << " notdefFallback=" << resolution.usedNotdefFallback << " providerReady=" << result.ready
-            << " cached=" << runtime.cachedFontCount() << " diagnostic=" << loaded.diagnostic << '\n';
+            << " cached=" << runtime.cachedFontCount() << " diagnostic=" << loaded.diagnostic() << '\n';
         const bool rejected = !loaded.ready() && runtime.cachedFontCount() == 0 && !resolution.ready() &&
             !resolution.usedNotdefFallback && resolution.failureKind == AndroidFontFallbackFailureKind::AssetLoadFailed &&
             !result.ready && result.failureKind == AndroidFontRunFailureKind::AssetLoadFailed && result.missingGlyphCount == 0;

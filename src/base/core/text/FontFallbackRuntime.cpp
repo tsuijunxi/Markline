@@ -184,9 +184,9 @@ size_t cacheBytes(const HarfBuzzAdapterResult& value) {
     bytes += value.shapedRun.glyphs.capacity() * sizeof(GlyphPosition) + value.shapedRun.clusters.capacity() * sizeof(TextCluster);
     bytes += value.fontHandle.blob.data.capacity();
 #if defined(DEBUG) && DEBUG
-    bytes += value.diagnostic.capacity();
+    bytes += value.diagnostic.capacity() + value.fontHandle.diagnostic.capacity();
 #endif
-    bytes += value.fontHandle.cacheKey.capacity() + value.fontHandle.diagnostic.capacity() + value.fontHandle.request.familyName.capacity();
+    bytes += value.fontHandle.cacheKey.capacity() + value.fontHandle.request.familyName.capacity();
     return bytes;
 }
 
@@ -205,7 +205,7 @@ size_t cacheBytes(const FontFallbackResolverResult& value) {
 }
 
 FontFallbackRuntime::FontFallbackRuntime(PlatformFontBlobProvider blobProvider, PlatformFontCoverageProvider coverageProvider)
-    : blobProvider_(blobProvider), coverageProvider_(coverageProvider) {}
+    : blobProvider_(std::move(blobProvider)), coverageProvider_(std::move(coverageProvider)) {}
 
 FontFallbackRuntime::FontFallbackRuntime(PlatformFontBlobProvider blobProvider, PlatformFontCoverageProvider coverageProvider, FontCoveragePolicy coveragePolicy)
     : FontFallbackRuntime(std::move(blobProvider), std::move(coverageProvider)) {
@@ -353,7 +353,9 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeResolvedParagraph(const Inli
     result.bidiParagraph = options.paragraphBidi ? sliceBidiParagraph(*options.paragraphBidi, options.paragraphTextOffset,
                              options.paragraphTextOffset + item.text.size(), item.sourceRange)
         : bidiResolver.resolve(item.text, item.sourceRange);
+#if defined(DEBUG) && DEBUG
     result.profile.bidiNanoseconds = bidiTimer.elapsedNanoseconds();
+#endif
     for (auto& run : result.bidiParagraph.logicalRuns) {
         run.sourceRange = item.sourceRangeForTextRange(run.textStart, run.textEnd);
     }
@@ -443,7 +445,9 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeResolvedParagraph(const Inli
         if (options.shaperOptions.language.empty() && options.shaperOptions.features.empty()) {
             joinHanPunctuationRuns(fontRuns, bidiText);
         }
+#if defined(DEBUG) && DEBUG
         result.profile.fontResolutionNanoseconds += fallbackTimer.elapsedNanoseconds();
+#endif
         result.missingGlyphCount += fallback->missingGlyphCount;
 
         // The first resolved bidi span already tells us its font-run count.
@@ -499,8 +503,12 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeResolvedParagraph(const Inli
                 runtimeRun.sourceRanges = std::move(ranges);
             }
             const uint64_t shapingNanoseconds = shapingTimer.elapsedNanoseconds();
+#if defined(DEBUG) && DEBUG
             result.profile.fontResolutionNanoseconds += blobNanoseconds;
+#endif
+#if defined(DEBUG) && DEBUG
             result.profile.shapingNanoseconds += shapingNanoseconds - std::min(shapingNanoseconds, blobNanoseconds);
+#endif
             runtimeRun.stableFontId = runtimeRun.shapingResult().fontHandle.cacheKey;
             result.usedRealShaping = result.usedRealShaping || runtimeRun.shapingResult().usedRealShaper;
             result.usedFallbackShaping = result.usedFallbackShaping || runtimeRun.shapingResult().usedFallback;

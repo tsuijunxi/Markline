@@ -8,6 +8,7 @@
 
 #include "HarfBuzzFont.h"
 #include "CacheKeyFormatting.h"
+#include <utility>
 
 namespace md {
 namespace {
@@ -62,15 +63,16 @@ bool HarfBuzzFontHandle::valid() const {
     return blob.isValid() && !cacheKey.empty();
 }
 
-HarfBuzzFontHandle HarfBuzzFontHandle::prepare(const HarfBuzzFontRequest& request, const HarfBuzzFontBlob& blob, const HarfBuzzFontLifecycleOptions& options) {
+HarfBuzzFontHandle HarfBuzzFontHandle::prepare(const HarfBuzzFontRequest& request, HarfBuzzFontBlob blob, const HarfBuzzFontLifecycleOptions& options) {
     HarfBuzzFontHandle handle;
     handle.request = request;
-    handle.blob = blob;
+    handle.blob = std::move(blob);
     handle.options = options;
-    handle.options.faceIndex = blob.faceIndex;
-    handle.cacheKey = fontCacheKey(request, handle.options, blob);
-    if (!blob.isValid()) handle.diagnostic = "font blob unavailable";
+    handle.options.faceIndex = handle.blob.faceIndex;
+    handle.cacheKey = fontCacheKey(request, handle.options, handle.blob);
+
 #if defined(DEBUG) && DEBUG
+    if (!handle.blob.isValid()) handle.diagnostic = "font blob unavailable";
     else handle.diagnostic = "font handle ready";
 #endif
     return handle;

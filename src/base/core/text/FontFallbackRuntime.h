@@ -81,11 +81,14 @@ private:
     }
 };
 
+#if defined(DEBUG) && DEBUG
 struct FontFallbackRuntimeProfile {
     uint64_t bidiNanoseconds = 0;
     uint64_t fontResolutionNanoseconds = 0;
     uint64_t shapingNanoseconds = 0;
 };
+
+#endif
 
 struct FontFallbackRuntimeResult {
     BidiParagraph bidiParagraph;
@@ -101,7 +104,9 @@ struct FontFallbackRuntimeResult {
     bool fontFallbackCommitReady = false;
     bool fontIdentityReady = false;
     bool ready = false;
+#if defined(DEBUG) && DEBUG
     FontFallbackRuntimeProfile profile;
+#endif
     std::vector<std::string> issues;
 };
 

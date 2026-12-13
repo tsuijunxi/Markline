@@ -56,7 +56,9 @@ std::unique_ptr<RenderNode> CodeBlockSpecNode::buildRenderNode(const RenderNodeM
             FrameRenderTextRun run;
             run.startByte = start;
             run.endByte = end;
+#if defined(DEBUG) && DEBUG
             run.styleToken = CodeSyntaxHighlighter::styleToken(token.kind);
+#endif
             run.codeTokenKind = token.kind;
             run.foregroundRGBA = CodeSyntaxHighlighter::foregroundRGBA(token.kind);
             run.hasForegroundColor = true;

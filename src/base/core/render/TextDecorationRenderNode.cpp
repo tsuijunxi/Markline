@@ -35,12 +35,18 @@ std::unique_ptr<RenderNode> TextDecorationRenderNode::clone() const {
 }
 
 void TextDecorationRenderNode::applyDecorationStyle(RenderNode& object, TextDecoration decoration) {
+#if defined(DEBUG) && DEBUG
     const std::string suffix = decoration == TextDecoration::Underline ? ".underline" : ".strikethrough";
+#if defined(DEBUG) && DEBUG
     std::string style = object.styleToken();
+#endif
     if (style.find(suffix) == std::string::npos) object.setStyleToken(style.empty() ? "text" + suffix : style + suffix);
     for (const auto& child : object.children()) {
         if (child) applyDecorationStyle(*child, decoration);
     }
+#else
+    (void)object; (void)decoration;
+#endif
 }
 
 IntrinsicSize TextDecorationRenderNode::measure(const MeasureContext& context) {
@@ -109,7 +115,9 @@ void TextDecorationRenderNode::layout(const LayoutContext& context) {
     content.setRect({0.0, 0.0, contentRect.width, contentRect.height});
 
     localRenderItems_.clear();
+#if defined(DEBUG) && DEBUG
     const std::string style = decoration_ == TextDecoration::Underline ? "text-decoration.underline" : "text-decoration.strike";
+#endif
     std::vector<FrameRect> rules = decorationRules(content);
     if (rules.empty() && contentRect.width > 0.0 && contentRect.height > 0.0) {
         rules.push_back({0.0, decoration_ == TextDecoration::Underline ? std::max(0.0, contentRect.height - underlineBottomOffset_) : std::max(0.0, (contentRect.height - decorationThickness_) * 0.55), contentRect.width, decorationThickness_});
@@ -118,7 +126,9 @@ void TextDecorationRenderNode::layout(const LayoutContext& context) {
         FrameRenderItem rule;
         rule.type = FrameTypeRule;
         rule.rect = rect;
+#if defined(DEBUG) && DEBUG
         rule.styleToken = style;
+#endif
         rule.semantic = decoration_ == TextDecoration::Underline ? RenderSemantic::Underline : RenderSemantic::Strikethrough;
         rule.foregroundColor = decorationColor_;
         localRenderItems_.push_back(std::move(rule));

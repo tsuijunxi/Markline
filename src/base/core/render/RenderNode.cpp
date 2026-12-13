@@ -65,7 +65,9 @@ FrameRenderItem RenderNode::renderItem(const FrameRect& absoluteRect, int id, in
     item.text = text_;
     item.textRuns = textRuns_;
     item.accessibilityLabel = text_;
+#if defined(DEBUG) && DEBUG
     item.styleToken = resolvedStyleToken(styleToken_, inheritedStyle);
+#endif
     item.semantic = semantic_ == RenderSemantic::None ? inheritedSemantic : semantic_;
     if (hasResolvedEnvironment_) {
         item.fontName = resolvedEnvironment_.fontName;
@@ -108,7 +110,9 @@ FrameRenderItem RenderNode::renderLocalItem(const FrameRect& objectRect, FrameRe
     if (item.taskMark.empty()) item.taskMark = taskMark();
     if (item.text.empty()) item.text = text_;
     if (inheritTextRuns && item.textRuns.empty()) item.textRuns = textRuns_;
+#if defined(DEBUG) && DEBUG
     if (item.styleToken.empty()) item.styleToken = resolvedStyleToken(styleToken_, inheritedStyle);
+#endif
     if (item.semantic == RenderSemantic::None) item.semantic = semantic_ == RenderSemantic::None ? inheritedSemantic : semantic_;
     if (item.fontName.empty() && hasResolvedEnvironment_) {
         item.fontName = resolvedEnvironment_.fontName;
@@ -175,7 +179,11 @@ void RenderNode::cloneInto(RenderNode& target) const {
     target.stableNodeId_ = stableNodeId_;
     target.text_ = text_;
     target.textRuns_ = textRuns_;
+#if defined(DEBUG) && DEBUG
+#if defined(DEBUG) && DEBUG
     target.styleToken_ = styleToken_;
+#endif
+#endif
     target.semantic_ = semantic_;
     target.foregroundRGBA_ = foregroundRGBA_;
     target.hasForegroundColor_ = hasForegroundColor_;

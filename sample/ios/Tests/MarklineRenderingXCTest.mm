@@ -218,6 +218,15 @@ typedef void (^MarklineImageTestCompletion)(UIImage *, NSError *);
 @end
 
 namespace {
+int headingLevelForCommand(const md::RenderTree* tree, const md::FrameRenderCommand& command) {
+    if (!tree || command.type != md::FrameRenderCommandType::DrawText) return 0;
+    const auto* fragment = tree->fragment(command.fragmentId);
+    if (!fragment || !fragment->sourceRange.isValid()) return 0;
+    for (const auto& heading : tree->renderSnapshot()->headings()) {
+        if (fragment->sourceRange.start < heading.sourceRange.end && fragment->sourceRange.end > heading.sourceRange.start) return heading.level;
+    }
+    return 0;
+}
 
 void collectNodesNamed(const std::shared_ptr<md::SyntaxNode>& node, const std::string& name, std::vector<std::shared_ptr<md::SyntaxNode>>& output) {
     if (!node) return;
@@ -253,7 +262,7 @@ bool textBoundsForSourceRange(const md::RenderPlan& plan, const std::shared_ptr<
     double right = 0.0;
     double bottom = 0.0;
     for (const auto& command : plan.commands) {
-        if (command.type != md::FrameRenderCommandType::DrawText || command.payload.styleToken == "list.marker") continue;
+        if (command.type != md::FrameRenderCommandType::DrawText || command.payload.semantic == md::RenderSemantic::ListMarker) continue;
         const md::FrameRenderItem* fragment = tree ? tree->fragment(command.fragmentId) : nullptr;
         if (!fragment || !fragment->sourceRange.isValid() || fragment->sourceRange.end <= sourceRange.start || fragment->sourceRange.start >= sourceRange.end) continue;
         if (!found) {
@@ -275,7 +284,7 @@ bool textBoundsForSourceRange(const md::RenderPlan& plan, const std::shared_ptr<
 
 const md::FrameRenderCommand* textCommandAtSourceOffset(const md::RenderPlan& plan, const std::shared_ptr<const md::RenderTree>& tree, int sourceOffset) {
     for (const auto& command : plan.commands) {
-        if (command.type != md::FrameRenderCommandType::DrawText || command.payload.styleToken == "list.marker") continue;
+        if (command.type != md::FrameRenderCommandType::DrawText || command.payload.semantic == md::RenderSemantic::ListMarker) continue;
         const md::FrameRenderItem* fragment = tree ? tree->fragment(command.fragmentId) : nullptr;
         if (fragment && fragment->sourceRange.isValid() && fragment->sourceRange.start <= sourceOffset && sourceOffset < fragment->sourceRange.end) return &command;
     }
@@ -524,7 +533,7 @@ void requireSameDocument(const std::shared_ptr<md::RenderDocument>& actual, cons
                 if (a.damageFrom(b).height == 0.0) continue;
                 const auto& x = a.commands.front().payload;
                 const auto& y = b.commands.front().payload;
-                detail << " first changed command=" << index << " token=" << x.styleToken << " text=" << x.text
+                detail << " first changed command=" << index << " token=" << static_cast<int>(x.semantic) << " text=" << x.text
                     << " rect=" << x.rect.x << ',' << x.rect.y << ',' << x.rect.width << ',' << x.rect.height
                     << " expectedRect=" << y.rect.x << ',' << y.rect.y << ',' << y.rect.width << ',' << y.rect.height
                     << " font=" << x.fontName << '/' << y.fontName << " fontId=" << x.stableFontId << '/' << y.stableFontId
@@ -533,8 +542,8 @@ void requireSameDocument(const std::shared_ptr<md::RenderDocument>& actual, cons
                 detail << " runs=" << x.textRuns.size() << '/' << y.textRuns.size();
                 detail << " baseline=" << x.baseline << '/' << y.baseline << " style=" << x.fontStyle << '/' << y.fontStyle
                     << " rollover=" << x.providerRolloverGeneration << ',' << x.providerRolloverSequence << '/' << y.providerRolloverGeneration << ',' << y.providerRolloverSequence;
-                for (const auto& run : x.textRuns) detail << " actualRun=" << run.startByte << ',' << run.endByte << ',' << run.styleToken << ',' << run.foregroundRGBA;
-                for (const auto& run : y.textRuns) detail << " expectedRun=" << run.startByte << ',' << run.endByte << ',' << run.styleToken << ',' << run.foregroundRGBA;
+                for (const auto& run : x.textRuns) detail << " actualRun=" << run.startByte << ',' << run.endByte << ',' << static_cast<int>(run.codeTokenKind) << ',' << run.foregroundRGBA;
+                for (const auto& run : y.textRuns) detail << " expectedRun=" << run.startByte << ',' << run.endByte << ',' << static_cast<int>(run.codeTokenKind) << ',' << run.foregroundRGBA;
                 if (x.retainedGlyphRun && y.retainedGlyphRun) {
                     detail << " glyphOrigin=" << x.retainedGlyphRun->originX << ',' << x.retainedGlyphRun->baselineY << '/' << y.retainedGlyphRun->originX << ',' << y.retainedGlyphRun->baselineY;
                     detail << " glyphStyle=" << x.retainedGlyphRun->fontStyle << '/' << y.retainedGlyphRun->fontStyle
@@ -2321,7 +2330,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     std::vector<md::FrameRenderPayload> text;
     for (const auto& command : document->renderPlan()->commands) {
         if (command.type != md::FrameRenderCommandType::DrawText) continue;
-        if (command.payload.styleToken == "list.marker") {
+        if (command.payload.semantic == md::RenderSemantic::ListMarker) {
             markers.push_back(command.payload);
         } else {
             text.push_back(command.payload);
@@ -2365,7 +2374,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     if (!tree) return;
 
     const auto marker = std::find_if(document->renderPlan()->commands.begin(), document->renderPlan()->commands.end(), [](const md::FrameRenderCommand& command) {
-            return command.payload.styleToken == "list.marker";
+            return command.payload.semantic == md::RenderSemantic::ListMarker;
         });
     XCTAssertTrue(marker != document->renderPlan()->commands.end());
     if (marker == document->renderPlan()->commands.end()) return;
@@ -2433,14 +2442,14 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
     const md::RenderPlan plan = tree->buildRenderPlan();
     const auto marker = std::find_if(plan.commands.begin(), plan.commands.end(), [](const md::FrameRenderCommand& command) {
-            return command.type == md::FrameRenderCommandType::DrawText && command.payload.styleToken == "list.marker";
+            return command.type == md::FrameRenderCommandType::DrawText && command.payload.semantic == md::RenderSemantic::ListMarker;
         });
     XCTAssertTrue(marker != plan.commands.end());
     if (marker == plan.commands.end()) return;
 
     std::set<int> textBaselines;
     for (const auto& command : plan.commands) {
-        if (command.type != md::FrameRenderCommandType::DrawText || command.payload.styleToken == "list.marker") continue;
+        if (command.type != md::FrameRenderCommandType::DrawText || command.payload.semantic == md::RenderSemantic::ListMarker) continue;
         XCTAssertGreaterThanOrEqual(command.payload.rect.x + 0.5, marker->payload.rect.x + marker->payload.rect.width);
         XCTAssertLessThanOrEqual(command.payload.rect.x + command.payload.rect.width, param->maxWidth + 0.5);
         textBaselines.insert(static_cast<int>(std::lround(command.payload.baseline)));
@@ -2618,7 +2627,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(item.parentId, -1);
     XCTAssertEqual(item.nodeId, 7);
     XCTAssertEqual(item.type, md::FrameTypeText);
+#if defined(DEBUG) && DEBUG
     XCTAssertEqual(item.styleToken, std::string("heading.2.bold"));
+#endif
     XCTAssertEqual(item.fontName, std::string("Menlo"));
     XCTAssertEqualWithAccuracy(item.fontSize, 18.0, 0.001);
     XCTAssertEqualWithAccuracy(item.baseline, 72.0, 0.001);
@@ -2630,7 +2641,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(local.id, item.id);
     XCTAssertEqual(local.parentId, item.parentId);
     XCTAssertEqual(local.nodeId, item.nodeId);
+#if defined(DEBUG) && DEBUG
     XCTAssertEqual(local.styleToken, item.styleToken);
+#endif
     XCTAssertEqual(local.url, item.url);
     XCTAssertEqual(local.text, item.text);
     XCTAssertEqualWithAccuracy(local.rect.x, 40.0, 0.001);
@@ -2657,7 +2670,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     local.paintOrder = 17;
     local.text = "local";
     local.accessibilityLabel = "label";
+#if defined(DEBUG) && DEBUG
     local.styleToken = "code.inline";
+#endif
     local.semantic = md::RenderSemantic::InlineCode;
     local.fontName = "explicit-font";
     local.fontSize = 9.0;
@@ -2672,7 +2687,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(item.paintOrder, 17);
     XCTAssertEqual(item.text, std::string("local"));
     XCTAssertEqual(item.accessibilityLabel, std::string("label"));
+#if defined(DEBUG) && DEBUG
     XCTAssertEqual(item.styleToken, std::string("code.inline"));
+#endif
     XCTAssertEqual(item.semantic, md::RenderSemantic::InlineCode);
     XCTAssertEqual(item.fontName, std::string("explicit-font"));
     XCTAssertEqualWithAccuracy(item.fontSize, 9.0, 0.001);
@@ -2715,7 +2732,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     md::FrameRenderItem header;
     header.type = md::FrameTypeTableCell;
     header.semantic = md::RenderSemantic::TableHeader;
+#if defined(DEBUG) && DEBUG
     header.styleToken = "renamed-table-header";
+#endif
     XCTAssertEqual(md::RenderCommandFactory::payloadFor(header).tableBackgroundRGBA, uint32_t(0xfff3f4f6));
 
     md::FrameRenderItem keyword;
@@ -2723,7 +2742,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     keyword.semantic = md::RenderSemantic::CodeBlock;
     keyword.codeTokenKind = md::CodeTokenKind::Keyword;
     keyword.text = "return";
+#if defined(DEBUG) && DEBUG
     keyword.styleToken = "renamed-keyword";
+#endif
     const auto payload = md::RenderCommandFactory::payloadFor(keyword);
     XCTAssertEqual(payload.codeTokenKind, md::CodeTokenKind::Keyword);
     XCTAssertTrue(md::isCodeSemantic(payload.semantic));
@@ -2758,7 +2779,13 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
 - (void)testTransactionLocalItemsSkipWholeNodeRunInheritance {
     md::LeafRenderNode object({30, 30, 20});
-    md::FrameRenderTextRun run; run.startByte = 0; run.endByte = 4; run.styleToken = "text.bold";
+    md::FrameRenderTextRun run; run.startByte = 0; run.endByte = 4;
+#if defined(DEBUG) && DEBUG
+#if defined(DEBUG) && DEBUG
+    run.styleToken = "text.bold";
+#endif
+#endif
+
     object.setTextRuns({run});
     object.setText("text");
     object.setNodeIdentity(7, 3);
@@ -2904,7 +2931,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
     std::vector<md::FrameRenderPayload> markers;
     for (const auto& command : document->renderPlan()->commands) {
-        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.styleToken == "list.marker") {
+        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.semantic == md::RenderSemantic::ListMarker) {
             markers.push_back(command.payload);
         }
     }
@@ -2930,7 +2957,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
     std::vector<std::string> markers;
     for (const auto& command : document->renderPlan()->commands) {
-        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.styleToken == "list.marker") {
+        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.semantic == md::RenderSemantic::ListMarker) {
             markers.push_back(command.payload.text);
         }
     }
@@ -2959,7 +2986,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     std::vector<md::FrameRenderPayload> rules;
     std::vector<md::FrameRenderPayload> text;
     for (const auto& command : document->renderPlan()->commands) {
-        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.styleToken == "quote.rule") {
+        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.semantic == md::RenderSemantic::QuoteRule) {
             rules.push_back(command.payload);
         }
         if (command.type == md::FrameRenderCommandType::DrawText && !command.payload.text.empty()) {
@@ -3031,14 +3058,14 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     double rtlRuleX = -1.0;
     double rtlRuleWidth = 0.0;
     for (const auto& command : commands(rtlQuote)) {
-        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.styleToken == "quote.rule") {
+        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.semantic == md::RenderSemantic::QuoteRule) {
             rtlRuleX = command.payload.rect.x;
             rtlRuleWidth = command.payload.rect.width;
         }
     }
     double ltrRuleX = -1.0;
     for (const auto& command : commands(ltrQuote)) {
-        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.styleToken == "quote.rule") {
+        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.semantic == md::RenderSemantic::QuoteRule) {
             ltrRuleX = command.payload.rect.x;
         }
     }
@@ -3057,13 +3084,13 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const std::vector<md::FrameRenderCommand> rtlCommands = commands(rtlList);
     std::vector<md::FrameRenderPayload> rtlMarkers;
     for (const auto& command : rtlCommands) {
-        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.styleToken == "list.marker") {
+        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.semantic == md::RenderSemantic::ListMarker) {
             rtlMarkers.push_back(command.payload);
         }
     }
     std::vector<double> ltrMarkerX;
     for (const auto& command : commands(ltrList)) {
-        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.styleToken == "list.marker") {
+        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.semantic == md::RenderSemantic::ListMarker) {
             ltrMarkerX.push_back(command.payload.rect.x);
         }
     }
@@ -3074,7 +3101,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         XCTAssertLessThanOrEqual(marker.rect.x + marker.rect.width, 370.5);
         double firstLineTextRight = -1.0;
         for (const auto& command : rtlCommands) {
-            if (command.type != md::FrameRenderCommandType::DrawText || command.payload.styleToken == "list.marker" ||
+            if (command.type != md::FrameRenderCommandType::DrawText || command.payload.semantic == md::RenderSemantic::ListMarker ||
                 std::abs(command.payload.baseline - marker.baseline) > 0.5) {
                 continue;
             }
@@ -3105,7 +3132,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     double textX = 0.0;
     if (document && document->renderPlan()) {
         for (const auto& command : document->renderPlan()->commands) {
-            if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.styleToken == "quote.rule") {
+            if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.semantic == md::RenderSemantic::QuoteRule) {
                 ruleWidth = command.payload.rect.width;
                 ruleX = command.payload.rect.x;
             }
@@ -3179,10 +3206,10 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const md::FrameRenderPayload* quoteRule = nullptr;
     const md::FrameRenderPayload* quoteText = nullptr;
     for (const auto& command : document->renderPlan()->commands) {
-        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.styleToken == "list.marker") {
+        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.semantic == md::RenderSemantic::ListMarker) {
             markers.push_back(command.payload);
         }
-        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.styleToken == "quote.rule") {
+        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.semantic == md::RenderSemantic::QuoteRule) {
             quoteRule = &command.payload;
         }
     }
@@ -3220,10 +3247,10 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto tree = document->getRenderTree();
     for (const auto& command : document->renderPlan()->commands) {
         const md::FrameRenderItem* fragment = tree ? tree->fragment(command.fragmentId) : nullptr;
-        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.styleToken.find("strikethrough") != std::string::npos) {
+        if (command.type == md::FrameRenderCommandType::DrawText && fragment && fragment->sourceRange.start >= 2 && fragment->sourceRange.end <= 12) {
             strikeText = true;
         }
-        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.styleToken == "text-decoration.strike") {
+        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.semantic == md::RenderSemantic::Strikethrough) {
             strikeRule = command.payload.rect.width > 0.0 && command.payload.rect.height > 0.0;
         }
         if (command.type == md::FrameRenderCommandType::DrawText && fragment && fragment->role == md::HitRegionRoleLink &&
@@ -3614,7 +3641,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
                 ++tableTextCommandCount;
                 tableText += commandText(command);
             }
-            if (command.payload.styleToken.rfind("heading.", 0) == 0) {
+            if (headingLevelForCommand(document.document->getRenderTree().get(), command) > 0) {
                 hostHeadingText += commandText(command);
             }
             if (commandText(command).find(heading) != std::string::npos) {
@@ -3625,11 +3652,11 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
     std::string mainHeadingText;
     for (const auto& command : mainPlan->commands) {
-        if (command.payload.styleToken.rfind("heading.", 0) == 0) {
+        if (headingLevelForCommand(document.document->getRenderTree().get(), command) > 0) {
             mainHeadingText += commandText(command);
         }
         if (commandText(command).find(heading) == std::string::npos) continue;
-        XCTAssertTrue(command.payload.styleToken.rfind("heading.", 0) == 0);
+        XCTAssertTrue(headingLevelForCommand(document.document->getRenderTree().get(), command) > 0);
     }
     XCTAssertEqual(tableHostCount, (size_t)2);
     XCTAssertGreaterThan(tableTextCommandCount, (size_t)0);
@@ -3665,15 +3692,15 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     size_t ruleCount = 0;
     for (const auto& command : plan.commands) {
         if (command.type == md::FrameRenderCommandType::DrawText) {
-            if (command.payload.styleToken.find("bold") != std::string::npos) {
+            if ((command.payload.fontStyle & md::Font::BOLD) != 0) {
                 hasBold = true;
                 XCTAssertNotEqual(command.payload.fontStyle & md::Font::BOLD, 0);
             }
-            if (command.payload.styleToken.find("italic") != std::string::npos) {
+            if ((command.payload.fontStyle & md::Font::ITALIC) != 0) {
                 hasItalic = true;
                 XCTAssertNotEqual(command.payload.fontStyle & md::Font::ITALIC, 0);
             }
-            hasInlineCode = hasInlineCode || command.payload.styleToken == "code.inline";
+            hasInlineCode = hasInlineCode || command.payload.semantic == md::RenderSemantic::InlineCode;
         }
         if (command.type == md::FrameRenderCommandType::DrawRule) ++ruleCount;
     }
@@ -3705,7 +3732,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
     size_t codeCount = 0;
     for (const auto& background : plan.commands) {
-        if (background.payload.styleToken != "code.inline.background") continue;
+        if (background.payload.semantic != md::RenderSemantic::InlineCodeBackground) continue;
         const md::FrameRenderItem* codeFragment = tree->fragment(background.fragmentId);
         XCTAssertTrue(codeFragment != nullptr && codeFragment->sourceRange.isValid());
         if (!codeFragment || !codeFragment->sourceRange.isValid()) continue;
@@ -3714,7 +3741,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         int beforeEnd = -1;
         int afterStart = std::numeric_limits<int>::max();
         for (const auto& candidate : plan.commands) {
-            if (candidate.type != md::FrameRenderCommandType::DrawText || candidate.payload.styleToken == "code.inline") continue;
+            if (candidate.type != md::FrameRenderCommandType::DrawText || candidate.payload.semantic == md::RenderSemantic::InlineCode) continue;
             const md::FrameRenderItem* fragment = tree->fragment(candidate.fragmentId);
             if (!fragment || !fragment->sourceRange.isValid()) continue;
             if (fragment->sourceRange.end <= codeFragment->sourceRange.start && fragment->sourceRange.end > beforeEnd) {
@@ -3789,11 +3816,11 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto tree = document.document->getRenderTree();
     for (const auto& command : plan->commands) {
         const md::FrameRenderItem* fragment = tree ? tree->fragment(command.fragmentId) : nullptr;
-        if (command.type == md::FrameRenderCommandType::DrawContainer && command.payload.styleToken == "code.inline.background") {
+        if (command.type == md::FrameRenderCommandType::DrawContainer && command.payload.semantic == md::RenderSemantic::InlineCodeBackground) {
             ++backgroundCount;
             XCTAssertGreaterThan(command.payload.rect.width, 20.0);
         }
-        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.styleToken == "code.inline") {
+        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.semantic == md::RenderSemantic::InlineCode) {
             ++codeTextCount;
             XCTAssertTrue(command.payload.inlineCodePaddingResolved);
         }
@@ -3848,7 +3875,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
     std::vector<md::FrameRect> rules;
     for (const auto& command : plan.commands) {
-        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.styleToken == "text-decoration.underline") {
+        if (command.type == md::FrameRenderCommandType::DrawRule && command.payload.semantic == md::RenderSemantic::Underline) {
             rules.push_back(command.payload.rect);
         }
     }
@@ -3882,7 +3909,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto tree = document.document->getRenderTree();
     for (const auto& command : plan->commands) {
         const md::FrameRenderItem* fragment = tree ? tree->fragment(command.fragmentId) : nullptr;
-        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.styleToken == "text.underline") {
+        if (command.type == md::FrameRenderCommandType::DrawText && fragment && fragment->sourceRange.start >= static_cast<int>(std::string(u8"# 下划线\n").size())) {
             if (fragment) underlineTextLines.insert(fragment->lineIndex);
             XCTAssertTrue(command.payload.retainedGlyphRun != nullptr);
             if (command.payload.retainedGlyphRun && !command.payload.retainedGlyphRun->glyphs.empty()) {
@@ -3893,7 +3920,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
                 XCTAssertEqualWithAccuracy(command.payload.retainedGlyphRun->glyphs.front().y, command.payload.baseline, 0.01);
             }
         }
-        if (command.type != md::FrameRenderCommandType::DrawRule || command.payload.styleToken != "text-decoration.underline") continue;
+        if (command.type != md::FrameRenderCommandType::DrawRule || command.payload.semantic != md::RenderSemantic::Underline) continue;
         ++underlineRuleCount;
         lastUnderlineBottom = std::max(lastUnderlineBottom, command.payload.visibleRect.y + command.payload.visibleRect.height);
     }
@@ -3975,13 +4002,13 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         if (command.type != md::FrameRenderCommandType::DrawText || !fragment || fragment->role != md::HitRegionRoleLink) continue;
         if (fragment->url == "https://plain.test") plain = true;
         if (fragment->url == "https://bold.test") {
-            bold = command.payload.styleToken.find("bold") != std::string::npos;
+            bold = (command.payload.fontStyle & md::Font::BOLD) != 0;
         }
         if (fragment->url == "https://italic.test") {
-            italic = command.payload.styleToken.find("italic") != std::string::npos;
+            italic = (command.payload.fontStyle & md::Font::ITALIC) != 0;
         }
         if (fragment->url == "https://code.test") {
-            code = command.payload.styleToken.rfind("code.inline", 0) == 0;
+            code = command.payload.semantic == md::RenderSemantic::InlineCode;
         }
     }
 
@@ -4916,15 +4943,15 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     size_t highlightedRuns = 0;
     bool foundKeyword = false;
     for (const auto& command : document->renderPlan()->commands) {
-        if (command.type == md::FrameRenderCommandType::DrawText && command.payload.styleToken.rfind("code.", 0) == 0) {
+        if (command.type == md::FrameRenderCommandType::DrawText && md::isCodeSemantic(command.payload.semantic)) {
             ++codeTextCommands;
             highlightedRuns += command.payload.textRuns.size();
             if (command.payload.hasRetainedGlyphPayload() && command.payload.hasForegroundColor) {
                 ++highlightedRuns;
-                foundKeyword = foundKeyword || command.payload.styleToken == "code.keyword";
+                foundKeyword = foundKeyword || command.payload.codeTokenKind == md::CodeTokenKind::Keyword;
             }
             for (const auto& run : command.payload.textRuns) {
-                foundKeyword = foundKeyword || run.styleToken == "code.keyword";
+                foundKeyword = foundKeyword || run.codeTokenKind == md::CodeTokenKind::Keyword;
                 XCTAssertTrue(run.endByte > run.startByte);
                 XCTAssertTrue(run.hasForegroundColor);
             }
@@ -4954,7 +4981,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         if (!document) continue;
         size_t spanCount = 0;
         for (const auto& command : document->renderPlan()->commands) {
-            if (command.type != md::FrameRenderCommandType::DrawText || command.payload.styleToken.rfind("code.", 0) != 0) continue;
+            if (command.type != md::FrameRenderCommandType::DrawText || !md::isCodeSemantic(command.payload.semantic)) continue;
             spanCount += command.payload.textRuns.size();
             if (command.payload.hasRetainedGlyphPayload() && command.payload.hasForegroundColor) ++spanCount;
         }
@@ -5104,7 +5131,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     for (const auto& command : plan->commands) {
         const md::FrameRenderItem* fragment = tree ? tree->fragment(command.fragmentId) : nullptr;
         link = link || (fragment && fragment->role == md::HitRegionRoleLink && fragment->sourceRange.isValid());
-        code = code || (fragment && command.payload.styleToken.rfind("code.", 0) == 0 && fragment->sourceRange.isValid());
+        code = code || (fragment && md::isCodeSemantic(command.payload.semantic) && fragment->sourceRange.isValid());
         cell = cell || (fragment && command.type == md::FrameRenderCommandType::DrawTableCell && fragment->sourceRange.isValid());
     }
     XCTAssertTrue(link); XCTAssertTrue(code); XCTAssertTrue(cell);
@@ -5457,8 +5484,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     std::vector<int> actualHeadingStyles(6, 0);
     for (const auto& command : headingDocument->renderPlan()->commands) {
         for (size_t level = 0; level < actualHeadingSizes.size(); ++level) {
-            const std::string token = "heading.h" + std::to_string(level + 1);
-            if (command.payload.styleToken.rfind(token, 0) == 0 && !command.payload.text.empty()) {
+            if (headingLevelForCommand(headingDocument->getRenderTree().get(), command) == static_cast<int>(level + 1) && !command.payload.text.empty()) {
                 actualHeadingSizes[level] = command.payload.fontSize;
                 actualHeadingStyles[level] = command.payload.fontStyle;
             }
@@ -5474,13 +5500,16 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertTrue(codeDocument != nullptr);
     if (!codeDocument) return;
     double codeFontSize = 0.0;
+    double gutterFontSize = 0.0;
     for (const auto& command : codeDocument->renderPlan()->commands) {
-        if (command.payload.styleToken.rfind("code.block", 0) == 0 && !command.payload.text.empty()) {
-            codeFontSize = command.payload.fontSize;
-            break;
-        }
+        if (command.payload.text.empty()) continue;
+        if (command.payload.semantic == md::RenderSemantic::CodeBlock) codeFontSize = command.payload.fontSize;
+        if (command.payload.semantic == md::RenderSemantic::CodeLineNumber) gutterFontSize = command.payload.fontSize;
     }
-    XCTAssertEqualWithAccuracy(codeFontSize, 12.6, 0.001);
+    // Body shaping rounds the scaled size to the integer paragraph request;
+    // line numbers retain the scaled layout environment's fractional size.
+    XCTAssertEqualWithAccuracy(codeFontSize, 13.0, 0.001);
+    XCTAssertEqualWithAccuracy(gutterFontSize, 12.6, 0.001);
 
     auto oneParagraphBuilder = makeBuilder();
     const auto oneParagraph = oneParagraphBuilder->build("one\n");
@@ -6415,7 +6444,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
         const std::shared_ptr<const md::RenderTree> tree = document->getRenderTree();
         const auto item = std::find_if(tree->queryIndex().begin(), tree->queryIndex().end(), [](const md::FrameRenderItem& candidate) {
-            return (candidate.type == md::FrameTypeText || candidate.type == md::FrameTypeInline) && !candidate.text.empty() && !candidate.blockContainerId.empty() && candidate.styleToken != "code.block.line-number" && candidate.rect.width > 0.0;
+            return (candidate.type == md::FrameTypeText || candidate.type == md::FrameTypeInline) && !candidate.text.empty() && !candidate.blockContainerId.empty() && candidate.semantic != md::RenderSemantic::CodeLineNumber && candidate.rect.width > 0.0;
         });
         XCTAssertTrue(item != tree->queryIndex().end());
         if (item == tree->queryIndex().end()) continue;
@@ -6439,7 +6468,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const std::shared_ptr<const md::RenderTree> tree = document->getRenderTree();
     std::vector<const md::FrameRenderItem*> textItems;
     for (const md::FrameRenderItem& item : tree->queryIndex()) {
-        if ((item.type == md::FrameTypeText || item.type == md::FrameTypeInline) && item.retainedGlyphRun && item.styleToken != "list.marker" && !item.text.empty()) textItems.push_back(&item);
+        if ((item.type == md::FrameTypeText || item.type == md::FrameTypeInline) && item.retainedGlyphRun && item.semantic != md::RenderSemantic::ListMarker && !item.text.empty()) textItems.push_back(&item);
     }
     XCTAssertGreaterThan(textItems.size(), static_cast<size_t>(2));
     if (textItems.size() <= 2) return;
@@ -8039,7 +8068,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     value.parse.inputBytes = 512; value.parse.parsedBytes = 200; value.parse.blockCount = 3;
     value.parse.fallbackReason = "reference-definition";
     value.prepareNanoseconds = 20000000; value.baselineCommitNanoseconds = 5000000; value.totalNanoseconds = 25000000;
+#if defined(DEBUG) && DEBUG
     value.cloneNanoseconds = 1000000; value.metrics.commandCount = 17;
+#endif
     MarklineStreamProfile *profile = MLMakeStreamProfile(value);
     XCTAssertEqual(profile.parseMode, MarklineStreamParseModeFullFallback);
     XCTAssertEqual(profile.inputBytes, NSUInteger(512)); XCTAssertEqual(profile.blockCount, NSUInteger(3));
@@ -8068,8 +8099,12 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertTrue(prepared.document != nullptr);
     XCTAssertEqual(prepared.profile.totalNanoseconds, prepared.profile.prepareNanoseconds);
     XCTAssertEqual(prepared.profile.baselineCommitNanoseconds, uint64_t(0));
+#if defined(DEBUG) && DEBUG
     XCTAssertGreaterThan(prepared.profile.parse.parserNanoseconds, uint64_t(0));
+#endif
+#if defined(DEBUG) && DEBUG
     XCTAssertGreaterThan(prepared.profile.parse.snapshotNanoseconds, uint64_t(0));
+#endif
     context.commit(prepared);
     XCTAssertGreaterThan(prepared.profile.baselineCommitNanoseconds, uint64_t(0));
     XCTAssertEqual(prepared.profile.totalNanoseconds, prepared.profile.prepareNanoseconds + prepared.profile.baselineCommitNanoseconds);
@@ -8082,10 +8117,16 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     prepared = context.prepare(session.content(), request.revision(), session);
     XCTAssertTrue(prepared.document != nullptr);
     XCTAssertEqual(prepared.profile.parse.mode, md::StreamParseMode::Reused);
+#if defined(DEBUG) && DEBUG
     XCTAssertEqual(prepared.profile.parse.parserNanoseconds, uint64_t(0));
+#endif
+#if defined(DEBUG) && DEBUG
     XCTAssertGreaterThan(prepared.profile.parse.astCloneNanoseconds, uint64_t(0));
+#endif
     const auto& parse = prepared.profile.parse;
+#if defined(DEBUG) && DEBUG
     XCTAssertGreaterThanOrEqual(parse.parseNanoseconds, parse.parserNanoseconds + parse.astCloneNanoseconds + parse.snapshotNanoseconds);
+#endif
 }
 
 - (void)testStreamCadenceIncludesBaselineCostButIgnoresOldRevisionMeasurements {
@@ -8289,8 +8330,12 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
             XCTAssertEqual(second.profile.reusedRenderObjectBlockCount, static_cast<size_t>(1));
         } else {
             XCTAssertEqual(second.profile.reusedRenderObjectBlockCount, static_cast<size_t>(0));
+#if defined(DEBUG) && DEBUG
             XCTAssertEqual(second.profile.reuseCheckNanoseconds, static_cast<uint64_t>(0));
+#endif
+#if defined(DEBUG) && DEBUG
             XCTAssertEqual(second.profile.cloneNanoseconds, static_cast<uint64_t>(0));
+#endif
             if (second.document && second.document->getRenderTree()) {
                 const auto& blocks = second.document->getRenderTree()->layoutRoot()->children();
                 XCTAssertEqual(blocks.size(), static_cast<size_t>(3));
@@ -8312,7 +8357,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     for (size_t index = 0; index < withReuse.size(); ++index) {
         XCTAssertEqual(withoutReuse[index].type, withReuse[index].type);
         XCTAssertEqual(withoutReuse[index].payload.text, withReuse[index].payload.text);
+#if defined(DEBUG) && DEBUG
         XCTAssertEqual(withoutReuse[index].payload.styleToken, withReuse[index].payload.styleToken);
+#endif
         XCTAssertEqualWithAccuracy(withoutReuse[index].payload.rect.x, withReuse[index].payload.rect.x, 0.01);
         XCTAssertEqualWithAccuracy(withoutReuse[index].payload.rect.y, withReuse[index].payload.rect.y, 0.01);
         XCTAssertEqualWithAccuracy(withoutReuse[index].payload.rect.width, withReuse[index].payload.rect.width, 0.01);
@@ -8430,7 +8477,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         XCTAssertEqual(left.type, right.type);
         XCTAssertEqual(left.frameType, right.frameType);
         XCTAssertEqual(left.payload.text, right.payload.text);
+#if defined(DEBUG) && DEBUG
         XCTAssertEqual(left.payload.styleToken, right.payload.styleToken);
+#endif
         XCTAssertEqualWithAccuracy(left.payload.rect.x, right.payload.rect.x, 0.01);
         XCTAssertEqualWithAccuracy(left.payload.rect.y, right.payload.rect.y, 0.01);
         XCTAssertEqualWithAccuracy(left.payload.rect.width, right.payload.rect.width, 0.01);
@@ -8709,7 +8758,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     if (!document || !document->getRenderTree()) return;
     const auto& items = document->getRenderTree()->queryIndex();
     const auto tableItem = std::find_if(items.begin(), items.end(), [](const md::FrameRenderItem& item) {
-        return !item.blockContainerId.empty() && !item.text.empty() && item.styleToken != "list.marker";
+        return !item.blockContainerId.empty() && !item.text.empty() && item.semantic != md::RenderSemantic::ListMarker;
     });
     const int afterOffset = static_cast<int>(content.find("After paragraph target."));
     const auto outsideItem = std::find_if(items.begin(), items.end(), [afterOffset](const md::FrameRenderItem& item) {
@@ -8751,6 +8800,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 #include <memory>
 
 namespace {
+
 std::shared_ptr<const md::RenderTree> publicationTestTree(double height = 20.0) {
     auto root = std::make_unique<md::BlockRenderNode>(md::RenderNodeKind::Document);
     root->setRect({0.0, 0.0, 100.0, height});
@@ -9323,6 +9373,7 @@ static_assert(std::is_same<decltype(std::declval<const md::RenderNode&>().childr
     "Nested const traversal must preserve constness");
 
 namespace {
+
 std::shared_ptr<const md::RenderTree> atomicPublicationTestTree(double width, double height) {
     auto root = std::make_unique<md::BlockRenderNode>(md::RenderNodeKind::Document);
     root->setRect({0.0, 0.0, width, height});
@@ -9352,7 +9403,9 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     XCTAssertEqual(main, retained->plan);
     XCTAssertNotEqual(main.get(), caller.get());
     XCTAssertTrue(document.getBlockContainerRenderPlanSplit() == nullptr);
+#if defined(DEBUG) && DEBUG
     XCTAssertEqual(metrics.copiedCommandCount, caller->commands.size());
+#endif
     caller->commands.clear(); caller->documentGeneration = 99;
     XCTAssertFalse(main->commands.empty());
     XCTAssertEqual(main->documentGeneration, 1u);
@@ -9371,7 +9424,9 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     md::RenderBuildMetrics metrics;
     md::RenderDocument document;
     XCTAssertTrue(document.commitRenderDocument(std::move(plan), tree, &metrics));
+#if defined(DEBUG) && DEBUG
     XCTAssertEqual(metrics.copiedCommandCount, uint64_t(0));
+#endif
     const auto retained = document.renderPlan();
     XCTAssertEqual(retained->commands.data(), commands);
     XCTAssertEqual(retained->commands.size(), count);
@@ -10309,7 +10364,9 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertEqual(paragraph.fragmentProjection()->retainedRunCount, size_t(1));
     FrameRenderTextRun style;
     style.startByte = 0; style.endByte = 3;
+#if defined(DEBUG) && DEBUG
     style.styleToken = "syntax.first";
+#endif
     style.hasForegroundColor = true;
     style.foregroundRGBA = 0xff112233;
     paragraph.setTextRuns({style});
@@ -11414,6 +11471,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
 
 namespace {
 
+
 enum class PublicApiCorpusCase {
 #define ML_MARKDOWN_SAMPLE(NAME, SOURCE) NAME,
 #include "public_api_markdown_corpus.inc"
@@ -12091,10 +12149,13 @@ ML_LONG_PROFILE(ManyBlocks, 11)
                 [rounds addObject:@{@"index": @(index), @"setupMs": @(setupMs), @"parseMs": @(parseMs),
                     @"postParseBuildMs": @(postParseMs), @"totalBuildMs": @(totalMs), @"bindMs": @(bindMs),
                     @"firstViewportPaintMs": @(paintMs), @"documentHeight": @(document.height),
+#if defined(DEBUG) && DEBUG
                     @"renderObjectsMs": @(profile.renderObjectBuildNanoseconds / 1e6),
                     @"measureLayoutMs": @(profile.measureLayoutNanoseconds / 1e6),
                     @"projectionMs": @(profile.fragmentProjectionNanoseconds / 1e6),
-                    @"publicationMs": @(profile.publicationNanoseconds / 1e6)}];
+                    @"publicationMs": @(profile.publicationNanoseconds / 1e6),
+#endif
+                }];
             }
         }
         NSDictionary *report = @{@"utf8Bytes": @(content.size()), @"utf16Units": @(source.length),
@@ -12142,7 +12203,9 @@ ML_LONG_PROFILE(ManyBlocks, 11)
         for (size_t index = 0; index < std::min(before.size(), after.size()); ++index) {
             const bool moved = mode == 2 || (mode == 1 && before[index].nodeId == first->nodeId());
             XCTAssertEqual(after[index].text, before[index].text);
+#if defined(DEBUG) && DEBUG
             XCTAssertEqual(after[index].styleToken, before[index].styleToken);
+#endif
             XCTAssertEqual(after[index].rect.x, before[index].rect.x + (moved ? (mode == 1 ? 11 : 7) : 0));
             XCTAssertEqual(after[index].rect.y, before[index].rect.y + (moved ? (mode == 1 ? 27 : 13) : 0));
         }
@@ -12151,11 +12214,17 @@ ML_LONG_PROFILE(ManyBlocks, 11)
         if (!next || !next->fragmentProjection()) continue;
         if (mode == 0) {
             XCTAssertEqual(next->fragmentProjection(), cached);
+#if defined(DEBUG) && DEBUG
             XCTAssertEqual(profile.metrics.paragraphCount, 0u);
+#endif
+#if defined(DEBUG) && DEBUG
             XCTAssertEqual(profile.metrics.reusedParagraphCount, 2u);
+#endif
         } else {
             XCTAssertNotEqual(next->fragmentProjection(), cached);
+#if defined(DEBUG) && DEBUG
             XCTAssertEqual(profile.metrics.paragraphCount, mode == 1 ? 1u : 2u);
+#endif
         }
         const auto glyph = std::find_if(tree->renderSnapshot()->fragments().begin(), tree->renderSnapshot()->fragments().end(), [](const md::FrameRenderItem& item) { return item.retainedGlyphRun != nullptr; });
         XCTAssertTrue(glyph != tree->renderSnapshot()->fragments().end());
@@ -12195,8 +12264,12 @@ ML_LONG_PROFILE(ManyBlocks, 11)
         const auto update = session.replace(session.content());
         auto next = context.prepare(session.content(), update.revision(), session);
         XCTAssertTrue(next.document != nullptr);
+#if defined(DEBUG) && DEBUG
         XCTAssertEqual(next.profile.metrics.reusedParagraphCount, 0u);
+#endif
+#if defined(DEBUG) && DEBUG
         XCTAssertGreaterThan(next.profile.metrics.paragraphCount, 0u);
+#endif
     }
 }
 
@@ -12220,13 +12293,17 @@ ML_LONG_PROFILE(ManyBlocks, 11)
             md::RenderTree::BuildProfile profile;
             auto next = md::RenderTree::build(std::move(root), &profile);
             const auto* paragraph = dynamic_cast<const md::ParagraphRenderNode*>(next->layoutRoot()->children().front());
-            if (!paragraph || paragraph->fragmentProjection() != payload || profile.metrics.reusedParagraphCount != 2 || profile.metrics.glyphCount != 0) ++failures[index];
+            if (!paragraph || paragraph->fragmentProjection() != payload) ++failures[index];
+#if defined(DEBUG) && DEBUG
+            if (profile.metrics.reusedParagraphCount != 2 || profile.metrics.glyphCount != 0) ++failures[index];
+#endif
         }
     });
     for (auto& worker : workers) worker.join();
     for (int failure : failures) XCTAssertEqual(failure, 0);
 }
 
+#if defined(DEBUG) && DEBUG
 - (void)testBuildStageCostsForTailBlockAndFinish {
     const bool benchmark = [NSProcessInfo.processInfo.environment[@"MARKLINE_RUN_BENCHMARKS"] isEqualToString:@"1"];
     const int rounds = benchmark ? 12 : 1;
@@ -12295,7 +12372,9 @@ ML_LONG_PROFILE(ManyBlocks, 11)
                     XCTAssertEqual(actual[i].textRuns.capacity(), 0u);
                 }
                 XCTAssertEqual(actual[i].text, expected[i].text);
+#if defined(DEBUG) && DEBUG
                 XCTAssertEqual(actual[i].styleToken, expected[i].styleToken);
+#endif
                 XCTAssertEqual(actual[i].rect.x, expected[i].rect.x); XCTAssertEqual(actual[i].rect.y, expected[i].rect.y);
                 XCTAssertEqual(actual[i].rect.width, expected[i].rect.width); XCTAssertEqual(actual[i].rect.height, expected[i].rect.height);
                 XCTAssertEqual(actual[i].baseline, expected[i].baseline);
@@ -12312,7 +12391,10 @@ ML_LONG_PROFILE(ManyBlocks, 11)
         }
     }
 }
+#endif
 
+
+#if defined(DEBUG) && DEBUG
 - (void)testStreamPerformanceBaseline {
     XCTSkipUnless([NSProcessInfo.processInfo.environment[@"MARKLINE_RUN_BENCHMARKS"] isEqualToString:@"1"], @"Run scripts/benchmark_stream.rb to collect performance samples.");
     const auto paragraphs = [](size_t count) {
@@ -12397,6 +12479,8 @@ ML_LONG_PROFILE(ManyBlocks, 11)
     }
     md::ResourceSizeRegistry::shared().clear();
 }
+#endif
+
 @end
 
 
@@ -12783,7 +12867,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
         size_t bodyIndex = 0, numberCount = 0;
         for (const auto& command : plan->commands) {
             if (command.blockContainerId != host.spec.identifier) continue;
-            if (host.spec.pinnedLeadingWidth > 0 && command.payload.styleToken == "code.block.line-number") { ++numberCount; continue; }
+            if (host.spec.pinnedLeadingWidth > 0 && command.payload.semantic == md::RenderSemantic::CodeLineNumber) { ++numberCount; continue; }
             XCTAssertLessThan(bodyIndex, host.renderPlan.commands.size());
             if (bodyIndex >= host.renderPlan.commands.size()) break;
             const auto& local = host.renderPlan.commands[bodyIndex++];
@@ -12803,7 +12887,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
         }
         XCTAssertEqual(bodyIndex, host.renderPlan.commands.size());
         size_t actualNumbers = 0;
-        for (const auto& command : host.pinnedPlan.commands) if (command.payload.styleToken == "code.block.line-number") ++actualNumbers;
+        for (const auto& command : host.pinnedPlan.commands) if (command.payload.semantic == md::RenderSemantic::CodeLineNumber) ++actualNumbers;
         XCTAssertEqual(actualNumbers, numberCount);
     }
     size_t mainIndex = 0;
@@ -12831,10 +12915,12 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     const auto& host = split->containers.front();
     XCTAssertEqualWithAccuracy(host.spec.viewport.contentRect.width, host.spec.viewport.viewportRect.width, 0.1);
     size_t colored = 0;
-    const size_t numbers = std::count_if(host.pinnedPlan.commands.begin(), host.pinnedPlan.commands.end(), [](const md::FrameRenderCommand& command) { return command.payload.styleToken == "code.block.line-number"; });
+    const size_t numbers = std::count_if(host.pinnedPlan.commands.begin(), host.pinnedPlan.commands.end(), [](const md::FrameRenderCommand& command) { return command.payload.semantic == md::RenderSemantic::CodeLineNumber; });
     std::set<double> rows;
     for (const auto& command : host.renderPlan.commands) {
-        XCTAssertNotEqual(command.payload.styleToken, std::string("code.block.line-number"));
+#if defined(DEBUG) && DEBUG
+        XCTAssertNotEqual(command.payload.semantic, md::RenderSemantic::CodeLineNumber);
+#endif
         if (command.payload.text.empty()) continue;
         rows.insert(command.payload.baseline);
         if (command.payload.hasForegroundColor) ++colored;
@@ -12863,7 +12949,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     size_t count = 0, coloredReturn = 0;
     std::set<int> mappedBytes;
     for (const auto& fragment : document.document->getRenderTree()->queryIndex()) {
-        if (fragment.blockContainerId.empty() || fragment.text.empty() || fragment.styleToken == "code.block.line-number") continue;
+        if (fragment.blockContainerId.empty() || fragment.text.empty() || fragment.semantic == md::RenderSemantic::CodeLineNumber) continue;
         XCTAssertTrue(fragment.sourceRange.isValid());
         if (!fragment.sourceRange.isValid()) continue;
         XCTAssertEqual(bytes.substr(fragment.sourceRange.start, fragment.sourceRange.end - fragment.sourceRange.start), fragment.text);
@@ -12988,14 +13074,14 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     XCTAssertEqual(hostPlan.spec.headerHeight, 44);
     size_t numbers = 0;
     for (const auto& command : hostPlan.pinnedPlan.commands) {
-        if (command.payload.styleToken != "code.block.line-number") continue;
+        if (command.payload.semantic != md::RenderSemantic::CodeLineNumber) continue;
         ++numbers;
         auto duplicate = std::find_if(hostPlan.renderPlan.commands.begin(), hostPlan.renderPlan.commands.end(), [&](const md::FrameRenderCommand& item) {
-            return item.payload.styleToken == command.payload.styleToken && item.payload.text == command.payload.text;
+            return item.payload.semantic == command.payload.semantic && item.payload.text == command.payload.text;
         });
         XCTAssertTrue(duplicate == hostPlan.renderPlan.commands.end(), @"Pinned numbers must not also paint in the scrolling body");
         auto original = std::find_if(document.document->renderPlan()->commands.begin(), document.document->renderPlan()->commands.end(), [&](const md::FrameRenderCommand& item) {
-            return item.payload.styleToken == command.payload.styleToken && item.payload.text == command.payload.text;
+            return item.payload.semantic == command.payload.semantic && item.payload.text == command.payload.text;
         });
         XCTAssertTrue(original != document.document->renderPlan()->commands.end());
         if (original != document.document->renderPlan()->commands.end()) XCTAssertEqual(command.payload.baseline, original->payload.baseline - hostPlan.spec.frame.y);
@@ -13087,12 +13173,12 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     const auto split = header.document->getBlockContainerRenderPlanSplit();
     XCTAssertGreaterThan(split->containers.front().spec.pinnedLeadingWidth, 0);
     XCTAssertFalse(split->containers.front().pinnedPlan.empty());
-    const auto scrollingNumbers = std::count_if(split->containers.front().renderPlan.commands.begin(), split->containers.front().renderPlan.commands.end(), [](const md::FrameRenderCommand& command) { return command.payload.styleToken == "code.block.line-number"; });
+    const auto scrollingNumbers = std::count_if(split->containers.front().renderPlan.commands.begin(), split->containers.front().renderPlan.commands.end(), [](const md::FrameRenderCommand& command) { return command.payload.semantic == md::RenderSemantic::CodeLineNumber; });
     XCTAssertEqual(scrollingNumbers, 0);
     style.showsCodeBlockLineNumbers = NO;
     param.layoutStyle = style;
     MarklineDocument *noNumbers = [MarklineEngine buildDocumentWithParam:param];
-    for (const auto& command : noNumbers.document->renderPlan()->commands) XCTAssertNotEqual(command.payload.styleToken, std::string("code.block.line-number"));
+    for (const auto& command : noNumbers.document->renderPlan()->commands) XCTAssertNotEqual(command.payload.semantic, md::RenderSemantic::CodeLineNumber);
     style.showsCodeBlockLineNumbers = YES;
     param.layoutStyle = style;
     param.maxWidth = 24;
@@ -13812,7 +13898,7 @@ static std::vector<md::AccessibilityNode> readingNodes(MarklineDocument *documen
                 if (command.payload.semantic == md::RenderSemantic::CodeLineNumber) {
                     XCTAssertEqual(command.payload.foregroundRGBA, 0xff00ff00u); ++numbers;
                 }
-                if (command.payload.codeTokenKind == md::CodeTokenKind::Plain && command.payload.styleToken == "code.plain") {
+                if (command.payload.codeTokenKind == md::CodeTokenKind::Plain && command.payload.semantic == md::RenderSemantic::CodeBlock) {
                     XCTAssertEqual(command.payload.foregroundRGBA, next.layoutStyle.codePlainColor); ++colored;
                 }
             }

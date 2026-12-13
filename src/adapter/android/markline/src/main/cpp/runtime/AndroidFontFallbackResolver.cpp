@@ -58,6 +58,17 @@ const AndroidOwnedFontBlob* AndroidFontFallbackResolver::resolveRetained(const A
     return resolveRetained(retainedCandidates(request), codePoint);
 }
 
+const char* AndroidFontFallbackAttempt::diagnostic() const {
+    if (!loaded) return font.diagnostic();
+    if (!stableIdentityMatched) return "catalog stable font id does not match loaded asset content";
+    if (!covered) return "font cmap misses scalar";
+#if defined(DEBUG) && DEBUG
+    return "font cmap covers scalar";
+#else
+    return "";
+#endif
+}
+
 AndroidFontFallbackResolution AndroidFontFallbackResolver::resolve(const AndroidFontCatalogRequest& request, int32_t codePoint) const {
     AndroidFontFallbackResolution result;
     result.request = request;
@@ -107,22 +118,16 @@ AndroidFontFallbackResolution AndroidFontFallbackResolver::resolve(const Android
         attempt.loaded = attempt.font.ready();
         loadedAny = loadedAny || attempt.loaded;
         if (!attempt.loaded) {
-            attempt.diagnostic = attempt.font.diagnostic;
             result.attempts.push_back(std::move(attempt));
             continue;
         }
         attempt.stableIdentityMatched = attempt.font.stableFontId == candidate.face.stableFontId;
         identityMatchedAny = identityMatchedAny || attempt.stableIdentityMatched;
         if (!attempt.stableIdentityMatched) {
-            attempt.diagnostic = "catalog stable font id does not match loaded asset content";
             result.attempts.push_back(std::move(attempt));
             continue;
         }
         attempt.covered = coverage_ ? coverage_(attempt.font, codePoint) : runtime_.covers(attempt.font, codePoint);
-        if (!attempt.covered) attempt.diagnostic = "font cmap misses scalar";
-#if defined(DEBUG) && DEBUG
-        else attempt.diagnostic = "font cmap covers scalar";
-#endif
         result.attempts.push_back(std::move(attempt));
         if (result.attempts.back().covered) {
             result.selectedAttempt = result.attempts.size() - 1;

@@ -331,7 +331,9 @@ void testRenderNodeConstruction() {
     bold->interaction = metadata.interaction;
     const auto decorated = bold->buildRenderNode();
     checkMetadata(*decorated);
+#if defined(DEBUG) && DEBUG
     check(decorated->styleToken() == "text.italic.bold", "nested styles changed");
+#endif
     const auto original = text->buildRenderNode();
     rangeIs(original->sourceRange(), 12, 15, "spec was not mutated");
     check(original->stableNodeId() == "text" && original->role() == md::HitRegionRoleImage, "wrapper mutated child metadata");

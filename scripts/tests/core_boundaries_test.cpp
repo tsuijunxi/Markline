@@ -352,6 +352,13 @@ static void testRetainedFontFace(const char* fontPath) {
     blob.sharedData = bytes; blob.face = face;
     HarfBuzzFontRequest request;
     request.familyName = "fixture";
+    auto ownedBlob = HarfBuzzFontBlob::fromBytes("fixture", 0, 2048, originalBytes);
+    const auto* ownedBytes = ownedBlob.data.data();
+    const auto copiedHandle = HarfBuzzFontHandle::prepare(request, ownedBlob);
+    assert(copiedHandle.blob.data == ownedBlob.data && copiedHandle.blob.data.data() != ownedBytes);
+    const auto movedHandle = HarfBuzzFontHandle::prepare(request, std::move(ownedBlob));
+    assert(movedHandle.blob.data.data() == ownedBytes && movedHandle.blob.data == originalBytes);
+    assert(movedHandle.valid() && movedHandle.cacheKey == copiedHandle.cacheKey);
     auto handle = HarfBuzzFontHandle::prepare(request, blob);
     // The blob and retained handle keep bytes alive after the caller releases them.
     bytes.reset(); blob = {}; face.reset();

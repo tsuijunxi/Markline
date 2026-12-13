@@ -596,7 +596,6 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
     const ParagraphLayoutTransactionExecutionOptions& options, const std::string& optionsCacheKey) {
     auto snapshot = std::make_shared<ParagraphLayoutTransactionResult>();
     auto& result = *snapshot;
-    result.request = request;
     result.providerRolloverReceipt = options.providerRolloverReceipt;
     result.finalState = ParagraphLayoutTransactionState::Running;
     const bool cacheableOptions = !optionsCacheKey.empty();
@@ -605,11 +604,13 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
     if (!textRuntime_ && !options.textRuntimeProvider) {
         result.issues.push_back(makeExecutionIssue(ParagraphLayoutTransactionIssueKind::MissingGlyphBuffer, IssueSeverity::Blocking,
                                           "paragraph transaction has no font fallback runtime", request.sourceRange()));
+        result.request = request;
         return snapshot;
     }
     if (!executionRequestHasContent(request) || !executionRequestDimensionsReady(request) || request.transactionId.empty() || request.generation == 0) {
         result.issues.push_back(makeExecutionIssue(ParagraphLayoutTransactionIssueKind::MissingTextRun, IssueSeverity::Blocking,
                                           "paragraph transaction request is incomplete", request.sourceRange()));
+        result.request = request;
         return snapshot;
     }
     if (!fontGenerationIsCurrent(request, options) || !providerSnapshotIsCurrent(request, options)) {
@@ -619,6 +620,7 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
                                               ? "paragraph transaction font generation is stale before execution"
                                               : "paragraph transaction provider snapshot is stale before execution",
                                           request.sourceRange()));
+        result.request = request;
         return snapshot;
     }
 
@@ -627,6 +629,7 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
         if (request.state == ParagraphLayoutTransactionState::Cancelled || cancelledTransactions_.count(request.transactionId) > 0) {
             result.finalState = ParagraphLayoutTransactionState::Cancelled;
             result.cancelledBeforePublish = true;
+            result.request = request;
             return snapshot;
         }
         const auto cached = cache_.find(resolvedCacheKey);
@@ -640,6 +643,7 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
                                                       ? "paragraph transaction font generation changed before cache reuse"
                                                       : "paragraph transaction provider snapshot changed before cache reuse",
                                                   request.sourceRange()));
+                result.request = request;
                 return snapshot;
             }
             // A hit needs request-local generation/state; do not mutate a retained publication.
@@ -652,6 +656,7 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
         }
     }
 
+    result.request = request;
     const auto& requestItems = request.items;
     const ParagraphBidiContext bidiContext = makeParagraphBidiContext(requestItems);
     const auto paragraphBidi = std::make_shared<const BidiParagraph>(bidiContext.bidi.paragraph);
@@ -724,7 +729,9 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
     const DiagnosticTimer layoutTimer;
     result.paragraphFrame = layoutTransactionClusters(result.textRuntimeResults, requestItems, bidiContext, request.maxWidth, request.lineHeight, request.align, request.wrapLines, request.tabWidth,
                                                        options.useUnicodeLineBreaks, options.emergencyBreakLongRuns);
+#if defined(DEBUG) && DEBUG
     result.layoutNanoseconds = layoutTimer.elapsedNanoseconds();
+#endif
     if (result.paragraphFrame.lines.empty()) {
         result.issues.push_back(makeExecutionIssue(ParagraphLayoutTransactionIssueKind::MissingLineCandidates,
                                           IssueSeverity::Blocking, "paragraph transaction produced no lines",

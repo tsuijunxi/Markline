@@ -85,7 +85,9 @@ void QuoteRenderNode::layout(const LayoutContext& context) {
     FrameRenderItem rule;
     rule.type = FrameTypeRule;
     rule.rect = {rightToLeft_ ? std::max(0.0, width - ruleWidth) : 0.0, 0.0, ruleWidth, rect_.height};
+#if defined(DEBUG) && DEBUG
     rule.styleToken = "quote.rule";
+#endif
     rule.semantic = RenderSemantic::QuoteRule;
     rule.foregroundColor = style.quoteRuleColor;
     if (!rule.foregroundColor) {

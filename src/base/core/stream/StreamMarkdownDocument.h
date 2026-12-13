@@ -33,10 +33,12 @@ struct StreamParseProfile final {
     size_t parsedBytes = 0;
     size_t blockCount = 0;
     size_t reusedAstBlockCount = 0; // Blocks cloned from the baseline without reparsing.
+#if defined(DEBUG) && DEBUG
     uint64_t parseNanoseconds = 0;
     uint64_t parserNanoseconds = 0;
     uint64_t astCloneNanoseconds = 0;
     uint64_t snapshotNanoseconds = 0;
+#endif
     std::string fallbackReason;
 };
 

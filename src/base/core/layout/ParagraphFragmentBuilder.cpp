@@ -75,6 +75,7 @@ void addIssue(ParagraphFragmentProjection& projection, ParagraphFragmentIssueKin
     projection.issues.push_back(std::move(issue));
 }
 
+#if defined(DEBUG) && DEBUG
 std::string styleTokenFor(const InlineStyle& style) {
     if (style.code) return "code.inline";
     std::string token;
@@ -87,13 +88,17 @@ std::string styleTokenFor(const InlineStyle& style) {
     return token.empty() ? std::string() : "text" + token;
 }
 
+#endif
+
 void appendDecorationFragment(ParagraphFragmentProjection& projection, const InlineFrame& frame, const FrameRenderItem& text, const LayoutEnvironment& environment, bool underline, int& fragmentId) {
     static const MarkdownLayoutStyle defaults;
     const MarkdownLayoutStyle& markdownStyle = environment.markdownStyle ? *environment.markdownStyle : defaults;
     const double thickness = std::max(0.5, underline ? markdownStyle.underlineWidth : markdownStyle.strikeThroughWidth);
     const double offset = thickness * std::max(1.0, markdownStyle.underlineBottomPaddingFactor);
     const auto& color = underline ? markdownStyle.underlineColor : markdownStyle.strikeThroughColor;
+#if defined(DEBUG) && DEBUG
     const std::string style = underline ? "text-decoration.underline" : "text-decoration.strike";
+#endif
     const RenderSemantic semantic = underline ? RenderSemantic::Underline : RenderSemantic::Strikethrough;
     const double y = text.rect.y + (underline ? std::max(0.0, text.rect.height - offset) : std::max(0.0, (text.rect.height - thickness) * 0.55));
     const FrameRect rect = {text.rect.x, y, text.rect.width, thickness};
@@ -123,7 +128,9 @@ void appendDecorationFragment(ParagraphFragmentProjection& projection, const Inl
     rule.url = frame.item.semantics().url;
     rule.taskMark = frame.item.semantics().taskMark;
     rule.interactionOwnerId = frame.item.semantics().interactionOwnerId;
+#if defined(DEBUG) && DEBUG
     rule.styleToken = style;
+#endif
     rule.semantic = semantic;
     rule.sourceRange = frame.sourceRange;
     rule.foregroundColor = color;
@@ -150,7 +157,9 @@ void appendInlineCodeBackgrounds(ParagraphFragmentProjection& projection, const 
         background.rect = {left, line.y, std::max(0.0, right - left), line.height};
         background.lineIndex = lineIndex;
         background.paintOrder = background.id;
+#if defined(DEBUG) && DEBUG
         background.styleToken = "code.inline.background";
+#endif
         background.semantic = RenderSemantic::InlineCodeBackground;
         background.role = first.item.semantics().role;
         background.url = first.item.semantics().url;
@@ -374,7 +383,9 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             item.taskMark = frame.item.semantics().taskMark;
             item.interactionOwnerId = frame.item.semantics().interactionOwnerId;
             item.text = frame.item.text;
+#if defined(DEBUG) && DEBUG
             item.styleToken = styleTokenFor(frame.item.semantics().style);
+#endif
             item.semantic = frame.item.semantics().style.code ? RenderSemantic::InlineCode : RenderSemantic::None;
             item.fontName = runtimeRun->font.familyName;
             item.fontSize = runtimeRun->font.fontSize;

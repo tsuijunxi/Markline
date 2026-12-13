@@ -77,7 +77,9 @@ struct FrameRenderTextRun {
     size_t startByte = 0;
     size_t endByte = 0;
     CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
+#if defined(DEBUG) && DEBUG
     std::string styleToken;
+#endif
     uint32_t foregroundRGBA = 0;
     bool hasForegroundColor = false;
     uint32_t backgroundRGBA = 0;
@@ -116,7 +118,9 @@ struct FrameRenderItem {
     std::string accessibilityLabel;
     RenderSemantic semantic = RenderSemantic::None;
     CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
+#if defined(DEBUG) && DEBUG
     std::string styleToken;
+#endif
     std::string fontName;
     double fontSize = 0.0;
     int fontStyle = 0;

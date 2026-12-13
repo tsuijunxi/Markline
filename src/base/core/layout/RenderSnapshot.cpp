@@ -79,7 +79,7 @@ bool canMergeGlyphs(const FrameRenderItem& left, const FrameRenderItem& right) {
         left.sourceRange.end == right.sourceRange.start && left.decodedTextOffset + left.text.size() == right.decodedTextOffset &&
         left.stableFontId == right.stableFontId && left.fontGeneration == right.fontGeneration && left.fontSize == right.fontSize && left.containsColorGlyphs == right.containsColorGlyphs &&
         left.fontStyle == right.fontStyle && left.semantic == right.semantic && left.codeTokenKind == right.codeTokenKind && left.foregroundRGBA == right.foregroundRGBA &&
-        left.styleToken == right.styleToken && left.fontName == right.fontName && left.lineIndex == right.lineIndex &&
+        left.fontName == right.fontName && left.lineIndex == right.lineIndex &&
         left.role == right.role && left.url == right.url && left.taskMark == right.taskMark &&
         left.interactionOwnerId == right.interactionOwnerId && left.stableNodeId == right.stableNodeId &&
         left.accessibilityLabel == right.accessibilityLabel && left.textRuns.empty() && right.textRuns.empty() &&
@@ -106,7 +106,9 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
     ParagraphFragmentProjection generated;
     if (!cached) generated = ParagraphFragmentBuilder::build(*object.paragraphTransaction(), object.resolvedEnvironment(), absoluteRect.x, absoluteRect.y);
     const ParagraphFragmentProjection& paragraphProjection = cached ? *cached : generated;
+#if defined(DEBUG) && DEBUG
     if (projection.metrics && !cached) projection.metrics->glyphCount += paragraphProjection.glyphCount;
+#endif
     if (!paragraphProjection.ready()) {
         projection.publicationOutcome = TextPublicationOutcome::Fallback;
         projection.publicationReceipt = paragraphProjection.publicationReceipt;
@@ -142,13 +144,17 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
         local.paintOrder = 0;
         const FrameRect localRect = local.rect;
         const bool resolvesParagraphRun = !object.textRuns().empty();
+#if defined(DEBUG) && DEBUG
         if (projection.metrics && resolvesParagraphRun && local.textRuns.empty()) projection.metrics->avoidedTextRunCount += owner->textRuns().size();
+#endif
         // Do not copy a whole run list that the offset-based resolver immediately discards.
         FrameRenderItem item = owner->renderLocalItem(absoluteRect, std::move(local), nextId++, nextPaintOrder++, inheritedStyle, !resolvesParagraphRun, semantic);
         // Uncaptured code (including unsupported languages) uses the host's plain-code color.
         // Highlighted ranges below override it without creating synthetic gap runs.
         if (codeLine && object.resolvedEnvironment().markdownStyle) {
+#if defined(DEBUG) && DEBUG
             item.styleToken = "code.plain";
+#endif
             item.foregroundRGBA = object.resolvedEnvironment().markdownStyle->codeTokenColors[0];
             item.hasForegroundColor = true;
             item.foregroundColor.reset();
@@ -159,7 +165,9 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
             const auto& runs = object.textRuns();
             auto run = std::upper_bound(runs.begin(), runs.end(), offset, [](size_t byte, const FrameRenderTextRun& value) { return byte < value.startByte; });
             if (run != runs.begin() && offset < (--run)->endByte) {
+#if defined(DEBUG) && DEBUG
                 item.styleToken = run->styleToken;
+#endif
                 item.codeTokenKind = run->codeTokenKind;
                 item.foregroundRGBA = run->foregroundRGBA;
                 item.hasForegroundColor = run->hasForegroundColor;
@@ -212,7 +220,11 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
         else heading.title = object.text();
         projection.headings.push_back(std::move(heading));
     }
+#if defined(DEBUG) && DEBUG
     const std::string style = resolvedStyleToken(object.styleToken(), inheritedStyle);
+#else
+    const std::string& style = inheritedStyle;
+#endif
     const RenderSemantic semantic = object.semantic() == RenderSemantic::None ? inheritedSemantic : object.semantic();
     const uint32_t foreground = object.hasForegroundColor() ? object.foregroundRGBA() : inheritedForeground;
     const bool hasForeground = object.hasForegroundColor() || inheritedHasForeground;
@@ -229,8 +241,10 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
     const ParagraphProjectionResult paragraphResult = projectParagraphTransaction(object, absoluteRect, inheritedStyle, foreground, hasForeground, foregroundColor, blockContainerId, parentFragmentId, nextId, nextPaintOrder, projection, semantic);
     if (projection.metrics && paragraphResult != ParagraphProjectionResult::NotApplicable) {
         const auto* paragraph = dynamic_cast<const ParagraphRenderNode*>(&object);
+#if defined(DEBUG) && DEBUG
         if (!paragraph || !paragraph->fragmentProjection()) ++projection.metrics->paragraphCount;
         projection.metrics->paragraphProjectionNanoseconds += paragraphTimer.elapsedNanoseconds();
+#endif
     }
     if (paragraphResult != ParagraphProjectionResult::NotApplicable) return;
 
@@ -325,22 +339,28 @@ std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& ro
         auto& suffix = headingSuffixes[base];
         while (!headingIds.insert(heading.identifier).second) heading.identifier = base + "-" + std::to_string(++suffix);
     }
+#if defined(DEBUG) && DEBUG
     if (profile) {
         profile->metrics.headingResolutionNanoseconds = headingTimer.elapsedNanoseconds();
         profile->metrics.fragmentCount = snapshot->fragments_.size();
     }
+#endif
     snapshot->layoutWidth_ = root.rect().width;
     snapshot->layoutHeight_ = root.rect().height;
     snapshot->documentGeneration_ = projection.documentGeneration;
     snapshot->publicationOutcome_ = projection.publicationOutcome;
     snapshot->publicationReceipt_ = projection.publicationReceipt;
+#if defined(DEBUG) && DEBUG
     if (profile) profile->fragmentProjectionNanoseconds = projectionTimer.elapsedNanoseconds();
+#endif
     const DiagnosticTimer indexTimer;
     collectNodes(root, snapshot->nodes_);
+#if defined(DEBUG) && DEBUG
     if (profile) {
         profile->metrics.nodeCollectionNanoseconds = indexTimer.elapsedNanoseconds();
         profile->metrics.nodeCount = snapshot->nodes_.size();
     }
+#endif
     const DiagnosticTimer lookupTimer;
     for (size_t index = 0; index < snapshot->nodes_.size(); ++index) {
         const LayoutNodeRecord& node = snapshot->nodes_[index];
@@ -349,14 +369,18 @@ std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& ro
             snapshot->interactionOwnerIndex_.emplace(node.interaction.ownerId(), node.nodeId);
         }
     }
+#if defined(DEBUG) && DEBUG
     if (profile) profile->metrics.nodeLookupNanoseconds = lookupTimer.elapsedNanoseconds();
+#endif
     const DiagnosticTimer regionTimer;
     snapshot->buildInteractionIndex();
+#if defined(DEBUG) && DEBUG
     if (profile) {
         profile->metrics.interactionRegionNanoseconds = regionTimer.elapsedNanoseconds();
         profile->metrics.interactionRegionCount = snapshot->interactionRegions_.size();
     }
     if (profile) profile->interactionIndexNanoseconds = indexTimer.elapsedNanoseconds();
+#endif
     return snapshot;
 }
 
