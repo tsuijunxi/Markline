@@ -9,14 +9,10 @@
 package com.tsuijunxi.markline.api
 
 import android.app.Application
-import android.content.Context
 import android.util.TypedValue
 import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.tsuijunxi.markline.native_.graphic.Graphics2D
-import com.tsuijunxi.markline.native_.plugin.ICustomViewGenerator
-import com.tsuijunxi.markline.native_.utils.IView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -33,9 +29,12 @@ class MarklineStreamTest {
     @Test
     fun unchangedPresentationRetainsOnlyItsPublishedCustomViews() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
-        val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
+        MarklineEngine.init(application)
         val creations = AtomicInteger()
+        val widget = CustomViewParam({ creations.incrementAndGet(); CustomViewSize(20.0, 10.0) },
+            { context, _, _, _, _ -> View(context) })
+        val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = mapOf("publication-widget" to widget)))
         fun awaitDocument(submit: (((MarklineStreamUpdate) -> Unit)) -> Unit): MarklineDocument {
             val done = CountDownLatch(1)
             var result: MarklineStreamUpdate? = null
@@ -45,25 +44,22 @@ class MarklineStreamTest {
             return requireNotNull(result?.document)
         }
         try {
-            stream.registerViewGenerator("publication-widget", object : ICustomViewGenerator {
-                override fun createView(name: String, attribute: Map<String, String>): IView {
-                    creations.incrementAndGet()
-                    return StreamTestCustomView()
-                }
-                override fun layoutView(name: String, attribute: Map<String, String>): FloatArray = floatArrayOf(20f, 10f, 0f)
-            })
-            val first = awaitDocument { stream.appendChunk("Before <publication-widget /> after.\n\nPending", it) }
-            val owner = first.getCustomViewList().single()
+            val first = awaitDocument { stream.appendChunk("Before <publication-widget /> after.\n\n![pending", it) }
+            val owner = first.attachmentViews.single()
+            val visible = requireNotNull(first.getRawContent())
+            assertTrue(!visible.contains("![pending"))
             val created = creations.get()
             first.close()
             val next = awaitDocument { stream.appendChunk(" grows", it) }
             try {
                 assertEquals(created, creations.get())
+                assertEquals(visible, next.getRawContent())
+                assertTrue(next.param.content.endsWith("![pending grows"))
                 assertTrue(next.hasHostDefinedCustomViews())
-                assertTrue(next.getCustomViewList().single() === owner)
+                assertTrue(next.attachmentViews.single() === owner)
             } finally { next.close() }
             awaitDocument { stream.replaceContent("# Plain\n\nPending", it) }.use {
-                assertTrue(it.getCustomViewList().isEmpty())
+                assertTrue(it.attachmentViews.isEmpty())
                 assertTrue(!it.hasHostDefinedCustomViews())
             }
         } finally { stream.close() }
@@ -72,7 +68,7 @@ class MarklineStreamTest {
     @Test
     fun supersededMainThreadDeliveryStillCompletesWithStaleStatus() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         val done = CountDownLatch(1)
         var result: MarklineStreamUpdate? = null
@@ -90,7 +86,7 @@ class MarklineStreamTest {
     @Test
     fun pendingPresentationSurvivesNativeRebuildAndFinishReleasesLiteralText() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         fun awaitUpdate(submit: (((MarklineStreamUpdate) -> Unit)) -> Unit): MarklineStreamUpdate {
             val done = CountDownLatch(1)
@@ -124,30 +120,26 @@ class MarklineStreamTest {
     @Test
     fun publishedParametersUseTheBuiltSourceWhenAppendArrivesDuringLayout() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val sources = java.util.Collections.synchronizedList(mutableListOf<String>())
         val wrapped = CountDownLatch(2)
         val firstDelivered = CountDownLatch(1)
-        val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
-        val stream = MarklineStream(param)
         val layoutCalls = AtomicInteger()
+        lateinit var stream: MarklineStream
+        val probe = CustomViewParam({
+            if (layoutCalls.incrementAndGet() == 1) {
+                stream.appendChunk(" later") {
+                    sources.add(it.document?.param?.content.orEmpty())
+                    it.document?.close()
+                    wrapped.countDown()
+                }
+            } else { check(firstDelivered.await(10, TimeUnit.SECONDS)) }
+            CustomViewSize(20.0, 10.0)
+        }, { context, _, _, _, _ -> View(context) })
+        stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = mapOf("source-probe" to probe)))
         val initial = "before <source-probe /> after\n\n"
         try {
-            stream.registerViewGenerator("source-probe", object : ICustomViewGenerator {
-                override fun createView(name: String, attribute: Map<String, String>): IView = StreamTestCustomView()
-                override fun layoutView(name: String, attribute: Map<String, String>): FloatArray {
-                    if (layoutCalls.incrementAndGet() == 1) {
-                        stream.appendChunk(" later") {
-                            sources.add(it.document?.param?.content.orEmpty())
-                            it.document?.close()
-                            wrapped.countDown()
-                        }
-                    } else {
-                        check(firstDelivered.await(10, TimeUnit.SECONDS))
-                    }
-                    return floatArrayOf(20f, 10f, 0f)
-                }
-            })
             stream.appendChunk(initial) {
                 sources.add(it.document?.param?.content.orEmpty())
                 it.document?.close()
@@ -156,38 +148,42 @@ class MarklineStreamTest {
             }
             assertTrue(wrapped.await(15, TimeUnit.SECONDS))
             assertEquals(listOf(initial, initial + " later"), sources.toList())
-        } finally {
-            firstDelivered.countDown()
-            stream.close()
-        }
+        } finally { firstDelivered.countDown(); stream.close() }
     }
 
     @Test
-    fun generatorRegistrationIsFrozenWhenTheFirstRequestStarts() {
+    fun streamCapturesCustomFactoriesBeforeFirstRequest() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
-        val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
+        MarklineEngine.init(application)
+        val originals = AtomicInteger()
+        val late = AtomicInteger()
+        val definitions = mutableMapOf("original-widget" to CustomViewParam(
+            { originals.incrementAndGet(); CustomViewSize(20.0, 10.0) }, { context, _, _, _, _ -> View(context) }))
+        val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = definitions)
+        val stream = MarklineStream(param)
+        val done = CountDownLatch(1)
+        var update: MarklineStreamUpdate? = null
         try {
-            stream.appendChunk("Started") { it.document?.close() }
-            var rejected = false
-            try {
-                stream.registerViewGenerator("late-widget", object : ICustomViewGenerator {
-                    override fun createView(name: String, attribute: Map<String, String>): IView = StreamTestCustomView()
-                    override fun layoutView(name: String, attribute: Map<String, String>): FloatArray = floatArrayOf(20f, 10f, 0f)
-                })
-            } catch (_: IllegalStateException) {
-                rejected = true
+            definitions.clear()
+            definitions["late-widget"] = CustomViewParam(
+                { late.incrementAndGet(); CustomViewSize(20.0, 10.0) }, { context, _, _, _, _ -> View(context) })
+            stream.appendChunk("<original-widget /> <late-widget>fallback</late-widget>\n\n") {
+                update = it; done.countDown()
             }
-            assertTrue(rejected)
-        } finally {
-            stream.close()
-        }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            assertTrue(update?.published == true)
+            assertEquals(1, originals.get())
+            assertEquals(0, late.get())
+            assertTrue(update?.document?.hasCustomViews() == true)
+            assertTrue(update?.document?.getRawContent().orEmpty().contains("fallback"))
+        } finally { update?.document?.close(); stream.close() }
     }
 
     @Test
     fun stableParagraphProjectionIsSharedAndFinishDoesNotRegenerateGlyphs() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         fun awaitUpdate(submit: (((MarklineStreamUpdate) -> Unit)) -> Unit): MarklineStreamUpdate {
             val done = CountDownLatch(1)
@@ -199,12 +195,16 @@ class MarklineStreamTest {
             return update
         }
         try {
-            awaitUpdate { completion -> stream.appendChunk("Stable **paragraph**.\n\nSecond stable paragraph.\n\nTail", completion) }.document?.close()
+            awaitUpdate { completion -> stream.appendChunk("Stable **paragraph**.\n\nSecond stable paragraph.\n\nTail", completion) }.document.use {
+                assertTrue(requireNotNull(it?.getRawContent()).contains("Tail"))
+            }
             val next = awaitUpdate { completion -> stream.appendChunk(" grows\n\n", completion) }
             next.document.use {
                 val metrics = requireNotNull(next.profile).buildMetrics
-                assertEquals(1L, metrics.getValue("reusedParagraphCount"))
-                assertEquals(2L, metrics.getValue("paragraphCount"))
+                // The two stable paragraphs are already visible; only the growing tail is projected again.
+                assertTrue(requireNotNull(it?.getRawContent()).contains("Tail grows"))
+                assertEquals(2L, metrics.getValue("reusedParagraphCount"))
+                assertEquals(1L, metrics.getValue("paragraphCount"))
                 assertTrue(metrics.getValue("reusedGlyphCount") > 0)
                 assertEquals(0L, metrics.getValue("copiedCommandCount"))
                 assertEquals(0L, metrics.getValue("blockContainerCount"))
@@ -222,7 +222,7 @@ class MarklineStreamTest {
     @Test
     fun renderObjectReuseCanBeDisabledWithoutDisablingIncrementalParsing() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)), renderObjectReuseEnabled = false)
         try {
             val first = CountDownLatch(1)
@@ -265,7 +265,7 @@ class MarklineStreamTest {
     fun publicationWithoutCompletionReleasesItsDocument() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val baseline = MarklineEngine.nativeHandleTelemetry().document.live
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
 
@@ -285,7 +285,7 @@ class MarklineStreamTest {
     @Test
     fun appendPublishesLatestSnapshotAndFinishClosesSession() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         val published = CountDownLatch(1)
         var documentGeneration = 0L
@@ -321,7 +321,7 @@ class MarklineStreamTest {
     @Test
     fun allRequestsAfterCloseReturnClosedWithoutRevivingTheNativeSession() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val baseline = MarklineEngine.nativeHandleTelemetry().stream.live
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         stream.close()
@@ -347,7 +347,7 @@ class MarklineStreamTest {
     @Test
     fun emptyReplacementPublishesAndClearsThePreviousDocument() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         val initial = CountDownLatch(1)
         stream.replaceContent("Visible content") { update ->
@@ -373,7 +373,7 @@ class MarklineStreamTest {
     @Test
     fun longMarkdownPublishesEveryIntermediateRevision() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         val source = """
             # Streaming regression
@@ -434,31 +434,23 @@ class MarklineStreamTest {
     }
 
     @Test
-    fun customGeneratorRegisteredAfterStreamCreationIsUsedByParser() {
-        val application = InstrumentationRegistry.getInstrumentation()
-            .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+    fun parameterCustomViewIsUsedByStreamingParser() {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        MarklineEngine.init(application)
         val layoutCalls = AtomicInteger()
-        val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
-        stream.registerViewGenerator("stream-widget", object : ICustomViewGenerator {
-            override fun createView(name: String, attribute: Map<String, String>): IView = StreamTestCustomView()
-            override fun layoutView(name: String, attribute: Map<String, String>): FloatArray {
-                layoutCalls.incrementAndGet()
-                return floatArrayOf(20f, 10f, 0f)
-            }
-        })
+        val widget = CustomViewParam({ layoutCalls.incrementAndGet(); CustomViewSize(20.0, 10.0) },
+            { context, _, _, _, _ -> View(context) })
+        val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = mapOf("stream-widget" to widget)))
         val completed = CountDownLatch(1)
         var update: MarklineStreamUpdate? = null
-        stream.appendChunk("before <stream-widget /> after\n\n") {
-            update = it
-            completed.countDown()
-        }
-        assertTrue(completed.await(10, TimeUnit.SECONDS))
-        assertTrue(update?.published == true)
-        assertEquals(1, layoutCalls.get())
-        assertTrue(update?.document?.hasCustomViews() == true)
-        update?.document?.close()
-        stream.close()
+        try {
+            stream.appendChunk("before <stream-widget /> after\n\n") { update = it; completed.countDown() }
+            assertTrue(completed.await(10, TimeUnit.SECONDS))
+            assertTrue(update?.published == true)
+            assertEquals(1, layoutCalls.get())
+            assertTrue(update?.document?.hasCustomViews() == true)
+        } finally { update?.document?.close(); stream.close() }
     }
 
     private fun chunksForSource(source: String, targetLength: Int): List<String> {
@@ -480,14 +472,4 @@ class MarklineStreamTest {
         if (chunk.isNotEmpty()) chunks.add(chunk.toString())
         return chunks
     }
-}
-
-private class StreamTestCustomView : IView {
-    override fun setX(x: Double) = Unit
-    override fun setY(y: Double) = Unit
-    override fun getViewWidth(): Double = 20.0
-    override fun getViewHeight(): Double = 10.0
-    override fun getViewDepth(): Double = 0.0
-    override fun getAndroidView(context: Context): View = View(context)
-    override fun paintAndroidView(graphics2D: Graphics2D) = Unit
 }

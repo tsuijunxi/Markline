@@ -16,7 +16,6 @@ import android.os.Build
 import android.text.TextPaint
 import android.util.Log
 import com.tsuijunxi.markline.api.MarklineEngine
-import com.tsuijunxi.markline.api.MarklineInitializer
 import com.tsuijunxi.markline.api.MarklineParam
 import com.tsuijunxi.markline.api.MLSize
 import com.tsuijunxi.markline.native_.utils.screenDensity
@@ -40,6 +39,35 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(AndroidJUnit4::class)
 class AndroidGlyphPathCanvasBackendTest {
+    @Test
+    fun discardedHardwareDisplayListMustBeRecordedAgainEvenWhenContentIsUnchanged() {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val hostNode = android.graphics.RenderNode("return-to-window regression")
+        val host = hostNode.beginRecording(100, 200)
+        val transaction = AndroidTextRenderNodeTransaction()
+        val bounds = android.graphics.Rect(0, 0, 100, 200)
+        val matrix = android.graphics.Matrix()
+        try {
+            transaction.begin(host, bounds, matrix, false).drawColor(Color.RED)
+            transaction.commit(host)
+            val field = AndroidTextRenderNodeTransaction::class.java.getDeclaredField("committed").apply { isAccessible = true }
+            val cached = field.get(transaction) as android.graphics.RenderNode
+            // HWUI can discard GPU display lists while an Activity is stopped.
+            cached.discardDisplayList()
+            assertTrue(!cached.hasDisplayList())
+            val recording = transaction.begin(host, bounds, matrix, true)
+            assertTrue("lost display lists must not produce an empty paint clip", !recording.clipBounds.isEmpty)
+            recording.drawColor(Color.RED)
+            transaction.commit(host)
+            assertTrue((field.get(transaction) as android.graphics.RenderNode).hasDisplayList())
+        } finally {
+            transaction.discard()
+            transaction.releaseCommitted()
+            hostNode.endRecording()
+            hostNode.discardDisplayList()
+        }
+    }
+
     @Test
     fun hardwarePixelsPreserveRollbackAndClearRemovedStreamingContent() {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
@@ -189,7 +217,7 @@ class AndroidGlyphPathCanvasBackendTest {
     fun nativePaintingPreservesAllColorBitsAndAlpha() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext.applicationContext as Application
-        MarklineInitializer.init(context)
+        MarklineEngine.init(context)
         val colors = intArrayOf(0x00123456, 0x80123456.toInt(), 0x7f123457, 0xff123456.toInt(), Color.BLACK, Color.WHITE)
         for (color in colors) {
             val param = MarklineParam("---", MLSize(64f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), foregroundColor = color)
@@ -388,7 +416,7 @@ class AndroidGlyphPathCanvasBackendTest {
 
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext as android.app.Application
-        MarklineInitializer.init(app)
+        MarklineEngine.init(app)
         val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
         var acquisitions = 0
         var committed: Bitmap? = null
@@ -594,7 +622,7 @@ class AndroidGlyphPathCanvasBackendTest {
         assumeTrue(Build.VERSION.SDK_INT >= 31)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = instrumentation.targetContext.applicationContext as android.app.Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val generation = maxOf(1001L, AndroidFontCatalogHost.generation() + 1)
         assertTrue(AndroidFontCatalogHost.install(AndroidFontCatalogManifest(
             generation,

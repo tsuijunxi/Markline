@@ -8,6 +8,8 @@
 
 package com.tsuijunxi.markline.native_.plugin
 
+import com.tsuijunxi.markline.api.CustomViewMeasureContext
+
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.native_.utils.IView
 

@@ -69,7 +69,6 @@ AndroidFontRunProviderResult AndroidFontRunProvider::build(const InlineItem& ite
                                                            const TextShaperOptions& options, const ScriptLanguageResolveOptions& scriptOptions,
                                                            const std::shared_ptr<const BidiParagraph>& paragraphBidi, size_t paragraphTextOffset) const {
     AndroidFontRunProviderResult result;
-    result.item = item;
     if (!resolver_) {
         result.failureKind = AndroidFontRunFailureKind::CoverageMissing;
         result.issues.push_back("font fallback resolver unavailable");
@@ -128,7 +127,7 @@ AndroidFontRunProviderResult AndroidFontRunProvider::build(const InlineItem& ite
                 result.issues.push_back(std::move(issue));
                 return result;
             }
-            selectedFont = &resolution.selectedFont;
+            selectedFont = &resolution.selectedFont();
         }
         const BidiRun* bidiRun = bidiRunAt(paragraphBidi.get(), paragraphTextOffset + record.utf8Start);
         const TextDirection direction = bidiRun ? bidiRun->direction : options.direction;

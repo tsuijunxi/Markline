@@ -39,7 +39,6 @@ import com.tsuijunxi.markline.api.MarklineAccessibilityRole
 import com.tsuijunxi.markline.api.MarklineBlockContainerKind
 import com.tsuijunxi.markline.api.MarklineDocument
 import com.tsuijunxi.markline.api.MarklineEngine
-import com.tsuijunxi.markline.api.MarklineInitializer
 import com.tsuijunxi.markline.api.MarklineParam
 import com.tsuijunxi.markline.api.MarklineView
 import org.json.JSONArray
@@ -86,7 +85,7 @@ class MarklineRenderCorpusTest {
         val root = File(requireNotNull(instrumentation.targetContext.getExternalFilesDir(null)), "markline-corpus/static")
         check(root.isDirectory || root.mkdirs()) { "Cannot create $root" }
         val context = instrumentation.targetContext
-        MarklineInitializer.init(context.applicationContext as Application)
+        MarklineEngine.init(context.applicationContext as Application)
         val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as Activity
         onMain { activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         val results = JSONArray()
@@ -191,7 +190,7 @@ class MarklineRenderCorpusTest {
 
     @Test fun testLinkedImageResourceAndHref() {
         val context = instrumentation.targetContext
-        MarklineInitializer.init(context.applicationContext as Application)
+        MarklineEngine.init(context.applicationContext as Application)
         val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as Activity
         val folder = File(requireNotNull(context.getExternalFilesDir(null)), "markline-corpus/static-harness/linked-image")
         check(folder.isDirectory || folder.mkdirs())
@@ -215,7 +214,7 @@ class MarklineRenderCorpusTest {
                 document = built
                 first.close()
                 val scroll = onMain {
-                    view = MarklineView(activity).apply { bindMarklineDocument(built) }
+                    view = MarklineView(activity).apply { check(adoptDocument(built.retain())) }
                     ScrollView(activity).apply { setBackgroundColor(Color.WHITE); addView(requireNotNull(view), ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)); install(activity, this) }
                 }
                 awaitLayout(scroll, deadline)
@@ -284,7 +283,7 @@ class MarklineRenderCorpusTest {
                         MarklineView(activity).let { view ->
                             nativeView = view
                             view.setPadding(0, 0, 0, 0)
-                            view.bindMarklineDocument(built)
+                            view.adoptDocument(built.retain())
                             ScrollView(activity).apply {
                                 setBackgroundColor(Color.WHITE)
                                 setPadding(0, 0, 0, 0)

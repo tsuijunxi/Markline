@@ -8,6 +8,9 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.view.BlockContainerView
+import com.tsuijunxi.markline.native_.view.MarklineSelectionOverlay
+
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -71,7 +74,7 @@ class MarklineBlockContainerTest {
     fun rebindingViewportRejectsTheOldTapButAllowsANewOne() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = instrumentation.targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         fun document(text: String) = requireNotNull(MarklineEngine.buildDocument(MarklineParam("```text\n$text\n```", MLSize(160f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))))
         val first = document("first line")
         val next = document("other line")
@@ -103,7 +106,7 @@ class MarklineBlockContainerTest {
     fun wideCodeAndTablePublishAndMountNativeHosts() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = instrumentation.targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
 
         val content = """
             ```text
@@ -193,7 +196,7 @@ class MarklineBlockContainerTest {
 
         instrumentation.runOnMainSync {
             val view = MarklineView(application)
-            view.bindMarklineDocument(document)
+            view.mountDocument(document)
             assertEquals(hosts.size + 1, view.childCount)
             val overlay = view.getChildAt(view.childCount - 1)
             assertTrue(overlay is MarklineSelectionOverlay)

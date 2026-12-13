@@ -7,6 +7,7 @@
 //
 
 #include "jni_helper.h"
+#include "CodeSyntaxColors.h"
 #include "jni_log.h"
 #include "jni_def.h"
 #include "SyntaxNode.h"
@@ -149,6 +150,8 @@ std::shared_ptr<const MarkdownLayoutStyle> JNIValueBridge::layoutStyle(jobject p
             env->GetDoubleField(inset.get(), bindings.style.insetBottom), env->GetDoubleField(inset.get(), bindings.style.insetRight));
     };
     style->tableBorderWidth = env->GetDoubleField(value.get(), bindings.style.tableBorderWidth);
+    style->tableHeaderBackgroundRGBA = static_cast<uint32_t>(env->GetIntField(value.get(), bindings.style.tableHeaderBackgroundColor));
+    style->tableBackgroundRGBA = static_cast<uint32_t>(env->GetIntField(value.get(), bindings.style.tableBackgroundColor));
     style->tableBorderColor = std::make_shared<Color_Android>(env->GetIntField(value.get(), bindings.style.tableBorderColor));
     style->tableCellInsets = insets(bindings.style.tableCellInsets);
     style->quoteRuleWidth = env->GetDoubleField(value.get(), bindings.style.quoteLeftRuleWidth);
@@ -162,6 +165,10 @@ std::shared_ptr<const MarkdownLayoutStyle> JNIValueBridge::layoutStyle(jobject p
     style->showsCodeBlockLanguage = env->GetBooleanField(value.get(), bindings.style.showsCodeBlockLanguage) == JNI_TRUE;
     style->showsCodeBlockCopyButton = env->GetBooleanField(value.get(), bindings.style.showsCodeBlockCopyButton) == JNI_TRUE;
     style->wrapsCodeBlockLines = env->GetBooleanField(value.get(), bindings.style.wrapsCodeBlockLines) == JNI_TRUE;
+#define ML_READ_CODE_COLOR(kind, field, rgba) style->codeTokenColors[static_cast<size_t>(CodeTokenKind::kind)] = static_cast<uint32_t>(env->GetIntField(value.get(), bindings.style.field));
+    MARKLINE_CODE_COLOR_FIELDS(ML_READ_CODE_COLOR)
+#undef ML_READ_CODE_COLOR
+    style->codeLineNumberRGBA = static_cast<uint32_t>(env->GetIntField(value.get(), bindings.style.codeLineNumberColor));
     style->listLeftPadding = env->GetDoubleField(value.get(), bindings.style.listLeftPadding);
     style->strikeThroughWidth = env->GetDoubleField(value.get(), bindings.style.strikeThroughBorderWidth);
     style->strikeThroughColor = std::make_shared<Color_Android>(env->GetIntField(value.get(), bindings.style.strikeThroughColor));

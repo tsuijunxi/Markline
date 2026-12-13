@@ -1,5 +1,5 @@
 //
-//  MLValueBridge.h
+//  ValueBridge.h
 //  Markline
 //
 //  Created by tsuijunxi on 10/5/2026.
@@ -16,7 +16,7 @@
 
 namespace md {
 
-class MLValueBridge final {
+class ValueBridge final {
 public:
     static NSDictionary* dictionary(const std::map<std::string, std::string>& attributes);
     static NSString* string(const std::string& value);

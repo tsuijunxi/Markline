@@ -43,7 +43,6 @@ enum class ParagraphLayoutTransactionIssueKind {
     MissingLineCandidates,
     CancelledTransactionUsed,
     GenerationMismatch,
-    MissingReusableArtifacts,
     InvalidSourceRangeOrder
 };
 
@@ -62,10 +61,8 @@ struct ParagraphLayoutTransactionRequest {
     uint64_t fontGeneration = 0;
     std::string providerReceiptDigest;
     ParagraphLayoutTransactionState state = ParagraphLayoutTransactionState::Pending;
-    bool cancellable = true;
     bool allowCacheReuse = true;
     bool cacheResult = true;
-    bool requireReusableArtifacts = true;
 
     SourceRange sourceRange() const;
     // Process-local opaque binary key; not a diagnostic or persistence format.
@@ -107,7 +104,6 @@ struct ParagraphLayoutTransactionResult {
     bool shapingCommitReady = false;
     bool bidiCommitReady = false;
     bool fontFallbackCommitReady = false;
-    bool publicationDecisionReady = false;
     GenerationObserverNotification providerRolloverReceipt;
     TextPublicationOutcome publicationOutcome = TextPublicationOutcome::Discarded;
     uint64_t layoutNanoseconds = 0;

@@ -6,7 +6,9 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-package com.tsuijunxi.markline.api
+package com.tsuijunxi.markline.native_.bridge
+
+import com.tsuijunxi.markline.api.MarklineStreamParseMode
 
 import org.junit.Assert.*
 import org.junit.Test

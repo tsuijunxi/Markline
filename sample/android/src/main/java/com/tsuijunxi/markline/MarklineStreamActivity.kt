@@ -172,8 +172,10 @@ class MarklineStreamActivity : ComponentActivity() {
         comparisonSummaries.remove(reuseSwitch.isChecked)
         chunks = chunksForSource(streamingSource(), 240)
         val widthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 32F
+        val theme = sampleTheme()
         val param = MarklineParam(content = "流式输出准备中…", maxWidth = MLSize(widthDp, TypedValue.COMPLEX_UNIT_DIP), fontSize = MLSize(16F, TypedValue.COMPLEX_UNIT_SP), alignment = TexAlignment.NATURAL,
-            customViews = mapOf("stream-badge" to streamBadge()))
+            foregroundColor = theme.foreground, backgroundColor = theme.surface, layoutStyle = theme.style(),
+            customViews = mapOf("stream-badge" to streamBadge(theme)))
         stream = MarklineStream(param, renderObjectReuseEnabled = reuseSwitch.isChecked)
         val document = MarklineEngine.buildDocument(param) ?: return
         if (::marklineView.isInitialized) {
@@ -183,7 +185,7 @@ class MarklineStreamActivity : ComponentActivity() {
         }
         currentDocument = document
         marklineView = MarklinePlaybackView(this).apply {
-            bindDocument(document)
+            adoptDocument(document.retain())
             playbackEnabled = playbackSwitch.isChecked
             showAll()
             playbackRate = this@MarklineStreamActivity.playbackRate
@@ -315,7 +317,7 @@ class MarklineStreamActivity : ComponentActivity() {
     }
 }
 
-private fun streamBadge() = CustomViewParam(
+private fun streamBadge(theme: SampleTheme) = CustomViewParam(
     layoutFunc = {
         val metrics = Paint().apply {
             textSize = MarklineParam.getSize(MLSize(13F, TypedValue.COMPLEX_UNIT_SP)) * screenDensity
@@ -332,9 +334,9 @@ private fun streamBadge() = CustomViewParam(
             gravity = Gravity.CENTER
             includeFontPadding = false
             setPadding(0, 0, 0, 0)
-            setTextColor(Color.rgb(20, 102, 79))
+            setTextColor(theme.badgeText)
             background = GradientDrawable().apply {
-                setColor(Color.rgb(222, 245, 235))
+                setColor(theme.badgeBackground)
                 cornerRadius = 4F * resources.displayMetrics.density
             }
         }

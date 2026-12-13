@@ -65,7 +65,7 @@ bool representedByMoreSpecificItem(const FrameRenderItem& item, const std::vecto
     if (item.retainedGlyphRun) return false;
     const double area = rectArea(item.rect);
     for (const FrameRenderItem* candidate : candidates) {
-        if (!candidate || candidate == &item || candidate->blockContainerId != item.blockContainerId) continue;
+        if (!candidate || candidate == &item || candidate->markdownRegion != item.markdownRegion || candidate->blockContainerId != item.blockContainerId) continue;
         if (!rangesContain(item.sourceRange, candidate->sourceRange) || !rectsOverlap(item.rect, candidate->rect)) continue;
         const bool narrowerRange = item.sourceRange.start < candidate->sourceRange.start || item.sourceRange.end > candidate->sourceRange.end;
         const bool smallerGeometry = rectArea(candidate->rect) + 0.5 < area;
@@ -90,7 +90,7 @@ bool appendRetainedClusterUnits(const FrameRenderItem& item, int structuralBound
     const std::shared_ptr<const GlyphRunPaintContract>& run = item.retainedGlyphRun;
     if (!run || run->clusters.empty() || run->glyphs.empty()) return false;
 
-    for (const TextClusterMapping& cluster : run->clusters) {
+    for (const GlyphPaintCluster& cluster : run->clusters) {
         if (cluster.utf8Start >= run->text.size() || cluster.utf8End <= cluster.utf8Start) continue;
         const size_t textEnd = std::min(cluster.utf8End, run->text.size());
         const size_t glyphEnd = std::min(cluster.glyphEnd, run->glyphs.size());
@@ -210,7 +210,9 @@ int structuralBoundaryId(const FrameRenderItem& item, const std::unordered_map<i
 std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double maximumBottom, bool includeImages) {
     std::vector<TextGeometryUnit> units;
     std::unordered_map<int, const FrameRenderItem*> itemsById;
+    itemsById.reserve(layout.fragments().size());
     std::vector<const FrameRenderItem*> candidates;
+    candidates.reserve(layout.fragments().size());
     for (const FrameRenderItem& item : layout.fragments()) {
         if (item.id >= 0) itemsById[item.id] = &item;
         const bool image = includeImages && item.type == FrameTypeCustomView && !item.imageResourceId.empty() &&
@@ -230,9 +232,16 @@ std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double 
         }
     }
 
+    size_t unitCapacity = 0;
+    for (const auto* item : candidates) {
+        const auto& run = item->retainedGlyphRun;
+        unitCapacity += run && !run->glyphs.empty() && !run->clusters.empty() ? run->clusters.size() : 1;
+    }
+    units.reserve(unitCapacity);
     for (const FrameRenderItem* item : candidates) {
         if (item && item->type == FrameTypeCustomView) {
             TextGeometryUnit unit;
+            unit.markdownRegion = item->markdownRegion;
             unit.rect = item->rect;
             unit.sourceRange = item->sourceRange;
             unit.text = "[图片]";
@@ -247,9 +256,15 @@ std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double 
             continue;
         }
         if (!item || selectableContainerIds.count(item->id) > 0 || representedByMoreSpecificItem(*item, candidates)) continue;
+        const size_t firstUnit = units.size();
         appendFragmentUnits(*item, structuralBoundaryId(*item, itemsById), units);
+        for (size_t index = firstUnit; index < units.size(); ++index) units[index].markdownRegion = item->markdownRegion;
     }
     std::stable_sort(units.begin(), units.end(), [](const TextGeometryUnit& left, const TextGeometryUnit& right) {
+        const auto leftOwner = left.markdownRegion ? left.markdownRegion->ownerRange.start : left.sourceRange.start;
+        const auto rightOwner = right.markdownRegion ? right.markdownRegion->ownerRange.start : right.sourceRange.start;
+        if (leftOwner != rightOwner) return leftOwner < rightOwner;
+        if (left.markdownRegion != right.markdownRegion) return left.paintOrder < right.paintOrder;
         if (left.sourceRange.start != right.sourceRange.start) return left.sourceRange.start < right.sourceRange.start;
         if (left.sourceRange.end != right.sourceRange.end) return left.sourceRange.end < right.sourceRange.end;
         if (left.blockContainerId != right.blockContainerId) return left.blockContainerId < right.blockContainerId;
@@ -260,21 +275,21 @@ std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double 
         return left.paintOrder > right.paintOrder;
     });
     units.erase(std::unique(units.begin(), units.end(), [](const TextGeometryUnit& left, const TextGeometryUnit& right) {
-        return left.sourceRange.start == right.sourceRange.start && left.sourceRange.end == right.sourceRange.end &&
+        return left.markdownRegion == right.markdownRegion && left.sourceRange.start == right.sourceRange.start && left.sourceRange.end == right.sourceRange.end &&
             left.blockContainerId == right.blockContainerId &&
             (!(left.mappedSource || right.mappedSource) ||
                 (left.decodedTextOffset != std::numeric_limits<size_t>::max() && left.decodedTextOffset == right.decodedTextOffset));
     }), units.end());
-    std::vector<TextGeometryUnit> result;
-    result.reserve(units.size());
-    for (auto& unit : units) {
+    size_t kept = 0;
+    for (size_t index = 0; index < units.size(); ++index) {
+        auto& unit = units[index];
         if (unit.zeroAdvanceMark) {
             // A zero-advance mark in a separate font/script run belongs to the
             // same atomic token's preceding visible cluster, without its own hit box.
-            if (!result.empty() && result.back().blockContainerId == unit.blockContainerId) {
-                auto& previous = result.back();
+            if (kept > 0 && units[kept - 1].markdownRegion == unit.markdownRegion && units[kept - 1].blockContainerId == unit.blockContainerId) {
+                auto& previous = units[kept - 1];
                 const bool sameToken = previous.mappedSource && previous.sourceRange.start == unit.sourceRange.start && previous.sourceRange.end == unit.sourceRange.end;
-                const bool adjacent = previous.sourceRange.end == unit.sourceRange.start && contiguousDecodedText(&previous, unit);
+                const bool adjacent = previous.markdownRegion == unit.markdownRegion && previous.sourceRange.end == unit.sourceRange.start && contiguousDecodedText(&previous, unit);
                 if (sameToken || adjacent) {
                     previous.text += unit.text;
                     previous.sourceRange.end = std::max(previous.sourceRange.end, unit.sourceRange.end);
@@ -282,10 +297,13 @@ std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double 
                 }
             }
         } else {
-            result.push_back(std::move(unit));
+            if (kept != index) units[kept] = std::move(unit);
+            ++kept;
         }
     }
-    return result;
+    units.resize(kept);
+    if (units.capacity() > units.size() + units.size() / 4) units.shrink_to_fit();
+    return units;
 }
 
 } // namespace textgeometry

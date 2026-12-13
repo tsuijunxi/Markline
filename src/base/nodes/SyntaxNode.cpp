@@ -112,7 +112,7 @@ void SyntaxNode::finalizeSubtreeIdentity(const std::string& path, size_t stableC
         child->setParent(shared_from_this());
         if (index >= stableChildPrefix) child->finalizeSubtreeIdentity(path + "." + std::to_string(index));
         const SourceRange childRange = child->getSourceRange();
-        if (!childRange.isValid()) continue;
+        if (!childRange.isValid() || isCustomContainer()) continue;
         if (!aggregate.isValid()) aggregate = childRange;
         else {
             aggregate.start = std::min(aggregate.start, childRange.start);
@@ -137,6 +137,7 @@ void SyntaxNode::shiftSourceRanges(int offset) {
         mSourceRange.start += offset;
         mSourceRange.end += offset;
     }
+    if (isCustomContainer()) return;
     for (const auto& child : mChildren) if (child) child->shiftSourceRanges(offset);
 }
 

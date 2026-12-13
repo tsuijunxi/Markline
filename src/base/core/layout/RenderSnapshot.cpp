@@ -145,6 +145,14 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
         if (projection.metrics && resolvesParagraphRun && local.textRuns.empty()) projection.metrics->avoidedTextRunCount += owner->textRuns().size();
         // Do not copy a whole run list that the offset-based resolver immediately discards.
         FrameRenderItem item = owner->renderLocalItem(absoluteRect, std::move(local), nextId++, nextPaintOrder++, inheritedStyle, !resolvesParagraphRun, semantic);
+        // Uncaptured code (including unsupported languages) uses the host's plain-code color.
+        // Highlighted ranges below override it without creating synthetic gap runs.
+        if (codeLine && object.resolvedEnvironment().markdownStyle) {
+            item.styleToken = "code.plain";
+            item.foregroundRGBA = object.resolvedEnvironment().markdownStyle->codeTokenColors[0];
+            item.hasForegroundColor = true;
+            item.foregroundColor.reset();
+        }
         if (resolvesParagraphRun) {
             item.textRuns.clear();
             const size_t offset = item.decodedTextOffset;
@@ -282,7 +290,7 @@ std::string headingIdentifier(const std::string& title) {
 
 std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& root, BuildProfile* profile) {
     if (profile) *profile = BuildProfile();
-#if !MARKLINE_DEBUG_DIAGNOSTICS
+#if !defined(DEBUG) || !DEBUG
     profile = nullptr;
 #endif
     const DiagnosticTimer projectionTimer;
@@ -293,6 +301,19 @@ std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& ro
     int nextPaintOrder = 0;
     collectFragments(root, {0.0, 0.0, 0.0, 0.0}, std::string(), 0, false, std::shared_ptr<Color>(), std::string(), -1, nextId, nextPaintOrder, projection);
     snapshot->fragments_ = std::move(projection.fragments);
+    std::unordered_map<int, std::shared_ptr<const MarkdownRegionSource>> regions;
+    for (auto& item : snapshot->fragments_) {
+        if (!item.markdownRegion) {
+            const auto parent = regions.find(item.parentId);
+            if (parent != regions.end()) item.markdownRegion = parent->second;
+        }
+        if (item.markdownRegion) regions[item.id] = item.markdownRegion;
+    }
+    // Publication freezes this array. Release substantial growth slack before
+    // indexes or external readers can retain references to its elements.
+    if (snapshot->fragments_.capacity() > snapshot->fragments_.size() + snapshot->fragments_.size() / 4) {
+        snapshot->fragments_.shrink_to_fit();
+    }
     snapshot->blockContainerPlacements_ = std::move(projection.blockContainerPlacements);
     snapshot->headings_ = std::move(projection.headings);
     const DiagnosticTimer headingTimer;

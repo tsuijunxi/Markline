@@ -7,9 +7,9 @@
 //
 
 #include "ImageSyntaxNode_iOS.h"
-#include "MLImageView_iOS.h"
+#include "ImageView_iOS.h"
 #include "View_iOS.h"
-#include "MLValueBridge.h"
+#include "ValueBridge.h"
 
 namespace md {
 std::shared_ptr<SpecNode> ImageSyntaxNode_iOS::buildSpecNode() {
@@ -31,9 +31,9 @@ ImageSpecNode_iOS::~ImageSpecNode_iOS() {
 ImageSpecNode_iOS::ImageSpecNode_iOS(const std::string& name, const std::map<std::string, std::string>& attributes, const std::shared_ptr<MLImageData>& imageData, const std::shared_ptr<MLBuildParam>& param) : CustomSpecNode(name, attributes) {
     const std::shared_ptr<MLBuildParam> copyParam = param;
     const auto copyImageData = imageData;
-    NSDictionary *info = MLValueBridge::dictionary(mAttributes);
+    NSDictionary *info = ValueBridge::dictionary(mAttributes);
     ViewRenderBlock renderBlock = ^UIView *(NSDictionary *, double, double, double) {
-        MLImageView_iOS *imageView = [[MLImageView_iOS alloc] initWithImageData:copyImageData buildParam:copyParam deferLoading:YES];
+        ImageView_iOS *imageView = [[ImageView_iOS alloc] initWithImageData:copyImageData buildParam:copyParam deferLoading:YES];
         return imageView;
     };
     mCustomView = std::make_shared<md::View_iOS>(imageData->width, imageData->height, 0.0, renderBlock, info);

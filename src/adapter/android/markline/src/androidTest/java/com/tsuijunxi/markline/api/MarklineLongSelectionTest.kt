@@ -8,6 +8,8 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.view.MarklineSelectionOverlay
+
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
@@ -32,7 +34,7 @@ class MarklineLongSelectionTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
     private fun build(content: String): MarklineDocument {
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         return requireNotNull(MarklineEngine.buildDocument(MarklineParam(content,
             MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))))
     }
@@ -44,7 +46,7 @@ class MarklineLongSelectionTest {
             val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val activity = instrumentation.startActivitySync(intent)
             lateinit var view: MarklineView
-            main { view = MarklineView(activity); view.bindMarklineDocument(document); activity.setContentView(view) }
+            main { view = MarklineView(activity); view.mountDocument(document); activity.setContentView(view) }
             if (waitForIdle) instrumentation.waitForIdleSync() else Thread.sleep(700)
             try { body(activity, view, document) } finally {
                 main { view.release(); activity.finish() }

@@ -216,12 +216,16 @@ class MarklineSelectionEvent(
  * @property rightToLeft Whether text at this position runs right to left.
  */
 @Keep
-data class MarklineSelectionPosition(
+data class MarklineSelectionPosition @JvmOverloads constructor(
     val sourceOffset: Int,
     val affinity: MarklineTextAffinity,
     val caretRect: MarklineSelectionRect,
     val blockContainerIdentifier: String,
-    val rightToLeft: Boolean
+    val rightToLeft: Boolean,
+    /** Empty for outer source; otherwise the document-qualified business region identity. */
+    val sourceRegionIdentifier: String = "",
+    /** UTF-8 byte offset within that region, or -1 for outer source. sourceOffset anchors its owner. */
+    val sourceRegionOffset: Int = -1
 )
 
 /**

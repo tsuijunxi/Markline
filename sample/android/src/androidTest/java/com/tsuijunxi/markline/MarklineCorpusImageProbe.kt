@@ -38,7 +38,15 @@ internal object MarklineCorpusImageProbe {
 
     data class Resource(val host: RetryImageLayout, val url: String, val alt: String, val width: Float, val height: Float)
 
-    fun owners(document: MarklineDocument): List<CustomImageView> = document.getCustomViewList().filterIsInstance<CustomImageView>()
+    // QA-only inspection; production callers do not receive attachment wrappers.
+    @Suppress("UNCHECKED_CAST")
+    fun attachments(document: MarklineDocument): List<com.tsuijunxi.markline.native_.utils.IView> =
+        MarklineDocument::class.java.getDeclaredField("customViewList").let { field ->
+            field.isAccessible = true
+            field.get(document) as List<com.tsuijunxi.markline.native_.utils.IView>
+        }
+
+    fun owners(document: MarklineDocument): List<CustomImageView> = attachments(document).filterIsInstance<CustomImageView>()
 
     fun warmup(activity: Activity, document: MarklineDocument, deadline: Long, prepare: (String) -> Unit) {
         // Decode before getAndroidView starts the real loader; no a11y role determines which resources exist.

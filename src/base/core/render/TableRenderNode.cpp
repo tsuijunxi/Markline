@@ -41,6 +41,7 @@ void TableRenderNode::layout(const LayoutContext& context) {
                 const auto& cell = row->children()[column];
                 if (!cell) continue;
                 cell->setBorder(style.tableBorderWidth, style.tableBorderColor);
+                cell->setBackgroundColor(cell->semantic() == RenderSemantic::TableHeader ? style.tableHeaderBackgroundRGBA : style.tableBackgroundRGBA);
                 columnWidths[column] = std::max(columnWidths[column], cell->intrinsicSize().maxContentWidth + horizontalPadding);
             }
         }
@@ -84,8 +85,11 @@ void TableRenderNode::layout(const LayoutContext& context) {
                     const double layoutWidth = desiredWidth > 0.0 ? desiredWidth : contentWidth;
                     LayoutContext contentContext = tableContext;
                     contentContext.constraints = {0.0, layoutWidth, 0.0, 0.0};
-                    if (contentContext.constraints.maxWidth != content->resolvedEnvironment().constraints.maxWidth &&
-                        RenderNodeLayoutSupport::hasCustomMeasurement(*content)) content->measure(contentContext);
+                    // Text alignment is width-dependent too: RTL/centered runs
+                    // must not retain positions measured for the document width.
+                    if (contentContext.constraints.maxWidth != content->resolvedEnvironment().constraints.maxWidth) {
+                        content->measure(contentContext);
+                    }
                     content->layout(contentContext);
                     FrameRect contentRect = content->rect();
                     double contentX = cellInsets.left;

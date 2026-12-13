@@ -8,6 +8,8 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.view.BlockContainerView
+
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -48,7 +50,7 @@ class MarklineSearchTest {
         failure?.let { throw it }
     }
     private fun build(text: String, style: MarklineStyle = MarklineStyle()): MarklineDocument {
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         return requireNotNull(MarklineEngine.buildDocument(MarklineParam(text, MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), layoutStyle = style)))
     }
     private fun paint(view: MarklineView, document: MarklineDocument): IntArray {
@@ -126,7 +128,7 @@ class MarklineSearchTest {
             assertTrue(document.findText("one", limit = 0).isEmpty())
             assertTrue(document.findText("").isEmpty())
             build("replacement").use { next -> main {
-                val view = MarklineView(instrumentation.targetContext); view.bindMarklineDocument(document)
+                val view = MarklineView(instrumentation.targetContext); view.mountDocument(document)
                 paint(view, document)
                 assertTrue(view.applySearchResults(document, backgroundMatches))
                 assertEquals(3, view.searchMatches.size)
@@ -136,7 +138,7 @@ class MarklineSearchTest {
                 view.activeSearchResultIndex = 1
                 assertEquals(selection, view.selectedText)
                 assertEquals(1, view.activeSearchResultIndex)
-                view.bindMarklineDocument(next)
+                view.mountDocument(next)
                 assertFalse(view.applySearchResults(document, backgroundMatches))
                 assertTrue(view.searchMatches.isEmpty())
                 assertEquals(-1, view.activeSearchResultIndex)
@@ -148,7 +150,7 @@ class MarklineSearchTest {
     }
     @Test fun highlightAndEmphasisChangePixelsAndClearingRestoresTheOriginal() {
         build("Find alpha and alpha.").use { document -> main {
-            val view = MarklineView(instrumentation.targetContext); view.bindMarklineDocument(document)
+            val view = MarklineView(instrumentation.targetContext); view.mountDocument(document)
             val before = paint(view, document)
             assertEquals(2, view.highlightText("alpha"))
             val highlighted = paint(view, document)
@@ -162,7 +164,7 @@ class MarklineSearchTest {
     }
     @Test fun horizontallyHiddenCodeMatchIsClippedUntilTheBodyScrollsIntoView() {
         build("```cpp\nprefix prefix prefix prefix prefix prefix prefix target\n```").use { document -> main {
-            val view = MarklineView(instrumentation.targetContext); view.bindMarklineDocument(document)
+            val view = MarklineView(instrumentation.targetContext); view.mountDocument(document)
             val before = paint(view, document)
             assertEquals(1, view.highlightText("target"))
             assertArrayEquals(before, paint(view, document))

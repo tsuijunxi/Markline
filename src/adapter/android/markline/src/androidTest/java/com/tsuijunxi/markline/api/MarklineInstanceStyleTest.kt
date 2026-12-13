@@ -30,7 +30,7 @@ class MarklineInstanceStyleTest {
 
     private fun application(): Application {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(app)
+        MarklineEngine.init(app)
         return app
     }
 
@@ -120,7 +120,7 @@ class MarklineInstanceStyleTest {
                     val height = kotlin.math.ceil(document.getHeight().coerceAtLeast(1) * density.toDouble()).toInt()
                     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                        assertTrue(document.paintDocument(Graphics2D(app, Canvas(bitmap)), 0, 0))
+                        assertTrue(document.paintFullPlan(Graphics2D(app, Canvas(bitmap)), 0, 0))
                     }
                     val pixels = IntArray(bitmap.width * bitmap.height)
                     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)

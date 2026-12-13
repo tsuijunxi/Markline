@@ -155,6 +155,12 @@ typedef NS_ENUM(NSUInteger, MarklineDefaultActionStatus) {
 /// Caret position as a UTF-8 source byte offset.
 @property (nonatomic, assign, readonly) NSInteger sourceOffset;
 
+/// Empty for outer source; otherwise the document-qualified business region identity.
+@property (nonatomic, copy, readonly) NSString *sourceRegionIdentifier;
+
+/// Region-local UTF-8 byte offset, or -1 for outer source. sourceOffset anchors its owner.
+@property (nonatomic, assign, readonly) NSInteger sourceRegionOffset;
+
 /// Which adjacent text side the caret follows at a shared source boundary.
 @property (nonatomic, assign, readonly) MarklineTextAffinity affinity;
 
@@ -171,6 +177,11 @@ typedef NS_ENUM(NSUInteger, MarklineDefaultActionStatus) {
 
 /// Creates a caret at a UTF-8 offset; affinity disambiguates the adjacent text side.
 - (instancetype)initWithSourceOffset:(NSInteger)sourceOffset affinity:(MarklineTextAffinity)affinity caretRect:(MarklineSelectionRect *)caretRect blockContainerIdentifier:(NSString *)blockContainerIdentifier rightToLeft:(BOOL)rightToLeft NS_DESIGNATED_INITIALIZER;
+
+
+- (instancetype)initWithSourceOffset:(NSInteger)sourceOffset affinity:(MarklineTextAffinity)affinity
+                          caretRect:(MarklineSelectionRect *)caretRect blockContainerIdentifier:(NSString *)blockContainerIdentifier
+                        rightToLeft:(BOOL)rightToLeft sourceRegionIdentifier:(NSString *)identifier sourceRegionOffset:(NSInteger)offset;
 
 @end
 

@@ -6,7 +6,10 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-package com.tsuijunxi.markline.api
+package com.tsuijunxi.markline.native_.view
+
+import com.tsuijunxi.markline.api.MarklineBlockContainerSpec
+import com.tsuijunxi.markline.api.MarklineDocument
 
 import android.content.Context
 import android.graphics.Canvas
@@ -70,7 +73,7 @@ internal class BlockContainerView(
         spec.identifier == next.identifier && spec.kind == next.kind && spec.pinnedLeadingWidth == next.pinnedLeadingWidth &&
             spec.headerHeight == next.headerHeight && spec.showsCodeLanguage == next.showsCodeLanguage &&
             spec.showsCodeCopyButton == next.showsCodeCopyButton && spec.codeLanguage == next.codeLanguage &&
-            document.param.layoutStyle == nextDocument.param.layoutStyle
+            document.param.layoutStyle == nextDocument.param.layoutStyle && document.param.foregroundColor == nextDocument.param.foregroundColor
 
     fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec) {
         ++bindingGeneration
@@ -109,7 +112,7 @@ internal class BlockContainerView(
                 val label = TextView(context)
                 label.text = spec.codeLanguage.ifEmpty { "text" }
                 label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
-                label.setTextColor(Color.GRAY)
+                label.setTextColor(document.param.foregroundColor)
                 label.gravity = Gravity.CENTER_VERTICAL
                 label.maxLines = 1
                 label.ellipsize = TextUtils.TruncateAt.END
@@ -120,6 +123,8 @@ internal class BlockContainerView(
             }
             if (spec.showsCodeCopyButton) {
                 copyButton = Button(context).apply {
+                    setTextColor(document.param.foregroundColor)
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(document.param.layoutStyle?.codeBackgroundColor ?: Color.TRANSPARENT)
                     setText(android.R.string.copy)
                     setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
                     minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
@@ -167,7 +172,11 @@ private class BlockContainerRenderView(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(resolveSize(contentWidth, widthMeasureSpec), resolveSize(contentHeight, heightMeasureSpec))
+        // Keep the C++ layout size while measuring mounted native attachments.
+        val width = resolveSize(contentWidth, widthMeasureSpec)
+        val height = resolveSize(contentHeight, heightMeasureSpec)
+        super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
     }
 
     override fun onDraw(canvas: Canvas) {

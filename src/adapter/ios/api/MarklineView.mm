@@ -17,11 +17,11 @@
 #include "RenderPlan.h"
 #include "Graphics2D_iOS.h"
 #include "MarklineSelectView.h"
-#include "MLValueBridge.h"
+#include "ValueBridge.h"
 #include "BlockContainerView.h"
 #include "BlockContainerMountTarget_iOS.h"
 #include "MarklineEventAdapter.h"
-#include "MLImageView_iOS.h"
+#include "ImageView_iOS.h"
 #include <memory>
 
 // The document host keeps full geometry; only this child owns a raster backing store.
@@ -42,12 +42,12 @@
 static char MarklineViewportContext;
 
 static void cancelImageLoads(UIView *root) {
-    if ([root isKindOfClass:MLImageView_iOS.class]) [(MLImageView_iOS *)root cancelImageLoad];
+    if ([root isKindOfClass:ImageView_iOS.class]) [(ImageView_iOS *)root cancelImageLoad];
     for (UIView *child in root.subviews) cancelImageLoads(child);
 }
 
 static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& document) {
-    if ([root isKindOfClass:MLImageView_iOS.class] && !document.usesResource([(MLImageView_iOS *)root sourceURL].UTF8String ?: "")) [(MLImageView_iOS *)root cancelImageLoad];
+    if ([root isKindOfClass:ImageView_iOS.class] && !document.usesResource([(ImageView_iOS *)root sourceURL].UTF8String ?: "")) [(ImageView_iOS *)root cancelImageLoad];
     for (UIView *child in root.subviews) cancelUnusedImageLoads(child, document);
 }
 
@@ -426,13 +426,6 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     param.lineSpace = 0.35;
     param.align = MarklineAlignNatural;
     param.enableSemanticContentRightToLeft = NO;
-    if (@available(iOS 13.0, *)) {
-        UIUserInterfaceStyle mode = UITraitCollection.currentTraitCollection.userInterfaceStyle;
-        if (mode == UIUserInterfaceStyleDark) {
-            param.backgroundColor = [UIColor blackColor];
-            param.foregroundColor = [UIColor whiteColor];
-        }
-    }
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
     if (!document || !document.document) return nil;
     return [self initWithDocument:document];
@@ -565,7 +558,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         if (completion) completion(NO);
         return;
     }
-    
+
     const CGFloat width = param.maxWidth;
     const NSUInteger generation = ++self.relayoutGeneration;
     self.requestedRelayoutWidth = width;
@@ -582,7 +575,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         dispatch_async(dispatch_get_main_queue(), ^{
             MarklineView *strongSelf = weakSelf;
             if (completed) { return; }
-            
+
             completed = YES;
             CGFloat currentWidth = strongSelf ? CGRectGetWidth(strongSelf.bounds) : 0.0;
             BOOL widthCurrent = currentWidth <= 0.0 || ABS(currentWidth - width) <= 0.5;
@@ -616,12 +609,12 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         self.relayoutHandler(nextParam, adopt);
         return;
     }
-    
+
     if (self.param.generatefunc || nextParam.generatefunc) {
         adopt(nil);
         return;
     }
-    
+
     dispatch_async(self.relayoutQueue, ^{
         adopt([MarklineEngine buildDocumentWithParam:nextParam]);
     });
@@ -709,11 +702,11 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     // setup graphics
     _graphics = std::make_shared<md::Graphics2D_iOS>();
     _graphics->parentView = self;
-    
+
     // setup color
-    _foreground = md::MLValueBridge::color(_param.foregroundColor ?: [UIColor blackColor]);
+    _foreground = md::ValueBridge::color(_param.foregroundColor ?: [UIColor blackColor]);
     _graphics->setColor(_foreground);
-    _background = md::MLValueBridge::color(_param.backgroundColor ?: [UIColor whiteColor]);
+    _background = md::ValueBridge::color(_param.backgroundColor ?: [UIColor whiteColor]);
     self.backgroundColor = _param.backgroundColor;
 }
 
@@ -765,7 +758,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         ? update.snapshot.startPosition.blockContainerId
         : update.snapshot.endPosition.blockContainerId;
     if (identifier.empty()) return nil;
-    NSString *key = md::MLValueBridge::string(identifier);
+    NSString *key = md::ValueBridge::string(identifier);
     return key.length > 0 ? self.blockContainers[key] : nil;
 }
 
@@ -985,7 +978,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         self.documentAccessibilityElements = @[];
         return;
     }
-    md::BlockContainerMountTarget_iOS target(self, self.blockContainers, self);
+    md::BlockContainerMountTarget_iOS target(self, self.blockContainers, self, self.param.foregroundColor);
     _document->mountBlockContainers(target);
     [self refreshSummary];
     if (_selectView) [self bringSubviewToFront:_selectView];
@@ -1013,7 +1006,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     const md::AccessibilitySnapshot snapshot = _document->getAccessibilitySnapshot();
     NSMutableArray<MarklineAccessibilityElement *> *elements = [NSMutableArray array];
     for (const md::AccessibilityNode& node : snapshot.nodes) {
-        NSString *hostIdentifier = node.blockContainerId.empty() ? nil : md::MLValueBridge::string(node.blockContainerId);
+        NSString *hostIdentifier = node.blockContainerId.empty() ? nil : md::ValueBridge::string(node.blockContainerId);
         BlockContainerView *blockContainer = hostIdentifier ? self.blockContainers[hostIdentifier] : nil;
         if (node.role == md::AccessibilityRole::Code && blockContainer.codeCopyButton && !blockContainer.codeCopyButton.hidden) {
             MarklineAccessibilityElement *copy = [self readingElementForIdentity:[@"markline.copy." stringByAppendingString:hostIdentifier]];
@@ -1028,7 +1021,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         if (node.label.empty() || node.rect.width <= 0.0 || node.rect.height <= 0.0) continue;
         CGRect frame = CGRectMake(node.rect.x, node.rect.y, node.rect.width, node.rect.height);
         if (!node.blockContainerId.empty()) {
-            NSString *identifier = md::MLValueBridge::string(node.blockContainerId);
+            NSString *identifier = md::ValueBridge::string(node.blockContainerId);
             BlockContainerView *host = self.blockContainers[identifier];
             if (!host) continue;
             frame = CGRectOffset(frame, -host.scrollView.contentOffset.x, -host.scrollView.contentOffset.y);
@@ -1041,8 +1034,8 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
             NSMutableArray<UIView *> *pending = [self.subviews mutableCopy];
             while (pending.count) {
                 UIView *candidate = pending.lastObject; [pending removeLastObject];
-                if ([candidate isKindOfClass:MLImageView_iOS.class]) {
-                    MLImageView_iOS *image = (MLImageView_iOS *)candidate;
+                if ([candidate isKindOfClass:ImageView_iOS.class]) {
+                    ImageView_iOS *image = (ImageView_iOS *)candidate;
                     const CGRect imageFrame = [image convertRect:image.bounds toView:self];
                     const std::string source = image.sourceURL.UTF8String ?: "";
                     const bool matchesResource = std::find(node.imageResourceIds.begin(), node.imageResourceIds.end(), source) != node.imageResourceIds.end();
@@ -1066,7 +1059,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         MarklineAccessibilityElement *element = [self readingElementForIdentity:[NSString stringWithFormat:@"markline.node.%d", node.id]];
         element.targetIdentifier = node.targetIdentifier;
         element.supportsActivation = node.interactive && node.targetIdentifier >= 0;
-        element.accessibilityLabel = md::MLValueBridge::string(node.label);
+        element.accessibilityLabel = md::ValueBridge::string(node.label);
         element.accessibilityFrameInContainerSpace = frame;
         element.accessibilityIdentifier = [NSString stringWithFormat:@"markline.node.%d", node.id];
         if (node.supportsAction(md::AccessibilityAction::Copy)) {
@@ -1177,10 +1170,6 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (CGSize)sizeThatFits:(CGSize)size {
-    return [self intrinsicContentSize];
-}
-
-- (CGSize)textBoundSize {
     return [self intrinsicContentSize];
 }
 

@@ -62,7 +62,6 @@ struct AccessibilityNode {
     std::string label;
     std::vector<std::string> imageResourceIds;
     std::vector<int> children;
-    std::vector<AccessibilityAction> actions;
     int headingLevel = 0;
     bool checked = false;
 
@@ -70,6 +69,7 @@ struct AccessibilityNode {
         return sourceRange.isValid();
     }
 
+    // Derived from role/interaction state; no per-node action allocation.
     bool supportsAction(AccessibilityAction action) const;
 };
 

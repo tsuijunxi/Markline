@@ -37,6 +37,10 @@ struct SelectionPosition {
     std::string blockContainerId;
     bool rightToLeft = false;
 
+    // Empty for outer source. Otherwise region-local UTF-8 offset disambiguates the owner anchor.
+    std::string sourceRegionIdentifier;
+    int sourceRegionOffset = -1;
+
     bool valid() const {
         return sourceOffset >= 0 && caretRect.height > 0.0;
     }

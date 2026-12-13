@@ -27,7 +27,7 @@ object Logger : ILogger {
     }
 
     override fun w(tag: String, msg: String) {
-        if (!MarklineEngine.debugMode) return
+        if (!BuildConfig.DEBUG || !MarklineEngine.debugMode) return
         if (customLogger != null) {
             customLogger?.w(tag, msg)
         } else {
@@ -45,12 +45,19 @@ object Logger : ILogger {
     }
 
     override fun e(tag: String, msg: String) {
-        if (!MarklineEngine.debugMode) return
+        if (!BuildConfig.DEBUG || !MarklineEngine.debugMode) return
         if (customLogger != null) {
             customLogger?.e(tag, msg)
         } else {
             Log.e(tag, msg)
         }
+    }
+
+    /** Logs image/provider exceptions only when Debug diagnostics are enabled. */
+    fun w(tag: String, msg: String, error: Throwable) {
+        if (!BuildConfig.DEBUG || !MarklineEngine.debugMode) return
+        val logger = customLogger
+        if (logger != null) logger.w(tag, msg) else Log.w(tag, msg, error)
     }
 
     /** Avoids message interpolation and toString() calls when diagnostics are disabled. */

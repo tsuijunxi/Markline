@@ -6,7 +6,10 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-package com.tsuijunxi.markline.api
+package com.tsuijunxi.markline.native_.bridge
+
+import com.tsuijunxi.markline.api.MarklineStreamProfile
+import com.tsuijunxi.markline.api.MarklineStreamParseMode
 
 /** Keeps the private native profile field order separate from stream lifecycle code. */
 internal object MarklineStreamProfileBridge {

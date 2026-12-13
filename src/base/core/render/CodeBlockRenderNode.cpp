@@ -19,6 +19,14 @@
 #include <cmath>
 
 namespace md {
+namespace {
+double codeHeaderHeight(const MarkdownLayoutStyle& style, double fontSize) {
+    if (!style.showsCodeBlockLanguage && !style.showsCodeBlockCopyButton) return 0.0;
+    const double minimumHeight = style.showsCodeBlockCopyButton ? 44.0 : 28.0;
+    return std::max(minimumHeight, fontSize + 12.0);
+}
+} // namespace
+
 std::unique_ptr<RenderNode> CodeLineRenderNode::clone() const {
     auto result = std::make_unique<CodeLineRenderNode>();
     result->textSourceRanges_ = textSourceRanges_;
@@ -30,6 +38,12 @@ std::unique_ptr<RenderNode> CodeLineRenderNode::clone() const {
 IntrinsicSize CodeLineRenderNode::measure(const MeasureContext& context) {
     transactionResult_.reset();
     const MeasureContext resolved = resolveEnvironment(context);
+    const auto& colors = RenderNodeLayoutSupport::style(resolved).codeTokenColors;
+    for (auto& run : textRuns_) {
+        const auto kind = static_cast<size_t>(run.codeTokenKind);
+        run.foregroundRGBA = colors[kind < colors.size() ? kind : 0];
+        run.hasForegroundColor = true;
+    }
     if (!resolved.paragraphLayoutRuntime) throw TextMeasurementError("code-line-runtime-unavailable");
     ParagraphLayoutTransactionRequest request;
     request.transactionId = "code-line/" + (stableNodeId_.empty() ? std::to_string(sourceRange_.start) : stableNodeId_);
@@ -88,8 +102,6 @@ IntrinsicSize CodeBlockRenderNode::measure(const MeasureContext& context) {
     const MarkdownLayoutStyle& style = RenderNodeLayoutSupport::style(context);
     if (style.codeBackgroundColor) setBackgroundColor(style.codeBackgroundColor);
     MeasureContext childContext = RenderNodeLayoutSupport::codeTextEnvironment(resolveEnvironment(context), style);
-    childContext.fontName = "monospace";
-    childContext.fontStyle = Font::PLAIN;
     childContext.codeCharWidth = InlineTextMeasurer(childContext).measureWidth(InlineItem::textRun("M"));
     const LayoutInsets& insets = style.codeContentInsets;
     const double lineHeight = RenderNodeLayoutSupport::lineHeight(childContext);
@@ -104,7 +116,7 @@ IntrinsicSize CodeBlockRenderNode::measure(const MeasureContext& context) {
     }
     if (!children_.empty()) intrinsicSize_.maxContentWidth += gutterWidth + insets.left + insets.right;
     intrinsicSize_.minContentWidth = intrinsicSize_.maxContentWidth;
-    const double headerHeight = style.showsCodeBlockLanguage || style.showsCodeBlockCopyButton ? std::max(style.showsCodeBlockCopyButton ? 44.0 : 28.0, childContext.fontSize + 12.0) : 0.0;
+    const double headerHeight = codeHeaderHeight(style, childContext.fontSize);
     intrinsicSize_.height += insets.top + insets.bottom + headerHeight;
     const TextVerticalMetrics metrics = VerticalMetricsResolver::fallback(lineHeight);
     intrinsicSize_.ascent = headerHeight + insets.top + (children_.empty() ? metrics.baseline : children_.front()->intrinsicSize().ascent);
@@ -116,18 +128,21 @@ void CodeBlockRenderNode::layout(const LayoutContext& context) {
     const MarkdownLayoutStyle& style = RenderNodeLayoutSupport::style(context);
     if (style.codeBackgroundColor) setBackgroundColor(style.codeBackgroundColor);
     LayoutContext childContext = RenderNodeLayoutSupport::codeTextEnvironment(resolveEnvironment(context), style);
-    childContext.fontName = "monospace";
-    childContext.fontStyle = Font::PLAIN;
-    if (!children_.empty() && children_.front()->hasResolvedEnvironment()) childContext.codeCharWidth = children_.front()->resolvedEnvironment().codeCharWidth;
+    if (!children_.empty() && children_.front()->hasResolvedEnvironment()) {
+        childContext.codeCharWidth = children_.front()->resolvedEnvironment().codeCharWidth;
+    }
     const LayoutInsets& insets = style.codeContentInsets;
     const double gutterWidth = RenderNodeLayoutSupport::codeLineNumberGutterWidth(children_.size(), childContext, style);
     const size_t lineNumberDigits = RenderNodeLayoutSupport::decimalDigitCount(std::max<size_t>(1, children_.size()));
-    const double viewportWidth = context.constraints.maxWidth > 0.0 ? context.constraints.maxWidth : intrinsicSize_.maxContentWidth;
-    const double width = std::max(intrinsicSize_.maxContentWidth, viewportWidth);
-    const double headerHeight = style.showsCodeBlockLanguage || style.showsCodeBlockCopyButton ? std::max(style.showsCodeBlockCopyButton ? 44.0 : 28.0, childContext.fontSize + 12.0) : 0.0;
-    double y = headerHeight + insets.top;
+    const double viewportWidth = context.constraints.maxWidth > 0.0
+        ? context.constraints.maxWidth : intrinsicSize_.maxContentWidth;
+    const double headerHeight = codeHeaderHeight(style, childContext.fontSize);
+
+    // Reserve the first paint item for the background, avoiding a later insertion.
     std::vector<FrameRenderItem> paintItems;
     paintItems.reserve(children_.size() + 1);
+    paintItems.emplace_back();
+    double y = headerHeight + insets.top;
     for (size_t lineIndex = 0; lineIndex < children_.size(); ++lineIndex) {
         const auto& child = children_[lineIndex];
         const double childWidth = child->intrinsicSize().maxContentWidth;
@@ -139,42 +154,59 @@ void CodeBlockRenderNode::layout(const LayoutContext& context) {
         childRect.width = childWidth;
         child->setRect(childRect);
         if (style.showsCodeBlockLineNumbers) {
-            const std::string number = std::to_string(lineIndex + 1);
-            FrameRenderItem item;
-            item.type = FrameTypeText;
-            item.rect = {insets.left + static_cast<double>(lineNumberDigits - number.size()) * childContext.codeCharWidth, childRect.y, static_cast<double>(number.size()) * childContext.codeCharWidth, std::min(childRect.height, RenderNodeLayoutSupport::lineHeight(childContext))};
-            item.baseline = childRect.y + child->baseline();
-            item.lineIndex = static_cast<int>(lineIndex);
-            item.text = number;
-            item.styleToken = "code.block.line-number";
-            item.semantic = RenderSemantic::CodeLineNumber;
-            item.fontName = childContext.fontName;
-            item.fontSize = childContext.fontSize;
-            item.fontStyle = Font::PLAIN;
-            item.foregroundRGBA = style.codeLineNumberRGBA;
-            item.hasForegroundColor = true;
-            item.sourceRange = sourceRange_;
-            paintItems.push_back(std::move(item));
+            paintItems.push_back(makeLineNumberItem(lineIndex, lineNumberDigits, childContext));
         }
         y += childRect.height;
     }
-    rect_.width = width;
+    rect_.width = std::max(intrinsicSize_.maxContentWidth, viewportWidth);
     rect_.height = y + insets.bottom;
     if (rect_.height <= insets.top + insets.bottom) rect_.height = 18.0 + insets.top + insets.bottom;
     baseline_ = intrinsicSize_.ascent;
-    FrameRenderItem background;
+
+    FrameRenderItem& background = paintItems.front();
     background.type = FrameTypeCode;
     background.rect = {0.0, 0.0, rect_.width, rect_.height};
     background.styleToken = "code.block";
     background.semantic = RenderSemantic::CodeBlock;
     background.sourceRange = sourceRange_;
-    paintItems.insert(paintItems.begin(), std::move(background));
     setLocalRenderItems(std::move(paintItems));
+    updateBlockContainer(childContext, viewportWidth, gutterWidth, headerHeight);
+}
+
+FrameRenderItem CodeBlockRenderNode::makeLineNumberItem(size_t lineIndex, size_t digits, const LayoutContext& context) const {
+    const RenderNode& line = *children_[lineIndex];
+    const auto& style = RenderNodeLayoutSupport::style(context);
+    const auto& insets = style.codeContentInsets;
+    std::string number = std::to_string(lineIndex + 1);
+    FrameRenderItem item;
+    item.type = FrameTypeText;
+    const double numberWidth = static_cast<double>(number.size()) * context.codeCharWidth;
+    const double numberX = insets.left + static_cast<double>(digits - number.size()) * context.codeCharWidth;
+    item.rect = {numberX, line.rect().y, numberWidth,
+                 std::min(line.rect().height, RenderNodeLayoutSupport::lineHeight(context))};
+    item.baseline = line.rect().y + line.baseline();
+    item.lineIndex = static_cast<int>(lineIndex);
+    item.text = std::move(number);
+    item.styleToken = "code.block.line-number";
+    item.semantic = RenderSemantic::CodeLineNumber;
+    item.fontName = context.fontName;
+    item.fontSize = context.fontSize;
+    item.fontStyle = Font::PLAIN;
+    item.foregroundRGBA = style.codeLineNumberRGBA;
+    item.hasForegroundColor = true;
+    item.sourceRange = sourceRange_;
+    return item;
+}
+
+void CodeBlockRenderNode::updateBlockContainer(const LayoutContext& context, double viewportWidth,
+                                             double gutterWidth, double headerHeight) {
+    const auto& style = RenderNodeLayoutSupport::style(context);
+    const auto& insets = style.codeContentInsets;
     BlockContainerPlacement containerPlacement;
     containerPlacement.kind = BlockContainerKind::CodeBlock;
-    containerPlacement.viewport = {0.0, 0.0, std::min(width, viewportWidth), rect_.height};
-    containerPlacement.content = {0.0, 0.0, width, rect_.height};
-    containerPlacement.rightToLeft = RenderNodeLayoutSupport::resolvesRightToLeft(*this, childContext);
+    containerPlacement.viewport = {0.0, 0.0, std::min(rect_.width, viewportWidth), rect_.height};
+    containerPlacement.content = {0.0, 0.0, rect_.width, rect_.height};
+    containerPlacement.rightToLeft = RenderNodeLayoutSupport::resolvesRightToLeft(*this, context);
     containerPlacement.pinnedLeadingWidth = style.showsCodeBlockLineNumbers ? std::min(viewportWidth, gutterWidth + insets.left) : 0.0;
     containerPlacement.headerHeight = headerHeight;
     containerPlacement.showsCodeLanguage = style.showsCodeBlockLanguage;

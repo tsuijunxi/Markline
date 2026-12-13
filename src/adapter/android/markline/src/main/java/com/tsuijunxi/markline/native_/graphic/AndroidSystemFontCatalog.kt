@@ -47,8 +47,21 @@ internal object AndroidSystemFontCatalog {
             listOf("NotoNaskhArabic-Regular.ttf", "NotoSansArabic-Regular.ttf"),
             listOf("Arab"), listOf("ar", "fa", "ur"))
         addFace(faces, "Noto Sans Hebrew", "NotoSansHebrew-Regular.ttf", 400, false, false, listOf("Hebr"), listOf("he"))
-        addFace(faces, "Noto Sans Devanagari", "NotoSansDevanagari-Regular.ttf", 400, false, false, listOf("Deva"), listOf("hi", "mr", "ne"))
-        addFace(faces, "Noto Sans Thai", "NotoSansThai-Regular.ttf", 400, false, false, listOf("Thai"), listOf("th"))
+        // Android releases and OEMs ship either static or variable Noto faces.
+        // Register one available face per script rather than loading every variant.
+        for ((name, script, locales) in listOf(
+            Triple("Devanagari", "Deva", listOf("hi", "mr", "ne")),
+            Triple("Bengali", "Beng", listOf("bn")),
+            Triple("Tamil", "Taml", listOf("ta")),
+            Triple("Telugu", "Telu", listOf("te")),
+            Triple("Malayalam", "Mlym", listOf("ml")),
+            Triple("Thai", "Thai", listOf("th"))
+        )) {
+            addFirstAvailableFace(faces, "Noto Sans $name",
+                listOf("NotoSans$name-Regular.ttf", "NotoSans$name-VF.ttf",
+                    "NotoSans${name}UI-Regular.ttf", "NotoSans${name}UI-VF.ttf"),
+                listOf(script), locales)
+        }
         // Android can split regional indicators into a separate emoji font.
         for (fileName in listOf("NotoColorEmoji.ttf", "NotoColorEmojiFlags.ttf")) {
             systemFontFile(fileName)?.let {

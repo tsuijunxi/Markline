@@ -7,13 +7,26 @@
 //
 
 #include "DiagnosticTrace.h"
+#include "PlatformFontBridge.h"
+#include "HarfBuzzShapingRequest.h"
+#include "HarfBuzzShaperAdapter.h"
 #include "DiagnosticTimer.h"
 #include "FontCacheDiagnostics.h"
 #include "StreamDocumentBuildContext.h"
 #include "jni_log.h"
+#include "AndroidOpaqueHandleRegistry.h"
 #include <cassert>
 #include <cstdarg>
 #include <cstdio>
+#include <type_traits>
+
+template<class T> auto hasDiagnostic(int) -> decltype(&T::diagnostic, std::true_type{});
+template<class T> std::false_type hasDiagnostic(...);
+#if defined(DEBUG) && DEBUG
+static_assert(decltype(hasDiagnostic<md::HarfBuzzAdapterResult>(0))::value, "Debug retains adapter diagnostics");
+#else
+static_assert(!decltype(hasDiagnostic<md::HarfBuzzAdapterResult>(0))::value, "Release must not retain the diagnostic member");
+#endif
 
 int __android_log_print(int, const char*, const char* format, ...) {
     va_list arguments;
@@ -23,16 +36,62 @@ int __android_log_print(int, const char*, const char* format, ...) {
     return written;
 }
 
-int main() {
+int main(int argc, const char*[]) {
+    assert(!md::diagnostics::loggingEnabled());
+    md::diagnostics::streamPublication(0, "disabled-by-default");
+    md::diagnostics::CodeBlockTrace disabledCode;
+    const bool requestedLogs = argc > 1;
+    md::diagnostics::setLoggingEnabled(requestedLogs);
+#if defined(DEBUG) && DEBUG
+    assert(md::diagnostics::loggingEnabled() == requestedLogs);
+#else
+    assert(!md::diagnostics::loggingEnabled());
+#endif
+    disabledCode.highlighted();
+    disabledCode.lineCompleted();
+    disabledCode.finish("disabled-before-enable", 1, 1);
+    // Success diagnostics disappear in Release without changing coverage or shaping inputs.
+    const auto coverage = md::PlatformFontBridge::resolveCoverage({}, [](const md::PlatformFontCoverageRequest&) {
+        md::PlatformFontCoverageResult result;
+        result.covered = true;
+        result.resolvedFamilyName = "fixture";
+        return result;
+    });
+    assert(coverage.covered && coverage.resolvedFamilyName == "fixture");
+    md::HarfBuzzFontRequest fontRequest;
+    fontRequest.familyName = "fixture";
+    const auto blob = md::HarfBuzzFontBlob::fromBytes("fixture", 0, 1000, {1, 2, 3});
+    const auto handle = md::HarfBuzzFontHandle::prepare(fontRequest, blob);
+    const auto shaping = md::HarfBuzzShapingRequest::build("text", {}, handle);
+    assert(handle.valid() && shaping.canShape());
+#if defined(DEBUG) && DEBUG
+    assert(!coverage.diagnostic.empty() && !handle.diagnostic.empty() && !shaping.diagnostic.empty());
+    assert(!shaping.stableKey.empty());
+#else
+    assert(coverage.diagnostic.empty() && handle.diagnostic.empty() && shaping.diagnostic.empty());
+    assert(shaping.stableKey.empty());
+#endif
+    assert(!md::PlatformFontBridge::resolveCoverage({}).diagnostic.empty());
+    assert(!md::PlatformFontBridge::resolveCoverage({}, [](const md::PlatformFontCoverageRequest&) {
+        return md::PlatformFontCoverageResult();
+    }).diagnostic.empty());
+    const auto invalidHandle = md::HarfBuzzFontHandle::prepare(fontRequest, {});
+    assert(!invalidHandle.valid() && !invalidHandle.diagnostic.empty());
+    const auto invalidRequest = md::HarfBuzzShapingRequest::build("", {}, invalidHandle);
+    assert(!invalidRequest.canShape() && !invalidRequest.diagnostic.empty());
     md::DiagnosticTimer timer;
     md::RenderBuildMetrics metrics;
     metrics.commandCount = 17;
     int effects = 0;
-    MARKLINE_DIAGNOSTIC(++effects);
-    LOGD("jni-debug-%d\n", ++effects);
-    LOGI("jni-info-%d\n", ++effects);
-    LOGE("jni-error-%d\n", ++effects);
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
+    ++effects;
+#endif
+#if defined(DEBUG) && DEBUG
+    __android_log_print(ANDROID_LOG_DEBUG, md::jni::logTag, "jni-debug-%d\n", ++effects);
+    __android_log_print(ANDROID_LOG_INFO, md::jni::logTag, "jni-info-%d\n", ++effects);
+#endif
+    __android_log_print(ANDROID_LOG_ERROR, md::jni::logTag, "jni-error-%d\n", ++effects);
+#if defined(DEBUG) && DEBUG
     assert(effects == 4);
     assert(metrics.values().at("commandCount") == 17);
 #else
@@ -40,22 +99,43 @@ int main() {
     assert(timer.elapsedNanoseconds() == 0);
     assert(metrics.values().empty());
 #endif
+#if defined(DEBUG) && DEBUG
     md::FontCacheDiagnostics font;
     font.dataHit(); font.dataMiss(); font.dataLoaded(); font.bytesLoaded(4096);
     font.coverageHit(); font.coverageMiss(); font.coverageEvaluated(); font.memoryPurged();
     const auto counts = font.snapshot();
-#if MARKLINE_DEBUG_DIAGNOSTICS
     assert(counts.hits == 1 && counts.misses == 1 && counts.loads == 1 && counts.loadedBytes == 4096);
     assert(counts.coverageHits == 1 && counts.coverageMisses == 1 && counts.coverageEvaluations == 1);
     assert(counts.memoryPressurePurges == 1);
     font.clear(false);
     assert(font.snapshot().hits == 0 && font.snapshot().memoryPressurePurges == 1);
-#else
-    assert(sizeof(md::FontCacheDiagnostics) == 1);
-    assert(counts.hits == 0 && counts.loadedBytes == 0 && counts.memoryPressurePurges == 0);
-#endif
     font.clear(true);
     assert(font.snapshot().memoryPressurePurges == 0);
+#else
+    const md::CoreTextFontDataCacheStats counts;
+    assert(counts.hits == 0 && counts.loadedBytes == 0 && counts.memoryPressurePurges == 0);
+#endif
+    // Release must keep handle ownership/capacity behavior without cumulative instrumentation.
+    md::AndroidOpaqueHandleRegistry<int, md::AndroidOpaqueHandleDomain::Builder> registry(1);
+    const auto first = registry.insert(std::make_shared<int>(1));
+    assert(first != 0 && registry.telemetry().live == 1);
+    assert(registry.insert(std::make_shared<int>(2)) == 0);
+    assert(!registry.remove(0));
+    assert(registry.acquire(first) && *registry.acquire(first) == 1);
+    assert(registry.remove(first) && !registry.remove(first));
+    assert(registry.insert(std::make_shared<int>(3)) != 0);
+    assert(registry.drain() == 1);
+    const auto handles = registry.telemetry();
+    assert(handles.live == 0);
+#if defined(DEBUG) && DEBUG
+    assert(handles.inserted == 2 && handles.capacityRejected == 1);
+    assert(handles.removed == 1 && handles.invalidRemove == 2);
+    assert(handles.drained == 1 && handles.drainCalls == 1);
+#else
+    assert(handles.inserted == 0 && handles.capacityRejected == 0);
+    assert(handles.removed == 0 && handles.invalidRemove == 0);
+    assert(handles.drained == 0 && handles.drainCalls == 0);
+#endif
     md::StreamBuildProfile profile;
     md::diagnostics::streamBuild(7, profile, true, true);
     md::diagnostics::streamCommit(7, profile);
@@ -64,4 +144,8 @@ int main() {
     md::diagnostics::renderPlanRejected("test-reason");
     md::diagnostics::CodeBlockTrace code;
     code.highlighted(); code.lineCompleted(); code.finish("cpp", 12, 1);
+    md::diagnostics::setLoggingEnabled(false);
+    assert(!md::diagnostics::loggingEnabled());
+    md::diagnostics::streamPublication(8, "disabled-after-toggle");
+    code.finish("disabled-after-toggle", 12, 1);
 }

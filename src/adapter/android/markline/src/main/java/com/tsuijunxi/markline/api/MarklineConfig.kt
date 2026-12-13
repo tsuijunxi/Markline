@@ -43,7 +43,20 @@ object MarklineConfig {
             strikeThroughColor = color("strikeThroughColor"),
             underlineBorderWidth = number("underlineBorderWidth"),
             underlineBottomPaddingFactor = number("underlineBottomPaddingFactor"),
-            underlineColor = color("underlineColor")
+            underlineColor = color("underlineColor"),
+            codePlainColor = color("codePlainColor"),
+            codeKeywordColor = color("codeKeywordColor"),
+            codeStringColor = color("codeStringColor"),
+            codeCommentColor = color("codeCommentColor"),
+            codeNumberColor = color("codeNumberColor"),
+            codeOperatorColor = color("codeOperatorColor"),
+            codeTypeColor = color("codeTypeColor"),
+            codeFunctionColor = color("codeFunctionColor"),
+            codePropertyColor = color("codePropertyColor"),
+            codePreprocessorColor = color("codePreprocessorColor"),
+            codeLineNumberColor = color("codeLineNumberColor"),
+            tableBackgroundColor = color("tableBackgroundColor"),
+            tableHeaderBackgroundColor = color("tableHeaderBackgroundColor")
         )
     }
 
@@ -226,6 +239,21 @@ data class MarklineStyle(
     @JvmField val underlineColor: Int = 0xff000000.toInt(),
     @JvmField val showsCodeBlockLanguage: Boolean = false,
     @JvmField val showsCodeBlockCopyButton: Boolean = false,
-    @JvmField val wrapsCodeBlockLines: Boolean = false
+    @JvmField val wrapsCodeBlockLines: Boolean = false,
+    /** Host-supplied code colors; defaults preserve the existing syntax palette. */
+    @JvmField val codePlainColor: Int = 0xff111827.toInt(),
+    @JvmField val codeKeywordColor: Int = 0xff7c3aed.toInt(),
+    @JvmField val codeStringColor: Int = 0xff0f766e.toInt(),
+    @JvmField val codeCommentColor: Int = 0xff6b7280.toInt(),
+    @JvmField val codeNumberColor: Int = 0xffb45309.toInt(),
+    @JvmField val codeOperatorColor: Int = 0xff374151.toInt(),
+    @JvmField val codeTypeColor: Int = 0xff0369a1.toInt(),
+    @JvmField val codeFunctionColor: Int = 0xff9f1239.toInt(),
+    @JvmField val codePropertyColor: Int = 0xff1d4ed8.toInt(),
+    @JvmField val codePreprocessorColor: Int = 0xffa21caf.toInt(),
+    @JvmField val codeLineNumberColor: Int = 0xff8b949e.toInt(),
+    /** Table fills as packed ARGB. Table text inherits the document foreground. */
+    @JvmField val tableBackgroundColor: Int = 0xffffffff.toInt(),
+    @JvmField val tableHeaderBackgroundColor: Int = 0xfff3f4f6.toInt()
 )
 

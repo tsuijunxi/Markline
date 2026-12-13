@@ -89,8 +89,13 @@ AndroidGlyphPathPaintResult AndroidGlyphPathBackend::paint(const GlyphRunPaintRe
     AndroidGlyphPathPaintResult result;
     const GlyphRunPaintContract& contract = *paintRequest.run;
     for (const GlyphPaintSpan& glyph : contract.glyphs) {
+#if defined(DEBUG) && DEBUG
         bool cacheHit = false;
-        AndroidGlyphOutline outline = cache.resolve(paintRequest.stableFontId, paintRequest.fontGeneration, glyph.glyphId, provider, &cacheHit);
+        bool* cacheHitResult = &cacheHit;
+#else
+        bool* cacheHitResult = nullptr;
+#endif
+        AndroidGlyphOutline outline = cache.resolve(paintRequest.stableFontId, paintRequest.fontGeneration, glyph.glyphId, provider, cacheHitResult);
         if (!outline.ready()) {
             switch (outline.status) {
                 case AndroidGlyphOutlineStatus::FontUnavailable:
@@ -123,8 +128,10 @@ AndroidGlyphPathPaintResult AndroidGlyphPathBackend::paint(const GlyphRunPaintRe
         if (sinkStatus == AndroidGlyphPathSinkStatus::InvocationFailed) {
             return failure(AndroidGlyphPathPaintStatus::InvocationFailed);
         }
+#if defined(DEBUG) && DEBUG
         ++result.glyphCount;
         if (cacheHit) ++result.cacheHits;
+#endif
     }
     result.status = AndroidGlyphPathPaintStatus::Drawn;
     return result;

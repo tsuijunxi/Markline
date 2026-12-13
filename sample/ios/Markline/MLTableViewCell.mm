@@ -9,8 +9,6 @@
 #import "MLTableViewCell.h"
 #import <Markline/Markline.h>
 
-#define random(r, g, b, a) [UIColor colorWithRed:(r)/255.0 green:(g)/255.0 blue:(b)/255.0 alpha:(a)/255.0]
-#define randomColor random(arc4random_uniform(256), arc4random_uniform(256), arc4random_uniform(256), arc4random_uniform(256))
 
 @implementation MLTableViewCellModel
 - (MarklineParam *)param {
@@ -40,7 +38,6 @@
         param.fontName = @"PingFangSC";
         param.content = self.rawString;
         param.maxWidth = [UIScreen mainScreen].bounds.size.width - 32.f;
-//        param.backgroundColor = randomColor;
         param.lineSpace = 0.35;
         param.align = MarklineAlignNatural;
         param.generatefunc = func;

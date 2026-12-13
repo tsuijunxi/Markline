@@ -69,8 +69,7 @@ BlockViewport BlockViewport::build(double contentWidth, double contentHeight, do
     result.overflowY = overflowY;
     result.horizontalOverflow = result.contentRect.width > result.viewportRect.width;
     result.verticalOverflow = result.contentRect.height > result.viewportRect.height;
-    result.maxOffset = {maximumOffset(result.contentRect.width, result.viewportRect.width, overflowX),
-        maximumOffset(result.contentRect.height, result.viewportRect.height, overflowY)};
+    result.maxOffset = {maximumOffset(result.contentRect.width, result.viewportRect.width, overflowX), maximumOffset(result.contentRect.height, result.viewportRect.height, overflowY)};
     result.setOffset(scrollX, scrollY);
     return result;
 }

@@ -285,6 +285,7 @@ struct MD_CTX_tag {
     /* Contextual info for line analysis. */
     SZ code_fence_length;   /* For checking closing fence length. */
     int html_block_type;    /* For checking closing raw HTML condition. */
+    OFF custom_block_end;
     int last_line_has_list_loosening_effect;
     int consecutive_blank_lines;
 };
@@ -5636,6 +5637,7 @@ md_process_leaf_block(MD_CTX* ctx, MD_BLOCK* block)
         MD_BLOCK_TABLE_DETAIL table;
         MD_BLOCK_LATEXMATH_DETAIL math;
         MD_BLOCK_BLANK_DETAIL blank;
+        MD_BLOCK_HTML_DETAIL html;
     } det;
     MD_ATTRIBUTE_BUILD info_build = { 0 };
     MD_ATTRIBUTE_BUILD lang_build = { 0 };
@@ -5688,6 +5690,14 @@ md_process_leaf_block(MD_CTX* ctx, MD_BLOCK* block)
                 MD_CHECK(md_setup_fenced_code_detail(ctx, block, &det.code, &info_build, &lang_build));
             }
             break;
+
+        case MD_BLOCK_HTML: {
+            const MD_VERBATIMLINE* lines = (const MD_VERBATIMLINE*)(block + 1);
+            det.html.source_beg = lines[0].beg;
+            det.html.source_end = lines[block->n_lines-1].end;
+            det.html.custom = block->data == 8;
+            break;
+        }
 
         case MD_BLOCK_LATEXMATH: {
             const MD_VERBATIMLINE* lines = (const MD_VERBATIMLINE*)(block + 1);
@@ -6525,6 +6535,10 @@ static int
 md_is_html_block_end_condition(MD_CTX* ctx, OFF beg, OFF* p_end)
 {
     switch(ctx->html_block_type) {
+        case 8:
+            *p_end = beg;
+            while(*p_end < ctx->size && !ISNEWLINE(*p_end)) (*p_end)++;
+            return *p_end >= ctx->custom_block_end ? 8 : false;
         case 1:
         {
             OFF off = beg;
@@ -6889,6 +6903,8 @@ md_analyze_line(MD_CTX* ctx, OFF beg, OFF* p_end,
     line->indent = md_line_indentation(ctx, total_indent, off, &off);
     total_indent += line->indent;
     line->beg = off;
+    /* A reused line must not retain the custom-HTML marker from an earlier block. */
+    line->data = 0;
     line->enforce_new_block = false;
 
     /* Given the indentation and block quote marks '>', determine how many of
@@ -7186,6 +7202,20 @@ md_analyze_line(MD_CTX* ctx, OFF beg, OFF* p_end,
             line->type = MD_LINE_LATEXMATH;
             line->beg = off;
             break;
+        }
+
+        /* A registered business block owns its bytes, including blank lines. */
+        if(off < ctx->size && CH(off) == _T('<') && ctx->parser.custom_block) {
+            OFF end = ctx->parser.custom_block(off, ctx->userdata);
+            if(end > off && end <= ctx->size) {
+                ctx->custom_block_end = end;
+                ctx->html_block_type = 8;
+                line->data = 8;
+                if(md_is_html_block_end_condition(ctx, off, &off) == 8) ctx->html_block_type = 0;
+                line->enforce_new_block = true;
+                line->type = MD_LINE_HTML;
+                break;
+            }
         }
 
         /* Check for start of raw HTML block. */

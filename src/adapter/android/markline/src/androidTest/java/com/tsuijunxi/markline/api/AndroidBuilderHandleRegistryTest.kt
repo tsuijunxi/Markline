@@ -8,6 +8,8 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.runtime.DocumentBuildSession
+
 import android.app.Application
 import android.util.TypedValue
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,17 +23,17 @@ class AndroidBuilderHandleRegistryTest {
     @Test
     fun successfulAndRepeatedCloseLeaveNoBuilderHandles() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
-        val before = MarklineDocumentBuilder.activeNativeBuilderHandlesForTesting()
-        val documentsBefore = MarklineDocumentBuilder.activeNativeDocumentHandlesForTesting()
-        val builder = MarklineDocumentBuilder(MarklineParam(
+        MarklineEngine.init(application)
+        val before = DocumentBuildSession.activeNativeBuilderHandlesForTesting()
+        val documentsBefore = DocumentBuildSession.activeNativeDocumentHandlesForTesting()
+        val builder = DocumentBuildSession(MarklineParam(
             "# handle registry", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
             MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         val document = builder.build()
         builder.close()
-        assertEquals(before, MarklineDocumentBuilder.activeNativeBuilderHandlesForTesting())
+        assertEquals(before, DocumentBuildSession.activeNativeBuilderHandlesForTesting())
         document?.close()
         document?.close()
-        assertEquals(documentsBefore, MarklineDocumentBuilder.activeNativeDocumentHandlesForTesting())
+        assertEquals(documentsBefore, DocumentBuildSession.activeNativeDocumentHandlesForTesting())
     }
 }

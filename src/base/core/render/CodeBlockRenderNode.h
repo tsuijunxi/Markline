@@ -40,6 +40,9 @@ public:
     void layout(const LayoutContext& context) override;
 
 private:
+    FrameRenderItem makeLineNumberItem(size_t lineIndex, size_t digits, const LayoutContext& context) const;
+    void updateBlockContainer(const LayoutContext& context, double viewportWidth, double gutterWidth, double headerHeight);
+
     std::string language_;
     std::string codeText_;
 };

@@ -46,6 +46,21 @@ std::shared_ptr<const md::RenderTree> build(md::MarkdownParser& parser) {
 }
 
 void testLinkedImages() {
+    // Preserve the complete action contract when deriving actions without storage.
+    const unsigned actionMasks[] = {0, 0, 8, 0, 8, 3, 18, 4, 8, 0, 0, 16, 16, 0, 0, 8};
+    for (int role = 0; role < 16; ++role) {
+        md::AccessibilityNode node;
+        node.role = static_cast<md::AccessibilityRole>(role);
+        for (bool interactive : {false, true}) {
+            node.interactive = interactive;
+            const unsigned mask = role == 14 && interactive ? 1 : actionMasks[role];
+            for (int action = 0; action < 5; ++action) {
+                require(node.supportsAction(static_cast<md::AccessibilityAction>(action)) == ((mask & (1u << action)) != 0),
+                    "accessibility role/action contract changed");
+            }
+            require(!node.supportsAction(static_cast<md::AccessibilityAction>(99)), "unknown accessibility action accepted");
+        }
+    }
     const std::string href = "https://example.org/exhibition/record";
     const std::string src = "images/fixture.png";
     struct Case { std::string source; std::string target; size_t images; };
@@ -105,8 +120,19 @@ void testLinkedImages() {
             require(selection.findText("[图片]").empty() && selection.findText("Fixture image").empty(),
                 "image copy placeholder or alt leaked into text search");
             const auto command = md::RenderCommandFactory::commandFor(frame);
-            require(command.payload.hasResourceSizing, "missing resource sizing payload");
-            const auto& request = command.payload.resourceSizing;
+            require(static_cast<bool>(command.payload.resourceSizing), "missing resource sizing payload");
+            // Published plan copies retain one immutable sizing request, independent
+            // of later source-frame edits and other plan copies.
+            auto copied = command;
+            require(copied.payload.resourceSizing == command.payload.resourceSizing, "plan copy duplicated resource sizing");
+            auto changedFrame = frame;
+            changedFrame.imageResourceId = "images/replacement.png";
+            const auto changed = md::RenderCommandFactory::commandFor(changedFrame);
+            require(changed.payload.resourceSizing->resourceId == "images/replacement.png", "replacement lost resource identity");
+            require(copied.payload.resourceSizing->resourceId == frame.imageResourceId, "source mutation changed published resource");
+            copied.payload.resourceSizing.reset();
+            require(command.payload.hasResourcePayload(), "releasing plan copy invalidated retained resource");
+            const auto& request = *command.payload.resourceSizing;
             require(request.kind == md::ResourceSizingKind::Image && request.resourceId == frame.imageResourceId && request.url == frame.imageResourceId,
                 "resource sizing used activation href");
         }
@@ -142,5 +168,10 @@ void testLinkedImages() {
         }
         require(text == "Fixture image", "blocked image alt fallback changed");
     }
+    md::FrameRenderItem text;
+    text.type = md::FrameTypeText;
+    text.text = "plain text";
+    const auto plain = md::RenderCommandFactory::commandFor(text);
+    require(!plain.payload.resourceSizing && !plain.payload.hasResourcePayload(), "text retained image sizing data");
     std::cout << "linked image: 7 parser/layout/hitTest/accessibility/resource cases and 2 blocked-source fallbacks passed\n";
 }

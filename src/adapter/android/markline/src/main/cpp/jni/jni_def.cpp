@@ -7,6 +7,7 @@
 //
 
 #include "jni_def.h"
+#include "CodeSyntaxColors.h"
 #include "jni_log.h"
 
 namespace md {
@@ -155,6 +156,8 @@ bool JNIRuntime::loadBindings(JNIEnv* env, JNIBindings& bindings) {
         if (!bindings.style.type) return false;
         bindings.style.tableBorderWidth = env->GetFieldID(bindings.style.type, "tableBorderWidth", "D");
         bindings.style.tableBorderColor = env->GetFieldID(bindings.style.type, "tableBorderColor", "I");
+        bindings.style.tableHeaderBackgroundColor = env->GetFieldID(bindings.style.type, "tableHeaderBackgroundColor", "I");
+        bindings.style.tableBackgroundColor = env->GetFieldID(bindings.style.type, "tableBackgroundColor", "I");
         bindings.style.tableCellInsets = env->GetFieldID(bindings.style.type, "tableCellInsets", "Lcom/tsuijunxi/markline/api/MarklineInsets;");
         bindings.style.quoteLeftRuleWidth = env->GetFieldID(bindings.style.type, "quoteLeftRuleWidth", "D");
         bindings.style.quoteLeftRuleBackgroundColor = env->GetFieldID(bindings.style.type, "quoteLeftRuleBackgroundColor", "I");
@@ -167,6 +170,10 @@ bool JNIRuntime::loadBindings(JNIEnv* env, JNIBindings& bindings) {
         bindings.style.showsCodeBlockLanguage = env->GetFieldID(bindings.style.type, "showsCodeBlockLanguage", "Z");
         bindings.style.showsCodeBlockCopyButton = env->GetFieldID(bindings.style.type, "showsCodeBlockCopyButton", "Z");
         bindings.style.wrapsCodeBlockLines = env->GetFieldID(bindings.style.type, "wrapsCodeBlockLines", "Z");
+#define ML_BIND_CODE_COLOR(kind, field, rgba) bindings.style.field = env->GetFieldID(bindings.style.type, #field, "I");
+    MARKLINE_CODE_COLOR_FIELDS(ML_BIND_CODE_COLOR)
+#undef ML_BIND_CODE_COLOR
+        bindings.style.codeLineNumberColor = env->GetFieldID(bindings.style.type, "codeLineNumberColor", "I");
         bindings.style.listLeftPadding = env->GetFieldID(bindings.style.type, "listLeftPadding", "D");
         bindings.style.strikeThroughBorderWidth = env->GetFieldID(bindings.style.type, "strikeThroughBorderWidth", "D");
         bindings.style.strikeThroughColor = env->GetFieldID(bindings.style.type, "strikeThroughColor", "I");
@@ -194,6 +201,8 @@ bool JNIRuntime::initialize(JavaVM* vm) {
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     (void)reserved;
-    LOGI("Load jni, initialize java methods...");
+#if defined(DEBUG) && DEBUG
+    __android_log_print(ANDROID_LOG_INFO, md::jni::logTag, "Load jni, initialize java methods...");
+#endif
     return md::JNIRuntime::initialize(vm) ? JNI_VERSION_1_6 : JNI_ERR;
 }

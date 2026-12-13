@@ -25,11 +25,14 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.appcompat.content.res.AppCompatResources
+import com.dd.plist.NSArray
+import com.dd.plist.PropertyListParser
 import com.tsuijunxi.markline.api.MLSize
 import com.tsuijunxi.markline.api.MarklineDocument
 import com.tsuijunxi.markline.api.MarklineEngine
 import com.tsuijunxi.markline.api.MarklineParam
 import com.tsuijunxi.markline.api.MarklineView
+import com.tsuijunxi.markline.api.TexAlignment
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
@@ -110,9 +113,17 @@ class MarklineSearchActivity : ComponentActivity() {
         marklineView.post {
             if (destroyed) return@post
             val width = marklineView.width / resources.displayMetrics.density
-            val param = MarklineParam(source(), MLSize(width, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_SP))
+            val theme = sampleTheme()
             worker.execute {
-                val built = MarklineEngine.buildDocument(param)
+                // Read the current page's source on the worker, avoiding a large Intent payload.
+                val built = runCatching {
+                    val param = MarklineParam(source(), MLSize(width, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_SP),
+                        fontName = "sans", foregroundColor = theme.foreground, backgroundColor = theme.surface,
+                        layoutStyle = theme.style(), alignment = TexAlignment.NATURAL,
+                        enableSemanticContentRightToLeft = false,
+                        customViews = mapOf("markline-input" to inputCustomView()))
+                    MarklineEngine.buildDocument(param)
+                }.getOrNull()
                 handler.post {
                     if (destroyed) {
                         built?.close()
@@ -120,7 +131,7 @@ class MarklineSearchActivity : ComponentActivity() {
                         status.text = "构建失败"
                     } else {
                         document = built
-                        marklineView.bindMarklineDocument(built)
+                        check(marklineView.adoptDocument(built))
                         scheduleSearch()
                     }
                 }
@@ -176,33 +187,14 @@ class MarklineSearchActivity : ComponentActivity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun source(): String = """
-        # Markline 文档
+    private fun source(): String = intent.getStringExtra(EXTRA_CONTENT)
+        ?: assets.open(requireNotNull(intent.getStringExtra(EXTRA_PLIST))).use { stream ->
+            val samples = PropertyListParser.parse(stream) as NSArray
+            samples.array.joinToString("\n\n") { it.toJavaObject(String::class.java) }
+        }
 
-        共享排版内核负责字形、换行与基线，平台负责画布和原生控件。
-
-        阅读 **排版原理** 与 [Guide](https://example.com/source-only "metadata-only")。
-
-        Guide 记录构建参数、布局结果和文档生命周期。
-
-        ## 多语言
-
-        Straße 与 STRASSE；组合重音 é；中文和 العربية 123。
-
-        ## 阶段
-
-        | 内容 | 参考 |
-        | --- | --- |
-        | 字体与换行 | Guide |
-        | 片段与索引 | 排版结果 |
-
-        ## 代码
-
-        ```kotlin
-        val title = "Guide"
-        val paragraph = "排版"
-        ```
-
-        文档发布后，绘制和交互使用同一版排版结果。
-    """.trimIndent()
+    companion object {
+        const val EXTRA_CONTENT = "search_content"
+        const val EXTRA_PLIST = "search_plist"
+    }
 }

@@ -18,6 +18,9 @@ std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFace(
 std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFaceFromData(
     std::shared_ptr<const FontData> data, unsigned int faceIndex, bool applyFontTracking = true);
 
+// Read-only nominal lookup. The face owns one lazily initialized immutable font.
+bool harfBuzzFaceCoversCodePoint(const std::shared_ptr<const HarfBuzzFace>& face, int32_t codePoint);
+
 struct HarfBuzzShapeOptions {
     int fontSize = 10;
     TextDirection direction = TextDirection::LeftToRight;

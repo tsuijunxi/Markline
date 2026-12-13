@@ -18,7 +18,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tsuijunxi.markline.api.MLSize
 import com.tsuijunxi.markline.api.MarklineEngine
-import com.tsuijunxi.markline.api.MarklineInitializer
 import com.tsuijunxi.markline.api.MarklineParam
 import com.tsuijunxi.markline.native_.utils.screenDensity
 import org.junit.Assert.assertEquals
@@ -34,14 +33,14 @@ class AndroidTextAppearanceTest {
     private fun render(source: String, size: Float): PaintedText {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext.applicationContext as Application
-        MarklineInitializer.init(context)
+        MarklineEngine.init(context)
         val param = MarklineParam(source, MLSize(500f, TypedValue.COMPLEX_UNIT_DIP), MLSize(size, TypedValue.COMPLEX_UNIT_DIP), fontName = "sans")
         return requireNotNull(MarklineEngine.buildDocument(param)).use { document ->
             val bitmap = Bitmap.createBitmap((500 * screenDensity).toInt(), (100 * screenDensity).toInt(), Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap).apply { scale(screenDensity, screenDensity) }
             val graphics = Graphics2D(context, canvas)
             try {
-                instrumentation.runOnMainSync { assertTrue(document.paintDocument(graphics, 0, 0)) }
+                instrumentation.runOnMainSync { assertTrue(document.paintFullPlan(graphics, 0, 0)) }
                 val bounds = Rect()
                 val pixels = IntArray(bitmap.width * bitmap.height)
                 bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
@@ -83,7 +82,7 @@ class AndroidTextAppearanceTest {
 
     @Test fun codeBlocksUseEqualAdvancesForNarrowAndWideLatinLetters() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(context)
+        MarklineEngine.init(context)
         fun codeWidth(letter: String): Double {
             val source = "```text\n${letter.repeat(160)}\n```"
             val param = MarklineParam(source, MLSize(500f, TypedValue.COMPLEX_UNIT_DIP), MLSize(24f, TypedValue.COMPLEX_UNIT_DIP), fontName = "sans")

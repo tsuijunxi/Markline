@@ -14,7 +14,7 @@
 #include "RenderDocumentBuilder.h"
 #include "ImageSyntaxNode_iOS.h"
 #include "CustomSyntaxNode_iOS.h"
-#include "MLValueBridge.h"
+#include "ValueBridge.h"
 #include "RenderDocument.h"
 #include "ParagraphLayoutRuntime.h"
 #include "PlatformFontProvider_iOS.h"
@@ -160,11 +160,18 @@ public:
             if (name == "img") {
                 return std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, buildParam);
             }
-            NSDictionary *nativeAttributes = md::MLValueBridge::dictionary(attributes);
+            NSDictionary *nativeAttributes = md::ValueBridge::dictionary(attributes);
             CustomViewParam *custom = generate(MarklineParamBridge::string(name), nativeAttributes);
-            if (!custom || !custom.renderFunc || (!custom.layoutFunc && !custom.measureFunc)) return nullptr;
+            if (!custom || !custom.renderFunc || (![custom isKindOfClass:CustomContainerParam.class] && !custom.layoutFunc && !custom.measureFunc)) return nullptr;
             md::CustomLayoutRender render{[custom.renderFunc copy], [custom.layoutFunc copy], [custom.measureFunc copy]};
             std::shared_ptr<md::CustomSyntaxNode_iOS> node = std::make_shared<md::CustomSyntaxNode_iOS>(name, attributes);
+            if ([custom isKindOfClass:CustomContainerParam.class]) {
+                CustomContainerParam *container = (CustomContainerParam *)custom;
+                render.container = true;
+                render.contentBlock = container.content;
+                render.containerLayout = container.containerLayout;
+                render.containerRender = container.containerRender;
+            }
             node->mLayoutRender = render;
             return node;
         };

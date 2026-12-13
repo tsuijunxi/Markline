@@ -10,6 +10,7 @@
 #define MARKLINE_JNI_DEF_H
 
 #include <jni.h>
+#include "CodeSyntaxColors.h"
 
 namespace md {
 
@@ -67,6 +68,8 @@ struct JNIStyleBindings final {
     jclass type = nullptr;
     jfieldID tableBorderWidth = nullptr;
     jfieldID tableBorderColor = nullptr;
+    jfieldID tableHeaderBackgroundColor = nullptr;
+    jfieldID tableBackgroundColor = nullptr;
     jfieldID tableCellInsets = nullptr;
     jfieldID quoteLeftRuleWidth = nullptr;
     jfieldID quoteLeftRuleBackgroundColor = nullptr;
@@ -79,6 +82,10 @@ struct JNIStyleBindings final {
     jfieldID showsCodeBlockLanguage = nullptr;
     jfieldID showsCodeBlockCopyButton = nullptr;
     jfieldID wrapsCodeBlockLines = nullptr;
+#define ML_CODE_COLOR_BINDING(kind, field, rgba) jfieldID field = nullptr;
+    MARKLINE_CODE_COLOR_FIELDS(ML_CODE_COLOR_BINDING)
+#undef ML_CODE_COLOR_BINDING
+    jfieldID codeLineNumberColor = nullptr;
     jfieldID listLeftPadding = nullptr;
     jfieldID strikeThroughBorderWidth = nullptr;
     jfieldID strikeThroughColor = nullptr;

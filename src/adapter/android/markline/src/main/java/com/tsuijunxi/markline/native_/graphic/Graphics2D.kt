@@ -33,6 +33,7 @@ import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.native_.utils.IView
+import com.tsuijunxi.markline.native_.plugin.DeferredCustomView
 import com.tsuijunxi.markline.native_.plugin.CustomImageView
 import com.tsuijunxi.markline.native_.utils.RetryImageLayout
 import com.tsuijunxi.markline.native_.utils.screenDensity
@@ -85,20 +86,33 @@ class Graphics2D @JvmOverloads constructor(
         updateVisibleBounds()
         true
     }
+    private val windowFocusListener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+        // Retained HWUI resources belong to the window lifecycle, not the document revision.
+        if (hasFocus) {
+            releaseCommittedTextBitmap()
+            rootView?.get()?.invalidate()
+        }
+    }
     private val attachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: View) {
             view.viewTreeObserver.addOnScrollChangedListener(scrollListener)
             view.viewTreeObserver.addOnPreDrawListener(preDrawListener)
+            view.viewTreeObserver.addOnWindowFocusChangeListener(windowFocusListener)
             view.invalidate()
         }
         override fun onViewDetachedFromWindow(view: View) {
             if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnScrollChangedListener(scrollListener)
             if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
+            if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnWindowFocusChangeListener(windowFocusListener)
         }
     }
     private var retainedGlyphFontResolver: AndroidRetainedGlyphCanvasBackend.FontResolver? = AndroidFontCatalogHost.fontResolver()
     private var rootView: WeakReference<FrameLayout>? = null
     private val mountedViews = linkedSetOf<View>()
+    private val customViewOwners = linkedMapOf<View, DeferredCustomView>()
+
+    internal fun ownsMountedCustomView(view: View): Boolean = view in customViewOwners
+
     private val pendingViews = linkedSetOf<View>()
     private data class ViewMount(val owner: IView, val view: View, val width: Int, val height: Int, val x: Float, val y: Float)
     private data class ViewState(val x: Float, val y: Float, val visibility: Int)
@@ -120,9 +134,11 @@ class Graphics2D @JvmOverloads constructor(
                 previous.removeOnAttachStateChangeListener(attachListener)
                 if (previous.viewTreeObserver.isAlive) previous.viewTreeObserver.removeOnScrollChangedListener(scrollListener)
                 if (previous.viewTreeObserver.isAlive) previous.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
+                if (previous.viewTreeObserver.isAlive) previous.viewTreeObserver.removeOnWindowFocusChangeListener(windowFocusListener)
             }
             mountedViews.forEach { RetryImageLayout.cancelRequestsIn(it); it.parent?.let { parent -> (parent as? ViewGroup)?.removeView(it) } }
             mountedViews.clear()
+            customViewOwners.clear()
             pendingViews.clear()
             pendingViewMounts.clear()
             mountedViewStates.clear()
@@ -130,6 +146,7 @@ class Graphics2D @JvmOverloads constructor(
             rootView.addOnAttachStateChangeListener(attachListener)
             if (rootView.isAttachedToWindow) rootView.viewTreeObserver.addOnScrollChangedListener(scrollListener)
             if (rootView.isAttachedToWindow) rootView.viewTreeObserver.addOnPreDrawListener(preDrawListener)
+            if (rootView.isAttachedToWindow) rootView.viewTreeObserver.addOnWindowFocusChangeListener(windowFocusListener)
         }
         this.rootView = WeakReference(rootView)
     }
@@ -482,12 +499,22 @@ class Graphics2D @JvmOverloads constructor(
         val reusableImage = if (platformView is CustomImageView) mountedViews.filterIsInstance<RetryImageLayout>().firstOrNull {
             it.parent === host && it !in pendingViews && platformView.matches(it)
         } else null
-        val nativeView = reusableImage ?: platformView.getAndroidView(context)
+        val reusableCustom = if (platformView is DeferredCustomView) customViewOwners.entries.firstOrNull {
+            it.key.parent === host && it.key !in pendingViews && platformView.matches(it.value)
+        }?.key else null
+        if (reusableCustom != null) (platformView as DeferredCustomView).positionAndroidView(reusableCustom)
+        val nativeView = reusableImage ?: reusableCustom ?: platformView.getAndroidView(context)
         if (reusableImage != null) (platformView as CustomImageView).positionAndroidView(reusableImage)
         val width = max(1, ceil((layoutWidth ?: platformView.getViewWidth()) * screenDensity).toInt())
         val height = max(1, ceil((layoutHeight ?: (max(0.0, platformView.getViewHeight()) + max(0.0, platformView.getViewDepth()))) * screenDensity).toInt())
         pendingViews.add(nativeView)
         pendingViewMounts[nativeView] = ViewMount(platformView, nativeView, width, height, nativeView.translationX, nativeView.translationY)
+    }
+
+    /** Release native attachments and their callback owners when the host is recycled. */
+    internal fun clearMountedViews() {
+        beginViewMountTransaction()
+        finishViewMountTransaction(true)
     }
 
     fun beginViewMountTransaction() {
@@ -531,6 +558,10 @@ class Graphics2D @JvmOverloads constructor(
             mount.owner.paintAndroidView(this)
             view.visibility = View.VISIBLE
             host.bringChildToFront(view)
+        }
+        customViewOwners.keys.retainAll(pendingViews)
+        pendingViewMounts.values.forEach { mount ->
+            (mount.owner as? DeferredCustomView)?.let { customViewOwners[mount.view] = it }
         }
         mountedViews.clear()
         mountedViews.addAll(pendingViews)

@@ -6,7 +6,10 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-package com.tsuijunxi.markline.api
+package com.tsuijunxi.markline.native_.view
+
+import com.tsuijunxi.markline.api.MarklineSelectionRect
+import com.tsuijunxi.markline.api.MarklineSelectionSnapshot
 
 import android.content.Context
 import android.graphics.Canvas

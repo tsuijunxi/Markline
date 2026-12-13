@@ -8,6 +8,17 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.runtime.MarklineDroppableTask
+import com.tsuijunxi.markline.native_.runtime.MarklineLatestOnlyExecutor
+import com.tsuijunxi.markline.native_.runtime.MarklineRelayoutAction
+import com.tsuijunxi.markline.native_.runtime.MarklineRelayoutCoordinator
+import com.tsuijunxi.markline.native_.runtime.MarklineRelayoutState
+import com.tsuijunxi.markline.native_.runtime.MarklineRelayoutTelemetry
+import com.tsuijunxi.markline.native_.view.BlockContainerView
+import com.tsuijunxi.markline.native_.view.MarklineAccessibilityHelper
+import com.tsuijunxi.markline.native_.view.MarklineSelectionHandle
+import com.tsuijunxi.markline.native_.view.MarklineSelectionOverlay
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -229,7 +240,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
     }
 
     /** Returns relayout scheduling/adoption counters for diagnostics. */
-    fun getRelayoutTelemetry(): MarklineRelayoutTelemetry = relayoutCoordinator.snapshot()
+    internal fun getRelayoutTelemetry(): MarklineRelayoutTelemetry = relayoutCoordinator.snapshot()
     internal var willRebuildHandler: (() -> Unit)? = null
     internal var documentBoundHandler: ((MarklineDocument) -> Unit)? = null
 
@@ -238,12 +249,23 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         invalidate(0, (top * screenDensity).toInt(), width, kotlin.math.ceil(bottom * screenDensity).toInt())
     }
 
-    /** Binds a host-owned document. The caller remains responsible for closing it. */
-    fun bindMarklineDocument(document: MarklineDocument) {
-        bindMarklineDocument(document, false)
+    /** Internal child host; the containing SDK view retains and closes the document. */
+    internal fun mountDocument(document: MarklineDocument) {
+        mountDocument(document, false)
     }
 
-    private fun bindMarklineDocument(document: MarklineDocument, takeOwnership: Boolean) {
+    /**
+     * Takes ownership on main; replacement or release closes the accepted document.
+     * Returns false without taking ownership on a worker thread or for a closed document.
+     * Do not close or transfer a document while this view owns it.
+     */
+    fun adoptDocument(document: MarklineDocument): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() || document.getWidth() <= 0) return false
+        mountDocument(document, true)
+        return true
+    }
+
+    private fun mountDocument(document: MarklineDocument, takeOwnership: Boolean) {
         clearSearchHighlights()
         pendingAppearance = null
         if (relayoutExecutor.isShutdown()) {
@@ -253,7 +275,8 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         cancelSelection()
         val previousOwned = internallyOwnedDocument
         if (previousOwned !== document) previousOwned?.close()
-        internallyOwnedDocument = if (takeOwnership) document else null
+        // Rebinding the same publication must not silently relinquish ownership.
+        internallyOwnedDocument = if (takeOwnership || previousOwned === document) document else null
         interactionGeneration += 1
         touchStartGeneration = null
         blockContainers.forEach { (identifier, host) ->
@@ -262,11 +285,11 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         val reusableHosts = document.getBlockContainers().mapNotNull { spec ->
             blockContainers[spec.identifier]?.takeIf { it.canRebind(spec, document) }
         }.toSet()
-        // Keep native images and compatible block containers attached until paint reconciles them.
+        // Keep retained native attachments and compatible block containers until paint reconciles them.
         for (index in childCount - 1 downTo 0) {
             val child = getChildAt(index)
             if (child is RetryImageLayout && document.usesResource(child.sourceUrl)) continue
-            if (child in reusableHosts) continue
+            if (child in reusableHosts || g2.ownsMountedCustomView(child)) continue
             RetryImageLayout.cancelRequestsIn(child)
             removeViewInLayout(child)
         }
@@ -287,15 +310,14 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
     fun applyStreamUpdate(update: MarklineStreamUpdate): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper() || !update.published) return false
         val nextDocument = update.document ?: return false
-        bindMarklineDocument(nextDocument, true)
-        return true
+        return adoptDocument(nextDocument)
     }
 
     /**
      * Binds the document only after its complete document identity batch is accepted.
      * A stale generation leaves the current document and interaction generation untouched.
      */
-    fun bindMarklineDocumentWithDocumentAccessibility(
+    internal fun mountDocumentWithDocumentAccessibility(
         document: MarklineDocument,
         generation: Long,
         nodes: List<MarklineAccessibilityNode>,
@@ -305,7 +327,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
             completion?.invoke(MarklineAccessibilityPublicationReceipt(generation, 0, false, false))
             return false
         }
-        bindMarklineDocument(document)
+        mountDocument(document)
         val receipt = MarklineAccessibilityPublicationReceipt(generation, nodes.size, true, false)
         val posted = post {
             completion?.invoke(receipt.copy(current = this.document === document))
@@ -502,12 +524,14 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private fun requestRelayout(logicalWidth: Double, force: Boolean = false) {
         val source = document ?: return
         if (!logicalWidth.isFinite() || logicalWidth <= 0 || (!force && pendingAppearance == null && abs(source.param.logicalMaxWidth() - logicalWidth) <= 0.5)) return
-        val nextParam = (pendingAppearance ?: source.param).withMaxWidth(MLSize(logicalWidth.toFloat(), TypedValue.COMPLEX_UNIT_DIP))
-        rebuild(nextParam, pendingAppearance != null)
+        rebuild(pendingAppearance ?: source.param, pendingAppearance != null, logicalWidth)
     }
 
     /** Rebuilds this view's content at its current width; param supplies typography and colors.
      * Completion runs once on the main thread. The view owns accepted documents, including handler results.
+     * The host supplies resolved colors; the SDK does not observe system theme changes.
+     * Replace active streams using the new parameters and accumulated source before applying further updates.
+     * Nonempty customViews replaces attachment factories; an empty map preserves the current factories.
      * A failed, dropped or superseded request reports false and does not replace the current document.
      */
     fun updateAppearance(param: MarklineParam, completion: ((Boolean) -> Unit)? = null) {
@@ -515,18 +539,20 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         val source = document
         if (source == null) { completion?.invoke(false); return }
         val logicalWidth = if (width > 0) width.toDouble() / screenDensity else source.param.logicalMaxWidth()
-        val nextParam = param.withContent(source.param.content)
-            .withCustomViews(source.param.customViews)
-            .withLayoutStyle(param.layoutStyle ?: source.param.layoutStyle ?: MarklineConfig.snapshot())
-            .withMaxWidth(MLSize(logicalWidth.toFloat(), TypedValue.COMPLEX_UNIT_DIP))
-        pendingAppearance = nextParam
-        rebuild(nextParam, true, completion)
+        rebuild(param, true, logicalWidth, completion)
     }
 
-    private fun rebuild(requestedParam: MarklineParam, appearance: Boolean, completion: ((Boolean) -> Unit)? = null) {
+    private fun rebuild(requestedParam: MarklineParam, appearance: Boolean, requestedWidth: Double, completion: ((Boolean) -> Unit)? = null) {
         willRebuildHandler?.invoke()
-        val source = document ?: return
-        val nextParam = requestedParam.withContent(source.sourceContent()).also { it.presentationSourceEnd = source.presentationSourceEnd() }
+        val source = document ?: run { completion?.invoke(false); return }
+        val nextParam = requestedParam.copyParam(
+            content = source.sourceContent(),
+            maxWidth = MLSize(requestedWidth.toFloat(), TypedValue.COMPLEX_UNIT_DIP),
+            layoutStyle = requestedParam.layoutStyle ?: source.param.layoutStyle ?: MarklineConfig.snapshot(),
+            customViews = if (appearance) requestedParam.customViews.ifEmpty { source.param.customViews } else requestedParam.customViews,
+            sourceEnd = source.presentationSourceEnd()
+        )
+        if (appearance) pendingAppearance = nextParam
         val logicalWidth = nextParam.logicalMaxWidth()
         val interaction = interactionGeneration
         val handler = relayoutHandler
@@ -542,10 +568,10 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
                         (width <= 0 || abs(width.toDouble() / screenDensity - logicalWidth) <= 0.5)
                     val state = relayoutCoordinator.complete(request, contextCurrent, rebuilt != null && rebuilt !== source)
                     val accepted = state == MarklineRelayoutState.ADOPTED && rebuilt != null
-                    if (accepted) bindMarklineDocument(requireNotNull(rebuilt), true)
+                    if (accepted) mountDocument(requireNotNull(rebuilt), true)
                     else {
                         if (rebuilt !== source) rebuilt?.close()
-                        if (relayoutCoordinator.snapshot().generation == request.generation) pendingAppearance = null
+                        if (relayoutCoordinator.isCurrent(request)) pendingAppearance = null
                     }
                     completion?.invoke(accepted)
                 }
@@ -600,7 +626,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
 
     /**
      * Clears the rendered document and releases documents created for stream updates or relayout.
-     * Host-owned documents passed to [bindMarklineDocument] are never closed by this method.
+     * Internal child hosts leave their containing SDK view responsible for closing documents.
      */
     fun release() {
         check(Looper.myLooper() == Looper.getMainLooper()) { "MarklineView.release() must run on the main thread" }
@@ -619,6 +645,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         summaryInfo = MarklineSummary("", 0f, 0, false)
         blockContainers.clear()
         blockContainerOffsets.clear()
+        g2.clearMountedViews()
         removeAllViews()
         g2.releaseCommittedTextBitmap()
         accessibilityHelper.refresh()

@@ -1,6 +1,6 @@
 #include "SyntaxTree.h"
 
-#ifdef MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
 #include "tree_sitter/api.h"
 #include "tree-sitter-c.h"
 #include "tree-sitter-cpp.h"
@@ -17,27 +17,29 @@
 namespace md { namespace adapters {
 
 struct SyntaxTree::Impl {
-#ifdef MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
     SyntaxLanguage language;
     TSParser* parser = nullptr;
     TSTree* tree = nullptr;
     TSQuery* query = nullptr;
     std::string queryText;
     std::string previousCode;
+#if defined(DEBUG) && DEBUG
     size_t count = 0;
+#endif
     bool reused = false;
 #endif
     explicit Impl(SyntaxLanguage value)
-#ifdef MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
         : language(value)
 #endif
     {
-#ifndef MARKLINE_HAS_TREE_SITTER
+#if !defined(MARKLINE_HAS_TREE_SITTER) || !MARKLINE_HAS_TREE_SITTER
         (void)value;
 #endif
     }
     ~Impl() {
-#ifdef MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
         if (query) ts_query_delete(query);
         if (tree) ts_tree_delete(tree);
         if (parser) ts_parser_delete(parser);
@@ -45,7 +47,7 @@ struct SyntaxTree::Impl {
     }
 };
 
-#ifdef MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
 static const TSLanguage* languageFor(SyntaxLanguage language) {
     switch (language) {
         case SyntaxLanguage::JavaScript: return tree_sitter_javascript();
@@ -113,7 +115,7 @@ SyntaxTree::SyntaxTree(SyntaxLanguage language) : impl_(std::make_unique<Impl>(l
 SyntaxTree::~SyntaxTree() = default;
 
 std::vector<CodeBlockSyntaxCapture> SyntaxTree::parse(const std::string& code, const std::string& query) {
-#ifdef MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
     const auto* language = languageFor(impl_->language);
     if (!language) return {};
     if (!impl_->parser) impl_->parser = ts_parser_new();
@@ -121,7 +123,9 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::parse(const std::string& code, c
     if (impl_->tree) { ts_tree_delete(impl_->tree); impl_->tree = nullptr; }
     impl_->tree = ts_parser_parse_string(impl_->parser, nullptr, code.data(), static_cast<uint32_t>(code.size()));
     if (!impl_->tree) return {};
+#if defined(DEBUG) && DEBUG
     ++impl_->count;
+#endif
     impl_->previousCode = code;
     impl_->reused = false;
     return collect(impl_->tree, compiledQuery(impl_->query, impl_->queryText, language, query));
@@ -140,7 +144,7 @@ std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const s
 }
 
 std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, const std::string& query) {
-#ifdef MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
     const auto* language = languageFor(impl_->language);
     if (!language) return {};
     if (!impl_->parser) impl_->parser = ts_parser_new();
@@ -167,7 +171,9 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, 
     if (oldTree && oldTree != impl_->tree) ts_tree_delete(oldTree);
     if (!impl_->tree) return {};
     impl_->previousCode = code;
+#if defined(DEBUG) && DEBUG
     ++impl_->count;
+#endif
     return collect(impl_->tree, compiledQuery(impl_->query, impl_->queryText, language, query));
 #else
     (void)code; (void)query;
@@ -176,7 +182,7 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, 
 }
 
 size_t SyntaxTree::parseCount() const {
-#ifdef MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER && defined(DEBUG) && DEBUG
     return impl_->count;
 #else
     return 0;
@@ -184,7 +190,7 @@ size_t SyntaxTree::parseCount() const {
 }
 
 bool SyntaxTree::reusedPreviousTree() const {
-#ifdef MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
     return impl_->reused;
 #else
     return false;

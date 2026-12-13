@@ -31,13 +31,12 @@ public:
 
     std::vector<CodeBlockSyntaxCapture> update(const std::string& code);
     bool reusedPreviousTree() const { return reusedPreviousTree_; }
-    size_t parseCount() const { return parseCount_; }
+    size_t parseCount() const;
 
 private:
     std::string language_;
     std::unique_ptr<adapters::SyntaxTree> syntaxTree_;
     bool reusedPreviousTree_ = false;
-    size_t parseCount_ = 0;
 };
 
 }

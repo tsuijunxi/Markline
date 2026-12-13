@@ -53,6 +53,17 @@ void defer(StreamPresentationBoundary& boundary, size_t offset, StreamPresentati
     }
 }
 
+// MD4C can emit a trailing empty fence before any body text has a source span.
+// Such a node cannot be safely kept or removed by range-based AST clipping.
+const SyntaxNode* trailingUnmappedFence(const SyntaxNode& node) {
+    if (dynamic_cast<const FenceCodeSyntaxNode*>(&node) && !node.getSourceRange().isValid() &&
+        node.mAttributes.find("fence-char") != node.mAttributes.end()) return &node;
+    for (auto child = node.mChildren.rbegin(); child != node.mChildren.rend(); ++child) {
+        if (*child) return trailingUnmappedFence(**child);
+    }
+    return nullptr;
+}
+
 bool verbatim(SyntaxNode& node) {
     return node.getNodeCode() == NodeCode::Code || dynamic_cast<FenceCodeSyntaxNode*>(&node);
 }
@@ -159,13 +170,20 @@ StreamPresentationBoundary StreamPresentation::analyze(const std::string& source
     const size_t marker = source.find_first_not_of(" \t", tail);
     if (marker != std::string::npos && (source.compare(marker, 3, "```") == 0 || source.compare(marker, 3, "~~~") == 0))
         defer(boundary, tail, StreamPresentationWait::Line);
+    if (const auto* fence = trailingUnmappedFence(*root)) {
+        const auto markerChar = fence->mAttributes.find("fence-char");
+        if (!markerChar->second.empty() && source.find(std::string(3, markerChar->second.front()), tail) != std::string::npos)
+            defer(boundary, tail, StreamPresentationWait::Line);
+    }
     atomicRows(source, *root, boundary);
     pendingInline(source, *root, 0, boundary);
     return boundary;
 }
 
 std::shared_ptr<SyntaxNode> StreamPresentation::prefixRoot(const std::shared_ptr<SyntaxNode>& root, size_t end, const std::shared_ptr<MLBuildParam>& param) {
-    if (!root) return {};
+    if (!root || trailingUnmappedFence(*root)) return {};
+    // The builder reparses the prefix with the same configured parser when the
+    // trailing fence has no range; never publish a clipped AST containing its shell.
     try {
         auto prefix = root->cloneWithBuildParam(param);
         if (!trimPrefix(*prefix, static_cast<int>(end))) return {};

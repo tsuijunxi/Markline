@@ -89,7 +89,7 @@ class MarklineConcurrentBuildTest {
     @Test
     fun independentBackgroundBuildsMatchSerialGeometryAndReleaseTheirHandles() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val workerCount = 6
         val iterations = 12
         val executor = Executors.newFixedThreadPool(workerCount)

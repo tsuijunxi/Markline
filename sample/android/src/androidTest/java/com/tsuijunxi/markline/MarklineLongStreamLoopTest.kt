@@ -34,7 +34,6 @@ import com.tsuijunxi.markline.api.MLSize
 import com.tsuijunxi.markline.api.MarklineAccessibilityRole
 import com.tsuijunxi.markline.api.MarklineDocument
 import com.tsuijunxi.markline.api.MarklineEngine
-import com.tsuijunxi.markline.api.MarklineInitializer
 import com.tsuijunxi.markline.api.MarklineParam
 import com.tsuijunxi.markline.api.MarklinePlaybackView
 import com.tsuijunxi.markline.api.MarklineStream
@@ -877,7 +876,7 @@ class MarklineLongStreamLoopTest {
     }
 
     private fun launch(): Activity {
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as Activity
         onMain { activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         return activity

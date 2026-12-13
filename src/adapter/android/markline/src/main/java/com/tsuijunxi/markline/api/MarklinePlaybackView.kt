@@ -8,6 +8,8 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.runtime.MarklinePlaybackFrame
+
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -114,16 +116,17 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
 
     private fun requireMainThread() = check(Looper.myLooper() == Looper.getMainLooper()) { "Playback operations require the main thread" }
 
-    /** Host retains ownership. Keep document open until it is no longer displayed. */
-    fun bindDocument(document: MarklineDocument) {
-        requireMainThread()
-        if (document.getDocumentGeneration() == 0L) return
+    /** Takes ownership on main; replacement and release close an accepted document.
+     * Rejected documents remain caller-owned. Use retain() to share prepared content. */
+    fun adoptDocument(document: MarklineDocument): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() || document.getDocumentGeneration() == 0L) return false
         stopClock()
-        discardPending()
+        discardPending(document)
         lastRevision = 0
         sourceFinished = true
         completionNotified = false
-        installDocument(document, false)
+        installDocument(document)
+        return true
     }
 
     /** Accepted stream documents transfer ownership to this container, including the latest pending result. */
@@ -137,28 +140,28 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         val append = current?.let { next.isSourceAppendOf(it) } ?: false
         if (replacingContent || !append || current == null) {
             discardPending(next)
-            installDocument(next, true)
+            installDocument(next)
         } else if (isPlaying && playbackEnabled) {
             discardPending(next)
             pending = update
         } else {
             val offset = frame.sourceEnd
             discardPending(next)
-            installDocument(next, true, offset)
+            installDocument(next, offset)
         }
         return true
     }
 
-    private fun installDocument(document: MarklineDocument, owned: Boolean, source: Int = -1) {
+    private fun installDocument(document: MarklineDocument, source: Int = -1) {
         // Resume by source position instead of replaying rows from a newer publication.
         // Preserve completed-prefix spacing until the next revealed row reaches it.
         minimumPlaybackHeight = if (source >= 0 && current != null) min(displayHeight, document.getHeight().toFloat()) else 0f
         val previous = current
         val previousOwned = currentOwned
         current = document
-        currentOwned = owned || (previous === document && previousOwned)
+        currentOwned = true
         contentView.summaryLineLimit = 0
-        contentView.bindMarklineDocument(document)
+        contentView.mountDocument(document)
         if (previous !== document && previousOwned) previous?.close()
         frame = document.playbackFrame(if (playbackEnabled) 0.0 else Double.POSITIVE_INFINITY, source, false)
         updatePresentation()
@@ -179,7 +182,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         if (frame.complete && next != null) {
             val offset = frame.sourceEnd
             pending = null
-            installDocument(next, true, offset)
+            installDocument(next, offset)
         } else updatePresentation()
     }
 
@@ -187,7 +190,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     fun showAll() {
         requireMainThread()
         stopClock()
-        pending?.document?.let { pending = null; installDocument(it, true, Int.MAX_VALUE); return }
+        pending?.document?.let { pending = null; installDocument(it, Int.MAX_VALUE); return }
         frame = current?.playbackFrame(Double.POSITIVE_INFINITY, includeText = false) ?: MarklinePlaybackFrame()
         updatePresentation()
     }
@@ -268,7 +271,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) { super.onVisibilityChanged(changedView, visibility); if (ready) updateClock() }
 
-    /** Stops playback and releases owned stream documents; externally bound documents stay open. */
+    /** Stops playback and closes every adopted or accepted stream document. */
     fun release() {
         requireMainThread()
         stopClock()

@@ -9,7 +9,6 @@
 #include "Graphics2D_Android.h"
 #include "Font_Android.h"
 #include "View_Android.h"
-#include "ColorUtil.h"
 #include "jni_def.h"
 #include "jni_helper.h"
 #include "JniScopedResource.h"

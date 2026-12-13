@@ -74,7 +74,8 @@ std::string shapingFingerprint(md::MarkdownParser& parser, md::FontFallbackRunti
         if (shaped.runs.empty() || !shaped.completeTextCoverage) throw std::runtime_error("shaping did not cover this item's text");
         result << shaped.ready << ',' << shaped.bidiSourceMapReady << ',' << shaped.usedFallbackShaping;
         for (const auto& run : shaped.runs) {
-            result << run.text.size() << ':' << run.text << ',' << run.sourceRange.start << ',' << run.sourceRange.end << ',' << static_cast<int>(run.direction);
+            const auto& text = run.shapingResult().shapedRun.text;
+            result << text.size() << ':' << text << ',' << run.sourceRange.start << ',' << run.sourceRange.end << ',' << static_cast<int>(run.direction);
             result << ',' << run.shapingResult().shapedRun.advanceX << ',' << run.shapingResult().shapedRun.advanceY;
             for (size_t gi = 0; gi < run.shapingResult().shapedRun.glyphs.size(); ++gi) {
                 const auto& glyph = run.shapingResult().shapedRun.glyphs[gi];
@@ -164,7 +165,11 @@ void testParserConcurrency() {
     for (size_t worker = 0; worker < workerCount; ++worker) {
         if (!failures[worker].empty()) throw std::runtime_error("worker " + std::to_string(worker) + ": " + failures[worker]);
     }
+#if defined(DEBUG) && DEBUG
     if (sharedRuntime.stats().shapingHits == 0) throw std::runtime_error("shared shaping cache was not exercised");
+#else
+    if (sharedRuntime.stats().shapingHits != 0) throw std::runtime_error("Release collected shared shaping cache diagnostics");
+#endif
     std::cout << "parallel parser: 8 threads, 800 documents, serial AST/source/identity comparison and error recovery passed\n";
     std::cout << "shared fallback shaping runtime: glyph positions/source mapping match serial baseline; shaping cache hits=" << sharedRuntime.stats().shapingHits << '\n';
 }

@@ -19,7 +19,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.tsuijunxi.markline.api.IImageLoader
 import com.tsuijunxi.markline.api.MLSize
 import com.tsuijunxi.markline.api.MarklineEngine
-import com.tsuijunxi.markline.api.MarklineInitializer
 import com.tsuijunxi.markline.native_.plugin.CustomImageView
 import com.tsuijunxi.markline.native_.utils.RetryImageLayout
 import org.junit.Assert.*
@@ -32,7 +31,7 @@ class MarklineImageLoaderIntegrationTest {
     @Test fun glideLoadsIntoTheMeasuredDetachedRequestReceiver() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        MarklineInitializer.init(context.applicationContext as Application)
+        MarklineEngine.init(context.applicationContext as Application)
         val file = File.createTempFile("markline-image-", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

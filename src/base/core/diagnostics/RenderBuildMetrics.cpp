@@ -7,12 +7,11 @@
 //
 
 #include "RenderSnapshot.h"
-#include "DiagnosticConfig.h"
 
 namespace md {
 
 std::unordered_map<std::string, uint64_t> RenderBuildMetrics::values() const {
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
     return {
         {"paragraphProjectionNanoseconds", paragraphProjectionNanoseconds}, {"headingResolutionNanoseconds", headingResolutionNanoseconds},
         {"nodeCollectionNanoseconds", nodeCollectionNanoseconds}, {"nodeLookupNanoseconds", nodeLookupNanoseconds}, {"interactionRegionNanoseconds", interactionRegionNanoseconds},

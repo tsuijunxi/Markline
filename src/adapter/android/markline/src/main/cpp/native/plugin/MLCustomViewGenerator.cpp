@@ -14,6 +14,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include "AndroidOpaqueHandleRegistry.h"
+#include <stdexcept>
+#include <thread>
 
 namespace md {
 
@@ -89,12 +92,54 @@ ResourceSize MLCustomViewGenerator::measureView(const std::string& name, const s
     return measured.get() ? ResourceSize{measured.get()[0], measured.get()[1], measured.get()[2]} : ResourceSize{};
 }
 
-void MLCustomViewGenerator::registerName(const std::string& name) {
+namespace {
+struct LayoutAccess { CustomContainerLayoutContext context; std::thread::id owner = std::this_thread::get_id(); };
+AndroidOpaqueHandleRegistry<LayoutAccess, AndroidOpaqueHandleDomain::ContainerLayout> layoutHandles;
+}
+
+bool MLCustomViewGenerator::isContainer(const std::string& name) const {
+    std::lock_guard<std::mutex> lock(namesMutex_);
+    return containers_.count(name) != 0;
+}
+
+CustomMarkdownContent MLCustomViewGenerator::containerContent(const std::string& name, const std::map<std::string, std::string>& attrs, const std::string& body) const {
+    auto* env = JNIRuntime::environment();
+    JniScopedLocalRef<jclass> type(env, env->GetObjectClass(generator_));
+    const auto method = env->GetMethodID(type.get(), "containerContent", "(Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;)[Ljava/lang/String;");
+    JniScopedLocalRef<jstring> javaName(env, JNIValueBridge::toJavaString(env, name));
+    JniScopedLocalRef<jstring> javaBody(env, JNIValueBridge::toJavaString(env, body));
+    JniScopedLocalRef<jobject> javaAttrs(env, JNIValueBridge::toJavaMap(attrs));
+    JniScopedLocalRef<jobjectArray> values(env, static_cast<jobjectArray>(env->CallObjectMethod(generator_, method, javaName.get(), javaAttrs.get(), javaBody.get())));
+    if (jniExceptionPendingAndClear(env) || !values.get() || env->GetArrayLength(values.get()) != 2) throw std::invalid_argument("business Markdown content callback failed");
+    JniScopedLocalRef<jstring> identifier(env, static_cast<jstring>(env->GetObjectArrayElement(values.get(), 0)));
+    JniScopedLocalRef<jstring> source(env, static_cast<jstring>(env->GetObjectArrayElement(values.get(), 1)));
+    return {JNIValueBridge::toString(env, identifier.get()), JNIValueBridge::toString(env, source.get())};
+}
+
+CustomContainerGeometry MLCustomViewGenerator::layoutContainer(const std::string& name, const std::map<std::string, std::string>& attrs, const CustomContainerLayoutContext& context) const {
+    auto access = std::make_shared<LayoutAccess>(); access->context = context;
+    const auto handle = layoutHandles.insert(access);
+    if (!handle) throw std::runtime_error("container layout capacity exceeded");
+    auto* env = JNIRuntime::environment();
+    JniScopedLocalRef<jclass> type(env, env->GetObjectClass(generator_));
+    const auto method = env->GetMethodID(type.get(), "layoutContainer", "(Ljava/lang/String;Ljava/util/Map;JD)[D");
+    JniScopedLocalRef<jstring> javaName(env, JNIValueBridge::toJavaString(env, name));
+    JniScopedLocalRef<jobject> javaAttrs(env, JNIValueBridge::toJavaMap(attrs));
+    JniScopedLocalRef<jdoubleArray> values(env, static_cast<jdoubleArray>(env->CallObjectMethod(generator_, method, javaName.get(), javaAttrs.get(), handle, context.maxWidth)));
+    layoutHandles.remove(handle);
+    if (jniExceptionPendingAndClear(env) || !values.get() || env->GetArrayLength(values.get()) != 5) throw std::invalid_argument("business container layout callback failed");
+    jdouble result[5]; env->GetDoubleArrayRegion(values.get(), 0, 5, result);
+    return {{result[0], result[1], result[2], result[3]}, result[4]};
+}
+
+void MLCustomViewGenerator::registerName(const std::string& name, bool container) {
     std::string normalized = name;
     std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char ch) {
         return static_cast<char>(std::tolower(ch));
     });
     std::lock_guard<std::mutex> lock(namesMutex_);
+    if (container) containers_.insert(normalized);
+    else containers_.erase(normalized);
     names_.insert(std::move(normalized));
 }
 
@@ -109,9 +154,9 @@ public:
         AndroidCustomGeneratorHandleRegistry::remove(handle);
     }
 
-    static void registerName(JNIEnv* env, jlong handle, jstring name) {
+    static void registerName(JNIEnv* env, jlong handle, jstring name, bool container) {
         const std::shared_ptr<MLCustomViewGenerator> generator = AndroidCustomGeneratorHandleRegistry::acquire(handle);
-        if (generator) generator->registerName(JNIValueBridge::toString(env, name));
+        if (generator) generator->registerName(JNIValueBridge::toString(env, name), container);
     }
 };
 
@@ -127,6 +172,15 @@ extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_native_1_plugin_Cu
 extern "C"
 JNIEXPORT void JNICALL
 Java_com_tsuijunxi_markline_native_1_plugin_CustomViewGeneratorManager_nRegister(
-    JNIEnv* env, jobject, jstring name, jlong handle) {
-    md::AndroidCustomViewGeneratorJniBridge::registerName(env, handle, name);
+    JNIEnv* env, jobject, jstring name, jlong handle, jboolean container) {
+    md::AndroidCustomViewGeneratorJniBridge::registerName(env, handle, name, container);
+}
+
+extern "C" JNIEXPORT jdouble JNICALL Java_com_tsuijunxi_markline_api_CustomContainerLayoutContext_nMeasure(JNIEnv* env, jobject, jlong handle, jdouble width) {
+    const auto access = md::layoutHandles.acquire(handle);
+    if (!access || access->owner != std::this_thread::get_id()) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "Container layout context expired"); return 0;
+    }
+    try { return access->context.measureMarkdown(width); }
+    catch (const std::exception& error) { env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), error.what()); return 0; }
 }

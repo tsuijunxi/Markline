@@ -80,7 +80,9 @@ AndroidFontCatalogInstallResult AndroidFontCatalogRegistry::replace(const Androi
     const GenerationObserverNotification notification = generationObservers_.notify(result.publishedGeneration);
     result.observerNotificationSequence = notification.sequence;
     result.observerCount = notification.observerCount;
+#if defined(DEBUG) && DEBUG
     result.diagnostic = "font catalog manifest published";
+#endif
     return result;
 }
 

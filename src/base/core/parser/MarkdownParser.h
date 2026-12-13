@@ -90,6 +90,7 @@ public:
     ~MarkdownParser() = default;
     
 private:
+    static MD_OFFSET customBlock(MD_OFFSET beg, void* userdata);
     static int enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata);
     static int leaveBlock(MD_BLOCKTYPE type, void* detail, void* userdata);
     static int enterSpan(MD_SPANTYPE type, void* detail, void* userdata);
@@ -114,6 +115,9 @@ private:
     std::map<std::string, std::string> sanitizeHtmlAttributes(const std::string& tagName, const std::map<std::string, std::string>& attributes,
                                                               SourceRange sourceRange);
     
+    struct OpaqueBlock { std::shared_ptr<SyntaxNode> node; size_t bodyStart = 0; size_t bodyEnd = 0; };
+    std::map<size_t, OpaqueBlock> opaqueBlocks_;
+    bool readingOpaqueBlock_ = false;
     std::shared_ptr<SyntaxNode> mRootNode;
     std::string mSourceContent;
     std::shared_ptr<SyntaxNode> mCurrentNode;

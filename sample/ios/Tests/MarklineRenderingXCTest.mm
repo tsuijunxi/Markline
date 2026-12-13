@@ -52,8 +52,10 @@
 #include "TableCellRenderNode.h"
 #include "InlineItem.h"
 #include "InlineTextMeasurer.h"
+#include "line_break_policy_fixture.h"
 #include "BlockViewport.h"
 #include "ParagraphLayoutRuntime.h"
+#include "HarfBuzz.h"
 #include "ParagraphLayoutTransaction.h"
 #include "ResourceSizeRegistry.h"
 #include "BlockContainerMountSpec.h"
@@ -78,7 +80,6 @@
 #include "UnicodeUtil.h"
 #include "UnicodePositionMap.h"
 #include "TextBoundary.h"
-#include "diagnostics/DiagnosticConfig.h"
 #include "Font_iOS.h"
 #include "Graphics2D_iOS.h"
 #include "View_iOS.h"
@@ -97,8 +98,8 @@
 #include <exception>
 #include <mutex>
 #include <unordered_map>
-#import "MLImageView_iOS.h"
-#import "MLValueBridge.h"
+#import "ImageView_iOS.h"
+#import "ValueBridge.h"
 #import "ImageDownloaderDefault.h"
 #import <SDWebImage/SDImageCache.h>
 
@@ -170,7 +171,7 @@ typedef void (^MarklineImageTestCompletion)(UIImage *, NSError *);
 @end
 
 @interface MarklineSelectView (MemoryRegressionTesting)
-- (void)drawSelectedRects:(NSArray<NSValue *> *)rects backgroundRect:(NSArray<NSValue *> *)backgroundRects;
+- (void)drawSelectedRects:(NSArray<NSValue *> *)rects;
 - (void)cancelSelection;
 @end
 
@@ -464,10 +465,10 @@ bool sameDocumentPaint(const md::RenderPlan& actual, const md::RenderPlan& expec
     for (size_t index = 0; index < actual.commands.size(); ++index) {
         const auto& a = actual.commands[index].payload;
         const auto& b = expected.commands[index].payload;
-        if (static_cast<bool>(a.platformView) != static_cast<bool>(b.platformView) || a.hasResourceSizing != b.hasResourceSizing) return false;
-        if (a.hasResourceSizing) {
-            const auto& x = a.resourceSizing;
-            const auto& y = b.resourceSizing;
+        if (static_cast<bool>(a.platformView) != static_cast<bool>(b.platformView) || static_cast<bool>(a.resourceSizing) != static_cast<bool>(b.resourceSizing)) return false;
+        if (a.resourceSizing) {
+            const auto& x = *a.resourceSizing;
+            const auto& y = *b.resourceSizing;
             if (x.resourceId != y.resourceId || x.url != y.url || x.kind != y.kind || x.sourceRange.start != y.sourceRange.start ||
                 x.sourceRange.end != y.sourceRange.end || x.placeholderSize.width != y.placeholderSize.width ||
                 x.placeholderSize.height != y.placeholderSize.height || x.placeholderSize.depth != y.placeholderSize.depth) return false;
@@ -1159,8 +1160,8 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 - (void)testStringBridgePreservesEmbeddedNulAndLiteralDictionaryKeys {
     const std::string key("key\0tail", 8);
     const std::string value("A\0\xf0\x9f\x98\x80", 6);
-    NSDictionary *attributes = md::MLValueBridge::dictionary({{key, value}, {"@count", "literal"}, {"bad", std::string("\xff", 1)}, {std::string("\xff", 1), "invalid-key"}});
-    NSString *convertedKey = md::MLValueBridge::string(key);
+    NSDictionary *attributes = md::ValueBridge::dictionary({{key, value}, {"@count", "literal"}, {"bad", std::string("\xff", 1)}, {std::string("\xff", 1), "invalid-key"}});
+    NSString *convertedKey = md::ValueBridge::string(key);
     XCTAssertEqual(convertedKey.length, static_cast<NSUInteger>(8));
     XCTAssertEqual([convertedKey characterAtIndex:3], static_cast<unichar>(0));
     NSString *converted = attributes[convertedKey];
@@ -1203,7 +1204,11 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto second = session.update(source + "\nanswer;");
     XCTAssertFalse(second.empty());
     XCTAssertTrue(session.reusedPreviousTree());
+#if defined(DEBUG) && DEBUG
     XCTAssertEqual(session.parseCount(), static_cast<size_t>(2));
+#else
+    XCTAssertEqual(session.parseCount(), static_cast<size_t>(0));
+#endif
 }
 
 - (void)testSyntaxHighlightingRecoversAfterEmptyDocument {
@@ -1365,7 +1370,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         std::vector<md::FrameRect> images;
         NSMutableArray *rects = [NSMutableArray array];
         for (const auto& command : plan->commands) {
-            if (!command.payload.hasResourceSizing || command.payload.resourceSizing.url.find("markdown-guide-og.jpg") == std::string::npos) continue;
+            if (!command.payload.resourceSizing || command.payload.resourceSizing->url.find("markdown-guide-og.jpg") == std::string::npos) continue;
             const auto& rect = command.payload.rect;
             images.push_back(rect);
             [rects addObject:@{@"x": @(rect.x), @"y": @(rect.y), @"width": @(rect.width), @"height": @(rect.height)}];
@@ -1824,7 +1829,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     [selection setValue:@YES forKey:@"hasEndCaret"];
     [selection setValue:@(CGRectMake(20,30,1,18)) forKey:@"startCaretRect"];
     [selection setValue:@(CGRectMake(100,30,1,18)) forKey:@"endCaretRect"];
-    [selection drawSelectedRects:@[@(CGRectMake(20,30,80,18))] backgroundRect:@[]];
+    [selection drawSelectedRects:@[@(CGRectMake(20,30,80,18))]];
     [host layoutIfNeeded]; [selection.layer displayIfNeeded];
     XCTAssertTrue([selection.layer isKindOfClass:CAShapeLayer.class]);
     XCTAssertNil(selection.layer.contents);
@@ -6077,6 +6082,70 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertTrue(document.document->findText("[图片]").empty());
 }
 
+- (void)testCustomContainerKeepsOneDocumentSelectionAndNativeChrome {
+    MarklineParam *param = [MarklineParam new];
+    param.maxWidth = 320; param.fontSize = 16;
+    param.content = @"Before paragraph.\n\n<card>\n\n<business-owned-structure />\n\n</card>\n\nAfter paragraph.";
+    param.allowedCustomHTMLTags = @[@"card"];
+    __block UIView *chrome = nil;
+    __block MarklineCustomContainerLayoutContext *capturedContext = nil;
+    param.generatefunc = ^CustomViewParam *(NSString *name, NSDictionary *attributes) {
+        if (![name isEqualToString:@"card"]) return nil;
+        return [[CustomContainerParam alloc] initWithContent:^MarklineMarkdownContent *(NSDictionary *attrs, NSString *body) {
+            return [[MarklineMarkdownContent alloc] initWithIdentifier:@"body" source:@"## Inside heading\n\nBody **bold** &amp; `code`."];
+        } layout:^MarklineCustomContainerLayout *(NSDictionary *attrs, MarklineCustomContainerLayoutContext *context) {
+            capturedContext = context;
+            CGSize body = [context measureMarkdownWithWidth:context.maximumWidth - 32];
+            return [[MarklineCustomContainerLayout alloc] initWithMarkdownRect:CGRectMake(16, 40, body.width, body.height) height:40 + body.height + 50];
+        } render:^UIView *(NSDictionary *attrs, double width, double height, CGRect markdownRect) {
+            chrome = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, height)];
+            chrome.backgroundColor = UIColor.redColor; // SDK must mask this out of the body.
+            UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+            button.frame = CGRectMake(0, 0, width, 40); [button setTitle:@"Action" forState:UIControlStateNormal];
+            [chrome addSubview:button];
+            return chrome;
+        }];
+    };
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+    XCTAssertNotNil(document);
+    if (!document) return;
+    XCTAssertThrowsSpecificNamed([capturedContext measureMarkdownWithWidth:100], NSException, NSInternalInconsistencyException);
+    MarklineSelectionSnapshot *bodyMatch = [document findText:@"Body bold & code." caseSensitive:YES limit:1].firstObject;
+    XCTAssertTrue([bodyMatch.startPosition.sourceRegionIdentifier hasSuffix:@"/body"]);
+    XCTAssertEqual(bodyMatch.startPosition.sourceRegionOffset, [@"## Inside heading\n\n" lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+    MarklineView *view = [[MarklineView alloc] initWithDocument:document];
+    view.frame = CGRectMake(0, 0, 320, document.height);
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+    UIViewController *controller = [UIViewController new]; window.rootViewController = controller;
+    [controller.view addSubview:view]; [window makeKeyAndVisible];
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:view.bounds.size];
+    [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) { [view.layer renderInContext:context.CGContext]; }];
+    [view layoutIfNeeded]; [chrome.superview layoutIfNeeded];
+    XCTAssertNotNil(chrome);
+    const auto before = document.document->findText("Before paragraph.");
+    const auto inside = document.document->findText("Body bold & code.");
+    const auto after = document.document->findText("After paragraph.");
+    XCTAssertEqual(before.size(), 1u); XCTAssertEqual(inside.size(), 1u); XCTAssertEqual(after.size(), 1u);
+    if (before.empty() || inside.empty() || after.empty()) return;
+    const auto first = before[0].fragments.front().rect, last = after[0].fragments.back().rect;
+    CGPoint start = CGPointMake(first.x + 1, first.y + first.height / 2);
+    CGPoint finish = CGPointMake(last.x + last.width - 1, last.y + last.height / 2);
+    [view.selectView fireEvent:MarklineSelectEventStartSelection info:@{@"point": @(start), @"viewPoint": @(start)}];
+    [view.selectView fireEvent:MarklineSelectEventChangeSelection info:@{@"point": @(finish), @"viewPoint": @(finish)}];
+    XCTAssertTrue([view.selectedText containsString:@"Inside heading"]);
+    XCTAssertTrue([view.selectedText containsString:@"Body bold & code."]);
+    XCTAssertTrue([view.selectedText containsString:@"After paragraph."]);
+    XCTAssertFalse([view.selectedText containsString:@"<card"]);
+    NSString *copied = view.selectedText;
+    [view selectView:view.selectView didInvokeAction:@"markline.copy"];
+    XCTAssertEqualObjects(UIPasteboard.generalPasteboard.string, copied);
+    UIView *host = chrome.superview;
+    XCTAssertNotNil(host.layer.mask);
+    XCTAssertNil([host hitTest:CGPointMake(20, 45) withEvent:nil]);
+    XCTAssertTrue([[host hitTest:CGPointMake(20, 20) withEvent:nil] isKindOfClass:UIButton.class]);
+    window.hidden = YES;
+}
+
 - (void)testPlainTapDismissesActiveSelection {
     [MarklineEngine registerFont:@"PingFangSC" regularName:@"PingFangSC-Regular" semiBoldName:@"PingFangSC-Semibold" boldName:@"PingFangSC-Bold"];
     MarklineParam *param = [[MarklineParam alloc] init];
@@ -6569,7 +6638,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const std::string invalid(1, static_cast<char>(0xff));
     for (bool changeConfiguration : {false, true}) {
         builder.callback = [&](const std::string&) {
-            if (changeConfiguration) builder.setReusableSourcePrefixEnd(0);
+            if (changeConfiguration) builder.setLayoutStyle(md::MarkdownLayoutStyle());
             else builder.parse("nested");
         };
         bool rejected = false;
@@ -7918,9 +7987,8 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto first = builder.build("Stable paragraph.");
     XCTAssertTrue(first != nullptr);
     if (!first) return;
-    builder.setReusableRenderRoot(first->getRenderTree()->layoutRoot(), 1);
     ++generation;
-    XCTAssertTrue(builder.buildParsed() == nullptr);
+    XCTAssertTrue(builder.buildParsed({first->getRenderTree()->layoutRoot(), 1}) == nullptr);
     XCTAssertEqual(builder.reusedBlockRenderObjectCount(), static_cast<size_t>(0));
     XCTAssertTrue(first->renderPlan()->validate().ready());
 }
@@ -7960,8 +8028,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     auto otherRuntime = createIOSParagraphRuntime();
     XCTAssertEqual(firstRuntime->fontGeneration(), otherRuntime->fontGeneration());
     builder.setParagraphLayoutRuntime(otherRuntime);
-    builder.setReusableRenderRoot(first->getRenderTree()->layoutRoot(), 1);
-    const auto second = builder.buildParsed();
+    const auto second = builder.buildParsed({first->getRenderTree()->layoutRoot(), 1});
     XCTAssertTrue(second != nullptr);
     XCTAssertEqual(builder.reusedBlockRenderObjectCount(), static_cast<size_t>(0));
 }
@@ -7980,7 +8047,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqualWithAccuracy(profile.prepareDuration, 0.020, 0.000001);
     XCTAssertEqualWithAccuracy(profile.baselineCommitDuration, 0.005, 0.000001);
     XCTAssertEqualWithAccuracy(profile.totalDuration, 0.025, 0.000001);
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
     XCTAssertEqualWithAccuracy(profile.cloneDuration, 0.001, 0.000001);
     XCTAssertEqualObjects(profile.buildMetrics[@"commandCount"], @17);
 #else
@@ -8614,7 +8681,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertTrue(placeholder.document->usesResource("https://example.com/intrinsic.png"));
     const auto placeholderPlan = placeholder.document->renderPlan();
     const auto placeholderCommand = std::find_if(placeholderPlan->commands.begin(), placeholderPlan->commands.end(), [](const md::FrameRenderCommand& command) {
-        return command.payload.hasResourceSizing && command.payload.resourceSizing.url == "https://example.com/intrinsic.png";
+        return command.payload.resourceSizing && command.payload.resourceSizing->url == "https://example.com/intrinsic.png";
     });
     XCTAssertTrue(placeholderCommand != placeholderPlan->commands.end());
     if (placeholderCommand == placeholderPlan->commands.end()) return;
@@ -8624,7 +8691,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     MarklineDocument *resolved = [MarklineEngine buildDocumentWithParam:param];
     const auto resolvedPlan = resolved.document->renderPlan();
     const auto resolvedCommand = std::find_if(resolvedPlan->commands.begin(), resolvedPlan->commands.end(), [](const md::FrameRenderCommand& command) {
-        return command.payload.hasResourceSizing && command.payload.resourceSizing.url == "https://example.com/intrinsic.png";
+        return command.payload.resourceSizing && command.payload.resourceSizing->url == "https://example.com/intrinsic.png";
     });
     XCTAssertTrue(resolvedCommand != resolvedPlan->commands.end());
     if (resolvedCommand != resolvedPlan->commands.end()) {
@@ -9491,7 +9558,6 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     return [advance, committed, &calls](const InlineItem& item, const FontFallbackRuntimeOptions& options) {
         ++calls;
         FontFallbackRuntimeResult result;
-        result.item = item;
         result.ready = true;
         result.bidiSourceMapReady = true;
         result.fontFallbackCommitReady = true;
@@ -9499,7 +9565,6 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
         result.committedShapingTransactionCount = committed ? 1 : 0;
         result.abortedShapingTransactionCount = committed ? 0 : 1;
         FontFallbackRuntimeRun run;
-        run.text = item.text;
         run.textEnd = item.text.size();
         run.sourceRange = item.sourceRange;
         run.stableFontId = "fixture";
@@ -9515,6 +9580,110 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
 @end
 
 @implementation MarklineParagraphCacheOptionsXCTest
+
+- (void)testHanPunctuationBatchingPreservesIndependentRunGlyphs {
+    const auto blobProvider = md::PlatformFontProvider::blobProvider();
+    const auto nativeCoverage = md::PlatformFontProvider::coverageProvider();
+    const uint64_t generation = md::PlatformFontProvider::currentGeneration();
+    const std::vector<std::string> sources = {
+        "中文，标点。“引号”与《书名》；括号（内容）。",
+        "《中文》、１２３，标点…中文——内容。",
+        "中文 ❤︎，☀︎，👩‍💻；中文"
+    };
+    for (const std::string family : {"PingFangSC", "System", "Menlo"}) {
+        for (int size : {14, 18}) for (int style : {md::Font::PLAIN, md::Font::BOLD, md::Font::ITALIC}) {
+            md::FontFallbackRuntimeOptions options;
+            options.platform = md::PlatformFontBridgeKind::IOSCoreText;
+            options.fontGeneration = generation;
+            options.shaperOptions.fontName = family;
+            options.shaperOptions.fontSize = size;
+            options.shaperOptions.fontStyle = style;
+            options.fallbackOptions = md::FontFallbackOptions::fromShapingOptions(options.shaperOptions);
+            const auto coverage = [&](const md::PlatformFontCoverageRequest& input) {
+                auto request = input;
+                request.font.kind = options.platform;
+                request.font.fontGeneration = generation;
+                return nativeCoverage(request);
+            };
+            md::FontFallbackRuntime runtime(blobProvider, nativeCoverage);
+            for (const auto& source : sources) {
+                const auto original = md::FontFallbackResolverResult::resolvePlan(source, options.fallbackOptions, coverage, {100, 100 + static_cast<int>(source.size())});
+                std::vector<md::GlyphPaintSpan> expected;
+                double origin = 0.0;
+                for (const auto& run : original.plan.runs) {
+                    auto shaping = options.shaperOptions;
+                    shaping.fontName = run.font.familyName;
+                    shaping.fontSize = run.font.fontSize;
+                    shaping.fontStyle = run.font.fontStyle;
+                    md::PlatformFontBridgeRequest request;
+                    request.kind = options.platform; request.familyName = run.font.familyName;
+                    request.fontSize = run.font.fontSize; request.fontStyle = run.font.fontStyle;
+                    request.fontGeneration = generation;
+                    md::HarfBuzzAdapterOptions adapter;
+                    adapter.script = md::UnicodeTextPreparer::scriptName(run.script);
+                    adapter.sourceRange = run.sourceRange;
+                    const auto result = md::HarfBuzzShaperAdapter::shape(source.substr(run.textStart, run.textEnd - run.textStart), shaping,
+                        md::PlatformFontBridge::harfBuzzRequest(request), [&](const md::HarfBuzzFontRequest&) { return blobProvider(request); }, adapter);
+                    XCTAssertTrue(result.usedRealShaper);
+                    const auto paint = md::GlyphRunPaintContract::build(result.shapedRun, shaping, origin, 0.0);
+                    expected.insert(expected.end(), paint.glyphs.begin(), paint.glyphs.end());
+                    origin += result.shapedRun.advanceX;
+                }
+                const auto result = runtime.shapeParagraph(md::InlineItem::textRun(source, {100, 100 + static_cast<int>(source.size())}), options);
+                XCTAssertTrue(result.ready, @"family=%s size=%d style=%d", family.c_str(), size, style);
+                size_t index = 0;
+                double x = 0.0;
+                for (const auto& run : result.runs) for (size_t glyph = 0; glyph < run.shapingResult().shapedRun.glyphs.size(); ++glyph) {
+                    const auto& actual = run.shapingResult().shapedRun.glyphs[glyph];
+                    if (index >= expected.size()) { XCTFail(@"extra glyph"); break; }
+                    const auto& reference = expected[index++];
+                    const auto range = run.glyphSourceRange(glyph);
+                    XCTAssertEqual(actual.glyphId, reference.glyphId);
+                    XCTAssertEqual(range.start, reference.sourceRange.start); XCTAssertEqual(range.end, reference.sourceRange.end);
+                    XCTAssertEqualWithAccuracy(x + actual.xOffset, reference.x, 1e-8);
+                    XCTAssertEqualWithAccuracy(actual.yOffset, reference.y, 1e-8);
+                    XCTAssertEqualWithAccuracy(actual.xAdvance, reference.xAdvance, 1e-8);
+                    XCTAssertEqualWithAccuracy(actual.yAdvance, reference.yAdvance, 1e-8);
+                    x += actual.xAdvance;
+                }
+                XCTAssertEqual(index, expected.size());
+                XCTAssertEqualWithAccuracy(x, origin, 1e-8);
+                XCTAssertLessThanOrEqual(result.runs.size(), original.plan.runs.size());
+            }
+        }
+    }
+}
+
+- (void)testExplicitShapingPolicyKeepsHanRunBoundaries {
+    const auto coverageProvider = md::PlatformFontProvider::coverageProvider();
+    md::FontFallbackRuntimeOptions options;
+    options.platform = md::PlatformFontBridgeKind::IOSCoreText;
+    options.fontGeneration = md::PlatformFontProvider::currentGeneration();
+    options.shaperOptions.fontName = "PingFangSC";
+    options.shaperOptions.fontSize = 14; options.shaperOptions.fontStyle = md::Font::PLAIN;
+    options.fallbackOptions = md::FontFallbackOptions::fromShapingOptions(options.shaperOptions);
+    const std::string source = "中文，标点。";
+    auto coverage = [&](const md::PlatformFontCoverageRequest& input) {
+        auto request = input; request.font.kind = options.platform; request.font.fontGeneration = options.fontGeneration;
+        return coverageProvider(request);
+    };
+    const auto reference = md::FontFallbackResolverResult::resolvePlan(source, options.fallbackOptions, coverage, {0, static_cast<int>(source.size())});
+    XCTAssertGreaterThan(reference.plan.runs.size(), static_cast<size_t>(1));
+    for (bool explicitLanguage : {false, true}) {
+        options.shaperOptions.language = explicitLanguage ? "zh" : "";
+        options.shaperOptions.features.clear();
+        if (!explicitLanguage) { md::OpenTypeFeature feature; feature.tag = "kern"; feature.enabled = false; options.shaperOptions.features.push_back(feature); }
+        md::FontFallbackRuntime runtime(md::PlatformFontProvider::blobProvider(), coverageProvider);
+        const auto result = runtime.shapeParagraph(md::InlineItem::textRun(source, {0, static_cast<int>(source.size())}), options);
+        XCTAssertTrue(result.ready);
+        XCTAssertEqual(result.runs.size(), reference.plan.runs.size());
+        for (size_t i = 0; i < std::min(result.runs.size(), reference.plan.runs.size()); ++i) {
+            XCTAssertEqual(result.runs[i].textStart, reference.plan.runs[i].textStart);
+            XCTAssertEqual(result.runs[i].textEnd, reference.plan.runs[i].textEnd);
+            XCTAssertEqual(result.runs[i].script, reference.plan.runs[i].script);
+        }
+    }
+}
 
 - (void)testLayoutFallbackPlanMatchesDetailedCoverageWithoutRetainingDiagnostics {
     TextShaperOptions shaping;
@@ -9568,6 +9737,160 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
         }
         for (const auto& point : full.codePoints) XCTAssertFalse(point.attemptedChain.empty());
     }
+}
+
+- (void)testLoadedFaceCoverageMatchesNativeGlyphsAcrossStylesAndLanguages {
+    for (const std::string family : {"PingFangSC", "System", "Menlo"}) {
+        for (int size : {14, 18}) for (int style : {Font::PLAIN, Font::BOLD, Font::ITALIC}) {
+            for (const std::string language : {"", "zh"}) {
+                FontFallbackRuntimeOptions options;
+                options.platform = PlatformFontBridgeKind::IOSCoreText;
+                options.fontGeneration = PlatformFontProvider::currentGeneration();
+                options.shaperOptions.fontName = family;
+                options.shaperOptions.fontSize = size;
+                options.shaperOptions.fontStyle = style;
+                options.shaperOptions.language = language;
+                options.fallbackOptions = FontFallbackOptions::fromShapingOptions(options.shaperOptions);
+                options.maxFallbackPlanCacheEntries = 0;
+                options.maxCoverageCacheEntries = 0;
+                options.maxShapingCacheEntries = 0;
+                FontFallbackRuntime reference(PlatformFontProvider::blobProvider(), PlatformFontProvider::coverageProvider());
+                FontFallbackRuntime candidate(PlatformFontProvider::blobProvider(), PlatformFontProvider::coverageProvider(), FontCoveragePolicy::LoadedFaceThenProvider);
+                for (const std::string source : {"中文，标点。“引号”123 office", "中文 ❤︎，☀︎，👩‍💻；中文", "English مرحبا かな 한글 中文"}) {
+                    const auto item = InlineItem::textRun(source, {100, 100 + static_cast<int>(source.size())});
+                    const auto warm = candidate.shapeParagraph(item, options);
+                    const auto expected = reference.shapeParagraph(item, options);
+                    const auto actual = candidate.shapeParagraph(item, options);
+                    XCTAssertTrue(warm.ready && expected.ready && actual.ready, @"%s %d %d %s", family.c_str(), size, style, language.c_str());
+                    XCTAssertEqual(actual.runs.size(), expected.runs.size());
+                    for (size_t run = 0; run < std::min(actual.runs.size(), expected.runs.size()); ++run) {
+                        const auto& a = actual.runs[run]; const auto& b = expected.runs[run];
+                        XCTAssertEqual(a.stableFontId, b.stableFontId);
+                        XCTAssertEqual(a.script, b.script); XCTAssertEqual(a.direction, b.direction);
+                        const auto& ag = a.shapingResult().shapedRun.glyphs;
+                        const auto& bg = b.shapingResult().shapedRun.glyphs;
+                        XCTAssertEqual(ag.size(), bg.size());
+                        for (size_t i = 0; i < std::min(ag.size(), bg.size()); ++i) {
+                            XCTAssertEqual(ag[i].glyphId, bg[i].glyphId);
+                            XCTAssertEqual(ag[i].xOffset, bg[i].xOffset); XCTAssertEqual(ag[i].yOffset, bg[i].yOffset);
+                            XCTAssertEqual(ag[i].xAdvance, bg[i].xAdvance); XCTAssertEqual(ag[i].yAdvance, bg[i].yAdvance);
+                            XCTAssertEqual(a.glyphSourceRange(i).start, b.glyphSourceRange(i).start);
+                            XCTAssertEqual(a.glyphSourceRange(i).end, b.glyphSourceRange(i).end);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+- (void)testLoadedFaceCoveragePreservesCustomProviderByDefault {
+    const auto native = PlatformFontProvider::coverageProvider();
+    size_t calls = 0;
+    PlatformFontCoverageProvider provider = [&](const PlatformFontCoverageRequest& request) {
+        ++calls;
+        auto result = native(request);
+        if (request.codePoint == 'B') result.resolvedFamilyName = "Courier";
+        return result;
+    };
+    FontFallbackRuntime runtime(PlatformFontProvider::blobProvider(), provider);
+    FontFallbackRuntimeOptions options;
+    options.platform = PlatformFontBridgeKind::IOSCoreText;
+    options.fontGeneration = PlatformFontProvider::currentGeneration();
+    options.shaperOptions.fontName = "Helvetica";
+    options.shaperOptions.fontSize = 14;
+    options.fallbackOptions = FontFallbackOptions::fromShapingOptions(options.shaperOptions);
+    options.maxFallbackPlanCacheEntries = 0;
+    options.maxCoverageCacheEntries = 0;
+    const auto first = runtime.shapeParagraph(InlineItem::textRun("A", {0, 1}), options);
+    const size_t before = calls;
+    const auto second = runtime.shapeParagraph(InlineItem::textRun("B", {100, 101}), options);
+    XCTAssertTrue(first.ready && second.ready);
+    XCTAssertGreaterThan(calls, before);
+    XCTAssertEqual(second.runs.size(), size_t(1));
+    if (second.runs.size() == 1) {
+        XCTAssertEqual(second.runs.front().font.familyName, std::string("Courier"));
+        XCTAssertEqual(second.runs.front().sourceRange.start, 100);
+    }
+}
+
+- (void)testLoadedFaceCoverageHonorsCacheBudgetsAndGeneration {
+    size_t calls = 0;
+    const auto native = PlatformFontProvider::coverageProvider();
+    PlatformFontCoverageProvider provider = [&](const PlatformFontCoverageRequest& request) { ++calls; return native(request); };
+    FontFallbackRuntime runtime(PlatformFontProvider::blobProvider(), provider, FontCoveragePolicy::LoadedFaceThenProvider);
+    FontFallbackRuntimeOptions options;
+    options.platform = PlatformFontBridgeKind::IOSCoreText;
+    options.fontGeneration = PlatformFontProvider::currentGeneration();
+    options.shaperOptions.fontName = "Helvetica";
+    options.shaperOptions.fontSize = 14;
+    options.fallbackOptions = FontFallbackOptions::fromShapingOptions(options.shaperOptions);
+    options.maxFallbackPlanCacheEntries = 0;
+    options.maxCoverageCacheEntries = 0;
+    auto shape = [&](const char* text) { return runtime.shapeParagraph(InlineItem::textRun(text, {0, 1}), options); };
+    XCTAssertTrue(shape("A").ready);
+    const size_t warmed = calls;
+    XCTAssertGreaterThan(warmed, size_t(0));
+    XCTAssertTrue(shape("B").ready);
+    XCTAssertEqual(calls, warmed); // A resident, matching face answers positive coverage.
+    options.maxBlobCacheEntries = 0;
+    XCTAssertTrue(shape("C").ready);
+    XCTAssertGreaterThan(calls, warmed);
+    options.maxBlobCacheEntries = 64;
+    XCTAssertTrue(shape("D").ready);
+    const size_t reloaded = calls;
+    XCTAssertTrue(shape("E").ready);
+    XCTAssertEqual(calls, reloaded);
+    options.maxBlobCacheBytes = 0;
+    XCTAssertTrue(shape("F").ready);
+    XCTAssertGreaterThan(calls, reloaded);
+    options.maxBlobCacheBytes = 64 * 1024 * 1024;
+    XCTAssertTrue(shape("G").ready);
+    const size_t oldGeneration = calls;
+    ++options.fontGeneration;
+    XCTAssertTrue(shape("H").ready);
+    XCTAssertGreaterThan(calls, oldGeneration);
+    const size_t newGeneration = calls;
+    XCTAssertTrue(shape("I").ready);
+    XCTAssertEqual(calls, newGeneration);
+    options.shaperOptions.language = "en";
+    XCTAssertTrue(shape("J").ready);
+    XCTAssertGreaterThan(calls, newGeneration);
+    const size_t newLanguage = calls;
+    XCTAssertTrue(shape("K").ready);
+    XCTAssertEqual(calls, newLanguage);
+    runtime.clearCaches();
+    XCTAssertTrue(shape("L").ready);
+    XCTAssertGreaterThan(calls, newLanguage);
+}
+
+- (void)testLoadedFaceCoverageIsConcurrentAndFollowsRetainedLifetime {
+    PlatformFontBridgeRequest request;
+    request.kind = PlatformFontBridgeKind::IOSCoreText;
+    request.familyName = "Helvetica";
+    request.fontStyle = Font::PLAIN;
+    request.fontSize = 14;
+    request.fontGeneration = PlatformFontProvider::currentGeneration();
+    auto blob = PlatformFontProvider::blobProvider()(request);
+    auto face = blob.backing ? adapters::makeHarfBuzzFaceFromData(blob.backing, blob.faceIndex)
+        : adapters::makeHarfBuzzFace(blob.sharedData, blob.faceIndex);
+    XCTAssertTrue(face != nullptr);
+    std::weak_ptr<const adapters::HarfBuzzFace> weak = face;
+    std::atomic<bool> valid{true};
+    std::vector<std::thread> workers;
+    for (int thread = 0; thread < 8; ++thread) workers.emplace_back([face, &valid] {
+        for (int pass = 0; pass < 1024; ++pass) {
+            if (!adapters::harfBuzzFaceCoversCodePoint(face, 'A') ||
+                adapters::harfBuzzFaceCoversCodePoint(face, 0x10ffff) ||
+                adapters::harfBuzzFaceCoversCodePoint(face, -1)) valid.store(false);
+        }
+    });
+    for (auto& worker : workers) worker.join();
+    workers.clear();
+    XCTAssertTrue(valid.load());
+    XCTAssertFalse(weak.expired());
+    face.reset();
+    XCTAssertTrue(weak.expired());
 }
 
 - (void)testFontFaceReuseFollowsBlobCacheAndRetainedResultLifetime {
@@ -9761,8 +10084,18 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     const int sourceStart = 10;
     TextShaperOptions options;
     options.fontName = "fixture";
-    const auto expected = GlyphRunPaintContract::build(
-        shaper.shape(InlineItem::textRun(text, {sourceStart, sourceStart + static_cast<int>(text.size())}), options), options, 3, 7);
+    const auto shaped = shaper.shape(InlineItem::textRun(text, {sourceStart, sourceStart + static_cast<int>(text.size())}), options);
+    const auto expected = GlyphRunPaintContract::build(shaped, options, 3, 7);
+    std::vector<TextClusterMapping> fullMappings;
+    shaped.writeClusterMappings(fullMappings);
+    XCTAssertEqual(expected.clusters.size(), fullMappings.size());
+    for (size_t i = 0; i < std::min(expected.clusters.size(), fullMappings.size()); ++i) {
+        const auto& paint = expected.clusters[i];
+        const auto& full = fullMappings[i];
+        XCTAssertEqual(paint.utf8Start, full.utf8Start); XCTAssertEqual(paint.utf8End, full.utf8End);
+        XCTAssertEqual(paint.glyphStart, full.glyphStart); XCTAssertEqual(paint.glyphEnd, full.glyphEnd);
+        XCTAssertEqual(paint.sourceRange.start, full.sourceRange.start); XCTAssertEqual(paint.sourceRange.end, full.sourceRange.end);
+    }
     const auto left = GlyphRunPaintContract::build(
         shaper.shape(InlineItem::textRun(leftText, {sourceStart, sourceStart + static_cast<int>(leftText.size())}), options), options, 3, 7);
     const auto right = GlyphRunPaintContract::build(
@@ -9787,17 +10120,14 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
         XCTAssertEqual(actual.clusters.size(), expected.clusters.size());
         for (size_t i = 0; i < std::min(actual.glyphs.size(), expected.glyphs.size()); ++i) {
             const auto& a = actual.glyphs[i]; const auto& b = expected.glyphs[i];
-            XCTAssertEqual(a.glyphIndex, b.glyphIndex); XCTAssertEqual(a.clusterIndex, b.clusterIndex); XCTAssertEqual(a.glyphId, b.glyphId);
+            XCTAssertEqual(a.glyphId, b.glyphId);
             XCTAssertEqual(a.x, b.x); XCTAssertEqual(a.y, b.y); XCTAssertEqual(a.xAdvance, b.xAdvance); XCTAssertEqual(a.yAdvance, b.yAdvance);
             XCTAssertEqual(a.sourceRange.start, b.sourceRange.start); XCTAssertEqual(a.sourceRange.end, b.sourceRange.end);
         }
         for (size_t i = 0; i < std::min(actual.clusters.size(), expected.clusters.size()); ++i) {
             const auto& a = actual.clusters[i]; const auto& b = expected.clusters[i];
-            XCTAssertEqual(a.clusterIndex, b.clusterIndex); XCTAssertEqual(a.glyphStart, b.glyphStart); XCTAssertEqual(a.glyphEnd, b.glyphEnd);
+            XCTAssertEqual(a.glyphStart, b.glyphStart); XCTAssertEqual(a.glyphEnd, b.glyphEnd);
             XCTAssertEqual(a.utf8Start, b.utf8Start); XCTAssertEqual(a.utf8End, b.utf8End);
-            XCTAssertEqual(a.utf16Start, b.utf16Start); XCTAssertEqual(a.utf16End, b.utf16End);
-            XCTAssertEqual(a.scalarStart, b.scalarStart); XCTAssertEqual(a.scalarEnd, b.scalarEnd);
-            XCTAssertEqual(a.graphemeStart, b.graphemeStart); XCTAssertEqual(a.graphemeEnd, b.graphemeEnd);
             XCTAssertEqual(a.sourceRange.start, b.sourceRange.start); XCTAssertEqual(a.sourceRange.end, b.sourceRange.end);
         }
     }
@@ -10099,7 +10429,8 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
             XCTAssertEqual(cluster.sourceRange.start, static_cast<int>(clusters));
             XCTAssertEqual(cluster.sourceRange.end, static_cast<int>(clusters + 1));
             XCTAssertEqual(cluster.utf8Start, clusters);
-            XCTAssertEqual(cluster.utf16Start, clusters);
+            XCTAssertEqual(cluster.glyphStart, clusters);
+            XCTAssertEqual(cluster.glyphEnd, clusters + 1);
             ++clusters;
         }
         glyphs += run->glyphs.size();
@@ -10235,8 +10566,6 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
             const auto& a = actual.records[index];
             const auto& b = expected.records[index];
             XCTAssertEqual(a.utf8Start, b.utf8Start); XCTAssertEqual(a.utf8End, b.utf8End);
-            XCTAssertEqual(a.utf16Start, b.utf16Start); XCTAssertEqual(a.utf16End, b.utf16End);
-            XCTAssertEqual(a.scalarStart, b.scalarStart); XCTAssertEqual(a.scalarEnd, b.scalarEnd);
             XCTAssertEqual(a.graphemeIndex, b.graphemeIndex); XCTAssertEqual(a.valid, b.valid);
         }
         for (int start = -1; start <= static_cast<int>(text.size()) + 1; ++start) {
@@ -10245,9 +10574,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
                 const auto b = expected.platformRangeForUtf8({start, end});
                 XCTAssertEqual(a.iosUtf16Start, b.iosUtf16Start); XCTAssertEqual(a.iosUtf16End, b.iosUtf16End);
                 XCTAssertEqual(a.androidUtf16Start, b.androidUtf16Start); XCTAssertEqual(a.androidUtf16End, b.androidUtf16End);
-                XCTAssertEqual(a.scalarStart, b.scalarStart); XCTAssertEqual(a.scalarEnd, b.scalarEnd);
-                XCTAssertEqual(a.graphemeStart, b.graphemeStart); XCTAssertEqual(a.graphemeEnd, b.graphemeEnd);
-                XCTAssertEqual(a.exact, b.exact);
+                        XCTAssertEqual(a.exact, b.exact);
             }
         }
     }
@@ -10473,7 +10800,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertEqual(request.features.size(), size_t(2));
     XCTAssertEqual(request.features[0].tag, std::string("kern"));
     XCTAssertEqual(request.features[1].tag, std::string("liga"));
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
     XCTAssertEqual(request.stableKey, std::string("textBytes=3|source=5..8|family=fixture|style=0|size=14|lang=|script=Latn|dir=ltr|face=0|scale=896x896|font=font-digest|features=kern=0@2:9,liga=1@0:12"));
 #else
     XCTAssertTrue(request.stableKey.empty());
@@ -10583,19 +10910,19 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
             ++index;
         }
         XCTAssertEqual(index, filtered.size());
-        LineBreakingPolicyOptions options;
+        line_break_test::Options options;
         options.enableHyphenation = true;
         std::vector<size_t> offsets;
         for (size_t offset = 1; offset < fixture.text.size(); ++offset) offsets.push_back(offset);
-        const auto policy = LineBreakResolver::resolvePolicy(fixture.text, options, offsets);
+        const auto policy = line_break_test::resolvePolicy(fixture.text, options, offsets);
         for (const auto& opportunity : policy.opportunities) {
             if (opportunity.source == BreakSource::Hyphenation) XCTAssertTrue(fixture.safeOffsets.count(opportunity.offset) != 0);
         }
     }
-    LineBreakingPolicyOptions options;
+    line_break_test::Options options;
     options.enableHyphenation = true;
     options.enableCjkProhibition = true;
-    const auto punctuation = LineBreakResolver::resolvePolicy(u8"中（文）字", options, {3, 6, 9, 12});
+    const auto punctuation = line_break_test::resolvePolicy(u8"中（文）字", options, {3, 6, 9, 12});
     for (size_t offset : {size_t(6), size_t(9)}) {
         const auto found = std::find_if(punctuation.opportunities.begin(), punctuation.opportunities.end(), [offset](const BreakOpportunity& opportunity) {
             return opportunity.source == BreakSource::Hyphenation && opportunity.offset == offset;
@@ -11057,6 +11384,16 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     XCTAssertEqualWithAccuracy(translated->glyphs.front().y + host.commands.front().payload.glyphOffsetY, original->glyphs.front().y - 91.0, 0.001);
     XCTAssertEqual(plan.commands.size(), static_cast<size_t>(2));
     XCTAssertTrue(plan.clippedToViewport);
+
+    // A repeated mount must not subtract its source commands twice when
+    // sizing the main plan. Invalid mounts still fall back to the main plan.
+    plan.blockContainerPlacements.push_back(plan.blockContainerPlacements.front());
+    const auto repeated = md::BlockContainerPlanner::split(plan);
+    XCTAssertEqual(repeated.containers.size(), static_cast<size_t>(2));
+    XCTAssertEqual(repeated.mainPlan.commands.size(), static_cast<size_t>(1));
+    if (!repeated.mainPlan.commands.empty()) {
+        XCTAssertEqual(repeated.mainPlan.commands.front().blockContainerId, std::string("invalid-host"));
+    }
 }
 - (void)testParagraphProjectionDistinguishesSameSourceRangeFontsWithinRuntime {
     XCTAssertTrue(paragraph_projection_test::exactFontAndOffsetProvenance(false));
@@ -11215,7 +11552,7 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
             XCTAssertEqual(glyphs.glyphs[1].x, 13.0);
             XCTAssertEqual(glyphs.glyphs[1].y, 27.0);
             XCTAssertEqual(glyphs.clusters[1].utf8Start, size_t(1));
-            XCTAssertEqual(glyphs.clusters[1].utf16Start, size_t(1));
+            XCTAssertEqual(glyphs.clusters[1].glyphStart, size_t(1));
             XCTAssertEqual(glyphs.clusters[1].sourceRange.start, 21);
         }
     }
@@ -11464,12 +11801,10 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
         for (size_t index = 0; index < std::min(actual.runs.size(), expected.runs.size()); ++index) {
             const auto& left = actual.runs[index];
             const auto& right = expected.runs[index];
-            XCTAssertTrue(left.request.canShape());
-            XCTAssertEqual(left.request.text, left.text);
-            XCTAssertEqual(left.request.fontBlobFingerprint, right.request.fontBlobFingerprint);
-            XCTAssertEqual(left.request.sourceRange.start, left.sourceRange.start);
-            XCTAssertEqual(left.request.sourceRange.end, left.sourceRange.end);
-            XCTAssertEqual(left.text, right.text);
+            XCTAssertTrue(left.shapingResult().fontHandle.valid());
+            XCTAssertEqual(left.shapingResult().shapedRun.text, item.text.substr(left.textStart, left.textEnd - left.textStart));
+            XCTAssertEqual(left.shapingResult().fontHandle.blob.fingerprint, right.shapingResult().fontHandle.blob.fingerprint);
+            XCTAssertEqual(left.shapingResult().shapedRun.text, right.shapingResult().shapedRun.text);
             XCTAssertEqual(left.stableFontId, right.stableFontId);
             XCTAssertEqual(left.sourceRange.start, right.sourceRange.start);
             XCTAssertEqual(left.sourceRange.end, right.sourceRange.end);
@@ -11484,7 +11819,11 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
             }
         }
     }
+#if defined(DEBUG) && DEBUG
     XCTAssertGreaterThan(cached.stats().fallbackPlanHits, static_cast<size_t>(0));
+#else
+    XCTAssertEqual(cached.stats().fallbackPlanHits, static_cast<size_t>(0));
+#endif
     md::FontFallbackRuntime missing(md::PlatformFontProvider::blobProvider(), [](const md::PlatformFontCoverageRequest&) {
         return md::PlatformFontCoverageResult();
     });
@@ -11493,7 +11832,11 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
         XCTAssertEqual(result.missingGlyphCount, static_cast<size_t>(3));
         XCTAssertFalse(result.ready);
     }
+#if defined(DEBUG) && DEBUG
     XCTAssertGreaterThan(missing.stats().fallbackPlanHits, static_cast<size_t>(0));
+#else
+    XCTAssertEqual(missing.stats().fallbackPlanHits, static_cast<size_t>(0));
+#endif
 }
 
 - (void)testBuildFailuresReportStageAndReasonThroughExistingCallback {
@@ -12057,7 +12400,7 @@ ML_LONG_PROFILE(ManyBlocks, 11)
 @end
 
 
-#import "MLValueBridge.h"
+#import "ValueBridge.h"
 
 static bool sameStyleColor(UIColor *left, UIColor *right) {
     CGFloat a[4], b[4];
@@ -12098,7 +12441,7 @@ static MarklineParam *instanceStyleParam(MarklineStyle *style, NSString *content
 static bool hasInstanceStyleBackground(MarklineDocument *document, UIColor *color) {
     if (!document.document || !document.document->renderPlan()) return false;
     for (const auto& command : document.document->renderPlan()->commands) {
-        if (command.payload.backgroundColor && sameStyleColor(md::MLValueBridge::color(command.payload.backgroundColor), color)) return true;
+        if (command.payload.backgroundColor && sameStyleColor(md::ValueBridge::color(command.payload.backgroundColor), color)) return true;
     }
     return false;
 }
@@ -12871,8 +13214,8 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
             UIGraphicsBeginImageContextWithOptions(view.bounds.size, YES, 1);
             [view paintDocumentInRect:view.bounds];
             UIGraphicsEndImageContext();
-            MLImageView_iOS *mounted = nil;
-            for (UIView *child in view.subviews) if ([child isKindOfClass:MLImageView_iOS.class]) mounted = (MLImageView_iOS *)child;
+            ImageView_iOS *mounted = nil;
+            for (UIView *child in view.subviews) if ([child isKindOfClass:ImageView_iOS.class]) mounted = (ImageView_iOS *)child;
             XCTAssertNotNil(mounted);
             XCTAssertTrue(CGRectEqualToRect(mounted.frame, CGRectMake(imageRect.x, imageRect.y, imageRect.width, imageRect.height)));
             XCTAssertLessThanOrEqual(CGRectGetMaxX(mounted.frame), width + 0.01);
@@ -12887,13 +13230,13 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
         }
     }
 }
-- (MLImageView_iOS *)imageView:(NSString *)url {
+- (ImageView_iOS *)imageView:(NSString *)url {
     auto data = std::make_shared<md::MLImageData>(md::MLImageData{url.UTF8String, "Image description", "", 160, 90});
-    return [[MLImageView_iOS alloc] initWithImageData:data buildParam:std::make_shared<md::MLBuildParam>()];
+    return [[ImageView_iOS alloc] initWithImageData:data buildParam:std::make_shared<md::MLBuildParam>()];
 }
 - (void)testBackgroundCompletionUsesAnIsolatedReceiverAndAcceptsOnlyOneTerminalResult {
     NSString *url = [@"https://example.com/loading-" stringByAppendingString:NSUUID.UUID.UUIDString];
-    MLImageView_iOS *view = [self imageView:url];
+    ImageView_iOS *view = [self imageView:url];
     UIImageView *display = [view valueForKey:@"imageView"];
     XCTAssertNotEqual(display, self.loader.receivers.firstObject);
     XCTAssertFalse([[view valueForKey:@"stateLabel"] isHidden]);
@@ -12908,7 +13251,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     [UIImagePNGRepresentation(codeHostImage(view)) writeToFile:@"/private/tmp/markline-image-loaded-ios.png" atomically:YES];
 }
 - (void)testRetryCancelsTheOriginalLoaderAndIgnoresOldCallbacksAndDirectWrites {
-    MLImageView_iOS *view = [self imageView:[@"https://example.com/retry-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    ImageView_iOS *view = [self imageView:[@"https://example.com/retry-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     UIImageView *oldReceiver = self.loader.receivers.lastObject;
     MarklineImageTestCompletion oldCallback = self.loader.completions.lastObject;
     oldCallback(nil, [NSError errorWithDomain:@"test" code:1 userInfo:nil]);
@@ -12933,7 +13276,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     XCTAssertEqual([[view valueForKey:@"imageView"] image], current);
 }
 - (void)testRemovingAndRemountingAnImageInvalidatesTheOldRequest {
-    MLImageView_iOS *view = [self imageView:[@"https://example.com/remount-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    ImageView_iOS *view = [self imageView:[@"https://example.com/remount-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     UIView *parent = [[UIView alloc] initWithFrame:view.bounds];
     [parent addSubview:view];
     [view prepareForDisplay];
@@ -12954,7 +13297,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
 }
 - (void)testCancelledSuccessCannotPublishIntrinsicDimensions {
     NSString *url = [@"https://example.com/cancelled-" stringByAppendingString:NSUUID.UUID.UUIDString];
-    MLImageView_iOS *view = [self imageView:url];
+    ImageView_iOS *view = [self imageView:url];
     __block NSUInteger notifications = 0;
     id observer = [NSNotificationCenter.defaultCenter addObserverForName:MarklineImageIntrinsicSizeDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *notification) { if ([notification.object isEqual:url]) ++notifications; }];
     [view cancelImageLoad];
@@ -13025,8 +13368,8 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     XCTAssertTrue([view bindDocument:next]);
     codeHostImage(view);
     XCTAssertEqual(self.loader.receivers.count, count);
-    MLImageView_iOS *mounted = nil;
-    for (UIView *child in view.subviews) if ([child isKindOfClass:MLImageView_iOS.class]) mounted = (MLImageView_iOS *)child;
+    ImageView_iOS *mounted = nil;
+    for (UIView *child in view.subviews) if ([child isKindOfClass:ImageView_iOS.class]) mounted = (ImageView_iOS *)child;
     XCTAssertNotNil(mounted);
     XCTAssertEqual([[mounted valueForKey:@"imageView"] image], image);
 }
@@ -13043,14 +13386,14 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     [self drainCallbacks];
     XCTAssertTrue([view handleSingleTouchEvent:CGPointMake(50, 20)]);
     XCTAssertEqual(delegate.activateEventCount, 1u);
-    MLImageView_iOS *image;
-    for (UIView *child in view.subviews) if ([child isKindOfClass:MLImageView_iOS.class]) image = (MLImageView_iOS *)child;
+    ImageView_iOS *image;
+    for (UIView *child in view.subviews) if ([child isKindOfClass:ImageView_iOS.class]) image = (ImageView_iOS *)child;
     XCTAssertNotNil(image);
     XCTAssertEqual(image.gestureRecognizers.count, 0u);
     XCTAssertTrue([[image valueForKey:@"retryButton"] isHidden]);
 }
 - (void)testRemovingAnAncestorFromAWindowCancelsAndReattachmentRestarts {
-    MLImageView_iOS *view = [self imageView:[@"https://example.com/window-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    ImageView_iOS *view = [self imageView:[@"https://example.com/window-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 320, 480)];
     UIView *parent = [[UIView alloc] initWithFrame:window.bounds];
     [parent addSubview:view];
@@ -13069,7 +13412,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     MarklineLegacyImageDownloader *legacy = [[MarklineLegacyImageDownloader alloc] init];
     legacy.recorder = self.loader;
     [MarklineEngine registerImageDownloader:legacy];
-    MLImageView_iOS *view = [self imageView:[@"https://example.com/legacy-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    ImageView_iOS *view = [self imageView:[@"https://example.com/legacy-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     self.loader.completions.lastObject([[UIImage alloc] init], nil);
     [self drainCallbacks];
     UIButton *retry = [view valueForKey:@"retryButton"];
@@ -13089,7 +13432,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     UIImage *image = [self testImage:UIColor.greenColor];
     [SDImageCache.sharedImageCache storeImage:image forKey:url toDisk:NO completion:nil];
     [MarklineEngine registerImageDownloader:[[ImageDownloaderDefault alloc] init]];
-    MLImageView_iOS *view = [self imageView:url];
+    ImageView_iOS *view = [self imageView:url];
     NSPredicate *loaded = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) { return [(UIImageView *)[view valueForKey:@"imageView"] image] != nil; }];
     [self waitForExpectations:@[[[XCTNSPredicateExpectation alloc] initWithPredicate:loaded object:view]] timeout:10];
     XCTAssertEqual([[view valueForKey:@"imageView"] image], image);
@@ -13109,7 +13452,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
         }
     });
     for (NSUInteger index = 0; index < 50; ++index) {
-        MLImageView_iOS *view = [self imageView:[NSString stringWithFormat:@"https://example.com/concurrent-loader-%lu", (unsigned long)index]];
+        ImageView_iOS *view = [self imageView:[NSString stringWithFormat:@"https://example.com/concurrent-loader-%lu", (unsigned long)index]];
         [view cancelImageLoad];
     }
     running->store(false);
@@ -13228,8 +13571,8 @@ static std::vector<md::AccessibilityNode> readingNodes(MarklineDocument *documen
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"![Description](https://example.com/reading-retry.png)")];
         MarklineView *view = [[MarklineView alloc] initWithDocument:document];
         view.frame = CGRectMake(0, 0, 200, document.height); codeHostImage(view);
-        MLImageView_iOS *mounted = nil;
-        for (UIView *child in view.subviews) if ([child isKindOfClass:MLImageView_iOS.class]) mounted = (MLImageView_iOS *)child;
+        ImageView_iOS *mounted = nil;
+        for (UIView *child in view.subviews) if ([child isKindOfClass:ImageView_iOS.class]) mounted = (ImageView_iOS *)child;
         XCTAssertNotNil(mounted);
         XCTAssertGreaterThan(CGRectGetWidth(mounted.retryButton.frame), 0);
         XCTAssertGreaterThan(CGRectGetHeight(mounted.retryButton.frame), 0);
@@ -13425,6 +13768,61 @@ static std::vector<md::AccessibilityNode> readingNodes(MarklineDocument *documen
         next.fontSize = 48;
     });
     [self waitForExpectations:@[done] timeout:20];
+}
+
+- (void)testExplicitCodePaletteSurvivesAppearanceUpdates {
+    NSString *source = @"| Name | Value |\n| --- | --- |\n| Body | Text |\n\n```cpp\nint value = 42; // comment\n```";
+    MarklineStyle *style = [[MarklineStyle alloc] init];
+    style.showsCodeBlockLanguage = YES;
+    style.showsCodeBlockCopyButton = YES;
+    MarklineDocument *initial = [MarklineEngine buildDocumentWithParam:instanceStyleParam(style, source)];
+    XCTAssertNotNil(initial);
+    MarklineView *view = [[MarklineView alloc] initWithDocument:initial];
+    view.frame = CGRectMake(0, 0, 200, initial.height);
+    for (NSNumber *darkValue in @[@YES, @NO]) {
+        const BOOL dark = darkValue.boolValue;
+        MarklineParam *next = [initial.param copy];
+        next.foregroundColor = dark ? UIColor.whiteColor : UIColor.blackColor;
+        next.backgroundColor = dark ? UIColor.blackColor : UIColor.whiteColor;
+        next.layoutStyle.codeBackgroundColor = dark ? UIColor.blackColor : UIColor.whiteColor;
+        next.layoutStyle.codePlainColor = dark ? 0xff00ffff : 0xffff00ff;
+        next.layoutStyle.codeKeywordColor = next.layoutStyle.codePlainColor;
+        next.layoutStyle.codeTypeColor = next.layoutStyle.codePlainColor;
+        next.layoutStyle.codeNumberColor = next.layoutStyle.codePlainColor;
+        next.layoutStyle.codeCommentColor = next.layoutStyle.codePlainColor;
+        next.layoutStyle.codeLineNumberColor = 0xff00ff00;
+        next.layoutStyle.tableBackgroundColor = dark ? 0xff1c1e23 : 0xffffffff;
+        next.layoutStyle.tableHeaderBackgroundColor = dark ? 0xff323946 : 0xfff3f4f6;
+        XCTestExpectation *done = [self expectationWithDescription:@"explicit host palette adopted"];
+        [view updateAppearanceWithParam:next completion:^(BOOL adopted) {
+            XCTAssertTrue(adopted);
+            MarklineParam *actual = [view valueForKey:@"param"];
+            XCTAssertEqualObjects(actual.content, source);
+            XCTAssertEqual(actual.layoutStyle.codePlainColor, next.layoutStyle.codePlainColor);
+            auto document = view.document;
+            size_t colored = 0;
+            size_t numbers = 0;
+            size_t cells = 0;
+            for (const auto& command : document->renderPlan()->commands) {
+                if (command.payload.hasTablePaintPayload) {
+                    const auto expected = command.payload.semantic == md::RenderSemantic::TableHeader
+                        ? next.layoutStyle.tableHeaderBackgroundColor : next.layoutStyle.tableBackgroundColor;
+                    XCTAssertEqual(command.payload.tableBackgroundRGBA, expected); ++cells;
+                }
+                if (command.payload.semantic == md::RenderSemantic::CodeLineNumber) {
+                    XCTAssertEqual(command.payload.foregroundRGBA, 0xff00ff00u); ++numbers;
+                }
+                if (command.payload.codeTokenKind == md::CodeTokenKind::Plain && command.payload.styleToken == "code.plain") {
+                    XCTAssertEqual(command.payload.foregroundRGBA, next.layoutStyle.codePlainColor); ++colored;
+                }
+            }
+            XCTAssertGreaterThan(colored, 0u);
+            XCTAssertGreaterThan(numbers, 0u);
+            XCTAssertEqual(cells, 4u);
+            [done fulfill];
+        }];
+        [self waitForExpectations:@[done] timeout:20];
+    }
 }
 
 - (void)testAppearanceUpdateKeepsSourceAndWidthAndInvalidatesSelection {
@@ -13896,6 +14294,18 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
 }
 @end
 
+static NSString *MLSearchDemoTestSource(void) {
+    return @"# Markline 文档\n\n"
+        @"共享排版内核负责字形、换行与基线，平台负责画布和原生控件。\n\n"
+        @"阅读 **排版原理** 与 [Guide](https://example.com/source-only \"metadata-only\")。\n\n"
+        @"Guide 记录构建参数、布局结果和文档生命周期。\n\n"
+        @"## 多语言\n\nStraße 与 STRASSE；组合重音 é；中文和 العربية 123。\n\n"
+        @"## 阶段\n\n| 内容 | 参考 |\n| --- | --- |\n| 字体与换行 | Guide |\n| 片段与索引 | 排版结果 |\n\n"
+        @"## 代码\n\n```kotlin\nval title = \"Guide\"\nval paragraph = \"排版\"\n```\n\n"
+        @"文档发布后，绘制和交互使用同一版排版结果。";
+}
+
+
 @interface MLSearchViewController (SearchDemoTest)
 - (void)searchDocument;
 - (void)scheduleSearch;
@@ -13912,7 +14322,10 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
     [super setUp];
     self.continueAfterFailure = NO;
     self.previousWindow = UIApplication.sharedApplication.keyWindow;
-    self.controller = [[MLSearchViewController alloc] init];
+    MarklineParam *param = [[MarklineParam alloc] init];
+    param.content = MLSearchDemoTestSource();
+    param.fontSize = 16;
+    self.controller = [[MLSearchViewController alloc] initWithParam:param];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:self.controller];
     [self.window makeKeyAndVisible];
@@ -14041,6 +14454,31 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
     XCTAssertEqual(view.searchMatches.count, 4u);
 }
 
+- (void)testSearchUsesAnIndependentSnapshotOfCurrentContent {
+    MarklineParam *param = [[MarklineParam alloc] init];
+    param.content = @"# 当前页面\n\n当前文章独有关键词。";
+    param.fontSize = 19;
+    MLSearchViewController *controller = [[MLSearchViewController alloc] initWithParam:param];
+    param.content = @"后来切换的另一篇文档";
+    param.fontSize = 12;
+    [self.controller beginAppearanceTransition:NO animated:NO];
+    [self.controller endAppearanceTransition];
+    self.controller = controller;
+    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:controller];
+    [self.window layoutIfNeeded];
+    NSPredicate *ready = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        return [object valueForKey:@"document"] != nil;
+    }];
+    [self waitForExpectations:@[[self expectationForPredicate:ready evaluatedWithObject:controller handler:nil]] timeout:15];
+    [self query:@"独有关键词"];
+    [self waitForMatches:1];
+    [self query:@"Guide"];
+    [self waitForMatches:0];
+    MarklineDocument *document = [controller valueForKey:@"document"];
+    XCTAssertEqual(document.param.fontSize, 19);
+    XCTAssertEqualObjects(document.param.content, @"# 当前页面\n\n当前文章独有关键词。");
+}
+
 - (void)testSampleListSearchButtonOpensDemo {
     MLDetailViewController *detail = [[MLDetailViewController alloc] init];
     detail.plistName = @"markline_extended_grammar.plist";
@@ -14048,9 +14486,24 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
     self.window.rootViewController = navigation;
     [detail loadViewIfNeeded];
     UIBarButtonItem *button = detail.navigationItem.rightBarButtonItem;
+    XCTAssertFalse(button.enabled);
+    NSPredicate *loaded = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        MLDetailViewController *controller = object;
+        return controller.navigationItem.rightBarButtonItem.enabled;
+    }];
+    [self waitForExpectations:@[[self expectationForPredicate:loaded evaluatedWithObject:detail handler:nil]] timeout:15];
     XCTAssertEqualObjects(button.accessibilityLabel, @"正文搜索");
     XCTAssertTrue([UIApplication.sharedApplication sendAction:button.action to:button.target from:button forEvent:nil]);
     XCTAssertTrue([navigation.topViewController isKindOfClass:MLSearchViewController.class]);
+    NSArray<MLTableViewCellModel *> *models = [detail valueForKey:@"dataSource"];
+    NSMutableArray<NSString *> *contents = [NSMutableArray array];
+    for (MLTableViewCellModel *model in models) [contents addObject:model.rawString];
+    MarklineParam *source = [navigation.topViewController valueForKey:@"sourceParam"];
+    XCTAssertEqualObjects(source.content, [contents componentsJoinedByString:@"\n\n"]);
+    XCTAssertEqual(source.fontSize, models.firstObject.param.fontSize);
+    XCTAssertEqualObjects(source.fontName, models.firstObject.param.fontName);
+    XCTAssertEqualObjects(source.allowedCustomHTMLTags, models.firstObject.param.allowedCustomHTMLTags);
+    XCTAssertNotNil(source.generatefunc);
     NSPredicate *shown = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
         return [object transitionCoordinator] == nil;
     }];
@@ -14185,8 +14638,8 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
         const auto plan = view.contentView.document->getMainRenderPlan();
         bool foundImage = false;
         for (const auto& command : plan->commands) {
-            if (!command.payload.hasResourceSizing) continue;
-            if (command.payload.resourceSizing.url.find("san-juan-mountains.jpg") == std::string::npos) continue;
+            if (!command.payload.resourceSizing) continue;
+            if (command.payload.resourceSizing->url.find("san-juan-mountains.jpg") == std::string::npos) continue;
             foundImage = true;
             XCTAssertEqualWithAccuracy(command.payload.rect.x, 0.0, 0.01);
             XCTAssertEqualWithAccuracy(command.payload.rect.width, 240.0, 0.01);
@@ -15239,7 +15692,7 @@ static MarklineStreamUpdate *playbackUpdate(MarklineDocument *document, uint64_t
         XCTAssertTrue(blob.sharesBackingWith(blobs.front()));
         XCTAssertEqual(blob.fingerprint, blobs.front().fingerprint);
     }
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
     XCTAssertEqual(PlatformFontProvider::cacheStats().loads, static_cast<size_t>(1));
 #endif
 }

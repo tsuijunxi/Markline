@@ -63,7 +63,7 @@ RenderPlanTextPaint RenderPlanPainter::resolveTextPaint( const FrameRenderComman
     const FrameRenderPayload& payload = command.payload;
     const bool code = isCodeText(payload);
     const bool inlineCode = payload.semantic == RenderSemantic::InlineCode;
-    
+
     RenderPlanTextPaint paint;
     paint.text = code ? CodeTextLayout::expandTabs(payload.text) : payload.text;
     paint.rect = payload.rect;
@@ -128,7 +128,7 @@ bool RenderPlanPainter::paintText(const FrameRenderCommand& command) {
     const std::shared_ptr<Color> explicitBackground = backgroundColorFor(command.payload);
     const bool inlineCode = command.payload.semantic == RenderSemantic::InlineCode;
     const RenderPlanTextPaint textPaint = resolveTextPaint(command);
-    
+
     if (graphics_) {
         const std::shared_ptr<Color> background = inlineCode && command.payload.inlineCodePaddingResolved
             ? nullptr
@@ -144,7 +144,7 @@ bool RenderPlanPainter::paintText(const FrameRenderCommand& command) {
         graphics_->setFont(FactoryProvider::getInstance()->getFontFactory()->createFont(textPaint.fontName, textPaint.fontStyle, textPaint.fontSize));
         graphics_->setColor(foreground ? foreground : (previousColor ? previousColor : colorForRGBA(0xff000000)));
     }
-    
+
     GraphicsTextPaint paint;
     paint.text = textPaint.text;
     paint.x = originX_ + textPaint.rect.x + textPaint.leadingPadding;
@@ -202,14 +202,14 @@ bool RenderPlanPainter::paintTableCell(const FrameRenderCommand& command) {
         return false;
     }
     if (mode_ == PaintMode::Validate) return true;
-    
+
     const std::shared_ptr<Color> previousColor = graphics_->getColor();
     const std::shared_ptr<Color> background = backgroundColorFor(command.payload);
     graphics_->setColor(background ? background : colorForRGBA(
         command.payload.tableBackgroundRGBA != 0
             ? command.payload.tableBackgroundRGBA : kTableBackground));
     fillRect(rect);
-    
+
     graphics_->setColor(command.payload.tableBorderColor ? command.payload.tableBorderColor
         : colorForRGBA(command.payload.tableBorderRGBA != 0 ? command.payload.tableBorderRGBA : kTableBorder));
     const double border = std::max(0.0, command.payload.borderWidth);
@@ -250,13 +250,13 @@ void RenderPlanPainter::paintCommand(const FrameRenderCommand& command) {
                 }
                 break;
             }
-            
+
             const std::shared_ptr<Color> previousColor = graphics_ ? graphics_->getColor() : nullptr;
             const std::shared_ptr<Color> foreground = foregroundColorFor(command.payload);
             if (mode_ == PaintMode::Draw && foreground) graphics_->setColor(foreground);
             const GlyphPaintResult glyph = graphics_->drawGlyphRun(resolveGlyphPaint(command.payload), mode_);
             if (mode_ == PaintMode::Draw && previousColor) graphics_->setColor(previousColor);
-            
+
             if (glyph.status == GlyphPaintStatus::Painted) {
                 if (glyph.usedGlyphPath) ++result_.directGlyphPathCommands;
                 else ++result_.directGlyphCommands;
@@ -338,7 +338,7 @@ RenderPlanPaintResult RenderPlanPainter::paint() {
         else if (result_.publicationOutcome == TextPublicationOutcome::Committed) result_.publicationOutcome = TextPublicationOutcome::Discarded;
         return result_;
     }
-    
+
     if (hasClip_) {
         const size_t visible = plan_.visitVisibleCommands(clip_, [this](const FrameRenderCommand& command) { paintCommand(command); });
         result_.culledCommands = plan_.commands.size() - visible;

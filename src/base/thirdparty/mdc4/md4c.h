@@ -450,6 +450,13 @@ typedef struct MD_BLOCK_BLANK_DETAIL {
 
 /* Parser structure.
  */
+/* Markline extension: an opaque business block, preserving the original input bytes. */
+typedef struct MD_BLOCK_HTML_DETAIL {
+    MD_OFFSET source_beg;
+    MD_OFFSET source_end;
+    int custom;
+} MD_BLOCK_HTML_DETAIL;
+
 typedef struct MD_PARSER {
     /* Reserved. Set to zero.
      */
@@ -494,6 +501,10 @@ typedef struct MD_PARSER {
     /* Reserved. Set to NULL.
      */
     void (*syntax)(void);
+
+    /* Optional Markline business-block lexer. Return exclusive block end or 0 to decline.
+     * Called only at a potential block start, outside fenced/indented code. */
+    MD_OFFSET (*custom_block)(MD_OFFSET beg, void* userdata);
 } MD_PARSER;
 
 

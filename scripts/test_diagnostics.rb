@@ -23,8 +23,8 @@ def run!(*command)
 end
 
 Dir.mktmpdir("markline-diagnostics-") do |directory|
-  # Only the platform log API is stubbed; production macros and trace implementations are compiled.
-  File.write(File.join(directory, "jni.h"), "#pragma once\n")
+  # Only the platform log API is stubbed; production Debug guards and trace implementations are compiled.
+  File.write(File.join(directory, "jni.h"), "#pragma once\nusing jlong = long long;\n")
   Dir.mkdir(File.join(directory, "android"))
   File.write(File.join(directory, "android/log.h"), <<~HEADER)
     #pragma once
@@ -34,17 +34,20 @@ Dir.mktmpdir("markline-diagnostics-") do |directory|
     int __android_log_print(int, const char*, const char*, ...);
   HEADER
   variants = {
-    "debug" => ["-DDEBUG=1"],
-    "debug-logs" => ["-DDEBUG=1", "-DMARKLINE_ENABLE_DIAGNOSTIC_LOGS=1"],
-    "release" => [],
-    "release-logs-requested" => ["-DDEBUG=0", "-DMARKLINE_ENABLE_DIAGNOSTIC_LOGS=1"]
+    "debug" => [["-DDEBUG=1"], []],
+    "debug-logs" => [["-DDEBUG=1"], ["--logs"]],
+    "release" => [[], []],
+    "release-logs-requested" => [["-DDEBUG=0"], ["--logs"]]
   }
-  variants.each do |name, defines|
+  variants.each do |name, (defines, arguments)|
     binary = File.join(directory, name)
     run!(*cxx, "-std=c++14", "-O2", "-UNDEBUG", "-I", directory, *flags, *defines,
          "scripts/tests/diagnostics_build_test.cpp", "src/base/core/diagnostics/DiagnosticTrace.cpp",
-         "src/base/core/diagnostics/RenderBuildMetrics.cpp", "src/adapter/ios/native/diagnostics/FontCacheDiagnostics.cpp", "-o", binary)
-    output = run!(binary)
+         "src/base/core/diagnostics/RenderBuildMetrics.cpp", "src/adapter/ios/native/diagnostics/FontCacheDiagnostics.cpp",
+         "src/base/core/text/PlatformFontBridge.cpp", "src/base/core/text/HarfBuzzFont.cpp", "src/base/core/text/HarfBuzzShapingRequest.cpp",
+         "src/adapter/android/markline/src/main/cpp/jni/AndroidOpaqueHandleRegistry.cpp", "-o", binary)
+    output = run!(binary, *arguments)
+    abort "#{name}: disabled logs unexpectedly emitted" if output.include?("disabled-by-default") || output.include?("disabled-before-enable") || output.include?("disabled-after-toggle")
     logs = name == "debug-logs"
     abort "#{name}: incorrect trace output" unless output.include?("[MarklineCode]") == logs && output.include?("[MarklineStream]") == logs
     abort "#{name}: error log unexpectedly removed" unless output.include?("jni-error-")

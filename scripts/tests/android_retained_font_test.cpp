@@ -154,7 +154,7 @@ void testAndroidRetainedFont(const std::vector<uint8_t>& bytes) {
         const auto reference = diagnostic->resolve(request, scalar);
         if (selected) {
             assert(reference.ready() && !reference.usedNotdefFallback);
-            assert(selected->stableFontId == reference.selectedFont.stableFontId);
+            assert(selected->stableFontId == reference.selectedFont().stableFontId);
         } else {
             assert(!reference.ready() || reference.usedNotdefFallback);
         }

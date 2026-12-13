@@ -7,6 +7,7 @@
 //
 
 #include <jni.h>
+#include "CodeSyntaxColors.h"
 #include "MLLayoutConfig.h"
 #include "Color_Android.h"
 #include "Insets.h"
@@ -104,6 +105,8 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineCon
     jobject result = env->NewObject(map.type, map.construct);
     md::JNIMapWriter writer(env, result);
     writer.putDouble("tableBorderWidth", style.tableBorderWidth);
+    writer.putInt("tableHeaderBackgroundColor", style.tableHeaderBackgroundRGBA);
+    writer.putInt("tableBackgroundColor", style.tableBackgroundRGBA);
     writer.putInt("tableBorderColor", style.tableBorderColor ? std::static_pointer_cast<md::Color_Android>(style.tableBorderColor)->argb : 0);
     writer.putDouble("tableCellInsetsTop", style.tableCellInsets.top);
     writer.putDouble("tableCellInsetsLeft", style.tableCellInsets.left);
@@ -126,6 +129,10 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineCon
     writer.putBoolean("showsCodeBlockLanguage", style.showsCodeBlockLanguage);
     writer.putBoolean("showsCodeBlockCopyButton", style.showsCodeBlockCopyButton);
     writer.putBoolean("wrapsCodeBlockLines", style.wrapsCodeBlockLines);
+#define ML_WRITE_CODE_COLOR(kind, field, rgba) writer.putInt(#field, style.codeTokenColors[static_cast<size_t>(md::CodeTokenKind::kind)]);
+    MARKLINE_CODE_COLOR_FIELDS(ML_WRITE_CODE_COLOR)
+#undef ML_WRITE_CODE_COLOR
+    writer.putInt("codeLineNumberColor", style.codeLineNumberRGBA);
     writer.putDouble("listLeftPadding", style.listLeftPadding);
     writer.putDouble("strikeThroughBorderWidth", style.strikeThroughWidth);
     writer.putInt("strikeThroughColor", style.strikeThroughColor ? std::static_pointer_cast<md::Color_Android>(style.strikeThroughColor)->argb : 0);

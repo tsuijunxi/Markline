@@ -7,8 +7,6 @@
 //
 
 #include "MarkdownParser.h"
-#include <set>
-#include "UnicodeUtil.h"
 #include "ThSyntaxNode.h"
 #include "RenderPlan.h"
 #include <cmath>
@@ -18,6 +16,10 @@
 #include "InlineContent.h"
 #include "TextSyntaxNode.h"
 #include "ParagraphLayoutTransaction.h"
+#include "UnicodeUtil.h"
+#include <set>
+#include "BreakOpportunity.h"
+#include <cstdint>
 #include "ScriptLanguageResolver.h"
 #include "TextSpecNode.h"
 #include "BoldSpecNode.h"
@@ -561,17 +563,37 @@ static void testTypedTableAlignment() {
     check(legacy.align == md::Align::Center, "external table attributes no longer supported");
 }
 
+void testSingleDecodeClusterBreaks() {
+    std::vector<std::string> cases = {"", "a", "ab cd", "\n", "\r\n", "a\r\nb\tc", u8"中文（标点），下一行。", u8"éä", u8"👩🏽‍💻🇨🇳🇯🇵", u8"क्‍ष कक्षा", u8"العربية עברית", u8"a\u2028b\u2029c", std::string("a\0b", 3), std::string("\xf0\x80\xff", 3), std::string("a\xe2\x80", 3)};
+    const std::vector<std::string> tokens = {"a", "b", " ", "\t", "\n", "\r", "(", ")", "-", u8"中", u8"。", u8"é", u8"👩🏽‍💻", u8"🇨🇳", u8"क्", u8"ا", u8"ב"};
+    uint32_t seed = 0x4d4c2026;
+    for (size_t i = 0; i < 128; ++i) {
+        std::string text;
+        for (size_t j = 0; j < 64; ++j) { seed = seed * 1664525u + 1013904223u; text += tokens[seed % tokens.size()]; }
+        cases.push_back(std::move(text));
+    }
+    for (const auto& text : cases) for (const char* language : {static_cast<const char*>(nullptr), "en", "zh", "ja", "fr"}) {
+        // Keep the original public collect+filter composition as an independent reference.
+        const auto expected = md::LineBreakResolver::filterClusterUnsafe(text, md::LineBreakResolver::collect(text, language));
+        const auto actual = md::LineBreakResolver::collectClusterSafe(text, language);
+        check(actual.size() == expected.size(), "single-decode break count changed");
+        for (size_t i = 0; i < expected.size(); ++i)
+            check(actual[i].offset == expected[i].offset && actual[i].strength == expected[i].strength &&
+                actual[i].source == expected[i].source && actual[i].penalty == expected[i].penalty,
+                "single-decode break semantics changed");
+    }
+    std::cout << "single-decode line breaks: " << cases.size() * 5 << " reference comparisons passed\n";
+}
+
 void testParagraphPunctuationAcrossStyleRuns() {
     md::ParagraphLayoutTransactionExecutor executor(nullptr);
     md::ParagraphLayoutTransactionExecutionOptions options;
     options.textRuntimeProvider = [](const md::InlineItem& item, const md::FontFallbackRuntimeOptions& input) {
         md::FontFallbackRuntimeResult result;
-        result.item = item;
         result.ready = result.bidiSourceMapReady = result.fontFallbackCommitReady = result.fontIdentityReady = true;
         result.completeTextCoverage = true;
         result.committedShapingTransactionCount = 1;
         md::FontFallbackRuntimeRun run;
-        run.text = item.text;
         run.textEnd = item.text.size(); run.sourceRange = item.sourceRange;
         run.stableFontId = "punctuation-fixture";
         run.font.familyName = "punctuation-fixture"; run.font.fontSize = input.shaperOptions.fontSize;
@@ -623,7 +645,23 @@ void testParagraphPunctuationAcrossStyleRuns() {
 
 int main() {
     testParagraphPunctuationAcrossStyleRuns();
+    {
+        md::MarkdownParser html;
+        html.parse("before <sup>2</sup> after");
+        check(html.rootNode() != nullptr, "HTML parsing lost its tree");
+        size_t infoCount = 0;
+        for (const auto& entry : html.diagnostics()) {
+            if (entry.kind == md::ParserDiagnosticKind::RawHtml || entry.kind == md::ParserDiagnosticKind::HtmlInline) ++infoCount;
+        }
+#if defined(DEBUG) && DEBUG
+        check(infoCount > 0, "Debug HTML success diagnostics missing");
+#else
+        check(infoCount == 0, "Release retained HTML success diagnostics");
+#endif
+    }
+
     testCustomContentMeasurement();
+    testSingleDecodeClusterBreaks();
     testNumericGlyphVersionContract();
     testTypedTableAlignment();
     testBlockSpacing();
@@ -723,6 +761,7 @@ int main() {
 
     md::FontFallbackRuntime runtime;
     md::FontFallbackRuntimeOptions runtimeOptions;
+    const auto originalMapped = mapped;
     auto first = runtime.shapeParagraph(mapped, runtimeOptions);
     check(!first.runs.empty(), "runtime produced no runs");
     size_t clusterCount = 0;
@@ -737,7 +776,11 @@ int main() {
     check(clusterCount == 2, "runtime cluster coverage");
     mapped.textSourceRanges = {{10, 12}, {12, 20}};
     const auto second = runtime.shapeParagraph(mapped, runtimeOptions);
+#if defined(DEBUG) && DEBUG
     check(runtime.stats().shapingHits > 0, "shaping cache was not exercised");
+#else
+    check(runtime.stats().shapingHits == 0, "Release collected shaping cache diagnostics");
+#endif
     for (const auto& run : second.runs) {
         for (size_t ci = 0; ci < run.shapingResult().shapedRun.clusters.size(); ++ci) {
             const auto& cluster = run.shapingResult().shapedRun.clusters[ci];
@@ -756,7 +799,9 @@ int main() {
         check(original.sourceRanges != rebound.sourceRanges, "request-specific entity maps were shared");
         const auto& raw = original.shapingResult().shapedRun;
         check(!raw.glyphs.empty() && !raw.clusters.empty(), "cache payload is empty");
-        auto editable = rebound.materializeShapedRun();
+        auto editable = rebound.shapingResult().shapedRun;
+        for (size_t i = 0; i < editable.glyphs.size(); ++i) editable.glyphs[i].sourceRange = rebound.glyphSourceRange(i);
+        for (size_t i = 0; i < editable.clusters.size(); ++i) editable.clusters[i].sourceRange = rebound.clusterSourceRange(i);
         check(editable.glyphs.data() != raw.glyphs.data(), "mutable materialization aliases cached glyphs");
         rangeIs(editable.glyphs.front().sourceRange, rebound.glyphSourceRange(0).start,
             rebound.glyphSourceRange(0).end, "materialized source binding");
@@ -765,7 +810,7 @@ int main() {
         editable.glyphs.front().glyphId = 999999;
         check(raw.glyphs.front().glyphId == rawGlyph, "editing copied run mutated cache");
         const auto& cluster = raw.clusters.front();
-        const auto expected = first.item.sourceRangeForTextRange(original.textStart + cluster.textStart,
+        const auto expected = originalMapped.sourceRangeForTextRange(original.textStart + cluster.textStart,
             original.textStart + cluster.textEnd);
         rangeIs(oldRange, expected.start, expected.end, "old entity map survived rebinding");
     }

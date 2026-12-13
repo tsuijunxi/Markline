@@ -7,7 +7,6 @@
 //
 
 #include "AndroidAssetFontProviderRuntime.h"
-#include "DiagnosticConfig.h"
 
 #include "HarfBuzzTextShaper.h"
 #include "adapters/HarfBuzz.h"
@@ -237,7 +236,9 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
     shapingRequest.fontSize = request.fontSize;
     shapingRequest.language = request.language;
     result.shapingFont = std::make_shared<const HarfBuzzFontHandle>(HarfBuzzFontHandle::prepare(shapingRequest, blob));
-    MARKLINE_DIAGNOSTIC(result.diagnostic = result.cacheHit ? "Android asset font cache hit" : "Android asset font loaded");
+#if defined(DEBUG) && DEBUG
+    result.diagnostic = result.cacheHit ? "Android asset font cache hit" : "Android asset font loaded";
+#endif
     return result;
 }
 

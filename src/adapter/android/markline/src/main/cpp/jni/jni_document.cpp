@@ -252,9 +252,9 @@ public:
             writer.putStringArray("imageResourceUrls", node.imageResourceIds);
             writer.putIntArray("children", node.children);
             std::vector<int> actions;
-            actions.reserve(node.actions.size());
-            for (const AccessibilityAction action : node.actions) {
-                actions.push_back(static_cast<int>(action));
+            for (const AccessibilityAction action : {AccessibilityAction::Activate, AccessibilityAction::Open,
+                    AccessibilityAction::Toggle, AccessibilityAction::Copy, AccessibilityAction::Inspect}) {
+                if (node.supportsAction(action)) actions.push_back(static_cast<int>(action));
             }
             writer.putIntArray("actions", actions);
             env->CallBooleanMethod(list.get(), listAdd, map.get());
@@ -306,6 +306,11 @@ Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nPaintBlockConta
     JNIEnv*, jobject, jlong handle, jint index, jobject graphics,
     jint apiLevel, jint foregroundColor, jboolean pinned) {
     return md::AndroidDocumentPaintBridge::paintBlockContainer(handle, index, graphics, apiLevel, static_cast<uint32_t>(foregroundColor), pinned == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nRetain(JNIEnv*, jobject, jlong handle) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    return document ? md::AndroidDocumentHandleRegistry::insert(document) : 0;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nFinalize(JNIEnv*, jobject, jlong handle) {

@@ -7,10 +7,9 @@
 //
 
 #pragma once
-#include "DiagnosticConfig.h"
 #include <cstddef>
 #include <cstdint>
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
 #include <atomic>
 #endif
 
@@ -33,9 +32,9 @@ struct CoreTextFontDataCacheStats {
 };
 
 // Cache ownership, limits and generation tracking remain with the font provider.
+#if defined(DEBUG) && DEBUG
 class FontCacheDiagnostics final {
 public:
-#if MARKLINE_DEBUG_DIAGNOSTICS
     void dataHit();
     void dataMiss();
     void dataLoaded();
@@ -55,17 +54,6 @@ private:
     std::atomic<size_t> fontCoverageCacheMisses_{0};
     std::atomic<size_t> fontCoverageEvaluations_{0};
     std::atomic<size_t> memoryPressurePurges_{0};
-#else
-    void dataHit() {}
-    void dataMiss() {}
-    void dataLoaded() {}
-    void bytesLoaded(size_t) {}
-    void coverageHit() {}
-    void coverageMiss() {}
-    void coverageEvaluated() {}
-    void memoryPurged() {}
-    CoreTextFontDataCacheStats snapshot() const { return {}; }
-    void clear(bool) {}
-#endif
 };
+#endif
 } // namespace md

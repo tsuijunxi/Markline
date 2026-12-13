@@ -6,7 +6,11 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-package com.tsuijunxi.markline.api
+package com.tsuijunxi.markline.native_.view
+
+import com.tsuijunxi.markline.api.MarklineAccessibilityAction
+import com.tsuijunxi.markline.api.MarklineAccessibilityNode
+import com.tsuijunxi.markline.api.MarklineAccessibilityRole
 
 import android.graphics.Rect
 import android.os.Bundle

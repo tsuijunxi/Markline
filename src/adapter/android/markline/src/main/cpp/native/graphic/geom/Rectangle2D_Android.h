@@ -6,8 +6,7 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-#ifndef Rectangle2D_iOS_h
-#define Rectangle2D_iOS_h
+#pragma once
 
 
 #include "Rectangle2D.h"
@@ -32,5 +31,3 @@ public:
 };
 
 }
-
-#endif /* Rectangle2D_iOS_h */

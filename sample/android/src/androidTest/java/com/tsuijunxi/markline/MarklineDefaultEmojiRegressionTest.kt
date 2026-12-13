@@ -20,7 +20,7 @@ class MarklineDefaultEmojiRegressionTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
 
     private fun withDocument(source: String, inspect: (MarklineDocument) -> Unit) {
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         val errors = CopyOnWriteArrayList<String>()
         val listener = object : OnParseErrorListener {
             override fun onParseError(parseContent: String, errorMsg: String) { errors.add(errorMsg) }
@@ -72,7 +72,7 @@ class MarklineDefaultEmojiRegressionTest {
                     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     val view = MarklineView(context)
                     try {
-                        view.bindMarklineDocument(document)
+                        view.adoptDocument(document.retain())
                         view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
                         view.layout(0, 0, width, height)

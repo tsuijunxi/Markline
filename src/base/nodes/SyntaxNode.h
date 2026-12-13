@@ -10,6 +10,7 @@
 #define SyntaxNode_H
 
 #include <memory>
+#include <functional>
 #include <map>
 #include <string>
 #include <stack>
@@ -90,6 +91,10 @@ public:
     virtual void shiftSourceRanges(int offset);
     size_t subtreeNodeCount() const;
     virtual bool isCustomInline() const { return false; }
+    virtual bool isCustomContainer() const { return false; }
+    // Opaque business blocks explicitly supply their engine-owned Markdown body.
+    virtual void prepareCustomContent(const std::string& body,
+        const std::function<std::shared_ptr<SyntaxNode>(const std::string&)>& parseMarkdown) {}
     
     std::string& getName();
     void setName(const std::string& name);

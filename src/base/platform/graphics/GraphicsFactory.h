@@ -24,10 +24,6 @@ class GraphicsFactory  {
 public:
     virtual ~GraphicsFactory() = default;
 
-    static constexpr int CURSOR_RED = 76;
-    static constexpr int CURSOR_GREEN = 66;
-    static constexpr int CURSOR_BLUE = 161;
-    
     virtual std::shared_ptr<Color> createColor(int red, int green, int blue) = 0;
     
     virtual std::shared_ptr<Color> createColor(int rgb);

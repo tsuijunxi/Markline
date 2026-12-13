@@ -18,7 +18,7 @@
 
 namespace md {
 
-enum class AndroidOpaqueHandleDomain : uint8_t { Builder = 0x21, RenderDocument = 0x22, CustomGenerator = 0x23, Stream = 0x24 };
+enum class AndroidOpaqueHandleDomain : uint8_t { Builder = 0x21, RenderDocument = 0x22, CustomGenerator = 0x23, Stream = 0x24, ContainerLayout = 0x25 };
 
 class AndroidOpaqueHandleCodec final {
 public:
@@ -48,7 +48,9 @@ public:
         if (!value) return 0;
         std::lock_guard<std::mutex> lock(mutex_);
         if (maxEntries_ == 0 || values_.size() >= maxEntries_) {
+#if defined(DEBUG) && DEBUG
             ++capacityRejected_;
+#endif
             return 0;
         }
         for (size_t attempt = 0; attempt <= values_.size(); ++attempt) {
@@ -57,7 +59,9 @@ public:
             const jlong handle = AndroidOpaqueHandleCodec::encode(Domain, sequence);
             if (values_.find(handle) != values_.end()) continue;
             values_.emplace(handle, value);
+#if defined(DEBUG) && DEBUG
             ++inserted_;
+#endif
             return handle;
         }
         return 0;
@@ -73,12 +77,15 @@ public:
     bool remove(jlong handle) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!belongsToDomain(handle)) {
+#if defined(DEBUG) && DEBUG
             ++invalidRemove_;
+#endif
             return false;
         }
         const bool didRemove = values_.erase(handle) == 1;
-        if (didRemove) ++removed_;
-        else ++invalidRemove_;
+#if defined(DEBUG) && DEBUG
+        if (didRemove) ++removed_; else ++invalidRemove_;
+#endif
         return didRemove;
     }
 
@@ -91,8 +98,9 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         const size_t removed = values_.size();
         values_.clear();
-        drained_ += removed;
-        ++drainCalls_;
+#if defined(DEBUG) && DEBUG
+        drained_ += removed; ++drainCalls_;
+#endif
         return removed;
     }
 
@@ -100,12 +108,15 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         AndroidOpaqueHandleTelemetry result;
         result.live = values_.size();
+        // Live size is registry state; cumulative counters are Debug-only.
+#if defined(DEBUG) && DEBUG
         result.inserted = inserted_;
         result.capacityRejected = capacityRejected_;
         result.removed = removed_;
         result.invalidRemove = invalidRemove_;
         result.drained = drained_;
         result.drainCalls = drainCalls_;
+#endif
         return result;
     }
 
@@ -119,12 +130,14 @@ private:
     mutable std::mutex mutex_;
     std::unordered_map<jlong, std::shared_ptr<T> > values_;
     std::atomic<uint64_t> next_{1};
+#if defined(DEBUG) && DEBUG
     uint64_t inserted_ = 0;
     uint64_t capacityRejected_ = 0;
     uint64_t removed_ = 0;
     uint64_t invalidRemove_ = 0;
     uint64_t drained_ = 0;
     uint64_t drainCalls_ = 0;
+#endif
 };
 
 }

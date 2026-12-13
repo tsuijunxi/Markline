@@ -8,6 +8,8 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.view.MarklineAccessibilityHelper
+
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.Context
@@ -36,7 +38,7 @@ class MarklineAccessibilityReadingTest {
         failure?.let { throw it }
     }
     private fun build(source: String, style: MarklineStyle = MarklineStyle()): MarklineDocument {
-        MarklineInitializer.init(context.applicationContext as Application)
+        MarklineEngine.init(context.applicationContext as Application)
         return requireNotNull(MarklineEngine.buildDocument(MarklineParam(source, MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), layoutStyle = style)))
     }
     private fun entries(view: MarklineView): List<Pair<Int, AccessibilityNodeInfo>> {
@@ -107,7 +109,7 @@ class MarklineAccessibilityReadingTest {
     @Test fun providerExposesHeadingAndCheckedTaskWithoutCheckboxGlyphInTheLabel() {
         build("## Heading\n\n- [x] Ship release\n- [ ] Next task").use { document ->
             main {
-                val view = MarklineView(context); view.bindMarklineDocument(document)
+                val view = MarklineView(context); view.mountDocument(document)
                 val info = entries(view).map { it.second }
                 assertTrue(info.first { it.contentDescription == "Heading" }.isHeading)
                 val checked = info.first { it.contentDescription == "Ship release" }
@@ -124,7 +126,7 @@ class MarklineAccessibilityReadingTest {
             val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val activity = instrumentation.startActivitySync(intent)
             lateinit var view: MarklineView
-            main { view = MarklineView(activity); view.bindMarklineDocument(document); activity.setContentView(view) }
+            main { view = MarklineView(activity); view.mountDocument(document); activity.setContentView(view) }
             instrumentation.waitForIdleSync()
             try { main {
                 val host = requireNotNull(view.accessibilityNodeProvider.createAccessibilityNodeInfo(-1))
@@ -146,14 +148,14 @@ class MarklineAccessibilityReadingTest {
         build("[Same](https://example.com/old)").use { first ->
             build("[Same](https://example.com/new)").use { next ->
                 main {
-                    val view = MarklineView(context); view.bindMarklineDocument(first)
+                    val view = MarklineView(context); view.mountDocument(first)
                     var activations = 0
                     view.setListener(object : MarklineViewListener {
                         override fun onEvent(view: MarklineView, event: MarklineEvent): MarklineEventDisposition { activations++; return MarklineEventDisposition.HANDLED }
                     })
                     val provider = view.accessibilityNodeProvider
                     val old = entries(view).single().first
-                    view.bindMarklineDocument(next)
+                    view.mountDocument(next)
                     val current = entries(view).single().first
                     assertNotEquals(old, current)
                     assertFalse(provider.performAction(old, AccessibilityNodeInfo.ACTION_CLICK, null))
@@ -177,7 +179,7 @@ class MarklineAccessibilityReadingTest {
             build("![Description](https://example.com/reading-retry.png)").use { document ->
                 lateinit var view: MarklineView
                 var imageId = 0
-                main { view = MarklineView(context); view.bindMarklineDocument(document); paint(view, document); imageId = entries(view).single().first }
+                main { view = MarklineView(context); view.mountDocument(document); paint(view, document); imageId = entries(view).single().first }
                 requireNotNull(callback).onLoadFailed()
                 main {
                     val retry = entries(view).single()
@@ -234,7 +236,7 @@ class MarklineAccessibilityReadingTest {
                                     return MarklineEventDisposition.HANDLED
                                 }
                             })
-                            view.bindMarklineDocument(document)
+                            view.mountDocument(document)
                             paint(view, document)
                             val initial = entries(view).single()
                             linkId = initial.first

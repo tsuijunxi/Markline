@@ -65,27 +65,27 @@ public:
 
 } // namespace md
 
-extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_api_MarklineDocumentBuilder_00024Companion_nFinalize(JNIEnv*, jobject, jlong handle) {
+extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_native_1_runtime_DocumentBuildSession_00024Companion_nFinalize(JNIEnv*, jobject, jlong handle) {
     md::AndroidDocumentBuilderJniBridge::release(handle);
 }
 
 extern "C"
 JNIEXPORT jlong JNICALL
-Java_com_tsuijunxi_markline_api_MarklineDocumentBuilder_00024Companion_nParse(
+Java_com_tsuijunxi_markline_native_1_runtime_DocumentBuildSession_00024Companion_nParse(
     JNIEnv*, jobject, jobject param, jlong generatorHandle) {
     return md::AndroidDocumentBuilderJniBridge::parse(param, generatorHandle);
 }
 extern "C"
 JNIEXPORT jlong JNICALL
-Java_com_tsuijunxi_markline_api_MarklineDocumentBuilder_00024Companion_nBuild(
+Java_com_tsuijunxi_markline_native_1_runtime_DocumentBuildSession_00024Companion_nBuild(
     JNIEnv* env, jobject, jlong builderHandle, jstring content, jlong presentationSourceEnd) {
     return md::AndroidDocumentBuilderJniBridge::build(builderHandle, env, content, presentationSourceEnd);
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_api_MarklineDocumentBuilder_00024Companion_nActiveBuilderHandleCount(JNIEnv *, jobject) {
+extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_native_1_runtime_DocumentBuildSession_00024Companion_nActiveBuilderHandleCount(JNIEnv *, jobject) {
     return md::AndroidDocumentBuilderJniBridge::activeBuilderCount();
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_api_MarklineDocumentBuilder_00024Companion_nActiveDocumentHandleCount(JNIEnv *, jobject) {
+extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_native_1_runtime_DocumentBuildSession_00024Companion_nActiveDocumentHandleCount(JNIEnv *, jobject) {
     return md::AndroidDocumentBuilderJniBridge::activeDocumentCount();
 }

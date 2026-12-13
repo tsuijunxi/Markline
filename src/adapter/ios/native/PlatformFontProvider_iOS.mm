@@ -7,11 +7,10 @@
 //
 
 #include "PlatformFontProvider_iOS.h"
-#include "DiagnosticConfig.h"
 #include "CacheKeyFormatting.h"
 #include "GenerationObserverRegistry.h"
 #include "Font.h"
-#include "MLValueBridge.h"
+#include "ValueBridge.h"
 #include "HarfBuzz.h"
 
 #include <CoreText/CoreText.h>
@@ -281,16 +280,18 @@ public:
         // one export; clear/rollover cannot race with an in-flight publication.
         std::lock_guard<std::mutex> loadLock(fontDataLoadMutex_);
         MarklineSharedFontData *entry = [fontDataCache_ objectForKey:key];
-        if (entry) {
-            fontDiagnostics_.dataHit();
-        } else {
-            fontDiagnostics_.dataMiss();
+#if defined(DEBUG) && DEBUG
+        if (entry) fontDiagnostics_.dataHit(); else fontDiagnostics_.dataMiss();
+#endif
+        if (!entry) {
             const std::shared_ptr<const std::vector<uint8_t>> data = CoreTextFontFaceData::extract(font);
             if (data && !data->empty()) {
                 entry = [[MarklineSharedFontData alloc] init];
                 entry->bytes = data;
+#if defined(DEBUG) && DEBUG
                 fontDiagnostics_.dataLoaded();
                 fontDiagnostics_.bytesLoaded(data->size());
+#endif
             }
         }
         if (entry && entry->bytes && !entry->bytes->empty()) {
@@ -353,17 +354,23 @@ public:
         NSString *key = fontCoverageCacheKey(request);
         NSString *cached = [fontCoverageCache_ objectForKey:key];
         if (cached) {
+#if defined(DEBUG) && DEBUG
             fontDiagnostics_.coverageHit();
+#endif
             result.covered = cached.length > 0;
             if (result.covered) {
                 result.resolvedFamilyName = cached.UTF8String ? std::string(cached.UTF8String) : std::string();
             }
             if (!result.covered) result.diagnostic = "CoreText cached cmap miss";
-            else MARKLINE_DIAGNOSTIC(result.diagnostic = "CoreText cached concrete font hit");
+#if defined(DEBUG) && DEBUG
+            else result.diagnostic = "CoreText cached concrete font hit";
+#endif
             return result;
         }
 
+#if defined(DEBUG) && DEBUG
         fontDiagnostics_.coverageMiss();
+#endif
         CTFontRef font = createFont(request.font);
         if (!font) {
             result.diagnostic = "CoreText font unavailable";
@@ -395,16 +402,23 @@ public:
             }
         }
         if (!result.covered) result.diagnostic = "CoreText cmap miss";
-        else MARKLINE_DIAGNOSTIC(result.diagnostic = "CoreText concrete font resolved");
-        NSString *resolvedName = result.resolvedFamilyName.empty() ? @"" : MLValueBridge::string(result.resolvedFamilyName);
+#if defined(DEBUG) && DEBUG
+        else result.diagnostic = "CoreText concrete font resolved";
+#endif
+        NSString *resolvedName = result.resolvedFamilyName.empty() ? @"" : ValueBridge::string(result.resolvedFamilyName);
         [fontCoverageCache_ setObject:(resolvedName ?: @"") forKey:key];
+#if defined(DEBUG) && DEBUG
         fontDiagnostics_.coverageEvaluated();
+#endif
         CFRelease(font);
         return result;
     }
 
     CoreTextFontDataCacheStats cacheStats() const {
-        CoreTextFontDataCacheStats stats = fontDiagnostics_.snapshot();
+        CoreTextFontDataCacheStats stats;
+#if defined(DEBUG) && DEBUG
+        stats = fontDiagnostics_.snapshot();
+#endif
         stats.maxEntries = kFontDataCacheMaxEntries;
         stats.maxBytes = kFontDataCacheMaxBytes;
         stats.maxCoverageEntries = kFontCoverageCacheMaxEntries;
@@ -423,7 +437,9 @@ public:
     void purgeForMemoryPressure() {
         clearCaches(false);
         rolloverFontCatalog(false);
+#if defined(DEBUG) && DEBUG
         fontDiagnostics_.memoryPurged();
+#endif
     }
 
     uint64_t generation() const {
@@ -451,7 +467,7 @@ public:
                 },
                 [](const PlatformFontCoverageRequest& request) {
                     return shared().coverage(request);
-                });
+                }, FontCoveragePolicy::LoadedFaceThenProvider);
         }
         return sharedRuntime_;
     }
@@ -462,7 +478,7 @@ public:
 
     CTFontRef createShapingFont(const std::string& stableFontId, CGFloat size, uint64_t fontGeneration) const {
         if (stableFontId.empty() || fontGeneration != generation()) return nullptr;
-        NSString *key = MLValueBridge::string(stableFontId);
+        NSString *key = ValueBridge::string(stableFontId);
         if (key.length == 0) return nullptr;
         CTFontDescriptorRef descriptor = nullptr;
         {
@@ -508,7 +524,7 @@ private:
             base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, nullptr);
         } else {
             NSString *name = resolved.name == "Apple Color Emoji" ? @"AppleColorEmoji"
-                : resolved.name == "Menlo" ? @"Menlo-Regular" : MLValueBridge::string(resolved.name);
+                : resolved.name == "Menlo" ? @"Menlo-Regular" : ValueBridge::string(resolved.name);
             base = CTFontCreateWithName((__bridge CFStringRef)name, size, nullptr);
         }
         if (!base) return nullptr;
@@ -643,7 +659,7 @@ private:
         const std::string name = postScriptName(font);
         if (name.empty()) return {};
         const std::string token = "CoreTextResolved/" + name + "/" + resolvedFontIdentity(font);
-        NSString *key = MLValueBridge::string(token);
+        NSString *key = ValueBridge::string(token);
         if (key.length == 0) return {};
 
         std::lock_guard<std::mutex> lock(resolvedFontsMutex_);
@@ -658,7 +674,7 @@ private:
 
     CTFontRef createRetainedResolvedFont(const std::string& token, CGFloat size) const {
         if (token.rfind("CoreTextResolved/", 0) != 0) return nullptr;
-        NSString *key = MLValueBridge::string(token);
+        NSString *key = ValueBridge::string(token);
         if (key.length == 0) return nullptr;
 
         CTFontDescriptorRef descriptor = nullptr;
@@ -677,7 +693,7 @@ private:
 
     void retainShapingFont(const std::string& stableFontId, CTFontRef font) {
         if (stableFontId.empty() || !font) return;
-        NSString *key = MLValueBridge::string(stableFontId);
+        NSString *key = ValueBridge::string(stableFontId);
         if (!key) return;
         std::lock_guard<std::mutex> lock(shapingFontsMutex_);
         if ([shapingFontDescriptors_ objectForKey:key]) return;
@@ -706,7 +722,11 @@ private:
             std::lock_guard<std::mutex> lock(shapingFontsMutex_);
             [shapingFontDescriptors_ removeAllObjects];
         }
+#if defined(DEBUG) && DEBUG
         fontDiagnostics_.clear(resetPurgeCount);
+#else
+        (void)resetPurgeCount;
+#endif
     }
 
     std::mutex fontDataLoadMutex_;
@@ -722,7 +742,9 @@ private:
     std::mutex sharedRuntimeMutex_;
     std::shared_ptr<FontFallbackRuntime> sharedRuntime_;
     GenerationObserverRegistry generationObservers_;
+#if defined(DEBUG) && DEBUG
     FontCacheDiagnostics fontDiagnostics_;
+#endif
     std::atomic<uint64_t> generation_{1};
 };
 

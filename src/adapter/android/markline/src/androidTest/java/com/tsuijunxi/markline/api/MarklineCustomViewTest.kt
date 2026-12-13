@@ -8,6 +8,8 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.runtime.DocumentBuildSession
+
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -32,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class MarklineCustomViewTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private fun application(): Application = (instrumentation.targetContext.applicationContext as Application).also {
-        MarklineInitializer.init(it)
+        MarklineEngine.init(it)
     }
 
     private fun param(content: String = "before <badge>Ready</badge> after", views: Map<String, CustomViewParam> = emptyMap()) = MarklineParam(
@@ -52,6 +54,52 @@ class MarklineCustomViewTest {
     private fun draw(view: MarklineView) {
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         try { view.draw(Canvas(bitmap)) } finally { bitmap.recycle() }
+    }
+
+    @Test fun unchangedAttachmentsStayMountedAcrossPublicationsAndChangedOnesAreReplaced() {
+        val context = application()
+        val created = AtomicInteger()
+        val callbacks = CustomViewParam({ CustomViewSize(48.0, 20.0) }, { ctx, attrs, _, _, _ ->
+            created.incrementAndGet()
+            TextView(ctx).apply { text = attrs.getValue("content"); tag = "stable-badge" }
+        })
+        val sources = listOf(
+            "<badge>Ready</badge> <badge>Ready</badge> tail",
+            "<badge>Ready</badge> <badge>Ready</badge> tail grows",
+            "<badge>Changed</badge> <badge>Ready</badge> tail grows again",
+            "No attachments remain"
+        )
+        val documents = sources.map { buildOffMain(param(it, mapOf("badge" to callbacks))) }
+        try {
+            instrumentation.runOnMainSync {
+                val host = MarklineView(context)
+                val width = (240 * context.resources.displayMetrics.density).toInt()
+                fun publish(index: Int) {
+                    host.mountDocument(documents[index])
+                    host.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                    host.layout(0, 0, width, host.measuredHeight)
+                    draw(host)
+                }
+                try {
+                    publish(0)
+                    val first = (0 until host.childCount).map { host.getChildAt(it) }.filterIsInstance<TextView>()
+                    assertEquals(2, first.size)
+                    assertNotSame(first[0], first[1])
+                    assertEquals(2, created.get())
+                    host.mountDocument(documents[1])
+                    first.forEach { assertSame("adoption must not detach a visible attachment", host, it.parent) }
+                    draw(host)
+                    assertEquals("unchanged publication must not recreate attachments", 2, created.get())
+                    first.forEach { assertSame(host, it.parent) }
+                    publish(2)
+                    assertEquals("only the changed attachment is recreated", 3, created.get())
+                    assertEquals(1, first.count { it.parent === host })
+                    publish(3)
+                    assertTrue((0 until host.childCount).none { host.getChildAt(it) is TextView })
+                } finally { host.release() }
+            }
+        } finally { documents.forEach { it.close() } }
     }
 
     @Test fun constrainedMeasurementUsesQuoteWidthAndDefersNativeCreation() {
@@ -85,7 +133,7 @@ class MarklineCustomViewTest {
             instrumentation.runOnMainSync {
                 val view = MarklineView(context)
                 try {
-                    view.bindMarklineDocument(document)
+                    view.mountDocument(document)
                     val width = (240 * context.resources.displayMetrics.density).toInt()
                     view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
                     view.layout(0, 0, width, view.measuredHeight)
@@ -120,14 +168,14 @@ class MarklineCustomViewTest {
             assertEquals(1, measured.get())
             assertEquals(0, rendered.get())
             assertTrue(document.getHeight() > 0)
-            val wrapper = document.getCustomViewList().single()
+            val wrapper = document.attachmentViews.single()
             assertEquals(72.0, wrapper.getViewWidth(), 0.0)
             assertEquals(15.0, wrapper.getViewHeight(), 0.0)
             assertEquals(5.0, wrapper.getViewDepth(), 0.0)
             instrumentation.runOnMainSync {
                 val view = MarklineView(context)
                 try {
-                    view.bindMarklineDocument(document)
+                    view.mountDocument(document)
                     val width = (240 * context.resources.displayMetrics.density).toInt()
                     view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
                     view.layout(0, 0, view.measuredWidth, view.measuredHeight)
@@ -170,7 +218,7 @@ class MarklineCustomViewTest {
         })
         buildOffMain(param(views = mapOf("badge" to callbacks))).use { document ->
             var rejected = false
-            try { document.getCustomViewList().single().getAndroidView(context) } catch (_: IllegalStateException) { rejected = true }
+            try { document.attachmentViews.single().getAndroidView(context) } catch (_: IllegalStateException) { rejected = true }
             assertTrue(rejected)
             assertEquals(0, rendered.get())
         }
@@ -189,7 +237,7 @@ class MarklineCustomViewTest {
             View(nativeContext)
         })
         buildOffMain(param(views = mapOf("badge" to callbacks))).use { document ->
-            val wrapper = document.getCustomViewList().single()
+            val wrapper = document.attachmentViews.single()
             assertEquals(1, measured.get())
             instrumentation.runOnMainSync { wrapper.getAndroidView(context) }
             assertEquals(1, measured.get())
@@ -222,7 +270,7 @@ class MarklineCustomViewTest {
             assertEquals(0, rendered.get())
             instrumentation.runOnMainSync {
                 documents.forEachIndexed { index, document ->
-                    val native = document.getCustomViewList().single().getAndroidView(context) as TextView
+                    val native = document.attachmentViews.single().getAndroidView(context) as TextView
                     assertEquals("Value $index", native.text.toString())
                 }
             }
@@ -265,10 +313,10 @@ class MarklineCustomViewTest {
                 assertSame(callbacks, it.param.customViews["badge"])
                 assertFalse(it.requiresCustomRelayoutHandler())
                 instrumentation.runOnMainSync {
-                    assertEquals("Stream", (it.getCustomViewList().single().getAndroidView(context) as TextView).text.toString())
+                    assertEquals("Stream", (it.attachmentViews.single().getAndroidView(context) as TextView).text.toString())
                 }
                 buildOffMain(it.param.withMaxWidth(MLSize(160f, TypedValue.COMPLEX_UNIT_DIP))).use { rebuilt ->
-                    assertEquals(1, rebuilt.getCustomViewList().size)
+                    assertEquals(1, rebuilt.attachmentViews.size)
                     assertSame(callbacks, rebuilt.param.customViews["badge"])
                 }
             }
@@ -290,7 +338,7 @@ class MarklineCustomViewTest {
             val accepted = AtomicBoolean()
             instrumentation.runOnMainSync {
                 view = MarklineView(context)
-                view.bindMarklineDocument(original)
+                view.mountDocument(original)
                 view.updateAppearance(param().withMaxWidth(MLSize(160f, TypedValue.COMPLEX_UNIT_DIP))) {
                     accepted.set(it)
                     done.countDown()
@@ -331,7 +379,7 @@ class MarklineCustomViewTest {
             val main = Handler(Looper.getMainLooper())
             instrumentation.runOnMainSync {
                 view = MarklineView(context)
-                view.bindMarklineDocument(original)
+                view.mountDocument(original)
             }
             try {
                 for (logicalWidth in listOf(160, 280)) {
@@ -354,7 +402,7 @@ class MarklineCustomViewTest {
                     instrumentation.runOnMainSync {
                         val current = field.get(view) as MarklineDocument
                         assertSame(callbacks, current.param.customViews["badge"])
-                        assertEquals(1, current.getCustomViewList().size)
+                        assertEquals(1, current.attachmentViews.size)
                     }
                 }
                 assertEquals(3, measured.get())
@@ -371,7 +419,7 @@ class MarklineCustomViewTest {
         val initial = MarklineEngine.nativeHandleTelemetry().customGenerator.live
         for (name in listOf("not a tag", "img")) {
             var rejected = false
-            try { MarklineDocumentBuilder(param(views = mapOf(name to callbacks))).close() } catch (_: IllegalArgumentException) { rejected = true }
+            try { DocumentBuildSession(param(views = mapOf(name to callbacks))).close() } catch (_: IllegalArgumentException) { rejected = true }
             assertTrue(rejected)
             assertEquals(initial, MarklineEngine.nativeHandleTelemetry().customGenerator.live)
         }

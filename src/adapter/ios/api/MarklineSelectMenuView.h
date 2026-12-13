@@ -21,8 +21,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, copy) NSArray<MarklineSelectionAction *> *selectionActions;
 
-- (void)showAtRect:(CGRect)rect animated:(BOOL)animated;
-
 - (void)showAtRect:(CGRect)rect withinRect:(CGRect)viewport animated:(BOOL)animated;
 
 - (void)hide;

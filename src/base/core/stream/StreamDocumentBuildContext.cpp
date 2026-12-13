@@ -69,7 +69,9 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     if (!parsedReady || !currentAfterParse) {
         prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
         prepared.profile.prepareNanoseconds = prepared.profile.totalNanoseconds;
-        MARKLINE_DIAGNOSTIC(diagnostics::streamBuild(revision, prepared.profile, parsedReady, currentAfterParse));
+#if defined(DEBUG) && DEBUG
+        diagnostics::streamBuild(revision, prepared.profile, parsedReady, currentAfterParse);
+#endif
         return prepared;
     }
     prepared.presentation.sourceEnd = content.size();
@@ -102,11 +104,13 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     if (publishedPresentationEnd_ >= 0) reusableSourceBlocks = std::min(reusableSourceBlocks, blocksBefore(baseline, publishedPresentationEnd_));
     const size_t reusableBlockCount = std::min(prepared.difference.unchangedPrefixBlockCount, reusableSourceBlocks);
     // Keep paragraph-transaction cache eligibility identical in both comparison modes.
-    builder_->setReusableSourcePrefixEnd(snapshot.sourceEndForPrefix(reusableSourceBlocks));
-    builder_->setReusableRenderRoot(renderObjectReuseEnabled_ ? publishedRenderRoot_ : nullptr, reusableBlockCount);
-    builder_->setParagraphLayoutRuntime(runtime_->forkForNextDocument());
+    RenderBuildInputs inputs;
+    inputs.previousRoot = renderObjectReuseEnabled_ ? publishedRenderRoot_ : nullptr;
+    inputs.reusableBlockCount = reusableBlockCount;
+    inputs.reusableSourcePrefixEnd = snapshot.sourceEndForPrefix(reusableSourceBlocks);
+    inputs.paragraphRuntime = runtime_->forkForNextDocument();
     const DiagnosticTimer layoutTimer;
-    prepared.document = builder_->buildParsed();
+    prepared.document = builder_->buildParsed(std::move(inputs));
     prepared.profile.layoutNanoseconds = layoutTimer.elapsedNanoseconds();
     prepared.profile.reusedRenderObjectBlockCount = builder_->reusedBlockRenderObjectCount();
     const RenderDocumentBuilder::BuildProfile& build = builder_->buildProfile();
@@ -124,7 +128,9 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     prepared.profile.metrics = build.metrics;
     prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
     prepared.profile.prepareNanoseconds = prepared.profile.totalNanoseconds;
-    MARKLINE_DIAGNOSTIC(diagnostics::streamBuild(revision, prepared.profile, prepared.document != nullptr, session.isCurrentRevision(revision)));
+#if defined(DEBUG) && DEBUG
+    diagnostics::streamBuild(revision, prepared.profile, prepared.document != nullptr, session.isCurrentRevision(revision));
+#endif
     return prepared;
 }
 

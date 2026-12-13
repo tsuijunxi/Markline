@@ -6,7 +6,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tsuijunxi.markline.api.MLSize
 import com.tsuijunxi.markline.api.MarklineEngine
-import com.tsuijunxi.markline.api.MarklineInitializer
 import com.tsuijunxi.markline.api.MarklineParam
 import com.tsuijunxi.markline.native_.graphic.FontStyle
 import org.junit.Assert.assertEquals
@@ -22,7 +21,7 @@ class MarklineDefaultFontFamilyRegressionTest {
 
     private fun width(family: String?, style: FontStyle = FontStyle.Regular): Float {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         val size = MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)
         val maxWidth = MLSize(360f, TypedValue.COMPLEX_UNIT_DIP)
         val param = if (family == null) MarklineParam(probe, maxWidth, size, fontStyle = style.value)

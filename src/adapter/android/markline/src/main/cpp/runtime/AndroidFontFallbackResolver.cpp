@@ -7,7 +7,6 @@
 //
 
 #include "AndroidFontFallbackResolver.h"
-#include "DiagnosticConfig.h"
 
 #include <algorithm>
 #include <sstream>
@@ -15,8 +14,14 @@
 
 namespace md {
 
+const AndroidOwnedFontBlob& AndroidFontFallbackResolution::selectedFont() const {
+    if (selectedAttempt < attempts.size()) return attempts[selectedAttempt].font;
+    static const AndroidOwnedFontBlob empty;
+    return empty;
+}
+
 bool AndroidFontFallbackResolution::ready() const {
-    return selectedFont.ready() && selectedReason != AndroidFontMatchReason::None;
+    return selectedFont().ready() && selectedReason != AndroidFontMatchReason::None;
 }
 
 AndroidFontFallbackResolver::AndroidFontFallbackResolver(std::shared_ptr<const AndroidFontFamilyCatalog> catalog, std::shared_ptr<const std::unordered_map<std::string, AndroidOwnedFontBlob>> fonts, AndroidAssetFontProviderRuntime& runtime, AndroidOwnedFontCoverage coverage)
@@ -115,13 +120,17 @@ AndroidFontFallbackResolution AndroidFontFallbackResolver::resolve(const Android
         }
         attempt.covered = coverage_ ? coverage_(attempt.font, codePoint) : runtime_.covers(attempt.font, codePoint);
         if (!attempt.covered) attempt.diagnostic = "font cmap misses scalar";
-        else MARKLINE_DIAGNOSTIC(attempt.diagnostic = "font cmap covers scalar");
+#if defined(DEBUG) && DEBUG
+        else attempt.diagnostic = "font cmap covers scalar";
+#endif
         result.attempts.push_back(std::move(attempt));
         if (result.attempts.back().covered) {
-            result.selectedFont = result.attempts.back().font;
+            result.selectedAttempt = result.attempts.size() - 1;
             result.selectedReason = candidate.reason;
             result.failureKind = AndroidFontFallbackFailureKind::None;
-            MARKLINE_DIAGNOSTIC(result.diagnostic = "font fallback resolved");
+#if defined(DEBUG) && DEBUG
+            result.diagnostic = "font fallback resolved";
+#endif
             return result;
         }
     }
@@ -139,7 +148,7 @@ AndroidFontFallbackResolution AndroidFontFallbackResolver::resolve(const Android
                 [](const AndroidFontFallbackAttempt& attempt) { return !attempt.candidate.face.emoji; });
         }
         if (missingFace != result.attempts.end()) {
-            result.selectedFont = missingFace->font;
+            result.selectedAttempt = static_cast<size_t>(missingFace - result.attempts.begin());
             result.selectedReason = AndroidFontMatchReason::CatalogLastResort;
             result.usedNotdefFallback = true;
             result.diagnostic = "valid uncovered scalar uses the text font's .notdef glyph";

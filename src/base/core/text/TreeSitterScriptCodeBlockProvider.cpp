@@ -66,12 +66,13 @@ TreeSitterScriptSession::TreeSitterScriptSession(const std::string& language) : 
 
 TreeSitterScriptSession::~TreeSitterScriptSession() = default;
 
+size_t TreeSitterScriptSession::parseCount() const { return syntaxTree_->parseCount(); }
+
 std::vector<CodeBlockSyntaxCapture> TreeSitterScriptSession::update(const std::string& code) {
     if (language_ != "javascript" && language_ != "typescript") return {};
     const std::string query = language_ == "typescript" ? kTypeScriptHighlightQuery : kJavaScriptHighlightQuery;
     auto captures = syntaxTree_->update(code, query);
     reusedPreviousTree_ = syntaxTree_->reusedPreviousTree();
-    parseCount_ = syntaxTree_->parseCount();
     return captures;
 }
 

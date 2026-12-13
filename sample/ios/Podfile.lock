@@ -1,10 +1,10 @@
 PODS:
-  - Markline/Core (0.2.0)
+  - Markline/Core (0.2.0):
+    - Markline/TextEngine
   - Markline/Extension (0.2.0):
     - Markline/Core
     - SDWebImage
-  - Markline/TextEngine (0.2.0):
-    - Markline/Core
+  - Markline/TextEngine (0.2.0)
   - SDWebImage (5.21.7):
     - SDWebImage/Core (= 5.21.7)
   - SDWebImage/Core (5.21.7)
@@ -26,7 +26,7 @@ EXTERNAL SOURCES:
     :path: "../../"
 
 SPEC CHECKSUMS:
-  Markline: c5ee1d666d23f4a8ca8438bb65171b8040f1810d
+  Markline: 08edc351e8196dd3a8a7f66ebf9b1bf3925b9f81
   SDWebImage: e9fc87c1aab89a8ab1bbd74eba378c6f53be8abf
   YYText: 5c461d709e24d55a182d1441c41dc639a18a4849
 

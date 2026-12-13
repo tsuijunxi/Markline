@@ -32,7 +32,8 @@ internal class AndroidTextRenderNodeTransaction {
         pending = node
         pendingBounds = Rect(bounds)
         pendingMatrix = Matrix(matrix)
-        borrowed = if (unchanged && bounds == committedBounds && matrix == committedMatrix) committed else null
+        // Window stop/trim can discard a retained node's display list without changing content.
+        borrowed = if (unchanged && committed?.hasDisplayList() == true && bounds == committedBounds && matrix == committedMatrix) committed else null
         node.setPosition(bounds.left, bounds.top, bounds.right, bounds.bottom)
         val staging = node.beginRecording(bounds.width(), bounds.height())
         recording = true

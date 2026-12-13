@@ -10,9 +10,8 @@
 
 #include <cstdint>
 
-#include "DiagnosticConfig.h"
 
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
 #include <chrono>
 #endif
 
@@ -22,13 +21,13 @@ namespace md {
 class DiagnosticTimer final {
 public:
     explicit DiagnosticTimer(bool enabled = true)
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
         : enabled_(enabled), start_(enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point())
 #endif
     { (void)enabled; }
 
     uint64_t elapsedNanoseconds() const {
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
         if (!enabled_) return 0;
         return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start_).count());
 #else
@@ -37,7 +36,7 @@ public:
     }
 
 private:
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
     bool enabled_;
     std::chrono::steady_clock::time_point start_;
 #endif

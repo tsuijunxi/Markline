@@ -7,7 +7,6 @@
 //
 
 #include "AndroidFontFamilyCatalog.h"
-#include "DiagnosticConfig.h"
 
 #include <algorithm>
 #include <cctype>
@@ -207,7 +206,9 @@ std::shared_ptr<const AndroidFontCatalogResult> AndroidFontFamilyCatalog::resolv
     });
     for (RankedFace& item : ranked) result.candidates.push_back(std::move(item.candidate));
     if (!result.ready()) result.diagnostic = request.emoji ? "no emoji font registered" : "no text font registered";
-    else MARKLINE_DIAGNOSTIC(result.diagnostic = "ordered font candidates resolved");
+#if defined(DEBUG) && DEBUG
+    else result.diagnostic = "ordered font candidates resolved";
+#endif
     constexpr size_t maxCachedRequests = 16;
     if (cachedResults_.size() == maxCachedRequests) cachedResults_.erase(cachedResults_.begin());
     cachedResults_.push_back(retained);

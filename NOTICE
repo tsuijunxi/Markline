@@ -11,7 +11,9 @@ Copyright (c) 2016-2026 Martin Mitáš
 License: MIT
 
 The MD4C source files are located under src/base/thirdparty/mdc4 and retain
-their original copyright headers and LICENSE file.
+their original copyright headers and LICENSE file. Markline adds an optional
+opaque business-block callback so registered widgets receive their original HTML
+body without rewriting Markdown input. The hook is disabled for ordinary parsing.
 
 
 libunibreak

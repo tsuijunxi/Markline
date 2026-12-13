@@ -23,6 +23,8 @@ flags = (includes + ["src/base/thirdparty/harfbuzz/src", "src/base/thirdparty/fr
 flags += ["-fsanitize=thread", "-g"] if ENV["MARKLINE_THREAD_SANITIZER"] == "1"
 cc = Shellwords.split(ENV.fetch("CC", "cc"))
 cxx = Shellwords.split(ENV.fetch("CXX", "c++"))
+# Run the same parser regressions with Release diagnostics disabled when requested.
+debug_define = ENV["MARKLINE_TEST_BUILD"] == "release" ? "-DDEBUG=0" : "-DDEBUG=1"
 
 def run!(*command)
   output, status = Open3.capture2e(*command)
@@ -43,6 +45,9 @@ sources += File.readlines("config/markline_fribidi_files.txt", chomp: true).sele
 sources << "src/base/thirdparty/harfbuzz/src/harfbuzz.cc"
 
 Dir.mktmpdir("markline-entity-mapping-") do |directory|
+  line_state_test = File.join(directory, "md4c-line-state")
+  run!(*cc, "-std=c99", "-O0", "-UNDEBUG", *flags, "scripts/tests/md4c_line_state_test.c", "-o", line_state_test)
+  puts run!(line_state_test)
   objects = sources.select { |path| path.end_with?(".c") }.each_with_index.map do |source, index|
     object = File.join(directory, "vendor-#{index}.o")
     run!(*cc, "-std=c99", "-O0", *flags, "-c", source, "-o", object)
@@ -50,7 +55,7 @@ Dir.mktmpdir("markline-entity-mapping-") do |directory|
   end
   binary = File.join(directory, "entity-source-mapping")
   puts "Compiling standalone C++14 parser/entity source mapping tests"
-  run!(*cxx, "-std=c++14", "-O0", "-UNDEBUG", "-DDEBUG=1", "-pthread", *flags,
+  run!(*cxx, "-std=c++14", "-O0", "-UNDEBUG", debug_define, "-pthread", *flags,
     "scripts/tests/entity_source_mapping.cpp", "scripts/tests/headless_factory_provider.cpp",
     "scripts/tests/parser_concurrency_test.cpp",
     "scripts/tests/entity_selection_test.cpp",

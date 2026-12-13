@@ -6,8 +6,7 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-#ifndef Color_iOS_h
-#define Color_iOS_h
+#pragma once
 
 
 #include "Color.h"
@@ -24,5 +23,3 @@ public:
 };
 
 }
-
-#endif /* Color_iOS_h */

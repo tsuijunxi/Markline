@@ -26,13 +26,21 @@ namespace md {
 struct InlineFrameItem;
 
 struct GlyphPaintSpan {
-    size_t glyphIndex = 0;
-    size_t clusterIndex = 0;
     uint32_t glyphId = 0;
     double x = 0.0;
     double y = 0.0;
     double xAdvance = 0.0;
     double yAdvance = 0.0;
+    SourceRange sourceRange;
+};
+
+// Paint and selection consume UTF-8/glyph ranges. Full platform-coordinate
+// mappings remain available through ShapedTextRun::writeClusterMappings.
+struct GlyphPaintCluster {
+    size_t utf8Start = 0;
+    size_t utf8End = 0;
+    size_t glyphStart = 0;
+    size_t glyphEnd = 0;
     SourceRange sourceRange;
 };
 
@@ -48,7 +56,7 @@ struct GlyphRunPaintContract {
     double advanceY = 0.0;
     SourceRange sourceRange;
     std::vector<GlyphPaintSpan> glyphs;
-    std::vector<TextClusterMapping> clusters;
+    std::vector<GlyphPaintCluster> clusters;
     bool hasResolvedGlyphIds = false;
 
     bool empty() const;

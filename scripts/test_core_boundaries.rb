@@ -63,9 +63,12 @@ Dir.mktmpdir("markline-core-boundaries-") do |directory|
     src/base/utils/adapters/HarfBuzz.cpp
     src/base/thirdparty/harfbuzz/src/harfbuzz.cc
   ]
-  binary = File.join(directory, "core-boundaries-test")
-  puts "Compiling standalone C++14 boundary/cache/shaping tests"
-  run!(*cxx, "-std=c++14", "-O0", "-UNDEBUG", "-DDEBUG=1", "-pthread", *flags, *sources, *objects, "-o", binary)
-  run!(binary, "src/base/thirdparty/harfbuzz/src/wasm/sample/c/test.ttf")
+  { "debug" => ["-DDEBUG=1"], "release" => ["-DDEBUG=0"] }.each do |variant, defines|
+    binary = File.join(directory, "core-boundaries-#{variant}")
+    puts "Compiling standalone C++14 boundary/cache/shaping tests (#{variant})"
+    run!(*cxx, "-std=c++14", "-O0", "-UNDEBUG", *defines, "-pthread", *flags, *sources, *objects, "-o", binary)
+    run!(binary, "src/base/thirdparty/harfbuzz/src/wasm/sample/c/test.ttf")
+    puts "#{variant}: boundary/cache/shaping tests OK"
+  end
 end
 puts "Markline core boundary/cache/shaping tests OK (real HarfBuzz)"

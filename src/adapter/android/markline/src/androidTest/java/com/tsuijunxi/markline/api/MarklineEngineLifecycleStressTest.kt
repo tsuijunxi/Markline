@@ -8,6 +8,8 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.runtime.DocumentBuildSession
+
 import android.app.Application
 import android.util.TypedValue
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -24,13 +26,13 @@ class MarklineEngineLifecycleStressTest {
     fun repeatedInitIsIdempotentAndKeepsPublishedHandlesAlive() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val document = MarklineEngine.buildDocument(MarklineParam("# still alive", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         assertNotNull(document)
         val widthBefore = document!!.getWidth()
 
-        MarklineInitializer.init(application)
-        MarklineEngine.init()
+        MarklineEngine.init(application)
+        MarklineEngine.init(application)
 
         assertTrue(MarklineEngine.isInitialized)
         assertEquals(widthBefore, document.getWidth())
@@ -43,8 +45,8 @@ class MarklineEngineLifecycleStressTest {
     fun canParseReleasesItsTemporaryDocument() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
-        MarklineEngine.init()
+        MarklineEngine.init(application)
+        MarklineEngine.init(application)
         val liveBefore = MarklineEngine.nativeHandleTelemetry().document.live
         repeat(16) { assertTrue(MarklineEngine.canParse("**parse** $it")) }
         assertEquals(liveBefore, MarklineEngine.nativeHandleTelemetry().document.live)
@@ -55,8 +57,8 @@ class MarklineEngineLifecycleStressTest {
     fun canParseUsesParserWithoutAllocatingNativeRenderHandles() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
-        MarklineEngine.init()
+        MarklineEngine.init(application)
+        MarklineEngine.init(application)
         val before = MarklineEngine.nativeHandleTelemetry()
 
         assertTrue(MarklineEngine.canParse("# Parser only\n\n**bold** and [link](https://example.com)"))
@@ -73,8 +75,8 @@ class MarklineEngineLifecycleStressTest {
     fun emptyMarkdownBuildsAValidZeroHeightDocument() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
-        MarklineEngine.init()
+        MarklineEngine.init(application)
+        MarklineEngine.init(application)
 
         assertTrue(MarklineEngine.canParse(""))
         val document = MarklineEngine.buildDocument(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
@@ -89,10 +91,10 @@ class MarklineEngineLifecycleStressTest {
     fun repeatedInitBuildReleaseInvalidatesOldHandlesAndRecovers() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         repeat(32) { generation ->
-            MarklineEngine.init()
-            val document = MarklineDocumentBuilder(MarklineParam(
+            MarklineEngine.init(application)
+            val document = DocumentBuildSession(MarklineParam(
                 "# lifecycle $generation",
                 MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
                 MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))).build()
@@ -106,7 +108,7 @@ class MarklineEngineLifecycleStressTest {
             assertEquals(0L, telemetry.document.live)
             assertEquals(0L, telemetry.customGenerator.live)
         }
-        MarklineEngine.init()
+        MarklineEngine.init(application)
         val recovered = MarklineEngine.buildDocument(MarklineParam(
             "recovered", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
             MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
@@ -119,17 +121,17 @@ class MarklineEngineLifecycleStressTest {
     fun publicBuildApisFailClearlyWhenEngineIsNotInitialized() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         MarklineEngine.release()
         val param = MarklineParam("text", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
 
         try {
             expectNotInitialized { MarklineEngine.canParse("text") }
             expectNotInitialized { MarklineEngine.buildDocument(param) }
-            expectNotInitialized { MarklineDocumentBuilder(param) }
+            expectNotInitialized { DocumentBuildSession(param) }
             expectNotInitialized { MarklineStream(param) }
         } finally {
-            MarklineInitializer.init(application)
+            MarklineEngine.init(application)
         }
     }
 
@@ -138,7 +140,7 @@ class MarklineEngineLifecycleStressTest {
             block()
             throw AssertionError("Expected an initialization error")
         } catch (error: IllegalStateException) {
-            assertTrue(error.message?.contains("MarklineInitializer.init") == true)
+            assertTrue(error.message?.contains("MarklineEngine.init") == true)
         }
     }
 }

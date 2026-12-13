@@ -10,6 +10,7 @@
 
 #import "MarklineEngine.h"
 #import "MarklineParam.h"
+#import "MarklineDocument.h"
 
 #ifdef __cplusplus
 

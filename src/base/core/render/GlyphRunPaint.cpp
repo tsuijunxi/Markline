@@ -15,7 +15,6 @@
 #include "ParagraphLayout.h"
 
 #include <algorithm>
-#include <sstream>
 #include <utility>
 
 namespace md {
@@ -34,27 +33,14 @@ void GlyphRunPaintContract::append(const GlyphRunPaintContract& next) {
     const size_t glyphOffset = glyphs.size();
     const size_t clusterOffset = clusters.size();
     const size_t byteOffset = text.size();
-    const auto previous = clusters.back();
     glyphs.insert(glyphs.end(), next.glyphs.begin(), next.glyphs.end());
-    for (size_t index = glyphOffset; index < glyphs.size(); ++index) {
-        auto& glyph = glyphs[index];
-        glyph.glyphIndex += glyphOffset;
-        glyph.clusterIndex += clusterOffset;
-    }
     clusters.insert(clusters.end(), next.clusters.begin(), next.clusters.end());
     for (size_t index = clusterOffset; index < clusters.size(); ++index) {
         auto& cluster = clusters[index];
-        cluster.clusterIndex += clusterOffset;
         cluster.glyphStart += glyphOffset;
         cluster.glyphEnd += glyphOffset;
         cluster.utf8Start += byteOffset;
         cluster.utf8End += byteOffset;
-        cluster.utf16Start += previous.utf16End;
-        cluster.utf16End += previous.utf16End;
-        cluster.scalarStart += previous.scalarEnd;
-        cluster.scalarEnd += previous.scalarEnd;
-        cluster.graphemeStart += previous.graphemeEnd;
-        cluster.graphemeEnd += previous.graphemeEnd;
     }
     text += next.text;
     advanceX += next.advanceX;
@@ -116,13 +102,13 @@ void GlyphRunPaintContract::reset(const InlineFrameItem& item, const TextShaperO
     const size_t start = range.first, end = range.second;
     direction = run.direction;
     glyphs.reserve(end - start);
-    clusters.push_back(TextClusterMapping::single(item.text, item.sourceRange, end - start));
+    clusters.push_back({0, item.text.size(), 0, end - start, item.sourceRange});
     double cursorX = x, cursorY = baseline;
     bool resolved = end > start;
     for (size_t index = start; index < end; ++index) {
         const auto& glyph = run.glyphs[index];
         GlyphPaintSpan span;
-        span.glyphIndex = index - start; span.clusterIndex = 0; span.glyphId = glyph.glyphId;
+        span.glyphId = glyph.glyphId;
         span.x = cursorX + glyph.xOffset; span.y = cursorY + glyph.yOffset;
         span.xAdvance = glyph.xAdvance; span.yAdvance = glyph.yAdvance;
         span.sourceRange = !glyph.sourceRange.isValid() ? item.sourceRange : item.bindSource(glyph.sourceRange);
@@ -151,7 +137,11 @@ void GlyphRunPaintContract::reset(const ShapedTextRun& run, const TextShaperOpti
     contract.sourceRange = {};
     contract.glyphs.clear();
     contract.glyphs.reserve(run.glyphs.size());
-    run.writeClusterMappings(contract.clusters);
+    contract.clusters.clear();
+    contract.clusters.reserve(run.clusters.size());
+    for (const auto& cluster : run.clusters) {
+        contract.clusters.push_back({cluster.textStart, cluster.textEnd, cluster.glyphStart, cluster.glyphEnd, cluster.sourceRange});
+    }
 
     double cursorX = originX;
     double cursorY = baselineY;
@@ -160,8 +150,6 @@ void GlyphRunPaintContract::reset(const ShapedTextRun& run, const TextShaperOpti
     for (size_t i = 0; i < run.glyphs.size(); ++i) {
         const GlyphPosition& glyph = run.glyphs[i];
         GlyphPaintSpan span;
-        span.glyphIndex = i;
-        span.clusterIndex = clusterIndexForGlyph(run, i);
         span.glyphId = glyph.glyphId;
         span.x = cursorX + glyph.xOffset;
         span.y = cursorY + glyph.yOffset;

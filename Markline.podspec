@@ -20,7 +20,10 @@ public_ios_header_names = %w[
   MarklineConfig.h
   MarklineEngine.h
   MarklineEvent.h
+  MarklineTypes.h
+  MarklineCustomContent.h
   MarklineParam.h
+  MarklineDocument.h
   MarklineStream.h
   MarklineView.h
   MarklinePlaybackView.h

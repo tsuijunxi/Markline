@@ -81,7 +81,14 @@ void testAndroidBoldSynthesis(const std::vector<uint8_t>& bytes) {
         assert(draw.stableFontId == regular.stableFontId && !draw.commands.empty());
         return AndroidGlyphPathSinkStatus::Drawn;
     };
-    assert(AndroidGlyphPathBackend::paint(request, cache, provider, drawPath).drawn());
+    const auto paintedPath = AndroidGlyphPathBackend::paint(request, cache, provider, drawPath);
+    assert(paintedPath.drawn());
+#if defined(DEBUG) && DEBUG
+    assert(paintedPath.glyphCount == request.run->glyphs.size());
+    assert(paintedPath.cacheHits == request.run->glyphs.size() - 1);
+#else
+    assert(paintedPath.glyphCount == 0 && paintedPath.cacheHits == 0);
+#endif
     assert(pathCalls == request.run->glyphs.size() && extracts == 1);
     const size_t entries = cache.size();
     options.fontStyle = Font::PLAIN;

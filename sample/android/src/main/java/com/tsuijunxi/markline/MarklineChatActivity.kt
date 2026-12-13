@@ -55,6 +55,9 @@ class MarklineChatActivity : AppCompatActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val messages = mutableListOf<Message>()
     private val holders = mutableSetOf<ChatHolder>()
+    private var theme = SampleTheme(false)
+    private lateinit var root: LinearLayout
+    private lateinit var composer: LinearLayout
     private lateinit var list: RecyclerView
     private lateinit var manager: LinearLayoutManager
     private lateinit var chatAdapter: ChatAdapter
@@ -79,7 +82,7 @@ class MarklineChatActivity : AppCompatActivity() {
         override fun run() {
             if (destroyed || active == null || active?.finishing == true) return
             pump()
-            if (active?.finishing == false) main.postDelayed(this, fixture.optLong("intervalMillis", 180L))
+            if (active?.finishing == false) main.postDelayed(this, fixture.optLong("androidIntervalMillis", fixture.optLong("intervalMillis", 50L)))
         }
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -91,11 +94,12 @@ class MarklineChatActivity : AppCompatActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
+        theme = sampleTheme()
         title = "QA 聊天"; supportActionBar?.setDisplayHomeAsUpEnabled(true)
         fixture = JSONObject(assets.open("markline_chat.json").bufferedReader().use { it.readText() })
         turns = fixture.getJSONArray("turns"); restored = savedInstanceState?.getString("messages")
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xfff4f5f7.toInt()) }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(theme.background) }
         manager = LinearLayoutManager(this).apply { stackFromEnd = true }
         chatAdapter = ChatAdapter()
         list = RecyclerView(this).apply {
@@ -111,8 +115,8 @@ class MarklineChatActivity : AppCompatActivity() {
             })
         }
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-        val composer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(6)); setBackgroundColor(Color.WHITE)
+        composer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(6)); setBackgroundColor(theme.surface)
         }
         val entry = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         input = EditText(this).apply {
@@ -136,6 +140,7 @@ class MarklineChatActivity : AppCompatActivity() {
         commands.addView(latest, LinearLayout.LayoutParams(dp(92), dp(40)))
         composer.addView(commands); root.addView(composer)
         setContentView(root)
+        applyThemeToChrome()
         list.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
             val width = max(80f, (right-left).toFloat()/resources.displayMetrics.density - 56f)
             if (documentWidth == 0f) {
@@ -148,6 +153,48 @@ class MarklineChatActivity : AppCompatActivity() {
             }
         }
     }
+    private fun applyThemeToChrome() {
+        root.setBackgroundColor(theme.background)
+        composer.setBackgroundColor(theme.surface)
+        input.setTextColor(theme.foreground); input.setHintTextColor(theme.muted)
+        hint.setTextColor(theme.muted)
+        fun update(view: View) {
+            if (view is Button) {
+                view.setTextColor(android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(theme.muted, theme.foreground)))
+                view.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.surface)
+            }
+            if (view is ViewGroup) for (i in 0 until view.childCount) update(view.getChildAt(i))
+        }
+        update(composer)
+    }
+
+    override fun onConfigurationChanged(configuration: android.content.res.Configuration) {
+        super.onConfigurationChanged(configuration)
+        val next = sampleTheme()
+        if (next == theme) return
+        theme = next
+        applyThemeToChrome()
+        main.removeCallbacks(tick)
+        val receiving = active
+        messages.filter { it.assistant && it !== receiving }.forEach { rebuild(it) }
+        if (receiving != null) {
+            val completing = receiving.finishing
+            receiving.stream?.close()
+            val generation = ++receiving.generation
+            val requestEpoch = epoch
+            val source = MarklineStream(param(""))
+            receiving.stream = source; receiving.awaiting = true; receiving.finishing = false
+            source.replaceContent(receiving.source) {
+                accept(receiving, source, generation, requestEpoch, it)
+                if (!destroyed && receiving.stream === source && active === receiving) {
+                    if (completing) finishActive(receiving.status) else main.post(tick)
+                }
+            }
+        }
+        refreshRows()
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, 1, 0, "连问5轮").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         menu.add(0, 2, 1, "重置").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
@@ -161,8 +208,8 @@ class MarklineChatActivity : AppCompatActivity() {
     }
     private fun param(content: String) = MarklineParam(
         content, MLSize(documentWidth, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_SP),
-        backgroundColor = Color.WHITE,
-        layoutStyle = MarklineConfig.snapshot().copy(showsCodeBlockLanguage = true, showsCodeBlockCopyButton = true,
+        foregroundColor = theme.foreground, backgroundColor = theme.surface,
+        layoutStyle = theme.style().copy(showsCodeBlockLanguage = true, showsCodeBlockCopyButton = true,
             codeContentInsets = MarklineInsets(8.0, 8.0, 8.0, 8.0)),
         customViews = mapOf("chat-status" to CustomViewParam(
             layoutFunc = {
@@ -175,8 +222,8 @@ class MarklineChatActivity : AppCompatActivity() {
                 TextView(context).apply {
                     setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f); includeFontPadding = false
                     gravity = Gravity.CENTER; text = attributes["content"] ?: "等待确认"
-                    setTextColor(0xff14664f.toInt())
-                    background = GradientDrawable().apply { setColor(0xffdef5eb.toInt()); cornerRadius = 5*resources.displayMetrics.density }
+                    setTextColor(theme.badgeText)
+                    background = GradientDrawable().apply { setColor(theme.badgeBackground); cornerRadius = 5*resources.displayMetrics.density }
                 }
             }
         ))
@@ -359,17 +406,20 @@ class MarklineChatActivity : AppCompatActivity() {
             message = next; holders.add(this)
             row.gravity = if (next.assistant) Gravity.START else Gravity.END
             bubble.layoutParams = LinearLayout.LayoutParams(if (next.assistant) -1 else -2, -2)
-            bubble.background = background(if (next.assistant) Color.WHITE else 0xff2e64d4.toInt())
+            bubble.background = background(if (next.assistant) theme.surface else 0xff2e64d4.toInt())
             question.maxWidth = (list.width*0.78f).toInt(); question.setTextColor(Color.WHITE)
             question.text = next.source; question.visibility = if (next.assistant) View.GONE else View.VISIBLE
             header.visibility = if (next.assistant) View.VISIBLE else View.GONE
+            status.setTextColor(theme.muted); placeholder.setTextColor(theme.muted)
+            copy.setTextColor(theme.foreground)
+            copy.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.surface)
             status.text = "Markline · ${next.status}"
             val document = if (next.assistant) next.document else null
             placeholder.visibility = if (next.assistant && (document == null || document.getHeight() == 0)) View.VISIBLE else View.GONE
             copy.isEnabled = !document?.getRawContent().isNullOrEmpty()
             markdown.visibility = if (document == null || document.getHeight() == 0) View.GONE else View.VISIBLE
             if (boundDocument !== document) {
-                if (document == null) markdown.release() else markdown.bindMarklineDocument(document)
+                if (document == null) markdown.release() else markdown.adoptDocument(document.retain())
                 boundDocument = document
             }
         }

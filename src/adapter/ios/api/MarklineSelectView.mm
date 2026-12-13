@@ -12,13 +12,12 @@
 #import <QuartzCore/QuartzCore.h>
 
 
-#define MAGNIFYVIEW_TAG_ID 9527
+static NSInteger const MarklineMagnifierViewTag = 9527;
 
 @interface MarklineSelectView () <MarklineSelectMenuViewDelegate>
 @property (nonatomic, assign) CGPoint anchorPoint;
 @property (nonatomic, assign) CGPoint focusPoint;
 @property (nonatomic, assign) CGPoint fixedPoint;
-@property (nonatomic, copy) NSString *selectedText;
 @property (nonatomic, assign) BOOL selectionActive;
 @property (nonatomic, assign) BOOL canModify;
 @property (nonatomic, assign) BOOL didMoved;
@@ -48,13 +47,6 @@
     }
     return nil;
 }
-
-- (instancetype)initWithFrame:(CGRect)frame context:(NSDictionary *)context {
-    if (self = [super initWithFrame:frame]) {
-    }
-    return self;
-}
-
 
 // Selection geometry remains in document coordinates; vector layers avoid a
 // full-document bitmap when a very long message is selected.
@@ -92,7 +84,7 @@
     CGPathRelease(background); CGPathRelease(carets); CGPathRelease(dots);
 }
 
-- (void)drawSelectedRects:(NSArray<NSValue *> *)rects backgroundRect:(NSArray<NSValue *> *)bgrects {
+- (void)drawSelectedRects:(NSArray<NSValue *> *)rects {
     self.rects = rects;
     [self setNeedsDisplay];
 }
@@ -102,7 +94,6 @@
     self.selectionActive = NO;
     self.canModify = NO;
     self.didMoved = NO;
-    self.selectedText = @"";
     self.selectionSnapshot = nil;
     self.rects = @[];
     self.hasStartCaret = NO;
@@ -309,8 +300,7 @@
     self.hasEndCaret = !CGRectIsNull(self.endCaretRect) && !CGRectIsEmpty(self.endCaretRect);
     self.selectionBackward = selection.isBackward;
     self.selectionActive = YES;
-    self.selectedText = selection.selectedText;
-    [self drawSelectedRects:rects backgroundRect:@[]];
+    [self drawSelectedRects:rects];
     if (rects.count == 0) [_menuView hide];
     else if (menuWasVisible) [self setMenuBarHidden:NO];
 }
@@ -345,7 +335,7 @@
 - (MarklineMagnifierView *)magnifier {
     if (!_magnifier) {
         _magnifier = [[MarklineMagnifierView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
-        _magnifier.tag = MAGNIFYVIEW_TAG_ID;
+        _magnifier.tag = MarklineMagnifierViewTag;
         _magnifier.hidden = YES;
         [self addSubview:_magnifier];
     }

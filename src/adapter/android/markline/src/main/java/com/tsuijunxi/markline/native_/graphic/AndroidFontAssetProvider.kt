@@ -9,7 +9,7 @@
 package com.tsuijunxi.markline.native_.graphic
 
 import androidx.annotation.Keep
-import com.tsuijunxi.markline.api.MarklineInitializer
+import com.tsuijunxi.markline.api.MarklineEngine
 import java.io.ByteArrayOutputStream
 
 @Keep
@@ -25,7 +25,7 @@ object AndroidFontAssetProvider {
         return try {
             val systemFile = AndroidSystemFontCatalog.fileForSource(normalized)
             val input = systemFile?.inputStream()
-                ?: MarklineInitializer.application?.assets?.open(normalized)
+                ?: MarklineEngine.application?.assets?.open(normalized)
                 ?: return null
             input.use {
                 val output = ByteArrayOutputStream()

@@ -17,6 +17,7 @@
 @interface BlockContainerRenderView : UIView
 @property (nonatomic) CGFloat pinnedLeadingInset;
 @property (nonatomic) CGFloat headerInset;
+@property (nonatomic, strong) UIColor *foregroundColor;
 
 - (void)setRenderPlan:(std::shared_ptr<const md::RenderPlan>)renderPlan;
 

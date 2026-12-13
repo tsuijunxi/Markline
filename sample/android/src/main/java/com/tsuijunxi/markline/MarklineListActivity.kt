@@ -24,14 +24,17 @@ class MarklineListActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.list_activity)
-        findViewById<View>(R.id.open_search).setOnClickListener {
-            startActivity(Intent(this, MarklineSearchActivity::class.java))
-        }
         val arguments = intent.extras?.getString("PLIST") ?: ""
+        findViewById<View>(R.id.open_search).setOnClickListener {
+            if (arguments.isNotEmpty()) {
+                startActivity(Intent(this, MarklineSearchActivity::class.java)
+                    .putExtra(MarklineSearchActivity.EXTRA_PLIST, arguments))
+            }
+        }
 
         val combinesSamples = intent.getBooleanExtra("COMBINE_SAMPLES", false)
         if (combinesSamples) title = "大消息测试"
-        viewModel.loadDocuments(arguments, assets, combinesSamples)
+        viewModel.loadDocuments(arguments, assets, combinesSamples, sampleTheme().dark)
 
         val recyclerView: RecyclerView = findViewById(R.id.recycler_view)
         val layoutManager = LinearLayoutManager(this)
@@ -43,4 +46,9 @@ class MarklineListActivity : ComponentActivity() {
             (adapter as? MarklineDocumentAdapter)?.addData(it)
         }
     }
+    override fun onDestroy() {
+        findViewById<RecyclerView>(R.id.recycler_view).adapter = null
+        super.onDestroy()
+    }
+
 }

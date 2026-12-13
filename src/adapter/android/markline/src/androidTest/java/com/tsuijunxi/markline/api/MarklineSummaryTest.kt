@@ -42,7 +42,7 @@ class MarklineSummaryTest {
         failure?.let { throw it }
     }
     private fun build(text: String, style: MarklineStyle = MarklineStyle()): MarklineDocument {
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         return requireNotNull(MarklineEngine.buildDocument(MarklineParam(text, MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), layoutStyle = style)))
     }
     private fun entries(view: MarklineView): List<Pair<Int, AccessibilityNodeInfo>> {
@@ -70,7 +70,7 @@ class MarklineSummaryTest {
             lateinit var scroll: ScrollView
             main {
                 scroll = ScrollView(activity)
-                view = MarklineView(activity); view.bindMarklineDocument(document)
+                view = MarklineView(activity); view.mountDocument(document)
                 scroll.addView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
                 activity.setContentView(scroll)
             }
@@ -214,11 +214,11 @@ class MarklineSummaryTest {
     } }
     @Test fun rebindingKeepsTheModeAndRecomputesThePreviewAndHeightNotification() {
         build("Old\n\nHidden old").use { first -> build("New\n\nHidden new").use { next -> main {
-            val view = MarklineView(instrumentation.targetContext); view.bindMarklineDocument(first)
+            val view = MarklineView(instrumentation.targetContext); view.mountDocument(first)
             view.summaryLineLimit = 1
             var changes = 0
             view.summaryChangeHandler = { expanded, height -> assertFalse(expanded); assertTrue(height > 0); changes++ }
-            view.bindMarklineDocument(next)
+            view.mountDocument(next)
             paint(view)
             assertEquals(1, view.summaryLineLimit)
             assertTrue(view.isSummaryCollapsed)
@@ -234,8 +234,8 @@ class MarklineSummaryTest {
     @Test fun hiddenNativeContentDoesNotChangePreviewPixels() {
         build("Visible text.\n\nHIDDEN heading\n\nTail").use { first ->
             build("Visible text.\n\n```cpp\nint HIDDEN = 42;\n```\n\nTail").use { second -> main {
-                val a = MarklineView(instrumentation.targetContext); a.bindMarklineDocument(first); a.summaryLineLimit = 1
-                val b = MarklineView(instrumentation.targetContext); b.bindMarklineDocument(second); b.summaryLineLimit = 1
+                val a = MarklineView(instrumentation.targetContext); a.mountDocument(first); a.summaryLineLimit = 1
+                val b = MarklineView(instrumentation.targetContext); b.mountDocument(second); b.summaryLineLimit = 1
                 assertEquals(a.displayHeight, b.displayHeight, 0.01f)
                 assertArrayEquals(paint(a), paint(b))
                 a.summaryExpanded = true
@@ -246,7 +246,7 @@ class MarklineSummaryTest {
     }
     @Test fun closedAndShortDocumentsHaveNoUnnecessaryDisclosure() {
         build("short").use { document -> main {
-            val view = MarklineView(instrumentation.targetContext); view.bindMarklineDocument(document)
+            val view = MarklineView(instrumentation.targetContext); view.mountDocument(document)
             view.summaryLineLimit = 3
             assertFalse(view.isSummaryCollapsed)
             assertEquals(document.getHeight().toFloat(), view.displayHeight, 0.01f)

@@ -111,7 +111,7 @@ std::shared_ptr<const RenderTree> RenderDocument::getRenderTree() const {
     return document ? document->tree : nullptr;
 }
 bool RenderDocument::commitRenderDocument(const std::shared_ptr<const RenderPlan>& plan, const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics, std::string* rejectionReason) {
-#if !MARKLINE_DEBUG_DIAGNOSTICS
+#if !defined(DEBUG) || !DEBUG
     metrics = nullptr;
 #endif
     const DiagnosticTimer freezeTimer;
@@ -124,7 +124,7 @@ bool RenderDocument::commitRenderDocument(const std::shared_ptr<const RenderPlan
 }
 
 bool RenderDocument::commitRenderDocument(RenderPlan&& plan, const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics, std::string* rejectionReason) {
-#if !MARKLINE_DEBUG_DIAGNOSTICS
+#if !defined(DEBUG) || !DEBUG
     metrics = nullptr;
 #endif
     const DiagnosticTimer freezeTimer;
@@ -137,7 +137,7 @@ bool RenderDocument::commitRenderDocument(RenderPlan&& plan, const std::shared_p
 }
 
 bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPlan>& publishedPlan, const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics, std::string* rejectionReason) {
-#if !MARKLINE_DEBUG_DIAGNOSTICS
+#if !defined(DEBUG) || !DEBUG
     metrics = nullptr;
 #endif
     if (rejectionReason) rejectionReason->clear();
@@ -191,7 +191,7 @@ bool RenderDocument::usesResource(const std::string& resourceId) const {
     const std::shared_ptr<const RenderPlan> plan = renderPlan();
     if (!plan) return false;
     return std::any_of(plan->commands.begin(), plan->commands.end(), [&resourceId](const FrameRenderCommand& command) {
-        return command.payload.hasResourceSizing && command.payload.resourceSizing.resourceId == resourceId;
+        return command.payload.resourceSizing && command.payload.resourceSizing->resourceId == resourceId;
     });
 }
 std::shared_ptr<const RenderPlan> RenderDocument::getMainRenderPlan() const {

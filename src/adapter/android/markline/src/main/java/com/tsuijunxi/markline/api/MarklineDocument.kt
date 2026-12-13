@@ -8,6 +8,9 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.plugin.DeferredCustomView
+import com.tsuijunxi.markline.native_.runtime.MarklinePlaybackFrame
+
 import androidx.annotation.Keep
 import android.graphics.RectF
 import com.tsuijunxi.markline.native_.graphic.Graphics2D
@@ -170,20 +173,16 @@ data class MarklineHeading(
 @Keep
 data class MarklineSummary(val text: String, val contentHeight: Float, val lineCount: Int, val truncated: Boolean)
 
-internal data class MarklinePlaybackFrame(var progress: Double = 0.0, val total: Double = 0.0,
-    val height: Float = 0f, val sourceEnd: Int = 0, val complete: Boolean = true,
-    val text: String = "", val clips: DoubleArray = doubleArrayOf(), val rowTop: Float = 0f, val nextProgress: Double = Double.POSITIVE_INFINITY)
-
 /**
  * Owns a native publication until close(). Native access is serialized against close().
  * Source offsets use UTF-8 bytes, not Kotlin String indices; geometry uses document units.
- * Obtain documents from MarklineEngine/MarklineDocumentBuilder or a stream, not by inventing handles.
+ * Obtain documents from MarklineEngine or a stream, not by inventing handles.
  * @property param Captured build configuration used for subsequent width/style rebuilds.
  */
 @Keep
-class MarklineDocument(@Volatile private var nativePtr: Long, val param: MarklineParam) : Closeable {
+class MarklineDocument internal constructor(@Volatile private var nativePtr: Long, val param: MarklineParam) : Closeable {
     init {
-        Logger.d("MarklineDocument", "MarklineDocument build called!")
+        Logger.d("MarklineDocument") { "MarklineDocument build called!" }
     }
 
     private val customViewList = LinkedList<IView>()
@@ -193,15 +192,13 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
     }
 
     /** Replaces retained attachment wrappers; use during setup, not concurrently with mounting or close. */
-    fun setCustomViewList(list: List<IView>) {
+    private fun setCustomViewList(list: List<IView>) {
         customViewList.clear()
         customViewList.addAll(list)
     }
 
-    /** Returns retained attachment wrappers; callers must not mutate the underlying list. */
-    fun getCustomViewList(): List<IView> {
-        return customViewList
-    }
+    /** Attachment mounting data for platform hosts; not a public content API. */
+    internal val attachmentViews: List<IView> get() = customViewList
 
     /** Whether this publication retains native attachments, including image wrappers. */
     fun hasCustomViews(): Boolean = customViewList.isNotEmpty()
@@ -307,19 +304,19 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
     }
 
     /** Paints the complete plan at the supplied logical origin. Use a compatible canvas on its owning thread. */
-    @Synchronized fun paintDocument(g2: Graphics2D, x: Int, y: Int): Boolean {
+    @Synchronized internal fun paintFullPlan(g2: Graphics2D, x: Int, y: Int): Boolean {
         if (nativePtr == 0L) return false
         return nPaintDocument(nativePtr, g2, x, y, android.os.Build.VERSION.SDK_INT, param.foregroundColor)
     }
 
     /** Paints the main plan, excluding commands delegated to native overflow hosts. */
-    @Synchronized fun paintMain(g2: Graphics2D, x: Int, y: Int): Boolean {
+    @Synchronized internal fun paintMain(g2: Graphics2D, x: Int, y: Int): Boolean {
         if (nativePtr == 0L) return false
         return nPaintMain(nativePtr, g2, x, y, android.os.Build.VERSION.SDK_INT, param.foregroundColor)
     }
 
     /** Paints the indexed overflow plan, or its fixed line-number layer when pinned is true; false on failure. */
-    @JvmOverloads @Synchronized fun paintBlockContainer(index: Int, g2: Graphics2D, pinned: Boolean = false): Boolean {
+    @JvmOverloads @Synchronized internal fun paintBlockContainer(index: Int, g2: Graphics2D, pinned: Boolean = false): Boolean {
         if (nativePtr == 0L || index < 0) return false
         return nPaintBlockContainer(nativePtr, index, g2, android.os.Build.VERSION.SDK_INT, param.foregroundColor, pinned)
     }
@@ -361,7 +358,7 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
     }
 
     /** Queries hit metadata at a document-local logical point; null for no result or a closed document. */
-    @Synchronized fun getAreaInfo(x: Float, y: Float): HashMap<String, Any>? {
+    @Synchronized internal fun getAreaInfo(x: Float, y: Float): HashMap<String, Any>? {
         if (nativePtr == 0L) return null
         return nGetAreaInfo(nativePtr, x, y)?.apply {
             (get("role") as? Int)?.let { put("role", MarklineEventTargetRole.fromNative(it)) }
@@ -370,13 +367,13 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
     }
 
     /** Associates a host identity with a current-generation accessibility node; ignores stale generations. */
-    @Synchronized fun setDocumentAccessibilityIdentity(generation: Long, nodeId: Int, hostId: Long, stableId: String?) {
+    @Synchronized internal fun setDocumentAccessibilityIdentity(generation: Long, nodeId: Int, hostId: Long, stableId: String?) {
         if (nativePtr == 0L) return
         nSetAccessibilityDocumentIdentity(nativePtr, generation, nodeId, hostId, stableId)
     }
 
     /** Replaces host identities for the supplied generation; false if the publication no longer matches. */
-    @Synchronized fun replaceDocumentAccessibilityIdentities(generation: Long, nodes: List<MarklineAccessibilityNode>): Boolean {
+    @Synchronized internal fun replaceDocumentAccessibilityIdentities(generation: Long, nodes: List<MarklineAccessibilityNode>): Boolean {
         if (nativePtr == 0L || generation == 0L) return false
         val valid = nodes.filter { it.nodeId >= 0 && it.hostId != 0L && !it.stableId.isNullOrEmpty() }
         return nReplaceAccessibilityDocumentIdentities(
@@ -389,7 +386,7 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
     }
 
     /** Clears host identities only for the supplied publication generation. */
-    @Synchronized fun clearDocumentAccessibilityIdentities(generation: Long) {
+    @Synchronized internal fun clearDocumentAccessibilityIdentities(generation: Long) {
         if (nativePtr == 0L) return
         nClearAccessibilityDocumentIdentities(nativePtr, generation)
     }
@@ -425,9 +422,30 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
         } ?: emptyList()
     }
 
+    /**
+     * Returns an independently closeable reference to this native publication, without
+     * reparsing or relayout. Use it when another view must own the same prepared content.
+     * Throws if this reference is closed or the native registry cannot retain it.
+     */
+    @Synchronized fun retain(): MarklineDocument {
+        check(nativePtr != 0L) { "Cannot retain a closed document" }
+        val handle = nRetain(nativePtr)
+        check(handle != 0L) { "Cannot retain an unavailable document" }
+        val retained = MarklineDocument(handle, param)
+        return try {
+            // Attachment wrappers already belong to this publication; retaining it
+            // needs no JNI tree walk or another factory invocation.
+            retained.setCustomViewList(customViewList)
+            retained
+        } catch (error: Throwable) {
+            retained.close()
+            throw error
+        }
+    }
+
     /** Idempotent; native queries after release return their empty or absent result. */
     @Synchronized override fun close() {
-        Logger.d("MarklineDocument", "MarklineDocument close called!")
+        Logger.d("MarklineDocument") { "MarklineDocument close called!" }
         if (nativePtr != 0L) {
             nFinalize(nativePtr)
             nativePtr = 0
@@ -436,6 +454,8 @@ class MarklineDocument(@Volatile private var nativePtr: Long, val param: Marklin
 
 
     companion object {
+        private external fun nRetain(ptr: Long): Long
+
         private external fun nFinalize(ptr: Long)
 
         private external fun nPaintDocument(ptr: Long, g2: Graphics2D, x: Int, y: Int, apiLevel: Int, foregroundColor: Int): Boolean

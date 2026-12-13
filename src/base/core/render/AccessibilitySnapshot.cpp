@@ -17,7 +17,19 @@
 namespace md {
 
 bool AccessibilityNode::supportsAction(AccessibilityAction action) const {
-    return std::find(actions.begin(), actions.end(), action) != actions.end();
+    switch (role) {
+        case AccessibilityRole::Link: return action == AccessibilityAction::Activate || action == AccessibilityAction::Open;
+        case AccessibilityRole::Image: return action == AccessibilityAction::Open || action == AccessibilityAction::Inspect;
+        case AccessibilityRole::Task: return action == AccessibilityAction::Toggle;
+        case AccessibilityRole::Code:
+        case AccessibilityRole::Text:
+        case AccessibilityRole::Paragraph:
+        case AccessibilityRole::Heading: return action == AccessibilityAction::Copy;
+        case AccessibilityRole::Table:
+        case AccessibilityRole::TableCell: return action == AccessibilityAction::Inspect;
+        case AccessibilityRole::CustomView: return interactive && action == AccessibilityAction::Activate;
+        default: return false;
+    }
 }
 
 void applyAccessibilityDocumentIdentities(AccessibilitySnapshot& snapshot, const std::vector<AccessibilityDocumentIdentity>& identities,
@@ -44,6 +56,7 @@ AccessibilityRole accessibilityRoleForItem(const FrameRenderItem& item) {
             break;
     }
 
+    if (item.isContainerChrome) return AccessibilityRole::Container;
     switch (item.type) {
         case FrameTypeParagraph:
             return AccessibilityRole::Paragraph;
@@ -79,30 +92,6 @@ AccessibilityRole accessibilityRoleForItem(const FrameRenderItem& item) {
 }
 
 
-static std::vector<AccessibilityAction> actionsForNode(const AccessibilityNode& node) {
-    switch (node.role) {
-        case AccessibilityRole::Link:
-            return {AccessibilityAction::Activate, AccessibilityAction::Open};
-        case AccessibilityRole::Image:
-            return {AccessibilityAction::Open, AccessibilityAction::Inspect};
-        case AccessibilityRole::Task:
-            return {AccessibilityAction::Toggle};
-        case AccessibilityRole::Code:
-        case AccessibilityRole::Text:
-        case AccessibilityRole::Paragraph:
-        case AccessibilityRole::Heading:
-            return {AccessibilityAction::Copy};
-        case AccessibilityRole::Table:
-        case AccessibilityRole::TableCell:
-            return {AccessibilityAction::Inspect};
-        case AccessibilityRole::CustomView:
-            if (node.interactive) return {AccessibilityAction::Activate};
-            return {};
-        default:
-            return {};
-    }
-}
-
 static AccessibilityNode makeAccessibilityNode(const FrameRenderItem& item) {
     AccessibilityNode node;
     node.id = item.id;
@@ -120,7 +109,6 @@ static AccessibilityNode makeAccessibilityNode(const FrameRenderItem& item) {
     if (!item.imageResourceId.empty()) node.imageResourceIds.push_back(item.imageResourceId);
     else if (item.role == HitRegionRoleImage && !item.url.empty()) node.imageResourceIds.push_back(item.url);
     node.checked = item.taskMark == "x" || item.taskMark == "X";
-    node.actions = actionsForNode(node);
     return node;
 }
 
@@ -239,7 +227,6 @@ AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, ui
         }
         const auto code = codeBlocks.find(item.blockContainerId);
         if (code != codeBlocks.end()) { node.label = code->second->codeText; node.role = AccessibilityRole::Code; }
-        node.actions = actionsForNode(node);
         const bool text = !node.interactive && (node.role == AccessibilityRole::Text || node.role == AccessibilityRole::Paragraph || node.role == AccessibilityRole::Heading);
         if (text && previousText && previousOwner == item.nodeId && item.nodeId >= 0) {
             auto& group = snapshot.nodes[previousGroup];

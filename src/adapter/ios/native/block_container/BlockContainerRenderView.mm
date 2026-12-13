@@ -9,6 +9,7 @@
 #import "BlockContainerRenderView.h"
 
 #import "Graphics2D_iOS.h"
+#import "ValueBridge.h"
 
 @interface BlockContainerRenderView () {
     std::shared_ptr<const md::RenderPlan> _renderPlan;
@@ -25,8 +26,15 @@
     self.backgroundColor = UIColor.clearColor;
     _graphics = std::make_shared<md::Graphics2D_iOS>();
     _graphics->parentView = self;
-    _graphics->setColor(std::make_shared<md::Color_iOS>(31, 41, 55));
+    self.foregroundColor = UIColor.blackColor;
     return self;
+}
+
+- (void)setForegroundColor:(UIColor *)foregroundColor {
+    if ([_foregroundColor isEqual:foregroundColor]) return;
+    _foregroundColor = foregroundColor;
+    _graphics->setColor(md::ValueBridge::color(foregroundColor ?: UIColor.blackColor));
+    [self setNeedsDisplay];
 }
 
 - (void)setRenderPlan:(std::shared_ptr<const md::RenderPlan>)renderPlan {

@@ -37,14 +37,9 @@ size_t HarfBuzzGlyphRunProductionContract::warningIssueCount() const {
     return count;
 }
 
-HarfBuzzGlyphRunIssue HarfBuzzGlyphRunIssue::create(HarfBuzzGlyphRunIssueKind kind, IssueSeverity severity, const std::string& message,
+HarfBuzzGlyphRunIssue HarfBuzzGlyphRunIssue::create(HarfBuzzGlyphRunIssueKind kind, IssueSeverity severity, std::string message,
                                                     SourceRange sourceRange) {
-    HarfBuzzGlyphRunIssue issue;
-    issue.kind = kind;
-    issue.severity = severity;
-    issue.message = message;
-    issue.sourceRange = sourceRange;
-    return issue;
+    return {kind, severity, std::move(message), sourceRange};
 }
 
 static bool clusterRangeValid(const ShapedTextRun& run, const TextCluster& cluster) {
@@ -65,8 +60,13 @@ HarfBuzzGlyphRunProductionContract HarfBuzzGlyphRunProductionContract::build(Har
 
     const ShapedTextRun& run = adapterResult.shapedRun;
     if (!adapterResult.usedRealShaper) {
+        std::string message;
+#if defined(DEBUG) && DEBUG
+        message = adapterResult.diagnostic;
+#endif
+        if (message.empty()) message = "real HarfBuzz shaper did not produce this run";
         contract.issues.push_back(HarfBuzzGlyphRunIssue::create(HarfBuzzGlyphRunIssueKind::RealShaperUnavailable, IssueSeverity::Blocking,
-                                                            adapterResult.diagnostic.empty() ? "real HarfBuzz shaper did not produce this run" : adapterResult.diagnostic));
+                                                            std::move(message)));
     }
     if (run.glyphs.empty()) {
         contract.issues.push_back(HarfBuzzGlyphRunIssue::create(HarfBuzzGlyphRunIssueKind::MissingGlyphMapping, IssueSeverity::Blocking,
@@ -82,22 +82,26 @@ HarfBuzzGlyphRunProductionContract HarfBuzzGlyphRunProductionContract::build(Har
             contract.issues.push_back(HarfBuzzGlyphRunIssue::create(HarfBuzzGlyphRunIssueKind::InvalidClusterRange, IssueSeverity::Blocking,
                                                                 "cluster points outside shaped text or glyph vector", cluster.sourceRange));
         }
-        if (adapterResult.request.sourceRange.isValid() && !cluster.sourceRange.isValid()) {
+#if defined(DEBUG) && DEBUG
+        if (adapterResult.requestedSourceRange.isValid() && !cluster.sourceRange.isValid()) {
             contract.issues.push_back(HarfBuzzGlyphRunIssue::create(HarfBuzzGlyphRunIssueKind::MissingSourceRange, IssueSeverity::Warning,
                                                                 "cluster is missing source range copied from shaping request"));
         }
+#endif
     }
 
+#if defined(DEBUG) && DEBUG
     for (const auto& glyph : run.glyphs) {
         if (glyph.xAdvance == 0.0 && glyph.yAdvance == 0.0 && glyph.glyphId != 0) {
             contract.issues.push_back(HarfBuzzGlyphRunIssue::create(HarfBuzzGlyphRunIssueKind::ZeroAdvance, IssueSeverity::Warning,
                                                                 "glyph has zero advance; verify mark/ligature positioning", glyph.sourceRange));
         }
-        if (adapterResult.request.sourceRange.isValid() && !glyph.sourceRange.isValid()) {
+        if (adapterResult.requestedSourceRange.isValid() && !glyph.sourceRange.isValid()) {
             contract.issues.push_back(HarfBuzzGlyphRunIssue::create(HarfBuzzGlyphRunIssueKind::MissingSourceRange, IssueSeverity::Warning,
                                                                 "glyph is missing source range copied from shaping request"));
         }
     }
+#endif
 
     if (hasFallbackRun) {
         contract.advanceDelta = std::abs(run.advanceX - fallbackRun.advanceX);

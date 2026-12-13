@@ -39,7 +39,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)setHostedContentView:(UIView *)contentView;
 - (void)setPinnedContentView:(UIView *)contentView;
-- (void)configureCodeHeaderWithLanguage:(NSString *)language showsLanguage:(BOOL)showsLanguage showsCopy:(BOOL)showsCopy background:(UIColor *)background;
+- (void)configureCodeHeaderWithLanguage:(NSString *)language showsLanguage:(BOOL)showsLanguage showsCopy:(BOOL)showsCopy background:(UIColor *)background foreground:(UIColor *)foreground;
 - (CGPoint)documentPointForContentPoint:(CGPoint)point inView:(UIView *)view;
 - (CGPoint)documentPointForVisiblePoint:(CGPoint)point inView:(UIView *)view;
 

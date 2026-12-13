@@ -31,7 +31,7 @@ sources += %w[AndroidTypefaceBlobBridge.cpp AndroidAssetFontProviderRuntime.cpp 
               AndroidRetainedGlyphBackend.cpp AndroidGlyphOutlinePathBackend.cpp AndroidHarfBuzzGlyphOutlineExtractor.cpp].map { |name| "#{runtime}/#{name}" }
 includes = Dir.glob(File.join(root, 'src/base/**/*.h')).map { |file| File.dirname(file) }.uniq.sort
 # Resolve our LineBreak.h/Unicode.h wrappers before vendor headers on case-insensitive filesystems.
-flags = ['-DMARKLINE_HAS_HARFBUZZ=1', '-I', File.join(root, 'src/base/utils/adapters')] +
+flags = ['-I', File.join(root, 'src/base/utils/adapters')] +
         (includes + [File.join(root, runtime)]).flat_map { |dir| ['-I', dir] }
 run = lambda do |*command|
   out, status = Open3.capture2e(*command, chdir: root)
@@ -49,6 +49,7 @@ Dir.mktmpdir('markline-missing-glyph-') do |build|
   vendor = File.readlines(File.join(root, 'config/markline_production_files.txt'), chomp: true).select do |file|
     file.end_with?('.c') && (file.include?('/libunibreak/') || file.include?('/utf8proc/'))
   end
+  vendor += File.readlines(File.join(root, 'config/markline_fribidi_files.txt'), chomp: true).select { |file| file.end_with?('.c') }
   objects = vendor.each_with_index.map do |file, index|
     object = File.join(build, "vendor-#{index}.o")
     run.call(ENV.fetch('CC', 'cc'), '-std=c99', '-O0', *flags, '-c', File.join(root, file), '-o', object)

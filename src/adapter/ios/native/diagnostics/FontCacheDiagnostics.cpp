@@ -7,7 +7,7 @@
 //
 
 #include "FontCacheDiagnostics.h"
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
 namespace md {
 void FontCacheDiagnostics::dataHit() { fontDataCacheHits_.fetch_add(1, std::memory_order_relaxed); }
 void FontCacheDiagnostics::dataMiss() { fontDataCacheMisses_.fetch_add(1, std::memory_order_relaxed); }

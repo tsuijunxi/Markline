@@ -59,48 +59,28 @@ open class MarklineParam (
     protected var alignValue: Int = alignment.value
 
     /** Returns a parameter copy with a new width, preserving any streaming presentation boundary. */
-    open fun withMaxWidth(value: MLSize): MarklineParam = MarklineParam(
-        content = content,
-        maxWidth = value,
-        fontSize = fontSize,
-        fontName = fontName,
-        fontStyle = fontStyle,
-        lineHeightMultiple = lineHeightMultiple,
-        alignment = alignment,
-        foregroundColor = foregroundColor,
-        backgroundColor = backgroundColor,
-        enableSemanticContentRightToLeft = enableSemanticContentRightToLeft,
-        layoutStyle = layoutStyle,
-        customViews = customViews
-    ).also { it.presentationSourceEnd = presentationSourceEnd }
+    open fun withMaxWidth(value: MLSize): MarklineParam = copyParam(maxWidth = value)
 
     /** Returns a parameter copy with new source; clears the old source's presentation boundary. */
-    open fun withContent(value: String): MarklineParam = MarklineParam(
-        content = value,
-        maxWidth = maxWidth,
-        fontSize = fontSize,
-        fontName = fontName,
-        fontStyle = fontStyle,
-        lineHeightMultiple = lineHeightMultiple,
-        alignment = alignment,
-        foregroundColor = foregroundColor,
-        backgroundColor = backgroundColor,
-        enableSemanticContentRightToLeft = enableSemanticContentRightToLeft,
-        layoutStyle = layoutStyle,
-        customViews = customViews
-    )
+    open fun withContent(value: String): MarklineParam = copyParam(content = value, sourceEnd = -1L)
 
     /** Returns a parameter copy with this immutable style and the same source/display boundary. */
-    open fun withLayoutStyle(style: MarklineStyle): MarklineParam = MarklineParam(
-        content, maxWidth, fontSize, fontName, fontStyle, lineHeightMultiple, alignment,
-        foregroundColor, backgroundColor, enableSemanticContentRightToLeft, style, customViews
-    ).also { it.presentationSourceEnd = presentationSourceEnd }
+    open fun withLayoutStyle(style: MarklineStyle): MarklineParam = copyParam(layoutStyle = style)
 
     /** Appearance requests retain the bound document's attachment factories. */
-    internal fun withCustomViews(value: Map<String, CustomViewParam>): MarklineParam = MarklineParam(
+    internal fun withCustomViews(value: Map<String, CustomViewParam>): MarklineParam = copyParam(customViews = value)
+
+    /** Internal multi-field copy; creates one parameter snapshot and preserves the supplied source boundary. */
+    internal fun copyParam(
+        content: String = this.content,
+        maxWidth: MLSize = this.maxWidth,
+        layoutStyle: MarklineStyle? = this.layoutStyle,
+        customViews: Map<String, CustomViewParam> = this.customViews,
+        sourceEnd: Long = presentationSourceEnd
+    ): MarklineParam = MarklineParam(
         content, maxWidth, fontSize, fontName, fontStyle, lineHeightMultiple, alignment,
-        foregroundColor, backgroundColor, enableSemanticContentRightToLeft, layoutStyle, value
-    ).also { it.presentationSourceEnd = presentationSourceEnd }
+        foregroundColor, backgroundColor, enableSemanticContentRightToLeft, layoutStyle, customViews
+    ).also { it.presentationSourceEnd = sourceEnd }
 
     /** Returns normalized layout width in logical dp units, clamped to the engine's supported range. */
     fun logicalMaxWidth(): Double = normalizeMetric(getSize(maxWidth), 1f, 1f, 32768f).toDouble()

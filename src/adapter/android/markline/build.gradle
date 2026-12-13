@@ -127,7 +127,6 @@ task marklinePublishDryRun {
             'com/tsuijunxi/markline/api/MarklineHeading.class',
             'com/tsuijunxi/markline/api/MarklineSummary.class',
             'com/tsuijunxi/markline/api/MarklinePlaybackView.class',
-            'com/tsuijunxi/markline/api/MarklineDocumentBuilder.class',
             'com/tsuijunxi/markline/api/MarklineStream.class',
             'com/tsuijunxi/markline/api/MarklineStreamUpdate.class',
             'com/tsuijunxi/markline/api/MarklineViewListener.class',

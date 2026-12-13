@@ -11,6 +11,8 @@
 #include "RenderDocumentBuilder.h"
 #include "StreamDocumentBuildContext.h"
 #include "StreamRenderSession.h"
+#include "StreamPresentation.h"
+#include "FenceCodeSyntaxNode.h"
 #include "UnicodePositionMap.h"
 
 #include <algorithm>
@@ -65,12 +67,10 @@ std::shared_ptr<md::ParagraphLayoutRuntime> runtime() {
     // Deterministic headless glyph metrics; parser, layout, publication and reuse stay production code.
     options.textRuntimeProvider = [](const md::InlineItem& item, const md::FontFallbackRuntimeOptions& options) {
         md::FontFallbackRuntimeResult result;
-        result.item = item;
         result.ready = result.bidiSourceMapReady = result.fontFallbackCommitReady = result.fontIdentityReady = true;
         result.completeTextCoverage = true;
         result.committedShapingTransactionCount = 1;
         md::FontFallbackRuntimeRun run;
-        run.text = item.text;
         run.textEnd = item.text.size();
         run.sourceRange = item.sourceRange;
         run.stableFontId = "stream-task-fixture";
@@ -325,7 +325,66 @@ void testRenderHotPaths() {
               << " ms / index " << indexedMs << " ms; shared text lifetime and " << units << " playback boundaries passed\n";
 }
 
+void testBuildReuseInputsDoNotLeakAcrossCalls() {
+    const auto build = builder();
+    const auto first = build->build("Stable paragraph.\n\nTail");
+    require(first != nullptr, "reuse-input baseline must build");
+    build->parse("Stable paragraph.\n\nTail grows");
+    md::RenderBuildInputs inputs;
+    inputs.previousRoot = first->getRenderTree()->layoutRoot();
+    inputs.reusableBlockCount = 999; // The build must clamp a caller-supplied count safely.
+    inputs.reusableSourcePrefixEnd = 19;
+    require(build->buildParsed(inputs) != nullptr, "explicit reuse inputs must build");
+    require(build->reusedBlockRenderObjectCount() > 0, "explicit compatible input must reuse a stable block");
+    require(build->buildParsed() != nullptr, "next ordinary build must remain available");
+    require(build->reusedBlockRenderObjectCount() == 0, "reuse inputs must not survive into the next call");
+    std::cout << "build reuse inputs: stable reuse is explicit, bounded, and scoped to one build\n";
+}
+
+void testIncompleteFencePresentation() {
+    const auto fenceCount = [](const std::shared_ptr<md::SyntaxNode>& root) {
+        size_t count = 0;
+        std::function<void(const std::shared_ptr<md::SyntaxNode>&)> visit;
+        visit = [&](const std::shared_ptr<md::SyntaxNode>& node) {
+            if (!node) return;
+            if (dynamic_cast<md::FenceCodeSyntaxNode*>(node.get())) ++count;
+            for (const auto& child : node->mChildren) visit(child);
+        };
+        visit(root);
+        return count;
+    };
+    for (const std::string prefix : {"", "Before.\n\n", "> Before.\n>\n> ", "- Before\n\n  ", "```text\n```\n\nBefore.\n\n"}) {
+        const size_t previousFences = prefix.find("```text") == 0 ? 1 : 0;
+        for (const std::string header : {"```", "```ko", "```kotlin", "~~~cpp"}) {
+            const auto source = prefix + header;
+            auto build = builder();
+            build->parse(source);
+            const auto original = build->parsedRootNode();
+            require(fenceCount(original) == previousFences + 1, "incomplete-fence fixture must create an unmapped fence");
+            const auto boundary = md::StreamPresentation::analyze(source, original);
+            require(boundary.pending(), "incomplete fence header must wait for its newline");
+            require(boundary.sourceEnd <= prefix.size(), "incomplete fence header was exposed");
+            require(build->preparePresentation(boundary.sourceEnd), "fence presentation preparation failed");
+            require(fenceCount(build->parsedRootNode()) == previousFences, "unmapped empty fence survived prefix clipping");
+            require(fenceCount(original) == previousFences + 1, "presentation mutated the original AST");
+            const auto visible = build->buildParsed();
+            require(visible != nullptr, "stable content before an incomplete fence must remain publishable");
+            // Finish is a full parse: preserve valid empty fences, including a partial info string.
+            const auto finished = build->build(source);
+            require(finished && fenceCount(build->parsedRootNode()) == previousFences + 1, "full parsing lost a legal empty fence");
+        }
+    }
+    auto build = builder();
+    const std::string source = "Before.\n\n```kotlin\nval answer = 42\n";
+    build->parse(source);
+    require(!md::StreamPresentation::analyze(source, build->parsedRootNode()).pending(), "complete code line unnecessarily withheld");
+    require(build->buildParsed() != nullptr, "complete code line must publish before closing fence");
+    std::cout << "stream presentation: incomplete bare/quoted/list fence headers do not publish shells; full parsing preserved\n";
+}
+
 void testStreamTaskSourceMapping() {
+    testBuildReuseInputsDoNotLeakAcrossCalls();
+    testIncompleteFencePresentation();
     testRenderHotPaths();
     testStreamPresentationProgress();
     size_t failed = 0;

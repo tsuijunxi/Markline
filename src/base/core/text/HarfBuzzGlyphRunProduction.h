@@ -32,8 +32,8 @@ struct HarfBuzzGlyphRunIssue {
     std::string message;
     SourceRange sourceRange;
 
-    static HarfBuzzGlyphRunIssue create(HarfBuzzGlyphRunIssueKind kind, IssueSeverity severity, const std::string& message,
-                                        SourceRange sourceRange = SourceRange());
+    // Takes ownership of temporary messages; lvalue callers keep their own copy.
+    static HarfBuzzGlyphRunIssue create(HarfBuzzGlyphRunIssueKind kind, IssueSeverity severity, std::string message, SourceRange sourceRange = SourceRange());
 };
 
 struct HarfBuzzGlyphRunProductionContract {

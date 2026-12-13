@@ -8,13 +8,16 @@
 
 #include "DiagnosticTrace.h"
 
-#if MARKLINE_DIAGNOSTIC_LOGS
+#if defined(DEBUG) && DEBUG
 #include "StreamDocumentBuildContext.h"
 #include <cstdio>
+#include <atomic>
 
 namespace md {
 namespace diagnostics {
 namespace {
+std::atomic<bool> traceEnabled{false};
+
 double milliseconds(uint64_t nanoseconds) { return static_cast<double>(nanoseconds) / 1000000.0; }
 const char* modeName(StreamParseMode mode) {
     switch (mode) {
@@ -28,7 +31,11 @@ const char* modeName(StreamParseMode mode) {
 
 } // namespace
 
+void setLoggingEnabled(bool enabled) { traceEnabled.store(enabled, std::memory_order_relaxed); }
+bool loggingEnabled() { return traceEnabled.load(std::memory_order_relaxed); }
+
 void streamBuild(uint64_t revision, const StreamBuildProfile& profile, bool ready, bool current) {
+    if (!loggingEnabled()) return;
     const StreamParseProfile& parse = profile.parse;
     const char* fallback = parse.fallbackReason.empty() ? "none" : parse.fallbackReason.c_str();
     std::fprintf(stderr, "[MarklineParse] rev=%llu parser=%.3fms astClone=%.3fms snapshot=%.3fms parse=%.3fms\n", static_cast<unsigned long long>(revision), milliseconds(parse.parserNanoseconds), milliseconds(parse.astCloneNanoseconds), milliseconds(parse.snapshotNanoseconds), milliseconds(parse.parseNanoseconds));
@@ -38,27 +45,32 @@ void streamBuild(uint64_t revision, const StreamBuildProfile& profile, bool read
 }
 
 void streamCommit(uint64_t revision, const StreamBuildProfile& profile) {
+    if (!loggingEnabled()) return;
     std::fprintf(stderr, "[MarklineStreamBaseline] rev=%llu commit=%.3fms total=%.3fms\n", static_cast<unsigned long long>(revision), milliseconds(profile.baselineCommitNanoseconds), milliseconds(profile.totalNanoseconds));
 }
 
 void streamPublication(uint64_t revision, const char* status) {
+    if (!loggingEnabled()) return;
     std::fprintf(stderr, "[MarklineStream] rev=%llu result=%s\n", static_cast<unsigned long long>(revision), status);
     std::fflush(stderr);
 }
 
-void CodeBlockTrace::highlighted() { highlightNanoseconds_ = highlightTimer_.elapsedNanoseconds(); }
-void CodeBlockTrace::lineCompleted() { ++lines_; }
+void CodeBlockTrace::highlighted() { if (enabled_) highlightNanoseconds_ = highlightTimer_.elapsedNanoseconds(); }
+void CodeBlockTrace::lineCompleted() { if (enabled_) ++lines_; }
 void CodeBlockTrace::finish(const std::string& language, size_t bytes, size_t tokens) const {
+    if (!enabled_ || !loggingEnabled()) return;
     std::fprintf(stderr, "[MarklineCode] language=%s bytes=%zu lines=%zu tokens=%zu highlight=%.2fms build=%.2fms\n", language.empty() ? "plain" : language.c_str(), bytes, lines_, tokens, milliseconds(highlightNanoseconds_), milliseconds(buildTimer_.elapsedNanoseconds()));
     std::fflush(stderr);
 }
 
 void astReuseRejected(const std::string& reason) {
+    if (!loggingEnabled()) return;
     std::fprintf(stderr, "[MarklineStream] astReuseRejected reason=%s\n", reason.c_str());
     std::fflush(stderr);
 }
 
 void renderPlanRejected(const std::string& reason) {
+    if (!loggingEnabled()) return;
     std::fprintf(stderr, "[MarklineBuild] render-plan rejected: %s\n", reason.c_str());
 }
 } // namespace diagnostics

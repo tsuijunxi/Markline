@@ -42,7 +42,6 @@ class ScriptLanguageResolver final {
 public:
     static std::string languageFor(UnicodeScript script, const ScriptLanguageResolveOptions& options = ScriptLanguageResolveOptions());
     static std::vector<ScriptLanguageRun> resolveRuns(const InlineItem& item, const ScriptLanguageResolveOptions& options = ScriptLanguageResolveOptions());
-    static ScriptLanguageRun resolveDominant(const InlineItem& item, const ScriptLanguageResolveOptions& options = ScriptLanguageResolveOptions());
     static TextShaperOptions apply(const TextShaperOptions& options, const ScriptLanguageRun& languageRun);
 };
 

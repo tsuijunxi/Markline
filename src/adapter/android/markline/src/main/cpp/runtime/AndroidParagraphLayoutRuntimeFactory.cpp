@@ -59,7 +59,7 @@ std::shared_ptr<ParagraphLayoutRuntime> AndroidParagraphLayoutRuntimeFactory::cr
     execution.textRuntimeProvider = [runProvider, catalogRequest](const InlineItem& item, const FontFallbackRuntimeOptions& runtimeOptions) {
         AndroidFontCatalogRequest request = catalogRequest;
         applyRuntimeFontRequest(request, runtimeOptions, item);
-        return AndroidParagraphTextRuntimeAdapter::adapt(runProvider->build(item, request, runtimeOptions.shaperOptions, ScriptLanguageResolveOptions(), runtimeOptions.paragraphBidi, runtimeOptions.paragraphTextOffset), runtimeOptions);
+        return AndroidParagraphTextRuntimeAdapter::adapt(item, runProvider->build(item, request, runtimeOptions.shaperOptions, ScriptLanguageResolveOptions(), runtimeOptions.paragraphBidi, runtimeOptions.paragraphTextOffset), runtimeOptions);
     };
 
     AndroidFontCatalogRegistry* registry = &registry_;

@@ -23,7 +23,7 @@ import org.junit.runner.RunWith
 class MarklineEventBridgeTest {
     @Test fun queryMetadataPreservesEnumTypesAcrossJni() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val source = "# Heading\n\n[Open](https://example.com)\n\n- [x] done\n\n```cpp\nint value;\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |"
         val document = MarklineEngine.buildDocument(MarklineParam(source, MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         assertNotNull(document)
@@ -61,7 +61,7 @@ class MarklineEventBridgeTest {
     @Test
     fun nativeEventsRoundTripAsTypedObjects() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val markdown = "[Open](https://example.com)\n\n- [x] done"
         val document = MarklineEngine.buildDocument(MarklineParam(markdown, MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
         assertNotNull(document)
@@ -119,7 +119,7 @@ class MarklineEventBridgeTest {
     @Test
     fun styledLinksRemainInteractiveAcrossSemanticNesting() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val cases = listOf(
             "**[bold link](https://example.com/bold)**" to "https://example.com/bold",
             "*[italic link](https://example.com/italic)*" to "https://example.com/italic",
@@ -141,7 +141,7 @@ class MarklineEventBridgeTest {
     @Test
     fun nestedRtlLinkAndSelectionUseTheSharedInteractionModel() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val markdown = "بداية **[رابط عربي](https://example.com/rtl)** نهاية"
         val document = MarklineEngine.buildDocument(MarklineParam(markdown, MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(18f, TypedValue.COMPLEX_UNIT_DIP)))
         assertNotNull(document)

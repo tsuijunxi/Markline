@@ -9,7 +9,6 @@
 package com.tsuijunxi.markline.api
 
 import android.app.Application
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.util.TypedValue
@@ -18,8 +17,6 @@ import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tsuijunxi.markline.native_.graphic.Graphics2D
-import com.tsuijunxi.markline.native_.plugin.ICustomViewGenerator
-import com.tsuijunxi.markline.native_.utils.IView
 import com.tsuijunxi.markline.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,7 +35,7 @@ class MarklineAttachmentTest {
     fun imageParagraphPublishesAndMountsNativeView() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = instrumentation.targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val document = MarklineEngine.buildDocument(MarklineParam(
             "Before ![sample](https://example.com/sample.png) after",
             MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
@@ -46,15 +43,15 @@ class MarklineAttachmentTest {
         assertNotNull(document)
         document ?: return
         assertTrue(document.hasCustomViews())
-        assertEquals(1, document.getCustomViewList().size)
-        val image = document.getCustomViewList().single()
+        assertEquals(1, document.attachmentViews.size)
+        val image = document.attachmentViews.single()
         assertEquals(320.0, image.getViewWidth(), 0.01)
         assertEquals(180.0, image.getViewHeight(), 0.01)
         assertTrue(document.getAccessibilityNodes().any { it.role == MarklineAccessibilityRole.IMAGE && it.label == "sample" })
 
         instrumentation.runOnMainSync {
             val view = MarklineView(application)
-            view.bindMarklineDocument(document)
+            view.mountDocument(document)
             val width = (320f * application.resources.displayMetrics.density).toInt()
             view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             view.layout(0, 0, view.measuredWidth, view.measuredHeight)
@@ -71,7 +68,7 @@ class MarklineAttachmentTest {
     fun unsafeImageFallsBackToAltTextWithoutNativeViewOrInteraction() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val document = MarklineEngine.buildDocument(MarklineParam(
             "Before ![blocked image](javascript:alert) after",
             MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
@@ -80,7 +77,7 @@ class MarklineAttachmentTest {
         document ?: return
 
         assertFalse(document.hasCustomViews())
-        assertTrue(document.getCustomViewList().isEmpty())
+        assertTrue(document.attachmentViews.isEmpty())
         assertFalse(document.getAccessibilityNodes().any { it.role == MarklineAccessibilityRole.IMAGE || it.url == "javascript:alert" })
         assertTrue(accessibleText(document).contains("blocked image"))
         document.close()
@@ -90,7 +87,7 @@ class MarklineAttachmentTest {
     fun rawHtmlImageUsesPlatformViewAndUnsafeSourceFallsBackToAltText() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val document = MarklineEngine.buildDocument(MarklineParam(
             "<img src=\"https://example.com/raw.png\" alt=\"raw image\" width=\"40\" height=\"20\"> and <img src=\"javascript:bad\" alt=\"blocked raw image\">",
             MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
@@ -99,7 +96,7 @@ class MarklineAttachmentTest {
         document ?: return
 
         assertTrue(document.hasCustomViews())
-        assertEquals(1, document.getCustomViewList().size)
+        assertEquals(1, document.attachmentViews.size)
         assertTrue(document.getAccessibilityNodes().any {
             it.role == MarklineAccessibilityRole.IMAGE && it.url == "https://example.com/raw.png" && it.label == "raw image"
         })
@@ -112,7 +109,7 @@ class MarklineAttachmentTest {
     fun rawHtmlLinkKeepsInteractionAndBlocksUnsafeScheme() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val document = MarklineEngine.buildDocument(MarklineParam(
             "<a href=\"https://example.com/raw\">raw link</a> and <a href=\"javascript:bad\">blocked link</a>",
             MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
@@ -128,109 +125,84 @@ class MarklineAttachmentTest {
     }
 
     @Test
-    fun registeredCustomHtmlTagReachesGenerator() {
-        val application = InstrumentationRegistry.getInstrumentation()
-            .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
-        val layoutCalls = AtomicInteger()
-        val builder = MarklineDocumentBuilder(MarklineParam(
-            "before <MARKLINE-WIDGET id=\"sample\" /> after",
-            MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
-            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
-        builder.registerViewGenerator("MARKLINE-WIDGET", object : ICustomViewGenerator {
-            override fun createView(name: String, attribute: Map<String, String>): IView {
-                assertEquals("markline-widget", name)
-                assertEquals("sample", attribute["id"])
-                assertEquals(24.0, attribute["width"]?.toDoubleOrNull() ?: Double.NaN, 0.0)
-                assertEquals(12.0, attribute["height"]?.toDoubleOrNull() ?: Double.NaN, 0.0)
-                assertEquals(0.0, attribute["depth"]?.toDoubleOrNull() ?: Double.NaN, 0.0)
-                return TestCustomView()
-            }
-
-            override fun layoutView(name: String, attribute: Map<String, String>): FloatArray {
-                layoutCalls.incrementAndGet()
-                return floatArrayOf(24f, 12f, 0f)
-            }
+    fun registeredCustomHtmlTagReachesCallbacks() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val application = instrumentation.targetContext.applicationContext as Application
+        MarklineEngine.init(application)
+        val layouts = AtomicInteger()
+        val renders = AtomicInteger()
+        val custom = CustomViewParam({ attributes ->
+            assertEquals("sample", attributes["id"])
+            layouts.incrementAndGet()
+            CustomViewSize(24.0, 12.0)
+        }, { context, attributes, width, height, depth ->
+            assertEquals("sample", attributes["id"])
+            assertEquals(24.0, width, 0.0)
+            assertEquals(12.0, height, 0.0)
+            assertEquals(0.0, depth, 0.0)
+            assertEquals(width, attributes["width"]?.toDoubleOrNull() ?: Double.NaN, 0.0)
+            assertEquals(height, attributes["height"]?.toDoubleOrNull() ?: Double.NaN, 0.0)
+            assertEquals(depth, attributes["depth"]?.toDoubleOrNull() ?: Double.NaN, 0.0)
+            renders.incrementAndGet()
+            View(context)
         })
-
-        val document = builder.build()
-        assertNotNull(document)
-        assertEquals(1, layoutCalls.get())
-        assertTrue(document?.hasCustomViews() == true)
-        document?.close()
+        requireNotNull(MarklineEngine.buildDocument(MarklineParam(
+            "before <MARKLINE-WIDGET id=\"sample\" /> after",
+            MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP),
+            customViews = mapOf("MARKLINE-WIDGET" to custom)))).use { document ->
+            assertEquals(1, layouts.get())
+            assertEquals(0, renders.get())
+            assertTrue(document.hasCustomViews())
+            instrumentation.runOnMainSync { document.attachmentViews.single().getAndroidView(application) }
+            assertEquals(1, renders.get())
+        }
     }
 
     @Test
-    fun customGeneratorCannotOverrideBuiltinScriptTags() {
-        val application = InstrumentationRegistry.getInstrumentation()
-            .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+    fun customCallbacksCannotOverrideBuiltinScriptTags() {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        MarklineEngine.init(application)
         val layoutCalls = AtomicInteger()
-        val builder = MarklineDocumentBuilder(MarklineParam(
-            "value<sup>2</sup> and H<sub>2</sub>O",
-            MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
-            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
-        val generator = object : ICustomViewGenerator {
-            override fun createView(name: String, attribute: Map<String, String>): IView? = null
-            override fun layoutView(name: String, attribute: Map<String, String>): FloatArray {
-                layoutCalls.incrementAndGet()
-                return floatArrayOf(24f, 12f, 0f)
-            }
+        val custom = CustomViewParam({ layoutCalls.incrementAndGet(); CustomViewSize(24.0, 12.0) },
+            { context, _, _, _, _ -> View(context) })
+        requireNotNull(MarklineEngine.buildDocument(MarklineParam(
+            "value<sup>2</sup> and H<sub>2</sub>O", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = mapOf("sup" to custom, "sub" to custom)))).use { document ->
+            assertEquals(0, layoutCalls.get())
+            assertFalse(document.hasCustomViews())
         }
-        builder.registerViewGenerator("sup", generator)
-        builder.registerViewGenerator("sub", generator)
-
-        val document = builder.build()
-        assertNotNull(document)
-        assertEquals(0, layoutCalls.get())
-        assertFalse(document?.hasCustomViews() == true)
-        document?.close()
     }
 
     @Test
     fun tableAttachmentPublishesItsViewOrFallsBackToText() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = instrumentation.targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         for (available in listOf(true, false)) {
-            val positions = AtomicInteger()
-            val builder = MarklineDocumentBuilder(MarklineParam(
+            val creations = AtomicInteger()
+            val custom = CustomViewParam({ CustomViewSize(24.0, 12.0) },
+                { context, _, _, _, _ -> creations.incrementAndGet(); View(context) })
+            val document = requireNotNull(MarklineEngine.buildDocument(MarklineParam(
                 "| Content |\n| --- |\n| before <markline-widget>fallback</markline-widget> after |",
-                MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
-            builder.registerViewGenerator("markline-widget", object : ICustomViewGenerator {
-                override fun layoutView(name: String, attribute: Map<String, String>) = floatArrayOf(24f, 12f, 0f)
-                override fun createView(name: String, attribute: Map<String, String>): IView? {
-                    return if (available) TestCustomView { positions.incrementAndGet() } else null
-                }
-            })
-            val document = builder.build()
-            assertNotNull(document)
-            document ?: continue
+                MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP),
+                customViews = if (available) mapOf("markline-widget" to custom) else emptyMap())))
             try {
+                assertEquals(available, document.hasCustomViews())
+                if (!available) assertTrue(document.getRawContent().orEmpty().contains("fallback"))
                 instrumentation.runOnMainSync {
                     val width = kotlin.math.ceil(320.0 * application.resources.displayMetrics.density).toInt()
                     val bitmap = Bitmap.createBitmap(width, 512, Bitmap.Config.ARGB_8888)
                     val canvas = Canvas(bitmap)
+                    val graphics = Graphics2D(application, canvas)
+                    val root = android.widget.FrameLayout(application)
+                    graphics.setRootView(root)
                     try {
-                        assertTrue(document.paintDocument(Graphics2D(application, canvas), 0, 0))
-                        assertEquals(available, positions.get() > 0)
-                    } finally {
-                        bitmap.recycle()
-                    }
+                        assertTrue(document.paintFullPlan(graphics, 0, 0))
+                        assertEquals(available, creations.get() > 0)
+                    } finally { graphics.releaseCommittedTextBitmap(); bitmap.recycle() }
                 }
-            } finally {
-                document.close()
-            }
+            } finally { document.close() }
         }
     }
-}
 
-private class TestCustomView(private val onPositioned: (() -> Unit)? = null) : IView {
-    override fun setX(x: Double) { onPositioned?.invoke() }
-    override fun setY(y: Double) = Unit
-    override fun getViewWidth(): Double = 24.0
-    override fun getViewHeight(): Double = 12.0
-    override fun getViewDepth(): Double = 0.0
-    override fun getAndroidView(context: Context): View = View(context)
-    override fun paintAndroidView(graphics2D: Graphics2D) = Unit
 }

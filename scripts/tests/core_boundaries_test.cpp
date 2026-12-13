@@ -25,10 +25,16 @@
 #include <locale>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 using namespace md;
 
 static void testBuildAccessGuard() {
+#if defined(DEBUG) && DEBUG
+    constexpr bool diagnosticsEnabled = true;
+#else
+    constexpr bool diagnosticsEnabled = false;
+#endif
     std::atomic_flag active = ATOMIC_FLAG_INIT;
     std::atomic_flag independent = ATOMIC_FLAG_INIT;
     const auto rejected = [&] {
@@ -38,15 +44,15 @@ static void testBuildAccessGuard() {
     };
     {
         BuildAccessGuard outer(active, "test");
-        assert(rejected());
+        assert(rejected() == diagnosticsEnabled);
         bool concurrentRejected = false;
         std::thread other([&] {
             BuildAccessGuard separate(independent, "independent");
             concurrentRejected = rejected();
         });
         other.join();
-        assert(concurrentRejected);
-        assert(rejected()); // A failed acquisition must not release the outer operation.
+        assert(concurrentRejected == diagnosticsEnabled);
+        assert(rejected() == diagnosticsEnabled); // A failed acquisition must not release the outer operation.
     }
     try {
         BuildAccessGuard access(active, "test");
@@ -125,9 +131,28 @@ static void testProductionContract(const char* fontPath) {
     options.sourceRange = {10, 16};
     HarfBuzzFontRequest request;
     request.familyName = "fixture";
+    // A compact adapter result must preserve the full request's readiness and
+    // source binding, including empty text/family and unavailable providers.
+    for (const std::string text : {std::string("office"), std::string()}) {
+        for (const std::string family : {std::string("fixture"), std::string()}) {
+            for (bool available : {false, true}) {
+                auto fontRequest = request;
+                fontRequest.familyName = family;
+                const auto source = available ? provider : HarfBuzzFontProvider{};
+                const auto result = HarfBuzzShaperAdapter::shape(text, {}, fontRequest, source, options);
+                const auto fullRequest = HarfBuzzShapingRequest::build(text, {}, result.fontHandle, options.script, options.sourceRange);
+                assert(result.attemptedRealShaper == (result.fontHandle.valid() && fullRequest.canShape()));
+                assert(result.requestedSourceRange.start == options.sourceRange.start);
+                assert(result.requestedSourceRange.end == options.sourceRange.end);
+            }
+        }
+    }
     const auto normal = HarfBuzzGlyphRunProductionContract::shape("office", {}, request, provider, options);
     assert(normal.readyForProduction());
     assert(normal.adapterResult.productionTransactionCommitted);
+#if defined(DEBUG) && DEBUG
+    assert(normal.adapterResult.diagnostic == "real harfbuzz shaper used");
+#endif
     const auto& metrics = normal.adapterResult.shapedRun.verticalMetrics;
     assert(metrics.source == VerticalMetricsSource::HarfBuzzFont);
     assert(metrics.ascent + metrics.descent > 0.0);
@@ -144,6 +169,17 @@ static void testProductionContract(const char* fontPath) {
     assert(!diagnostic.fallbackRun.glyphs.empty());
     assert(normal.adapterResult.shapedRun.advanceX == diagnostic.adapterResult.shapedRun.advanceX);
     assert(normal.adapterResult.shapedRun.glyphs.size() == diagnostic.adapterResult.shapedRun.glyphs.size());
+
+    std::string message(256, 'm');
+    const auto copiedIssue = HarfBuzzGlyphRunIssue::create(HarfBuzzGlyphRunIssueKind::MissingGlyphMapping,
+        IssueSeverity::Blocking, message, {10, 16});
+    assert(copiedIssue.message == message && copiedIssue.message.data() != message.data());
+    const auto* messageBuffer = message.data();
+    const auto movedIssue = HarfBuzzGlyphRunIssue::create(HarfBuzzGlyphRunIssueKind::MissingGlyphMapping,
+        IssueSeverity::Blocking, std::move(message), {10, 16});
+    assert(movedIssue.message.data() == messageBuffer && movedIssue.message == copiedIssue.message);
+    assert(movedIssue.kind == copiedIssue.kind && movedIssue.severity == copiedIssue.severity);
+    assert(movedIssue.sourceRange.start == 10 && movedIssue.sourceRange.end == 16);
 
     // Validation owns transferred buffers, while lvalue callers keep independent data.
     auto owned = HarfBuzzShaperAdapter::shape("office", {}, request, provider, options);
@@ -179,12 +215,40 @@ static void testProductionContract(const char* fontPath) {
     assert(!HarfBuzzGlyphRunProductionContract::build(invalid).readyForProduction());
     invalid = normal.adapterResult;
     invalid.shapedRun.clusters.front().sourceRange = {};
-    assert(HarfBuzzGlyphRunProductionContract::build(invalid).warningIssueCount() > 0);
+    const auto missingSource = HarfBuzzGlyphRunProductionContract::build(invalid);
+    assert(missingSource.readyForProduction());
+#if defined(DEBUG) && DEBUG
+    assert(missingSource.warningIssueCount() > 0);
+#else
+    assert(missingSource.warningIssueCount() == 0);
+#endif
+    auto zeroAdvance = normal.adapterResult;
+    zeroAdvance.shapedRun.glyphs.front().xAdvance = 0.0;
+    zeroAdvance.shapedRun.glyphs.front().yAdvance = 0.0;
+    const auto checked = HarfBuzzGlyphRunProductionContract::build(zeroAdvance);
+    assert(checked.readyForProduction());
+    assert(checked.adapterResult.shapedRun.glyphs.front().xAdvance == 0.0);
+#if defined(DEBUG) && DEBUG
+    assert(checked.warningIssueCount() > 0);
+#else
+    assert(checked.warningIssueCount() == 0);
+#endif
 
     const auto unavailable = HarfBuzzGlyphRunProductionContract::shape("abc", {}, {}, {}, options);
     assert(!unavailable.readyForProduction());
     assert(!unavailable.adapterResult.productionTransactionCommitted);
     assert(unavailable.blockingIssueCount() > 0);
+    bool hasFailureExplanation = false;
+    for (const auto& issue : unavailable.issues) {
+        if (issue.kind != HarfBuzzGlyphRunIssueKind::RealShaperUnavailable) continue;
+        hasFailureExplanation = true;
+#if defined(DEBUG) && DEBUG
+        assert(issue.message == unavailable.adapterResult.diagnostic);
+#else
+        assert(issue.message == "real HarfBuzz shaper did not produce this run");
+#endif
+    }
+    assert(hasFailureExplanation);
     assert(unavailable.adapterResult.usedFallback);
     assert(!unavailable.hasFallbackRun);
     const auto fallbackDiff = HarfBuzzGlyphRunProductionContract::shape("abc", {}, {}, {}, options, true);
@@ -202,6 +266,37 @@ static void testTextAndConfiguration() {
     assert(map.utf8OffsetForUtf16(2, TextOffsetAffinity::Trailing) == 5);
     const auto runs = ScriptLanguageResolver::resolveRuns(InlineItem::textRun("abc\xE4\xB8\xAD"));
     assert(runs.size() == 2 && runs[0].language == "en" && runs[1].language == "zh-Hans");
+
+    for (const auto& entry : std::vector<std::pair<std::string, UnicodeScript>>{
+        {u8"हिन्दी", UnicodeScript::Devanagari}, {u8"বাংলা", UnicodeScript::Bengali},
+        {u8"தமிழ்", UnicodeScript::Tamil}, {u8"తెలుగు", UnicodeScript::Telugu}, {u8"മലയാളം", UnicodeScript::Malayalam},
+        {u8"ภาษาไทย", UnicodeScript::Thai},
+        {u8"1️⃣", UnicodeScript::Emoji}, {u8"#⃣", UnicodeScript::Emoji}, {u8"*️⃣", UnicodeScript::Emoji}}) {
+        const auto resolved = ScriptLanguageResolver::resolveRuns(InlineItem::textRun(entry.first));
+        assert(resolved.size() == 1 && resolved.front().script == entry.second);
+        assert(resolved.front().textStart == 0 && resolved.front().textEnd == entry.first.size());
+    }
+    const auto digits = ScriptLanguageResolver::resolveRuns(InlineItem::textRun("abc 123"));
+    assert(digits.size() == 1 && digits.front().script == UnicodeScript::Latin);
+    const auto mixedKeycap = ScriptLanguageResolver::resolveRuns(InlineItem::textRun(u8"a1️⃣b"));
+    assert(mixedKeycap.size() == 3 && mixedKeycap[1].script == UnicodeScript::Emoji);
+    assert(mixedKeycap[1].textStart == 1 && mixedKeycap[1].textEnd == 8);
+
+    for (const auto& emoji : std::vector<std::string>{u8"😀", u8"👨‍👩‍👧‍👦", u8"👍🏽", u8"1️⃣"}) {
+        const auto item = InlineItem::textRun(emoji + ", flags");
+        const auto split = ScriptLanguageResolver::resolveRuns(item);
+        assert(split.size() == 3);
+        assert(split[0].script == UnicodeScript::Emoji && split[0].textEnd == emoji.size());
+        assert(split[1].script == UnicodeScript::Common);
+        assert(split[1].textStart == emoji.size() && split[1].textEnd == emoji.size() + 2);
+        assert(split[2].script == UnicodeScript::Latin);
+    }
+    const auto adjacentEmoji = ScriptLanguageResolver::resolveRuns(InlineItem::textRun(u8"😀 😀"));
+    assert(adjacentEmoji.size() == 3 && adjacentEmoji[1].script == UnicodeScript::Common);
+    const auto trailingEmoji = ScriptLanguageResolver::resolveRuns(InlineItem::textRun(u8"👍🏽, "));
+    assert(trailingEmoji.size() == 2 && trailingEmoji.back().script == UnicodeScript::Common);
+    const auto arabicPunctuation = ScriptLanguageResolver::resolveRuns(InlineItem::textRun(u8"العربية, "));
+    assert(arabicPunctuation.size() == 1 && arabicPunctuation.front().script == UnicodeScript::Arabic);
 
     auto viewport = BlockViewport::build(200, 100, 80, 50, BlockOverflowMode::Scroll, BlockOverflowMode::Scroll, 500, -2);
     assert(viewport.offset.x == 120 && viewport.offset.y == 0);

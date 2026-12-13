@@ -8,7 +8,16 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.runtime.DocumentBuildSession
+import com.tsuijunxi.markline.native_.runtime.MarklineNativeHandleDomainTelemetry
+import com.tsuijunxi.markline.native_.runtime.MarklineNativeHandleTelemetry
+
 import androidx.annotation.Keep
+import android.app.Application
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
+import com.tsuijunxi.markline.native_.graphic.AndroidSystemFontCatalog
+import com.tsuijunxi.markline.native_.graphic.Graphics2D
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.CopyOnWriteArrayList
@@ -25,45 +34,12 @@ interface CustomConfigInjector {
     fun injectLayoutConfig()
 }
 
-/**
- * Snapshot of one native handle registry's counters.
- * @property live Number of currently registered live handles.
- * @property inserted Cumulative successful handle registrations.
- * @property capacityRejected Registrations rejected by the registry capacity limit.
- * @property removed Cumulative handles explicitly removed.
- * @property invalidRemove Removal attempts for unknown or already removed handles.
- * @property drained Handles removed by registry-wide draining.
- * @property drainCalls Number of registry drain operations.
- */
-data class MarklineNativeHandleDomainTelemetry(
-    val live: Long,
-    val inserted: Long,
-    val capacityRejected: Long,
-    val removed: Long,
-    val invalidRemove: Long,
-    val drained: Long,
-    val drainCalls: Long
-)
-
-/**
- * Native registry diagnostics; counts handles rather than bytes.
- * @property schemaVersion Version of this diagnostic record's schema.
- * @property builder Builder handle counters.
- * @property document Document handle counters.
- * @property customGenerator Custom generator handle counters.
- * @property stream Stream handle counters.
- */
-data class MarklineNativeHandleTelemetry(
-    val schemaVersion: Long,
-    val builder: MarklineNativeHandleDomainTelemetry,
-    val document: MarklineNativeHandleDomainTelemetry,
-    val customGenerator: MarklineNativeHandleDomainTelemetry,
-    val stream: MarklineNativeHandleDomainTelemetry
-)
-
 /** Process-wide services. Initialize before use; stop active work before releasing the engine. */
 @Keep
 object MarklineEngine {
+    internal var application: Application? = null
+        private set
+    private var memoryCallbacksRegistered = false
     @Volatile private var imageLoaderFactory: IImageLoader? = null
     /** Enables diagnostic logging; configure before starting concurrent requests. */
     var debugMode = false
@@ -93,7 +69,7 @@ object MarklineEngine {
         return registerFontFaces(faces)
     }
 
-    /** Sets configuration applied during engine initialization; register before MarklineInitializer.init. */
+    /** Sets configuration applied during engine initialization; register before MarklineEngine.init(application). */
     fun registerCustomConfigInjector(injector : CustomConfigInjector) {
         customLayoutConfigInjector = injector
     }
@@ -136,13 +112,27 @@ object MarklineEngine {
     var isInitialized = false
         private set
 
-    /** Initializes native services once. Applications should use MarklineInitializer.init(application). */
+    /** Initializes the native engine, application services and system fonts once. */
+    @JvmStatic
     @Synchronized
-    fun init() {
-        if (isInitialized) return
-        nInit();
-        customLayoutConfigInjector?.injectLayoutConfig()
-        isInitialized = true
+    fun init(application: Application) {
+        this.application = application
+        if (!isInitialized) {
+            System.loadLibrary("markline")
+            nInit()
+            customLayoutConfigInjector?.injectLayoutConfig()
+            isInitialized = true
+            AndroidSystemFontCatalog.installIfAvailable()
+        }
+        if (memoryCallbacksRegistered) return
+        application.registerComponentCallbacks(object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) Graphics2D.trimTextRenderMemory()
+            }
+            override fun onLowMemory() = Graphics2D.trimTextRenderMemory()
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+        })
+        memoryCallbacksRegistered = true
     }
 
     /** Shuts down native registries. Stop work and release views/documents before global shutdown. */
@@ -155,7 +145,7 @@ object MarklineEngine {
 
     internal fun requireInitialized() {
         check(isInitialized) {
-            "Markline is not initialized. Call MarklineInitializer.init(application) before using it."
+            "Markline is not initialized. Call MarklineEngine.init(application) before using it."
         }
     }
 
@@ -175,7 +165,7 @@ object MarklineEngine {
     @JvmStatic
     fun buildDocument(param: MarklineParam): MarklineDocument? {
         requireInitialized()
-        return MarklineDocumentBuilder(param).build()
+        return DocumentBuildSession(param).build()
     }
 
     /** Checks parser acceptance synchronously; does not build layout or verify native drawing resources. */
@@ -187,7 +177,7 @@ object MarklineEngine {
 
     /** Returns native registry counters for leak/capacity diagnostics, not process memory usage. */
     @JvmStatic
-    fun nativeHandleTelemetry(): MarklineNativeHandleTelemetry {
+    internal fun nativeHandleTelemetry(): MarklineNativeHandleTelemetry {
         val values = nNativeHandleTelemetry()
         fun domain(offset: Int) = MarklineNativeHandleDomainTelemetry(
             values.getOrElse(offset) { 0L }, values.getOrElse(offset + 1) { 0L },

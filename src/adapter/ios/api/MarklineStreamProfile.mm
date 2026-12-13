@@ -8,7 +8,6 @@
 
 #import "MarklineStreamProfileInternal.h"
 #include "StreamDocumentBuildContext.h"
-#include "DiagnosticConfig.h"
 
 @interface MarklineStreamProfile ()
 @property (nonatomic, assign, readwrite) MarklineStreamParseMode parseMode;
@@ -67,7 +66,7 @@ MarklineStreamProfile *MLMakeStreamProfile(const md::StreamBuildProfile& value) 
     profile.reusedASTBlockCount = value.parse.reusedAstBlockCount;
     profile.reusedRenderObjectBlockCount = value.reusedRenderObjectBlockCount;
     profile.renderObjectReuseEnabled = value.renderObjectReuseEnabled;
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
     profile.reuseCheckDuration = static_cast<NSTimeInterval>(value.reuseCheckNanoseconds) / 1000000000.0;
     profile.cloneDuration = static_cast<NSTimeInterval>(value.cloneNanoseconds) / 1000000000.0;
     profile.renderObjectBuildDuration = static_cast<NSTimeInterval>(value.renderObjectBuildNanoseconds) / 1000000000.0;
@@ -89,7 +88,7 @@ MarklineStreamProfile *MLMakeStreamProfile(const md::StreamBuildProfile& value) 
     profile.baselineCommitDuration = static_cast<NSTimeInterval>(value.baselineCommitNanoseconds) / 1000000000.0;
     profile.totalDuration = static_cast<NSTimeInterval>(value.totalNanoseconds) / 1000000000.0;
     profile.fallbackReason = [[NSString alloc] initWithBytes:value.parse.fallbackReason.data() length:value.parse.fallbackReason.size() encoding:NSUTF8StringEncoding] ?: @"";
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
     const auto values = value.metrics.values();
     if (!values.empty()) {
         NSMutableDictionary<NSString *, NSNumber *> *metrics = [NSMutableDictionary dictionaryWithCapacity:values.size()];

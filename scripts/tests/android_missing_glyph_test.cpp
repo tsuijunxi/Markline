@@ -22,35 +22,57 @@ void testUnicodePositionLookup();
 void testAndroidBoldSynthesis(const std::vector<uint8_t>& bytes);
 void testAndroidAdapterMove() {
     using namespace md;
+    const std::string family = "adapter-test-family-" + std::string(80, 'f');
+    const std::string fontID = "adapter-test-font-" + std::string(80, 'i');
+    const std::string diagnostic = "adapter-test-diagnostic-" + std::string(80, 'd');
     AndroidFontRunProviderResult input;
-    input.item = InlineItem::textRun("ab", {10, 12});
-    input.item.textSourceRanges = {{10, 11}, {11, 12}};
+    auto item = InlineItem::textRun("ab", {10, 12});
+    item.textSourceRanges = {{10, 11}, {11, 12}};
     input.rangesContinuous = input.allScalarsMapped = input.allRunsShaped = input.ready = true;
     AndroidFontShapingRun run;
     run.textEnd = 2;
     run.sourceRange = {10, 12};
-    run.font.stableFontId = "adapter-test-font";
-    run.font.request.familyName = "adapter-test-family";
+    run.font.stableFontId = fontID;
+    run.font.request.familyName = family;
     run.font.request.fontSize = 14;
     run.shaping.stableFontId = run.font.stableFontId;
+    run.shaping.diagnostic = diagnostic;
     run.shaping.storage = FontData::fromVector(std::make_shared<const std::vector<uint8_t>>(1, 0));
     run.shaping.usedSharedStorage = run.shaping.usedRealShaper = true;
-    run.shaping.shapedRun = FallbackTextShaper().shape(input.item, TextShaperOptions());
+    run.shaping.shapedRun = FallbackTextShaper().shape(item, TextShaperOptions());
     input.runs.push_back(std::move(run));
     const auto* glyphs = input.runs.front().shaping.shapedRun.glyphs.data();
     const auto* clusters = input.runs.front().shaping.shapedRun.clusters.data();
-    const auto* sourceMap = input.item.textSourceRanges.data();
-    const auto borrowed = AndroidParagraphTextRuntimeAdapter::adapt(input);
+    const auto* sourceMap = item.textSourceRanges.data();
+    const auto* familyBuffer = input.runs.front().font.request.familyName.data();
+    const auto* fontIDBuffer = input.runs.front().font.stableFontId.data();
+#if defined(DEBUG) && DEBUG
+    const auto* diagnosticBuffer = input.runs.front().shaping.diagnostic.data();
+#endif
+    const auto borrowed = AndroidParagraphTextRuntimeAdapter::adapt(item, input);
     assert(borrowed.ready && input.runs.front().shaping.ready());
+    assert(input.runs.front().font.request.familyName == family && input.runs.front().font.stableFontId == fontID);
+    assert(input.runs.front().shaping.diagnostic == diagnostic);
+    assert(borrowed.runs.front().font.familyName == family && borrowed.runs.front().font.familyName.data() != familyBuffer);
+    assert(borrowed.runs.front().stableFontId == fontID && borrowed.runs.front().stableFontId.data() != fontIDBuffer);
+#if defined(DEBUG) && DEBUG
+    assert(borrowed.runs.front().shapingResult().diagnostic == diagnostic && borrowed.runs.front().shapingResult().diagnostic.data() != diagnosticBuffer);
+#endif
     assert(borrowed.runs.front().shapingResult().shapedRun.glyphs.data() != glyphs);
-    const auto moved = AndroidParagraphTextRuntimeAdapter::adapt(std::move(input));
+    const auto moved = AndroidParagraphTextRuntimeAdapter::adapt(item, std::move(input));
     assert(moved.ready && moved.committedShapingTransactionCount == 1);
-    assert(moved.item.text == "ab" && moved.item.textSourceRanges.data() == sourceMap);
+    assert(item.text == "ab" && item.textSourceRanges.data() == sourceMap);
+    item.text.clear(); item.textSourceRanges.clear();
     const auto& shaped = moved.runs.front().shapingResult().shapedRun;
+    assert(shaped.text == "ab");
     assert(shaped.glyphs.data() == glyphs && shaped.clusters.data() == clusters);
     assert(shaped.glyphs.size() == 2 && moved.runs.front().glyphSourceRange(0).start == 10);
-    assert(moved.runs.front().stableFontId == "adapter-test-font");
-    std::cout << "Android bridge consumes glyph/cluster/source-map buffers without copies; lvalue input stays unchanged\n";
+    assert(moved.runs.front().font.familyName == family && moved.runs.front().font.familyName.data() == familyBuffer);
+    assert(moved.runs.front().stableFontId == fontID && moved.runs.front().stableFontId.data() == fontIDBuffer);
+#if defined(DEBUG) && DEBUG
+    assert(moved.runs.front().shapingResult().diagnostic == diagnostic && moved.runs.front().shapingResult().diagnostic.data() == diagnosticBuffer);
+#endif
+    std::cout << "Android bridge moves glyph/cluster buffers and owns source mappings independently of caller input\n";
 }
 
 
@@ -322,7 +344,14 @@ int main(int argc, char** argv) {
     const auto absent = resolver->resolve(query, missingScalar);
     assert(absent.ready() && absent.usedNotdefFallback);
     assert(absent.failureKind == AndroidFontFallbackFailureKind::None);
-    assert(absent.selectedFont.stableFontId == font.stableFontId);
+    assert(absent.selectedFont().stableFontId == font.stableFontId);
+    auto copiedResolution = absent;
+    auto movedResolution = std::move(copiedResolution);
+    copiedResolution.attempts.clear();
+    assert(movedResolution.ready() && movedResolution.usedNotdefFallback);
+    assert(movedResolution.selectedFont().stableFontId == font.stableFontId);
+    assert(&movedResolution.selectedFont() != &absent.selectedFont());
+    assert(&movedResolution.selectedFont() == &movedResolution.attempts[movedResolution.selectedAttempt].font);
     const auto present = resolver->resolve(query, 'A');
     assert(present.ready() && !present.usedNotdefFallback);
     assert(!resolver->resolve(query, 0xd800).ready());

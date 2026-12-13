@@ -78,16 +78,16 @@ private:
     size_t pendingPresentationSourceEnd_ = std::string::npos;
     mutable EventDispatcher eventDispatcher_;
     mutable SelectionController selectionController_;
-    
+
 public:
     RenderDocument() = default;
-    
+
     /// Full layout height in logical units, rounded upward; zero without a valid publication.
     int getDocumentHeight() const;
-    
+
     /// Full layout width in logical units, rounded upward; zero without a valid publication.
     int getDocumentWidth() const;
-    
+
     /// Visible rendered text, excluding Markdown delimiters and any waiting streaming suffix.
     std::string getRawContent() const;
     /// Original Markdown source, including any suffix not yet published as visible content.
@@ -104,7 +104,7 @@ public:
     TextSummary summarize(size_t lineLimit) const;
     /// Queries immutable reveal geometry; resumeSource is a UTF-8 byte offset, includeText=false skips prefix copying.
     PlaybackFrame playbackFrame(double progress, int resumeSource = -1, bool includeText = true) const;
-    
+
     // Stage text for the next commit; existing publications remain unchanged.
     void setRawContent(const std::string&);
     /// Stages original source and an optional UTF-8 display boundary for the next commit.
@@ -150,7 +150,7 @@ public:
     DefaultActionDecision completeActivateEvent(const ActivateEvent& event, EventDisposition disposition) const;
     /// Queries the current publication at document-local logical coordinates.
     HitTestResult hitTest(double x, double y) const;
-    
+
     /// Returns semantic reading nodes and geometry from one captured publication.
     AccessibilitySnapshot getAccessibilitySnapshot() const;
     /// Sets host identity for one node only when generation matches the current publication.
@@ -159,6 +159,6 @@ public:
     bool replaceAccessibilityDocumentIdentities(uint64_t generation, const std::vector<AccessibilityDocumentIdentity>& identities);
     /// Clears identities for the supplied generation without changing unrelated publications.
     void clearAccessibilityDocumentIdentities(uint64_t generation);
-    
+
 };
 }

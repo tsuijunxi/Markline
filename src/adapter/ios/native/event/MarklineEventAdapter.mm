@@ -8,12 +8,12 @@
 
 #import "MarklineEventAdapter.h"
 
-#include "MLValueBridge.h"
+#include "ValueBridge.h"
 
 @implementation MarklineEventAdapter
 
 + (NSString *)stringOrNil:(const std::string &)value {
-    return value.empty() ? nil : md::MLValueBridge::string(value);
+    return value.empty() ? nil : md::ValueBridge::string(value);
 }
 
 + (MarklineEventTargetRole)targetRoleFromCore:(md::HitRegionRole)role {
@@ -86,14 +86,14 @@
 }
 
 + (MarklineSelectionRect *)selectionRectFromCoreRect:(const md::FrameRect &)rect sourceRange:(md::SourceRange)sourceRange blockContainerIdentifier:(const std::string &)blockContainerIdentifier baseline:(double)baseline lineIndex:(int)lineIndex {
-    NSString *host = md::MLValueBridge::string(blockContainerIdentifier) ?: @"";
+    NSString *host = md::ValueBridge::string(blockContainerIdentifier) ?: @"";
     return [[MarklineSelectionRect alloc] initWithRect:CGRectMake(rect.x, rect.y, rect.width, rect.height) sourceRange:[self sourceRangeFromCore:sourceRange] blockContainerIdentifier:host baseline:baseline lineIndex:lineIndex];
 }
 
 + (MarklineSelectionPosition *)selectionPositionFromCore:(const md::SelectionPosition &)position {
     MarklineSelectionRect *caret = [self selectionRectFromCoreRect:position.caretRect sourceRange:md::SourceRange{position.sourceOffset, position.sourceOffset} blockContainerIdentifier:position.blockContainerId baseline:0.0 lineIndex:-1];
-    NSString *host = md::MLValueBridge::string(position.blockContainerId) ?: @"";
-    return [[MarklineSelectionPosition alloc] initWithSourceOffset:position.sourceOffset affinity:[self textAffinityFromCore:position.affinity] caretRect:caret blockContainerIdentifier:host rightToLeft:position.rightToLeft];
+    NSString *host = md::ValueBridge::string(position.blockContainerId) ?: @"";
+    return [[MarklineSelectionPosition alloc] initWithSourceOffset:position.sourceOffset affinity:[self textAffinityFromCore:position.affinity] caretRect:caret blockContainerIdentifier:host rightToLeft:position.rightToLeft sourceRegionIdentifier:md::ValueBridge::string(position.sourceRegionIdentifier) sourceRegionOffset:position.sourceRegionOffset];
 }
 
 + (MarklineSelectionSnapshot *)selectionSnapshotFromCore:(const md::SelectionSnapshot &)snapshot {
@@ -101,7 +101,7 @@
     for (const md::SelectionFragment& fragment : snapshot.fragments) {
         [fragments addObject:[self selectionRectFromCoreRect:fragment.rect sourceRange:fragment.sourceRange blockContainerIdentifier:fragment.blockContainerId baseline:fragment.baseline lineIndex:fragment.lineIndex]];
     }
-    return [[MarklineSelectionSnapshot alloc] initWithSourceRange:[self sourceRangeFromCore:snapshot.sourceRange] selectedText:md::MLValueBridge::string(snapshot.selectedText) ?: @"" fragments:fragments startPosition:[self selectionPositionFromCore:snapshot.startPosition] endPosition:[self selectionPositionFromCore:snapshot.endPosition] backward:snapshot.backward];
+    return [[MarklineSelectionSnapshot alloc] initWithSourceRange:[self sourceRangeFromCore:snapshot.sourceRange] selectedText:md::ValueBridge::string(snapshot.selectedText) ?: @"" fragments:fragments startPosition:[self selectionPositionFromCore:snapshot.startPosition] endPosition:[self selectionPositionFromCore:snapshot.endPosition] backward:snapshot.backward];
 }
 
 + (MarklineSelectionEvent *)selectionEventFromCore:(const md::SelectionEvent &)event {

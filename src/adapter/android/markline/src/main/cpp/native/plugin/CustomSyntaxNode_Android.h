@@ -32,14 +32,19 @@ public:
     ) : mGenerator(generator), SyntaxNode(name, attributes) {}
 
     ~CustomSyntaxNode_Android();
+    void prepareCustomContent(const std::string& body,
+        const std::function<std::shared_ptr<SyntaxNode>(const std::string&)>& parseMarkdown) override;
 
     virtual std::shared_ptr<SpecNode> buildSpecNode() override;
 
     bool isCustomInline() const override;
+    bool isCustomContainer() const override { return mGenerator && mGenerator->isContainer(mName); }
+    SyntaxNodeType getNodeType() override { return isCustomContainer() ? SyntaxNodeType::SyntaxNodeTypeBlock : SyntaxNodeType::SyntaxNodeTypeInline; }
 
 private:
     std::shared_ptr<MLCustomViewGenerator> mGenerator;
     bool hasPlatformView_ = false;
+    CustomMarkdownContent content_;
 };
 
 }

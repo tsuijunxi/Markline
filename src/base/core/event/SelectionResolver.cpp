@@ -29,6 +29,10 @@ using textgeometry::graphemeRanges;
 using textgeometry::collectUnits;
 using textgeometry::isSelectable;
 
+SourceRange documentRange(const TextGeometryUnit& unit) {
+    return unit.markdownRegion ? unit.markdownRegion->ownerRange : unit.sourceRange;
+}
+
 struct SelectionTextIndex {
     std::string text;
     std::vector<size_t> wordBreaks;
@@ -124,9 +128,11 @@ SelectionTextIndex buildTextIndex(std::vector<TextGeometryUnit>& units, const st
     int previousBoundaryId = -1;
     const TextGeometryUnit* previous = nullptr;
     for (TextGeometryUnit& unit : units) {
+        const bool changedRegion = previous && previous->markdownRegion != unit.markdownRegion;
+        if (changedRegion) { previousEnd = -1; index.text += "\n\n"; }
         const bool crossedStructuralBoundary = previousEnd >= 0 && unit.structuralBoundaryId != previousBoundaryId && (unit.structuralBoundaryId >= 0 || previousBoundaryId >= 0);
         if (crossedStructuralBoundary) index.text.push_back(' ');
-        else if (previousEnd >= 0 && unit.sourceRange.start >= previousEnd && !contiguousDecodedText(previous, unit)) index.text += whitespaceGap(documentText, previousEnd, unit.sourceRange.start);
+        else if (previousEnd >= 0 && unit.sourceRange.start >= previousEnd && !contiguousDecodedText(previous, unit)) index.text += whitespaceGap(unit.markdownRegion ? unit.markdownRegion->source : documentText, previousEnd, unit.sourceRange.start);
         unit.logicalStart = index.text.size();
         index.text += unit.attachment ? "\xEF\xBF\xBC" : unit.text;
         unit.logicalEnd = index.text.size();
@@ -182,11 +188,13 @@ std::string selectedText(const UnitReferences& units, const std::string& documen
     const TextGeometryUnit* previous = nullptr;
     for (const TextGeometryUnit* entry : units) {
         const auto& unit = *entry;
+        const bool changedRegion = previous && previous->markdownRegion != unit.markdownRegion;
+        if (changedRegion) { previousEnd = -1; result += "\n\n"; }
         const bool crossedStructuralBoundary = previousEnd >= 0 && unit.structuralBoundaryId != previousBoundaryId && (unit.structuralBoundaryId >= 0 || previousBoundaryId >= 0);
         if (crossedStructuralBoundary) {
             result.push_back(' ');
         } else if (previousEnd >= 0 && unit.sourceRange.start >= previousEnd && !contiguousDecodedText(previous, unit)) {
-            result += whitespaceGap(documentText, previousEnd, unit.sourceRange.start);
+            result += whitespaceGap(unit.markdownRegion ? unit.markdownRegion->source : documentText, previousEnd, unit.sourceRange.start);
         }
         if (unit.sourceRange.end <= previousEnd && !unit.mappedSource) continue;
         result += unit.text;
@@ -241,7 +249,11 @@ std::vector<SelectionFragment> mergedFragments(UnitReferences units) {
 
 SelectionPosition positionForBoundary(const TextGeometryUnit& unit, bool startBoundary) {
     SelectionPosition position;
-    position.sourceOffset = startBoundary ? unit.sourceRange.start : unit.sourceRange.end;
+    position.sourceOffset = startBoundary ? documentRange(unit).start : documentRange(unit).end;
+    if (unit.markdownRegion) {
+        position.sourceRegionIdentifier = unit.markdownRegion->identifier;
+        position.sourceRegionOffset = startBoundary ? unit.sourceRange.start : unit.sourceRange.end;
+    }
     position.affinity = startBoundary ? TextAffinity::Downstream : TextAffinity::Upstream;
     position.blockContainerId = unit.blockContainerId;
     position.rightToLeft = unit.direction == TextDirection::RightToLeft;
@@ -271,7 +283,7 @@ SelectionSnapshot SelectionResolver::selectAll() const {
     const auto& units = data_->units;
     SelectionSnapshot result;
     if (units.empty()) return result;
-    result.sourceRange = {units.front().sourceRange.start, units.back().sourceRange.end};
+    result.sourceRange = {documentRange(units.front()).start, documentRange(units.back()).end};
     result.startPosition = positionForBoundary(units.front(), true);
     result.endPosition = positionForBoundary(units.back(), false);
     auto selected = referencedUnits(units.begin(), units.end());
@@ -284,6 +296,7 @@ TextSummary SelectionResolver::summarize(const RenderSnapshot& layout, const std
     struct Row { double top, bottom; };
     std::vector<Row> rows;
     for (const auto& item : layout.fragments()) {
+        if (item.isContainerChrome) continue;
         const bool attachment = item.type == FrameTypeCustomView;
         const bool blankCode = (item.type == FrameTypeLine || (item.type == FrameTypeText && item.text.empty())) && isCodeSemantic(item.semantic);
         if ((!isSelectable(item) && !attachment && !blankCode) || item.rect.height <= 0.0) continue;
@@ -293,21 +306,24 @@ TextSummary SelectionResolver::summarize(const RenderSnapshot& layout, const std
         if (left.top != right.top) return left.top < right.top;
         return left.bottom < right.bottom;
     });
-    std::vector<Row> lines;
+    size_t lineCount = 0;
     // A vertical band stays whole when text and tall attachments overlap.
-    for (const auto& row : rows) {
-        const bool sameLine = !lines.empty() && row.top < lines.back().bottom - 0.01;
+    for (size_t index = 0; index < rows.size(); ++index) {
+        const Row row = rows[index];
+        const bool sameLine = lineCount > 0 && row.top < rows[lineCount - 1].bottom - 0.01;
         if (sameLine) {
-            lines.back().top = std::min(lines.back().top, row.top);
-            lines.back().bottom = std::max(lines.back().bottom, row.bottom);
+            auto& line = rows[lineCount - 1];
+            line.top = std::min(line.top, row.top);
+            line.bottom = std::max(line.bottom, row.bottom);
         } else {
-            lines.push_back(row);
+            rows[lineCount++] = row;
         }
     }
+    rows.resize(lineCount);
     TextSummary summary;
-    summary.lineCount = lines.size();
-    summary.truncated = lineLimit > 0 && lineLimit < lines.size();
-    summary.contentHeight = summary.truncated ? std::min(layout.layoutHeight(), lines[lineLimit - 1].bottom) : layout.layoutHeight();
+    summary.lineCount = rows.size();
+    summary.truncated = lineLimit > 0 && lineLimit < rows.size();
+    summary.contentHeight = summary.truncated ? std::min(layout.layoutHeight(), rows[lineLimit - 1].bottom) : layout.layoutHeight();
     auto units = collectUnits(layout, summary.contentHeight);
     for (const auto& item : layout.fragments()) {
         if (item.type != FrameTypeCustomView || item.rect.y + item.rect.height > summary.contentHeight + 0.01 || item.rect.width <= 0 || !item.sourceRange.isValid()) continue;
@@ -333,6 +349,8 @@ TextSummary SelectionResolver::summarize(const RenderSnapshot& layout, const std
         return unit.rect.x < viewport.x - 0.01 || unit.rect.x + unit.rect.width > viewport.x + viewport.width + 0.01;
     }), units.end());
     std::stable_sort(units.begin(), units.end(), [](const TextGeometryUnit& left, const TextGeometryUnit& right) {
+        if (documentRange(left).start != documentRange(right).start) return documentRange(left).start < documentRange(right).start;
+        if (left.markdownRegion != right.markdownRegion) return left.paintOrder < right.paintOrder;
         if (left.sourceRange.start != right.sourceRange.start) return left.sourceRange.start < right.sourceRange.start;
         if (left.sourceRange.end != right.sourceRange.end) return left.sourceRange.end < right.sourceRange.end;
         return left.decodedTextOffset < right.decodedTextOffset;
@@ -383,10 +401,10 @@ std::vector<SelectionSnapshot> SelectionResolver::findText(const std::string& qu
         }
         if (!sameContainer) continue;
         SelectionSnapshot result;
-        result.sourceRange = first->sourceRange;
+        result.sourceRange = documentRange(*first);
         for (auto unit = first; unit != last; ++unit) {
-            result.sourceRange.start = std::min(result.sourceRange.start, unit->sourceRange.start);
-            result.sourceRange.end = std::max(result.sourceRange.end, unit->sourceRange.end);
+            result.sourceRange.start = std::min(result.sourceRange.start, documentRange(*unit).start);
+            result.sourceRange.end = std::max(result.sourceRange.end, documentRange(*unit).end);
         }
         result.selectedText = index.text.substr(start, end - start);
         result.startPosition = positionForBoundary(*first, true);
@@ -417,21 +435,19 @@ SelectionSnapshot SelectionResolver::resolve(const EventPoint& anchorPoint, cons
     if (first >= units.size() || last >= units.size()) return result;
 
     const auto sameAtomicSource = [](const TextGeometryUnit& left, const TextGeometryUnit& right) {
-        return left.mappedSource && right.mappedSource && left.sourceRange.start == right.sourceRange.start &&
+        return left.markdownRegion == right.markdownRegion && left.mappedSource && right.mappedSource && left.sourceRange.start == right.sourceRange.start &&
             left.sourceRange.end == right.sourceRange.end && left.blockContainerId == right.blockContainerId;
     };
     while (first > 0 && sameAtomicSource(units[first - 1], units[first])) --first;
     while (last + 1 < units.size() && sameAtomicSource(units[last], units[last + 1])) ++last;
 
     result.backward = focusIndex < anchorIndex;
-    result.sourceRange = {units[first].sourceRange.start, units[last].sourceRange.end};
+    result.sourceRange = {documentRange(units[first]).start, documentRange(units[last]).end};
     result.startPosition = positionForBoundary(units[first], true);
     result.endPosition = positionForBoundary(units[last], false);
     UnitReferences selected;
     selected.reserve(last - first + 1);
-    for (const TextGeometryUnit& unit : units) {
-        if (overlaps(unit.sourceRange, result.sourceRange)) selected.push_back(&unit);
-    }
+    for (size_t index = first; index <= last; ++index) selected.push_back(&units[index]);
     result.selectedText = selectedText(selected, data_->documentText);
     result.fragments = mergedFragments(std::move(selected));
     return result;

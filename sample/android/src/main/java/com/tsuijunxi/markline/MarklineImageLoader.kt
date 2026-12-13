@@ -28,7 +28,7 @@ object MarklineImageLoader : IImageLoader, IImageLoader.Cancellable {
             .dontTransform()
             .addListener(object : RequestListener<Drawable> {
                 override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>?, isFirstResource: Boolean): Boolean {
-                    print("${e?.causes}")
+                    if (com.tsuijunxi.markline.BuildConfig.DEBUG) android.util.Log.w("MarklineSample", "Image loading failed", e)
                     callback?.onLoadFailed()
                     return false
                 }

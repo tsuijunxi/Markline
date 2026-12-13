@@ -8,7 +8,6 @@
 
 #include "HarfBuzzShapingRequest.h"
 #include "CacheKeyFormatting.h"
-#include "diagnostics/DiagnosticConfig.h"
 
 #include <algorithm>
 #include <utility>
@@ -32,7 +31,7 @@ std::vector<OpenTypeFeature> sortedFeatures(std::vector<OpenTypeFeature> feature
     return features;
 }
 
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
 std::string directionName(TextDirection direction) {
     switch (direction) {
         case TextDirection::LeftToRight: return "ltr";
@@ -121,10 +120,13 @@ HarfBuzzShapingRequest HarfBuzzShapingRequest::build(const std::string& text, co
         return feature.tag.empty();
     }), request.features.end());
     request.features = sortedFeatures(std::move(request.features));
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
     request.stableKey = requestKey(request);
 #endif
-    request.diagnostic = request.canShape() ? "shaping request ready" : "missing text, font family, or font blob";
+    if (!request.canShape()) request.diagnostic = "missing text, font family, or font blob";
+#if defined(DEBUG) && DEBUG
+    else request.diagnostic = "shaping request ready";
+#endif
     return request;
 }
 

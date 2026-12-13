@@ -1,7 +1,6 @@
 src/base/specs/SpecNode.cpp
 src/base/core/BuildAccessGuard.h
 src/base/core/DiagnosticTimer.h
-src/base/core/diagnostics/DiagnosticConfig.h
 src/base/core/diagnostics/DiagnosticTrace.h
 src/base/core/diagnostics/DiagnosticTrace.cpp
 src/base/core/diagnostics/RenderBuildMetrics.cpp
@@ -39,6 +38,7 @@ src/base/core/layout/CodeSyntaxHighlighter.h
 src/base/core/layout/CodeTextLayout.cpp
 src/base/core/layout/CodeTextLayout.h
 src/base/core/layout/CodeSyntax.h
+src/base/core/layout/CodeSyntaxColors.h
 src/base/core/layout/GenerationCostLruCache.h
 src/base/core/layout/InlineItem.cpp
 src/base/core/layout/InlineItem.h
@@ -51,8 +51,6 @@ src/base/core/layout/ParagraphLayoutRuntime.h
 src/base/core/layout/ParagraphLayoutTransaction.cpp
 src/base/core/layout/ParagraphLayoutTransaction.h
 src/base/core/layout/ParagraphLayoutTransactionExecutor.cpp
-src/base/core/layout/PunctuationRules.cpp
-src/base/core/layout/PunctuationRules.h
 src/base/core/layout/ResourceSizing.cpp
 src/base/core/layout/ResourceSizing.h
 src/base/core/layout/CustomContentMeasure.h
@@ -229,8 +227,6 @@ src/base/thirdparty/libunibreak/wordbreak.h
 src/base/thirdparty/libunibreak/wordbreakdef.h
 src/base/thirdparty/utf8proc/utf8proc.c
 src/base/thirdparty/utf8proc/utf8proc.h
-src/base/utils/ColorUtil.cpp
-src/base/utils/ColorUtil.h
 src/base/utils/Constants.h
 src/base/utils/Insets.cpp
 src/base/utils/Insets.h
@@ -337,3 +333,5 @@ src/base/thirdparty/mdc4/entity.h
 src/base/thirdparty/mdc4/md4c.c
 src/base/thirdparty/mdc4/md4c.h
 src/base/platform/font/FontData.h
+src/base/specs/CustomContainerSpecNode.h
+src/base/specs/CustomContainerSpecNode.cpp

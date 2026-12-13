@@ -8,7 +8,6 @@
 
 #include "AndroidStreamProfileBridge.h"
 #include "AndroidStreamHandleRegistry.h"
-#include "DiagnosticConfig.h"
 #include "jni_def.h"
 #include "jni_helper.h"
 #include "JniScopedResource.h"
@@ -40,7 +39,7 @@ std::string AndroidStreamProfileBridge::fallbackReason(jlong handle, uint64_t re
 }
 
 jobject AndroidStreamProfileBridge::buildMetrics(JNIEnv* env, jlong handle, uint64_t revision) {
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
     const auto stream = AndroidStreamHandleRegistry::acquire(handle);
     StreamBuildProfile profile;
     const auto& bindings = JNIRuntime::bindings().map;

@@ -22,11 +22,27 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MarklineConfigParityTest {
+    @Test fun kotlinSyntaxDefaultsMatchTheNativeColorFieldList() {
+        MarklineEngine.init(InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application)
+        val actual = MarklineConfig.snapshot()
+        val defaults = MarklineStyle()
+        assertEquals(defaults.codePlainColor, actual.codePlainColor)
+        assertEquals(defaults.codeKeywordColor, actual.codeKeywordColor)
+        assertEquals(defaults.codeStringColor, actual.codeStringColor)
+        assertEquals(defaults.codeCommentColor, actual.codeCommentColor)
+        assertEquals(defaults.codeNumberColor, actual.codeNumberColor)
+        assertEquals(defaults.codeOperatorColor, actual.codeOperatorColor)
+        assertEquals(defaults.codeTypeColor, actual.codeTypeColor)
+        assertEquals(defaults.codeFunctionColor, actual.codeFunctionColor)
+        assertEquals(defaults.codePropertyColor, actual.codePropertyColor)
+        assertEquals(defaults.codePreprocessorColor, actual.codePreprocessorColor)
+    }
+
     @Test
     fun publicFontRegistrationExtendsTheActiveCatalog() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val previousGeneration = AndroidFontCatalogHost.generation()
 
         assertTrue(MarklineEngine.registerFontFaces(listOf(MarklineFontFace("PublicFixture", "test.ttf", defaultSans = true))))
@@ -38,7 +54,7 @@ class MarklineConfigParityTest {
     fun resolvedImageIntrinsicSizeReplacesThePlaceholderAspectRatio() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val resource = "https://example.com/android-intrinsic-${System.nanoTime()}.png"
         val param = MarklineParam("![wide]($resource)", MLSize(160f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
         val placeholder = MarklineEngine.buildDocument(param)
@@ -60,7 +76,7 @@ class MarklineConfigParityTest {
     fun invalidGlobalLayoutMetricsDoNotPoisonDocumentBuilds() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
 
         try {
             MarklineConfig.setTableBorderWidth(Float.NaN)
@@ -92,7 +108,7 @@ class MarklineConfigParityTest {
     fun androidExposesSharedCodeListAndStrikeThroughConfiguration() {
         val application = InstrumentationRegistry.getInstrumentation()
             .targetContext.applicationContext as Application
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
 
         try {
             MarklineConfig.setShowsCodeBlockLineNumbers(false)

@@ -49,6 +49,44 @@ class MarklineChatDemoTest {
             block(activity, activity.window.decorView)
         } finally { main { activity.finish() } }
     }
+    @Test fun systemThemeSwitchPreservesMessagesAndContinuesTheActiveAnswer() = withDemo { activity, root ->
+        fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
+        val initiallyDark = shell("cmd uimode night").contains("yes")
+        main {
+            activity.javaClass.getDeclaredField("sampleIndex").apply { isAccessible = true }.setInt(activity, 3)
+            root.findViewWithTag<Button>("chat-发送").performClick()
+        }
+        waitFor("Long answer did not start") { (field(messages(activity).last()!!, "source") as String).length > 60 }
+        var messageId: Any? = null
+        main { messageId = field(messages(activity).last()!!, "id") }
+        try {
+            for (dark in listOf(!initiallyDark, initiallyDark)) {
+                var prefix = ""
+                main { prefix = field(messages(activity).last()!!, "source") as String }
+                shell("cmd uimode night " + if (dark) "yes" else "no")
+                val expected = if (dark) 0xffe6edf3.toInt() else 0xff111827.toInt()
+                waitFor("Theme did not reach all document publications") {
+                    messages(activity).filterNotNull().filter { field(it, "assistant") == true }.all {
+                        (field(it, "document") as? MarklineDocument)?.param?.foregroundColor == expected
+                    }
+                }
+                waitFor("Streaming did not continue after theme switch") {
+                    (field(messages(activity).last()!!, "source") as String).length > prefix.length
+                }
+                main {
+                    assertEquals(6, messages(activity).size)
+                    val answer = messages(activity).last()!!
+                    assertEquals(messageId, field(answer, "id"))
+                    assertTrue((field(answer, "source") as String).startsWith(prefix))
+                    assertEquals(expected, root.findViewWithTag<android.widget.EditText>("chat-input").currentTextColor)
+                }
+            }
+            main { root.findViewWithTag<Button>("chat-停止").performClick() }
+            waitFor("Stop after switching themes did not finish") { field(activity, "active") == null }
+        } finally { shell("cmd uimode night " + if (initiallyDark) "yes" else "no") }
+    }
+
     @Test fun stoppedAnswerMatchesFullBuildAndSurvivesRowRecycling() = withDemo { activity, root ->
         main { root.findViewWithTag<Button>("chat-发送").performClick() }
         waitFor("Stream did not append input") { (field(messages(activity).last()!!, "source") as String).length > 80 }

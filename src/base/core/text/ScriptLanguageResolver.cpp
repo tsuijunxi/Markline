@@ -89,35 +89,6 @@ std::vector<ScriptLanguageRun> ScriptLanguageResolver::resolveRuns(const InlineI
     return runs;
 }
 
-ScriptLanguageRun ScriptLanguageResolver::resolveDominant(const InlineItem& item, const ScriptLanguageResolveOptions& options) {
-    std::vector<ScriptLanguageRun> runs = resolveRuns(item, options);
-    if (runs.empty()) return ScriptLanguageRun();
-
-    std::map<UnicodeScript, size_t> byteCounts;
-    for (const auto& run : runs) {
-        if (isNeutralScript(run.script)) continue;
-        byteCounts[run.script] += run.textEnd - run.textStart;
-    }
-    if (byteCounts.empty()) return runs.front();
-
-    UnicodeScript dominant = byteCounts.begin()->first;
-    size_t maxBytes = byteCounts.begin()->second;
-    for (const auto& itemCount : byteCounts) {
-        if (itemCount.second > maxBytes) {
-            dominant = itemCount.first;
-            maxBytes = itemCount.second;
-        }
-    }
-
-    ScriptLanguageRun result;
-    result.script = dominant;
-    result.language = languageFor(dominant, options);
-    result.textStart = 0;
-    result.textEnd = item.text.size();
-    result.sourceRange = item.sourceRange;
-    return result;
-}
-
 TextShaperOptions ScriptLanguageResolver::apply(const TextShaperOptions& options, const ScriptLanguageRun& languageRun) {
     TextShaperOptions resolved = options;
     if (!languageRun.language.empty()) {

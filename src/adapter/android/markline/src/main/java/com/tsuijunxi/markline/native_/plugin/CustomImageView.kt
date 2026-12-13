@@ -11,7 +11,7 @@ package com.tsuijunxi.markline.native_.plugin
 import android.content.Context
 import android.os.Looper
 import android.os.Handler
-import android.util.Log
+import com.tsuijunxi.markline.native_.utils.Logger
 import android.view.View
 import android.widget.ImageView
 import android.widget.FrameLayout
@@ -68,7 +68,7 @@ class CustomImageView @JvmOverloads constructor(width: MLSize, height: MLSize, d
             }
         }
         try { loader.load(receiver, src, callback) } catch (error: RuntimeException) {
-            Log.w("Markline", "Image loader failed", error)
+            Logger.w("Markline", "Image loader failed", error)
             callback.onLoadFailed()
         }
     }
@@ -91,7 +91,7 @@ class CustomImageView @JvmOverloads constructor(width: MLSize, height: MLSize, d
         requestView = null
         activeLoader = null
         if (receiver != null && loader is IImageLoader.Cancellable) {
-            try { loader.cancel(receiver) } catch (error: RuntimeException) { Log.w("Markline", "Image cancellation failed", error) }
+            try { loader.cancel(receiver) } catch (error: RuntimeException) { Logger.w("Markline", "Image cancellation failed", error) }
         }
     }
 

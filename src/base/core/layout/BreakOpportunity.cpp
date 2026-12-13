@@ -13,8 +13,8 @@
 
 #include "BreakOpportunity.h"
 
-#include "PunctuationRules.h"
 #include "TextBoundary.h"
+#include "LineBreak.h"
 #include "UnicodeUtil.h"
 
 #include <algorithm>
@@ -60,18 +60,6 @@ auto codePointAtOrAfter(const std::vector<UnicodeCodePoint>& codePoints, size_t 
     -> std::vector<UnicodeCodePoint>::const_iterator {
     return std::lower_bound(codePoints.begin(), codePoints.end(), offset,
         [](const UnicodeCodePoint& point, size_t value) { return point.offset < value; });
-}
-
-int32_t codePointBeforeOffset(const std::vector<UnicodeCodePoint>& codePoints, size_t offset) {
-    auto right = codePointAtOrAfter(codePoints, offset);
-    if (right == codePoints.begin()) return -1;
-    const auto& left = *std::prev(right);
-    return left.offset + (left.length == 0 ? 1 : left.length) == offset ? left.value : -1;
-}
-
-int32_t codePointAtOffset(const std::vector<UnicodeCodePoint>& codePoints, size_t offset) {
-    const auto point = codePointAtOrAfter(codePoints, offset);
-    return point != codePoints.end() && point->offset == offset ? point->value : -1;
 }
 
 bool clusterSafeOffset(const std::vector<UnicodeCodePoint>& codePoints, size_t textSize, size_t offset) {
@@ -148,74 +136,23 @@ std::vector<BreakOpportunity> LineBreakResolver::collect(const std::string& text
 }
 
 std::vector<BreakOpportunity> LineBreakResolver::collectClusterSafe(const std::string& text, const char* lang) {
-    return filterClusterUnsafe(text, collect(text, lang));
-}
-
-std::vector<BreakOpportunity> LineBreakResolver::collectGraphemeBoundaries(const std::string& text, const char* lang) {
+    if (text.empty()) return {};
+    // Reuse this decode for both vendor-boundary projection and cluster safety.
+    // The general collect/filter APIs remain available for independent callers.
+    const auto codePoints = decodeUtf8(text);
     std::vector<BreakOpportunity> opportunities;
-    for (const auto& boundary : collectGraphemeBreaksUtf8(text, lang)) {
-        BreakStrength strength = mapBoundaryStrength(boundary.strength);
-        if (strength == BreakStrength::None) continue;
-        opportunities.push_back(makeOpportunity(boundary.offset, strength, BreakSource::UnicodeGraphemeBreak, 0));
-    }
-    return opportunities;
-}
-
-LineBreakingPolicyResult LineBreakResolver::resolvePolicy(const std::string& text, const LineBreakingPolicyOptions& options,
-    const std::vector<size_t>& hyphenationOffsets) {
-    LineBreakingPolicyResult result;
-    if (text.empty()) return result;
-
-    if (options.codeSpanNoWrap) {
-        result.opportunities.push_back(makeOpportunity(text.size(), BreakStrength::Must, BreakSource::Manual, -10000));
-        result.appliedCodeSpanNoWrap = true;
-        return result;
-    }
-
-    const auto codePoints = options.enforceClusterSafety || options.enableCjkProhibition || options.enableHangingPunctuation
-        ? decodeUtf8(text) : std::vector<UnicodeCodePoint>();
-    result.opportunities = collect(text, options.language);
-    if (options.enforceClusterSafety) {
-        result.opportunities = filterClusterUnsafeDecoded(codePoints, text.size(), result.opportunities);
-    }
-    result.appliedClusterSafety = options.enforceClusterSafety;
-
-    if (options.enableHyphenation) {
-        for (size_t offset : hyphenationOffsets) {
-            bool validOffset = offset > 0 && offset < text.size();
-            bool clusterSafe = !options.enforceClusterSafety || clusterSafeOffset(codePoints, text.size(), offset);
-            if (validOffset && clusterSafe) {
-                result.opportunities.push_back(makeOpportunity(offset, BreakStrength::Allow, BreakSource::Hyphenation, 20));
-                result.appliedHyphenation = true;
-            }
+    {
+        const auto raw = adapters::breakOpportunities(text, TextBoundaryKind::Line, lang);
+        for (const auto& point : codePoints) {
+            const size_t offset = point.offset + (point.length ? point.length : 1);
+            const auto strength = offset <= raw.size() ? mapBoundaryStrength(raw[offset - 1]) : BreakStrength::None;
+            if (strength != BreakStrength::None)
+                opportunities.push_back(makeOpportunity(offset, strength, BreakSource::UnicodeLineBreak, 0));
         }
     }
-
-    if (options.enableCjkProhibition) {
-        for (auto& opportunity : result.opportunities) {
-            if (opportunity.strength == BreakStrength::Must) continue;
-            int32_t before = codePointBeforeOffset(codePoints, opportunity.offset);
-            int32_t after = codePointAtOffset(codePoints, opportunity.offset);
-            if (PunctuationRules::isLineEndProhibited(before) || PunctuationRules::isLineStartProhibited(after)) {
-                opportunity.strength = BreakStrength::Avoid;
-                opportunity.penalty = std::max(opportunity.penalty, 1000);
-                result.appliedCjkProhibition = true;
-            }
-        }
-    }
-
-    if (options.enableHangingPunctuation) {
-        for (auto& opportunity : result.opportunities) {
-            int32_t before = codePointBeforeOffset(codePoints, opportunity.offset);
-            if (PunctuationRules::isHanging(before)) {
-                opportunity.penalty = std::min(opportunity.penalty, -10);
-                result.appliedHangingPunctuation = true;
-            }
-        }
-    }
-
-    sortAndUnique(result.opportunities);
-    return result;
+    opportunities.push_back(makeOpportunity(text.size(), BreakStrength::Allow, BreakSource::UnicodeLineBreak, 0));
+    sortAndUnique(opportunities);
+    return filterClusterUnsafeDecoded(codePoints, text.size(), opportunities);
 }
 
 }

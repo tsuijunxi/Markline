@@ -1,0 +1,36 @@
+#pragma once
+#include "SpecNode.h"
+#include "View.h"
+#include <functional>
+
+namespace md {
+struct CustomMarkdownContent {
+    std::string identifier;
+    std::string source;
+};
+struct CustomContainerGeometry {
+    FrameRect body;
+    double height = 0.0;
+};
+struct CustomContainerLayoutContext {
+    double maxWidth = 0.0;
+    std::function<double(double)> measureMarkdown;
+};
+using CustomContainerLayout = std::function<CustomContainerGeometry(const CustomContainerLayoutContext&)>;
+using CustomContainerGeometrySink = std::function<void(const FrameRect&)>;
+
+/// Business owns placement; the single Markdown region is a real child of this publication.
+class CustomContainerSpecNode final : public SpecNode {
+public:
+    CustomContainerSpecNode(std::vector<std::shared_ptr<SpecNode>> children, std::shared_ptr<View> chrome,
+        std::shared_ptr<const MarkdownRegionSource> source, CustomContainerLayout layout, CustomContainerGeometrySink geometry)
+        : children_(std::move(children)), chrome_(std::move(chrome)), source_(std::move(source)), layout_(std::move(layout)), geometry_(std::move(geometry)) {}
+    std::unique_ptr<RenderNode> buildRenderNode(const RenderNodeMetadata& overrides = {}) const override;
+private:
+    std::vector<std::shared_ptr<SpecNode>> children_;
+    std::shared_ptr<View> chrome_;
+    std::shared_ptr<const MarkdownRegionSource> source_;
+    CustomContainerLayout layout_;
+    CustomContainerGeometrySink geometry_;
+};
+}

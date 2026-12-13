@@ -8,6 +8,7 @@
 
 #import "MarklineEvent.h"
 #import "MarklineParam.h"
+#import "MarklineDocument.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -142,6 +143,9 @@ typedef void (^MarklineRelayoutHandler)(MarklineParam *param, MarklineRelayoutCo
 
 /// Asynchronously rebuilds the current content with new typography and colors.
 /// Content and width come from this view, not param. Completion runs once on the main thread.
+/// The host supplies resolved colors; the SDK does not observe system theme changes.
+/// An active stream retains its construction parameters: replace it with a new stream using
+/// the new parameters and accumulated source before applying further updates.
 /// Custom native views require relayoutHandler; a failed or superseded build leaves the document unchanged.
 - (void)updateAppearanceWithParam:(MarklineParam *)param completion:(nullable void (^)(BOOL adopted))completion;
 

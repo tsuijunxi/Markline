@@ -12,7 +12,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tsuijunxi.markline.api.MLSize
 import com.tsuijunxi.markline.api.MarklineEngine
-import com.tsuijunxi.markline.api.MarklineInitializer
 import com.tsuijunxi.markline.api.MarklineParam
 import com.tsuijunxi.markline.api.MarklineSelectionRect
 import com.tsuijunxi.markline.native_.graphic.AndroidFontCatalogHost
@@ -37,20 +36,28 @@ class MarklineCjkBoldRegressionTest {
     private data class Rendered(val bitmap: Bitmap, val fragments: List<MarklineSelectionRect>)
 
     private fun render(markdown: String, text: String, style: FontStyle = FontStyle.Regular): Rendered {
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val param = MarklineParam(markdown, MLSize(360f, TypedValue.COMPLEX_UNIT_DIP), MLSize(32f, TypedValue.COMPLEX_UNIT_DIP), fontStyle = style.value, foregroundColor = Color.BLACK)
         return requireNotNull(MarklineEngine.buildDocument(param)).use { document ->
             assertEquals(text, document.getRawContent()?.trim())
             val fragments = document.findText(text).single().fragments
             val bitmap = Bitmap.createBitmap(ceil(360 * screenDensity.toDouble()).toInt(), ceil(document.getHeight() * screenDensity.toDouble()).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            val graphics = Graphics2D(application, Canvas(bitmap).apply { scale(screenDensity, screenDensity) })
             try {
-                instrumentation.runOnMainSync { assertTrue(document.paintDocument(graphics, 0, 0)) }
+                instrumentation.runOnMainSync {
+                    val view = com.tsuijunxi.markline.api.MarklineView(application)
+                    try {
+                        assertTrue(view.adoptDocument(document.retain()))
+                        view.measure(android.view.View.MeasureSpec.makeMeasureSpec(bitmap.width, android.view.View.MeasureSpec.EXACTLY),
+                            android.view.View.MeasureSpec.makeMeasureSpec(bitmap.height, android.view.View.MeasureSpec.EXACTLY))
+                        view.layout(0, 0, bitmap.width, bitmap.height)
+                        view.draw(Canvas(bitmap))
+                    } finally { view.release() }
+                }
                 Rendered(bitmap, fragments)
             } catch (error: Throwable) {
                 bitmap.recycle()
                 throw error
-            } finally { graphics.releaseCommittedTextBitmap() }
+            }
         }
     }
 
@@ -107,7 +114,7 @@ class MarklineCjkBoldRegressionTest {
 
     @Test fun retainedGlyphStrokeThickensSameGlyphAndRestoresPaint() {
         assumeTrue(Build.VERSION.SDK_INT >= 31)
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         val asset = "system-font/NotoSansCJK-Regular.ttc"
         val id = requireNotNull(AndroidFontCatalogHost.stableFontId(asset))
         val glyph = AndroidFontCatalogHost.shapeFirstGlyph(asset, "中")

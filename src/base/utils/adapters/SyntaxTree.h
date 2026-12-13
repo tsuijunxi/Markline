@@ -21,6 +21,7 @@ public:
 
     std::vector<CodeBlockSyntaxCapture> parse(const std::string& code, const std::string& query);
     std::vector<CodeBlockSyntaxCapture> update(const std::string& code, const std::string& query);
+    // Debug diagnostic; returns zero in Release.
     size_t parseCount() const;
     bool reusedPreviousTree() const;
 

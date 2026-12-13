@@ -7,6 +7,7 @@
 //
 
 #include "CodeSyntaxHighlighter.h"
+#include "LayoutEnvironment.h"
 #include "TreeSitterCCodeBlockProvider.h"
 #include "TreeSitterJsonCodeBlockProvider.h"
 #include "TreeSitterPythonCodeBlockProvider.h"
@@ -100,7 +101,7 @@ std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokensFromCaptures(const std:
 }
 
 std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokens(const std::string& language, const std::string& code) {
-#if defined(MARKLINE_HAS_TREE_SITTER)
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
     const std::string canonical = canonicalLanguage(language);
     std::vector<CodeBlockSyntaxCapture> captures;
     if (canonical == "c" || canonical == "cpp") {
@@ -137,19 +138,9 @@ const char* CodeSyntaxHighlighter::styleToken(CodeTokenKind kind) {
 }
 
 uint32_t CodeSyntaxHighlighter::foregroundRGBA(CodeTokenKind kind) {
-    switch (kind) {
-        case CodeTokenKind::Keyword: return 0xff7c3aed;
-        case CodeTokenKind::String: return 0xff0f766e;
-        case CodeTokenKind::Comment: return 0xff6b7280;
-        case CodeTokenKind::Number: return 0xffb45309;
-        case CodeTokenKind::Operator: return 0xff374151;
-        case CodeTokenKind::Type: return 0xff0369a1;
-        case CodeTokenKind::Function: return 0xff9f1239;
-        case CodeTokenKind::Property: return 0xff1d4ed8;
-        case CodeTokenKind::Preprocessor: return 0xffa21caf;
-        case CodeTokenKind::Plain: return 0xff111827;
-    }
-    return 0xff111827;
+    static const auto colors = MarkdownLayoutStyle().codeTokenColors;
+    const auto index = static_cast<size_t>(kind);
+    return colors[index < colors.size() ? index : 0];
 }
 
 }

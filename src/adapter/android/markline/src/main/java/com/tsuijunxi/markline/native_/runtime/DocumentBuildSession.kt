@@ -1,20 +1,24 @@
 //
-//  MarklineDocumentBuilder.kt
+//  DocumentBuildSession.kt
 //  Markline
 //
 //  Created by tsuijunxi on 2026/04/06.
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-package com.tsuijunxi.markline.api
+package com.tsuijunxi.markline.native_.runtime
+
+import com.tsuijunxi.markline.api.MarklineConfig
+import com.tsuijunxi.markline.api.MarklineDocument
+import com.tsuijunxi.markline.api.MarklineEngine
+import com.tsuijunxi.markline.api.MarklineParam
 
 import com.tsuijunxi.markline.native_.utils.Logger
 import com.tsuijunxi.markline.native_.plugin.CustomViewGeneratorManager
-import com.tsuijunxi.markline.native_.plugin.ICustomViewGenerator
 import java.io.Closeable
 
 /** Single-use synchronous builder; build() always releases the builder's native resources. */
-class MarklineDocumentBuilder(private val param: MarklineParam) : Closeable {
+internal class DocumentBuildSession(private val param: MarklineParam) : Closeable {
 
     private val customViewGenerator: CustomViewGeneratorManager
     private var nDocumentBuilder: Long = 0
@@ -25,15 +29,9 @@ class MarklineDocumentBuilder(private val param: MarklineParam) : Closeable {
         customViewGenerator = CustomViewGeneratorManager(param.customViews)
     }
 
-    /** Legacy wrapper API; register before build(). Prefer MarklineParam.customViews for main-thread View creation and automatic rebuilds. */
-    @Synchronized fun registerViewGenerator(name: String, generator: ICustomViewGenerator) {
-        check(!closed && nDocumentBuilder == 0L) { "View generators must be registered before build()" }
-        customViewGenerator.registerViewGenerator(name, generator)
-    }
-
     /** Returns a caller-owned document, or null on failure. Run heavy builds off the UI thread. */
     @Synchronized fun build(): MarklineDocument? {
-        check(!closed && nDocumentBuilder == 0L) { "MarklineDocumentBuilder instances are single-use" }
+        check(!closed && nDocumentBuilder == 0L) { "DocumentBuildSession instances are single-use" }
         return try {
             val resolvedParam = param.withLayoutStyle(param.layoutStyle ?: MarklineConfig.snapshot())
             nDocumentBuilder = nParse(resolvedParam, customViewGenerator.nPtr)
@@ -42,7 +40,7 @@ class MarklineDocumentBuilder(private val param: MarklineParam) : Closeable {
             if (nDocument == 0L) return null
             val document = MarklineDocument(nDocument, resolvedParam)
             document.captureCustomViews()
-            Logger.d("MarklineDocumentBuilder") { "MarklineDocumentBuilder build called! hashCode=$nDocument" }
+            Logger.d("DocumentBuildSession") { "DocumentBuildSession build called! hashCode=$nDocument" }
             document
         } finally {
             close()
@@ -53,7 +51,7 @@ class MarklineDocumentBuilder(private val param: MarklineParam) : Closeable {
     @Synchronized override fun close() {
         if (closed) return
         closed = true
-        Logger.d("MarklineDocumentBuilder") { "MarklineDocumentBuilder finalize called! hashCode=$this" }
+        Logger.d("DocumentBuildSession") { "DocumentBuildSession finalize called! hashCode=$this" }
         if (nDocumentBuilder != 0L) {
             nFinalize(nDocumentBuilder)
             nDocumentBuilder = 0L

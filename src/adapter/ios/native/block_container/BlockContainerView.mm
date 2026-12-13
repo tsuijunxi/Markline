@@ -193,7 +193,7 @@
     [self setNeedsLayout];
 }
 
-- (void)configureCodeHeaderWithLanguage:(NSString *)language showsLanguage:(BOOL)showsLanguage showsCopy:(BOOL)showsCopy background:(UIColor *)background {
+- (void)configureCodeHeaderWithLanguage:(NSString *)language showsLanguage:(BOOL)showsLanguage showsCopy:(BOOL)showsCopy background:(UIColor *)background foreground:(UIColor *)foreground {
     if (!self.codeHeaderView && self.codeHeaderHeight > 0) {
         self.codeHeaderView = [[UIView alloc] init];
         self.codeHeaderView.clipsToBounds = YES;
@@ -211,6 +211,8 @@
     }
     self.codeHeaderView.hidden = self.codeHeaderHeight <= 0;
     self.codeHeaderView.backgroundColor = background;
+    self.codeLanguageLabel.textColor = foreground;
+    [self.codeCopyButton setTitleColor:foreground forState:UIControlStateNormal];
     self.codeLanguageLabel.hidden = !showsLanguage;
     self.codeLanguageLabel.text = language.length ? language : @"text";
     self.codeCopyButton.hidden = !showsCopy;

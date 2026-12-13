@@ -19,13 +19,9 @@ namespace md {
 class Rectangle2D_iOS : public Rectangle2D {
 public:
     
-    CGRect _rectangle;
-    
     double _x, _y , _w , _h;
     
-    Rectangle2D_iOS(double x, double y, double w, double h) : _x(x), _y(y), _w(w), _h(h) {
-        _rectangle = CGRectMake(x, y, w, h);
-    }
+    Rectangle2D_iOS(double x, double y, double w, double h) : _x(x), _y(y), _w(w), _h(h) {}
     
     virtual double getX() override;
 

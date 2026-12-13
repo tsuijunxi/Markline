@@ -32,7 +32,7 @@ bool hasValidGeometry(const FrameRenderCommand& command) {
     if (!finiteRect(payload.rect) || !finiteRect(payload.visibleRect) || !finiteRect(payload.contentRect) || !std::isfinite(payload.baseline) ||
         !std::isfinite(payload.fontSize) || !std::isfinite(payload.borderWidth) ||
         !std::isfinite(payload.glyphOffsetX) || !std::isfinite(payload.glyphOffsetY)) return false;
-    return !payload.hasResourceSizing || payload.resourceSizing.placeholderSize.isValid();
+    return !payload.resourceSizing || payload.resourceSizing->placeholderSize.isValid();
 }
 
 bool hasValidGeometry(const BlockContainerPlacement& placement) {
@@ -154,7 +154,7 @@ bool FrameRenderPayload::hasTextPayload() const {
 }
 
 bool FrameRenderPayload::hasResourcePayload() const {
-    return hasResourceSizing && resourceSizing.placeholderSize.isValid();
+    return resourceSizing && resourceSizing->placeholderSize.isValid();
 }
 
 RenderPlanValidationResult RenderPlan::validate() const {
@@ -191,7 +191,10 @@ void RenderPlan::prepareForPainting(const RenderPlanValidationResult& validation
     index->owner = this;
     index->validation = validation;
     index->glyphSummary = retainedGlyphSummary();
-    index->nodes.reserve((commands.size() + 7) / 8 * 4);
+    // Midpoint splitting produces at most a complete tree of this depth.
+    size_t leafCount = 1;
+    while (leafCount < (commands.size() + 7) / 8) leafCount *= 2;
+    index->nodes.reserve(commands.empty() ? 0 : leafCount * 2 - 1);
     const auto build = [&](const auto& self, size_t begin, size_t end) -> size_t {
         const size_t slot = index->nodes.size();
         index->nodes.push_back({});
@@ -373,14 +376,13 @@ FrameRenderPayload RenderCommandFactory::payloadFor(const FrameRenderItem& item)
     payload.containsColorGlyphs = item.containsColorGlyphs;
     payload.retainedGlyphRun = item.retainedGlyphRun;
     if (item.type == FrameTypeCustomView || item.role == HitRegionRoleImage) {
-        payload.resourceSizing = resourceSizing(item);
-        payload.hasResourceSizing = true;
+        payload.resourceSizing = std::make_shared<const ResourceSizingRequest>(resourceSizing(item));
     }
     if (item.type == FrameTypeTableCell) {
         payload.contentRect = item.rect;
         payload.borderWidth = item.borderWidth > 0.0 ? item.borderWidth : 1.0;
         payload.hasTablePaintPayload = true;
-        payload.tableBackgroundRGBA = item.semantic == RenderSemantic::TableHeader ? 0xfff3f4f6 : 0xffffffff;
+        payload.tableBackgroundRGBA = item.hasBackgroundColor ? item.backgroundRGBA : (item.semantic == RenderSemantic::TableHeader ? 0xfff3f4f6 : 0xffffffff);
         payload.tableBorderRGBA = 0xffd0d7de;
         payload.tableBorderColor = item.borderColor;
     }

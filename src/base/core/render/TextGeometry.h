@@ -23,6 +23,7 @@ class RenderSnapshot;
 namespace textgeometry {
 
 struct TextGeometryUnit {
+    std::shared_ptr<const MarkdownRegionSource> markdownRegion;
     FrameRect rect;
     SourceRange sourceRange;
     std::string text;

@@ -65,20 +65,16 @@ struct FrameRenderPayload {
     bool hasBackgroundColor = false;
     std::shared_ptr<Color> foregroundColor;
     std::shared_ptr<Color> backgroundColor;
-    ResourceSizingRequest resourceSizing;
-    bool hasResourceSizing = false;
+    // Only image/custom-view commands own sizing data; plan copies share it.
+    std::shared_ptr<const ResourceSizingRequest> resourceSizing;
     bool clippedByViewport = false;
     // Resolved table geometry and paint values consumed by RenderPlanPainter.
     FrameRect contentRect = {0, 0, 0, 0};
     double borderWidth = 0.0;
-    size_t tableRow = 0;
-    size_t tableColumn = 0;
     bool hasTablePaintPayload = false;
     uint32_t tableBackgroundRGBA = 0;
     uint32_t tableBorderRGBA = 0;
     std::shared_ptr<Color> tableBorderColor;
-    bool tableStickyRow = false;
-    bool tableStickyColumn = false;
     // Offset from immutable retained glyph coordinates into this plan's space.
     double glyphOffsetX = 0.0;
     double glyphOffsetY = 0.0;

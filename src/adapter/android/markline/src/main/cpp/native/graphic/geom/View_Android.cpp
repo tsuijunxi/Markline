@@ -21,6 +21,8 @@ View_Android::View_Android(double width, double height, double depth, jobject vi
     if (type.get()) setLayoutSize_ = env->GetMethodID(type.get(), "setLayoutSize", "(DDD)V");
     // Legacy third-party IView implementations need not provide this optional method.
     if (env->ExceptionCheck()) env->ExceptionClear();
+    if (type.get()) setContentRect_ = env->GetMethodID(type.get(), "setContentRect", "(DDDD)V");
+    if (env->ExceptionCheck()) env->ExceptionClear();
 }
 
 View_Android::~View_Android() {
@@ -60,6 +62,11 @@ void View_Android::setSize(double width, double height, double depth) {
         env->CallVoidMethod(view_, setLayoutSize_, width, height, depth);
         if (env->ExceptionCheck()) env->ExceptionClear();
     }
+}
+
+void View_Android::setContentRect(double x, double y, double width, double height) {
+    auto* env = JNIRuntime::environment();
+    if (env && setContentRect_) env->CallVoidMethod(view_, setContentRect_, x, y, width, height);
 }
 
 double View_Android::getHeight() {

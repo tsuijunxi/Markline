@@ -11,6 +11,7 @@
 #include <jni.h>
 #include "View_Android.h"
 #include "CustomContentMeasure.h"
+#include "CustomContainerSpecNode.h"
 #include <map>
 #include <mutex>
 #include <tuple>
@@ -31,10 +32,14 @@ public:
     bool supportsConstrainedMeasurement(const std::string& name) const;
     ResourceSize measureView(const std::string& name, const std::map<std::string, std::string>& attributes, const CustomContentMeasureContext& context) const;
 
-    void registerName(const std::string& name);
+    void registerName(const std::string& name, bool container);
+    bool isContainer(const std::string& name) const;
+    CustomMarkdownContent containerContent(const std::string& name, const std::map<std::string, std::string>& attrs, const std::string& body) const;
+    CustomContainerGeometry layoutContainer(const std::string& name, const std::map<std::string, std::string>& attrs, const CustomContainerLayoutContext& context) const;
 private:
     jobject generator_ = nullptr;
     mutable std::mutex namesMutex_;
     std::unordered_set<std::string> names_;
+    std::unordered_set<std::string> containers_;
 };
 } // namespace md

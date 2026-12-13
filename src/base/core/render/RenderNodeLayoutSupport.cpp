@@ -95,6 +95,8 @@ bool RenderNodeLayoutSupport::resolvesRightToLeft(const RenderNode& object, cons
 
 LayoutEnvironment RenderNodeLayoutSupport::codeTextEnvironment(LayoutEnvironment environment, const MarkdownLayoutStyle& markdownStyle) {
     const double scale = std::max(0.1, markdownStyle.typography.codeBlockFontScale);
+    environment.fontName = "monospace";
+    environment.fontStyle = Font::PLAIN;
     environment.fontSize *= scale;
     environment.codeCharWidth *= scale;
     if (environment.lineHeight > 0.0) environment.lineHeight *= scale;

@@ -34,7 +34,9 @@ bool isRegionalIndicator(int32_t value) { return value >= 0x1F1E6 && value <= 0x
 FontFallbackRole roleForCodePoint(int32_t codePoint) {
     const UnicodeScript script = UnicodeTextPreparer::detectScript(codePoint);
     if (script == UnicodeScript::Emoji) return FontFallbackRole::Emoji;
-    if (script == UnicodeScript::Hebrew || script == UnicodeScript::Arabic || script == UnicodeScript::Devanagari) {
+    if (script == UnicodeScript::Hebrew || script == UnicodeScript::Arabic || script == UnicodeScript::Devanagari ||
+        script == UnicodeScript::Bengali || script == UnicodeScript::Tamil ||
+        script == UnicodeScript::Telugu || script == UnicodeScript::Thai || script == UnicodeScript::Malayalam) {
         return FontFallbackRole::Fallback;
     }
     if (codePoint >= 0x2600 && codePoint <= 0x27BF) return FontFallbackRole::Emoji;

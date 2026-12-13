@@ -36,10 +36,6 @@ static CGFloat const kEdgeMargin = 8.0;
     self.hidden = YES;
 }
 
-- (void)showAtRect:(CGRect)bound animated:(BOOL)animated {
-    [self showAtRect:bound withinRect:self.superview.bounds animated:animated];
-}
-
 - (void)showAtRect:(CGRect)bound withinRect:(CGRect)viewport animated:(BOOL)animated {
     if (CGRectIsEmpty(viewport) || CGRectIsNull(viewport)) { [self hide]; return; }
     self.hidden = NO;

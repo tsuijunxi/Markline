@@ -45,7 +45,6 @@ struct AndroidFontShapingRun {
 };
 
 struct AndroidFontRunProviderResult {
-    InlineItem item;
     std::vector<AndroidFontShapingRun> runs;
     std::vector<std::string> issues;
     AndroidFontRunFailureKind failureKind = AndroidFontRunFailureKind::None;

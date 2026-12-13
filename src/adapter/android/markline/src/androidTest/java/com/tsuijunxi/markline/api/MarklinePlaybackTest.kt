@@ -8,6 +8,8 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.runtime.DocumentBuildSession
+
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -56,7 +58,7 @@ class MarklinePlaybackTest {
                 view = MarklinePlaybackView(activity)
                 activity.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE))
                 view.playbackEnabled = true
-                view.bindDocument(document)
+                view.adoptDocument(document.retain())
                 view.playbackRate = 10.0
                 view.advancePlayback(0.1)
                 view.playbackPaused = true
@@ -77,12 +79,12 @@ class MarklinePlaybackTest {
         }
     }
     @Test fun fractionalWidthViewPaintsInsideAWiderCanvas() {
-        MarklineInitializer.init(context.applicationContext as Application)
+        MarklineEngine.init(context.applicationContext as Application)
         val param = MarklineParam("Viewport text", MLSize(200.75f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
         requireNotNull(MarklineEngine.buildDocument(param)).use { document ->
             main {
                 val view = MarklineView(context)
-                view.bindMarklineDocument(document)
+                view.mountDocument(document)
                 val width = kotlin.math.round(200.75f * screenDensity).toInt()
                 val height = kotlin.math.ceil(document.getHeight() * screenDensity).toInt().coerceAtLeast(1)
                 view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
@@ -138,7 +140,7 @@ class MarklinePlaybackTest {
         failure?.let { throw it }
     }
     private fun build(text: String): MarklineDocument {
-        MarklineInitializer.init(context.applicationContext as Application)
+        MarklineEngine.init(context.applicationContext as Application)
         return requireNotNull(MarklineEngine.buildDocument(MarklineParam(text, MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))))
     }
     private fun update(document: MarklineDocument, revision: Long, final: Boolean = false) = MarklineStreamUpdate(revision, MarklineStreamRenderStatus.PUBLISHED, final, document)
@@ -198,12 +200,37 @@ class MarklinePlaybackTest {
             }
         }
     }
+    @Test fun adoptionReleasesReplacedDocumentsAndRejectsClosedOrWorkerInput() {
+        MarklineEngine.init(context.applicationContext as Application)
+        val initial = DocumentBuildSession.activeNativeDocumentHandlesForTesting()
+        val first = build("first playback")
+        val second = build("second playback")
+        val closed = build("closed playback")
+        closed.close()
+        lateinit var view: MarklinePlaybackView
+        main { view = MarklinePlaybackView(context) }
+        try {
+            assertFalse(view.adoptDocument(first))
+            assertTrue(first.getWidth() > 0)
+            main {
+                assertTrue(view.adoptDocument(first))
+                assertFalse(view.adoptDocument(closed))
+                assertTrue(first.getWidth() > 0)
+                assertTrue(view.adoptDocument(second))
+                assertEquals(0, first.getWidth())
+                view.release()
+                assertEquals(0, second.getWidth())
+            }
+        } finally { main { view.release() }; first.close(); second.close(); closed.close() }
+        assertEquals(initial, DocumentBuildSession.activeNativeDocumentHandlesForTesting())
+    }
+
     @Test fun preparedDocumentSupportsIndependentViewsAndClosedHandlesFailSafely() {
         val document = build("ABCDEFG\n\nSecond")
         assertTrue(document.preparePlayback())
         main {
             val a = MarklinePlaybackView(context); val b = MarklinePlaybackView(context)
-            a.playbackEnabled = true; b.playbackEnabled = true; a.bindDocument(document); b.bindDocument(document)
+            a.playbackEnabled = true; b.playbackEnabled = true; a.adoptDocument(document.retain()); b.adoptDocument(document.retain())
             a.playbackRate = 10.0; b.playbackRate = 10.0
             a.advancePlayback(0.1); b.advancePlayback(0.15); b.advancePlayback(0.1)
             assertEquals("A", a.contentDescription); assertEquals("AB", b.contentDescription)
@@ -214,10 +241,10 @@ class MarklinePlaybackTest {
     @Test fun codeTableAndQuotePixelsMatchImmediateAtCompletion() {
         for (source in listOf("```text\nalpha\n\nomega\n```", "| A | B |\n|---|---|\n| C | D |\n| E | F |", "> quoted **words** and a link\n\nNext paragraph")) {
             build(source).use { document -> main {
-                val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.bindDocument(document); view.playbackRate = 40.0
+                val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.adoptDocument(document.retain()); view.playbackRate = 40.0
                 view.advancePlayback(0.1); assertTrue(paint(view).isNotEmpty())
                 view.showAll()
-                val immediate = MarklinePlaybackView(context); immediate.bindDocument(document)
+                val immediate = MarklinePlaybackView(context); immediate.adoptDocument(document.retain())
                 assertArrayEquals(paint(immediate), paint(view))
                 view.release(); immediate.release()
             } }
@@ -241,7 +268,7 @@ class MarklinePlaybackTest {
             build(source).use { document -> main {
                 val view = MarklinePlaybackView(context)
                 view.playbackEnabled = true
-                view.bindDocument(document)
+                view.adoptDocument(document.retain())
                 assertEquals(60.0, view.playbackRate, 0.0)
                 repeat(4) { view.advancePlayback(0.05) }
                 assertEquals(0f, view.displayHeight, 0.0f)
@@ -254,7 +281,7 @@ class MarklinePlaybackTest {
                 assertEquals(firstText, view.contentDescription)
                 view.advancePlayback(0.05)
                 assertTrue(view.displayHeight > firstHeight)
-                view.bindDocument(document)
+                view.adoptDocument(document.retain())
                 view.playbackRate = 120.0
                 view.advancePlayback(0.1)
                 assertEquals(0f, view.displayHeight, 0.0f)
@@ -269,7 +296,7 @@ class MarklinePlaybackTest {
     @Test fun disabledByDefaultAndHostOwnedDocumentsRemainOpen() {
         build("First\n\nSecond").use { document -> main {
             val view = MarklinePlaybackView(context)
-            view.bindDocument(document)
+            view.adoptDocument(document.retain())
             assertFalse(view.isPlaying); assertEquals(document.getHeight().toFloat(), view.displayHeight, 0.01f)
             view.playbackEnabled = true; assertTrue(view.isPlaying); assertEquals(0f, view.displayHeight, 0.01f)
             view.release(); assertTrue(document.getDocumentGeneration() != 0L)
@@ -326,7 +353,7 @@ class MarklinePlaybackTest {
     }
     @Test fun pausedAndDelayedTicksDoNotAdvanceUnboundedText() {
         build("ABCDEFGHIJKLMNO").use { document -> main {
-            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.bindDocument(document)
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.adoptDocument(document.retain())
             view.playbackRate = 10.0; view.playbackPaused = true
             view.advancePlayback(30.0); assertEquals(0f, view.displayHeight, 0.01f)
             view.playbackPaused = false; view.advancePlayback(30.0)
@@ -337,7 +364,7 @@ class MarklinePlaybackTest {
     }
     @Test fun sameLineCharactersDoNotNotifyHeightRepeatedly() {
         build("ABCDEFGHIJKLMNO").use { document -> main {
-            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.bindDocument(document)
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.adoptDocument(document.retain())
             view.playbackRate = 10.0
             var calls = 0; view.playbackChangeHandler = { _, _ -> calls++ }
             view.advancePlayback(0.1); val height = view.displayHeight
@@ -358,7 +385,7 @@ class MarklinePlaybackTest {
     }
     @Test fun revealingBlocksTouchAndExposesOnlyVisibleAccessibilityText() {
         build("[Visible link](https://example.com)\n\nHidden tail").use { document -> main {
-            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.bindDocument(document)
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.adoptDocument(document.retain())
             view.advancePlayback(0.05)
             assertFalse(view.contentDescription.toString().contains("Hidden"))
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, view.contentView.importantForAccessibility)
@@ -370,12 +397,12 @@ class MarklinePlaybackTest {
     }
     @Test fun pixelsAdvanceWithinTheSameRowAndFinallyMatchImmediateRendering() {
         build("ABCDEFGHIJKLMNO\n\nHidden tail").use { document -> main {
-            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.bindDocument(document); view.playbackRate = 10.0
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.adoptDocument(document.retain()); view.playbackRate = 10.0
             view.advancePlayback(0.1); val first = paint(view)
             view.advancePlayback(0.1); val second = paint(view)
             assertEquals(first.size, second.size); assertFalse(first.contentEquals(second))
             view.showAll(); val final = paint(view)
-            val immediate = MarklinePlaybackView(context); immediate.bindDocument(document)
+            val immediate = MarklinePlaybackView(context); immediate.adoptDocument(document.retain())
             assertArrayEquals(paint(immediate), final)
             view.release(); immediate.release()
         } }

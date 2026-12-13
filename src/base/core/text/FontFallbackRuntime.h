@@ -51,7 +51,6 @@ struct ShapingSourceRanges {
 struct FontFallbackRuntimeRun {
     size_t textStart = 0;
     size_t textEnd = 0;
-    std::string text;
     SourceRange sourceRange;
     FontFallbackCandidate font;
     std::string stableFontId;
@@ -59,7 +58,6 @@ struct FontFallbackRuntimeRun {
     TextDirection direction = TextDirection::LeftToRight;
     unsigned int embeddingLevel = 0;
     std::shared_ptr<const HarfBuzzAdapterResult> shaping;
-    HarfBuzzShapingRequest request;
     int sourceRangeOffset = 0;
     std::shared_ptr<const ShapingSourceRanges> sourceRanges;
 
@@ -76,14 +74,6 @@ struct FontFallbackRuntimeRun {
         if (sourceRanges && index < sourceRanges->clusters.size()) return sourceRanges->clusters[index];
         return bindSource(shapingResult().shapedRun.clusters[index].sourceRange);
     }
-    // Explicit copy for mutable legacy consumers. Normal layout retains the owner.
-    ShapedTextRun materializeShapedRun() const {
-        auto copy = shapingResult().shapedRun;
-        for (size_t i = 0; i < copy.glyphs.size(); ++i) copy.glyphs[i].sourceRange = glyphSourceRange(i);
-        for (size_t i = 0; i < copy.clusters.size(); ++i) copy.clusters[i].sourceRange = clusterSourceRange(i);
-        return copy;
-    }
-
 private:
     SourceRange bindSource(SourceRange range) const {
         if (range.isValid()) { range.start += sourceRangeOffset; range.end += sourceRangeOffset; }
@@ -98,7 +88,6 @@ struct FontFallbackRuntimeProfile {
 };
 
 struct FontFallbackRuntimeResult {
-    InlineItem item;
     BidiParagraph bidiParagraph;
     std::vector<FontFallbackRuntimeRun> runs;
     size_t missingGlyphCount = 0;
@@ -131,15 +120,22 @@ struct FontFallbackRuntimeStats {
     size_t fallbackPlanCacheBytes = 0;
 };
 
+// Only opt in when a nominal glyph authoritatively selects the requested family.
+// Custom provider callbacks keep their existing decisions by default.
+enum class FontCoveragePolicy { ProviderOnly, LoadedFaceThenProvider };
+
 class FontFallbackRuntime {
 public:
     FontFallbackRuntime(PlatformFontBlobProvider blobProvider = PlatformFontBlobProvider(), PlatformFontCoverageProvider coverageProvider = PlatformFontCoverageProvider());
+
+    FontFallbackRuntime(PlatformFontBlobProvider blobProvider, PlatformFontCoverageProvider coverageProvider, FontCoveragePolicy coveragePolicy);
 
     FontFallbackRuntimeResult shapeParagraph(const InlineItem& item, const FontFallbackRuntimeOptions& options) const;
     void clearCaches();
     FontFallbackRuntimeStats stats() const;
 
 private:
+    FontFallbackRuntimeResult shapeResolvedParagraph(const InlineItem& item, const FontFallbackRuntimeOptions& options) const;
     HarfBuzzFontBlob resolveBlob(const PlatformFontBridgeRequest& request, const FontFallbackRuntimeOptions& options) const;
     PlatformFontCoverageResult resolveCoverage(const PlatformFontCoverageRequest& request, const std::string& key, const FontFallbackRuntimeOptions& options) const;
     std::shared_ptr<const HarfBuzzAdapterResult> shapeCached(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontRequest& fontRequest, const HarfBuzzFontProvider& provider, const HarfBuzzAdapterOptions& adapterOptions, const FontFallbackRuntimeOptions& cacheOptions) const;
@@ -159,12 +155,14 @@ private:
                 entries.erase(entry);
             }
         }
+
         std::shared_ptr<const Value> find(const std::string& key, size_t count, size_t budget) {
             if (!count || !budget) return {};
             trim(count, budget);
             auto found = entries.find(key);
             return found == entries.end() ? nullptr : found->second.value;
         }
+
         void insert(const std::string& key, std::shared_ptr<const Value> value, size_t payloadBytes, size_t count, size_t budget) {
             if (!value || !count || !budget) return;
             const size_t cost = sizeof(Entry) + key.size() + payloadBytes;
@@ -176,7 +174,11 @@ private:
             entries.emplace(key, Entry{std::move(value), cost});
             bytes += cost;
         }
-        void clear() { entries.clear(); bytes = 0; }
+
+        void clear() {
+            entries.clear();
+            bytes = 0;
+        }
     };
 
     PlatformFontBlobProvider blobProvider_;
@@ -186,7 +188,10 @@ private:
     mutable Cache<PlatformFontCoverageResult> coverageCache_;
     mutable Cache<HarfBuzzAdapterResult> shapingCache_;
     mutable Cache<FontFallbackResolverResult> fallbackPlanCache_;
+#if defined(DEBUG) && DEBUG
     mutable FontFallbackRuntimeStats stats_;
+#endif
+    FontCoveragePolicy coveragePolicy_ = FontCoveragePolicy::ProviderOnly;
 };
 
 

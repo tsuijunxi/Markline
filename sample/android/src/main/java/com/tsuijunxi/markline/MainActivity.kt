@@ -15,7 +15,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import com.tsuijunxi.markline.api.MarklineInitializer
+import com.tsuijunxi.markline.api.MarklineEngine
 import androidx.appcompat.widget.LinearLayoutCompat
 
 class MainActivity : AppCompatActivity() {
@@ -24,11 +24,11 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         linearLayout = findViewById(R.id.linearLayout)
-        MarklineInitializer.init(application)
+        MarklineEngine.init(application)
         initPlists()
         addStreamItem()
         linearLayout.addView(TextView(this).apply {
-            text = "Markline QA 聊天"; textSize = 14f; setTextColor(Color.BLACK)
+            text = "Markline QA 聊天"; textSize = 14f; setTextColor(sampleTheme().foreground)
             setPadding(20, 20.dp2px(), 20, 20.dp2px())
             setOnClickListener { startActivity(Intent(this@MainActivity, MarklineChatActivity::class.java)) }
         }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -39,7 +39,7 @@ class MainActivity : AppCompatActivity() {
         val view = TextView(this).apply {
             text = "大消息测试"
             textSize = 14f
-            setTextColor(Color.BLACK)
+            setTextColor(sampleTheme().foreground)
             setPadding(20, 20.dp2px(), 20, 20.dp2px())
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, MarklineListActivity::class.java).apply {
@@ -54,7 +54,7 @@ class MainActivity : AppCompatActivity() {
     private fun addStreamItem() {
         val view = TextView(this)
         view.textSize = 14F
-        view.setTextColor(Color.BLACK)
+        view.setTextColor(sampleTheme().foreground)
         view.gravity = Gravity.LEFT
         view.setPadding(20, 20.dp2px(), 20, 20.dp2px())
         view.text = "Markline 流式渲染"
@@ -77,7 +77,7 @@ class MainActivity : AppCompatActivity() {
     private fun addItem(name: String) {
         val view = TextView(this)
         view.textSize = 14.toFloat()
-        view.setTextColor(Color.BLACK)
+        view.setTextColor(sampleTheme().foreground)
         view.gravity = Gravity.LEFT
         view.setPadding(20, 20.dp2px(), 20, 20.dp2px())
         view.text = sampleTitle(name)

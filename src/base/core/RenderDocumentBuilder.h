@@ -21,6 +21,16 @@
 namespace md { class RenderDocument; class ParagraphLayoutRuntime; class RenderTree; }
 
 namespace md {
+// Per-build reuse inputs. Passing these by value keeps their lifetime inside one build;
+// no pending root or prefix survives success, rejection, or an exception.
+struct RenderBuildInputs final {
+    std::shared_ptr<const RenderNode> previousRoot;
+    size_t reusableBlockCount = 0;
+    int reusableSourcePrefixEnd = -1;
+    // Optional runtime override; retained as the builder's current configured runtime.
+    std::shared_ptr<ParagraphLayoutRuntime> paragraphRuntime;
+};
+
 // One mutable builder per serialized build sequence; independent builders may run in parallel.
 // Configuration, callbacks, external build parameters and borrowed state must not change during use.
 // Debug guards reject overlapping mutations, but do not protect returned references or AST aliases.
@@ -45,7 +55,7 @@ public:
     RenderDocumentBuilder();
     /// Creates a builder retaining these shared parameters; callers must not mutate them during a build.
     RenderDocumentBuilder(const std::shared_ptr<MLBuildParam>& param);
-    
+
     /// Replaces shared build parameters; do not mutate them during a build.
     void setBuildParam(const std::shared_ptr<MLBuildParam>& param);
     /// Borrows the current shared-parameter slot; valid only while this builder remains unchanged.
@@ -58,9 +68,7 @@ public:
     void resetLayoutStyle();
     /// Returns a shared reference to the current paragraph runtime.
     std::shared_ptr<ParagraphLayoutRuntime> paragraphLayoutRuntime() const { return paragraphLayoutRuntime_; }
-    /// Sets the candidate stable-prefix end in UTF-8 source bytes; negative disables the prefix boundary.
-    void setReusableSourcePrefixEnd(int sourceOffset);
-    
+
     /// Parses and lays out synchronously; returns null on failure. The optional display end uses UTF-8 bytes.
     std::shared_ptr<RenderDocument> build(const std::string& MD, size_t presentationSourceEnd = std::string::npos);
     /// Replaces the parsed source/tree synchronously without creating a render publication.
@@ -70,8 +78,8 @@ public:
     // Also used by native width/resource rebuilds to retain a streaming boundary.
     bool preparePresentation(size_t sourceEnd);
 
-    // Full and streaming builds share this pipeline; reuse inputs are consumed once.
-    std::shared_ptr<RenderDocument> buildParsed();
+    // Full and streaming builds share this pipeline; reuse inputs apply only to this call.
+    std::shared_ptr<RenderDocument> buildParsed(RenderBuildInputs inputs = {});
     /// Whether a parsed root exists and the parser's resource budget has not been exceeded.
     bool parsedDocumentReady() const;
     /// Returns a mutable AST alias; do not modify it concurrently with builder operations.
@@ -82,15 +90,13 @@ public:
     const ParserLimits& parserLimits() const { return parser->limits(); }
     /// Identity of the parser configuration used to validate compatible reuse inputs.
     uint64_t parserGeneration() const { return parserGeneration_; }
-    /// Supplies a read-only previous root and candidate stable-block count for the next build.
-    void setReusableRenderRoot(std::shared_ptr<const RenderNode> root, size_t reusableBlockCount);
     /// Number of stable layout blocks actually reused in the last build.
     size_t reusedBlockRenderObjectCount() const { return reusedBlockRenderObjectCount_; }
     /// Borrows last-build timings in nanoseconds; overwritten by the next build.
     const BuildProfile& buildProfile() const { return buildProfile_; }
     // Validates measurement and paint inputs before sharing an unchanged presentation.
     bool canReusePresentation(const RenderDocument& document) const;
-    
+
     /// Installs build-thread custom-node creation; finish registration before starting a stream.
     void setCustomNodeFactory(const CustomNodeFactory& factory);
     /// Sets which custom HTML names may reach the custom-node factory.
@@ -106,18 +112,15 @@ private:
     std::shared_ptr<MLBuildParam> mBuildParam;
     std::shared_ptr<ParagraphLayoutRuntime> paragraphLayoutRuntime_;
     std::shared_ptr<const MarkdownLayoutStyle> layoutStyle_;
-    int reusableSourcePrefixEnd_ = -1;
     size_t presentationSourceEnd_ = std::string::npos;
-    std::shared_ptr<const RenderNode> reusableRenderRoot_;
-    size_t reusableBlockCount_ = 0;
     size_t reusedBlockRenderObjectCount_ = 0;
     BuildProfile buildProfile_;
     uint64_t parserGeneration_ = 0;
 
     void parseInternal(const std::string& source);
     bool preparePresentationInternal(size_t sourceEnd);
-    std::shared_ptr<RenderDocument> buildParsedInternal();
-    std::unique_ptr<RenderNode> createRenderRoot();
+    std::shared_ptr<RenderDocument> buildParsedInternal(RenderBuildInputs inputs = {});
+    std::unique_ptr<RenderNode> createRenderRoot(const RenderBuildInputs& inputs);
     MeasureContext layoutEnvironment(int reusableSourcePrefixEnd) const;
     std::shared_ptr<const RenderTree> layout(std::unique_ptr<RenderNode> root, const MeasureContext& context);
     std::shared_ptr<RenderDocument> publish(const std::shared_ptr<const RenderTree>& tree);

@@ -30,23 +30,24 @@ struct HarfBuzzAdapterOptions {
 };
 
 struct HarfBuzzAdapterResult {
-    HarfBuzzVendorInfo vendor;
     HarfBuzzFontHandle fontHandle;
-    HarfBuzzShapingRequest request;
+    // Validation needs the source binding, not a copied shaping request.
+    SourceRange requestedSourceRange;
     ShapedTextRun shapedRun;
     HarfBuzzAdapterBackend backend = HarfBuzzAdapterBackend::FallbackTextShaper;
     bool attemptedRealShaper = false;
     bool usedRealShaper = false;
     bool usedFallback = false;
     bool productionTransactionCommitted = false;
+#if defined(DEBUG) && DEBUG
     std::string diagnostic;
+#endif
 
     bool hasGlyphMapping() const;
 };
 
 class HarfBuzzShaperAdapter final {
 public:
-    static const char* backendName(HarfBuzzAdapterBackend backend);
     static HarfBuzzAdapterResult shape(const std::string& text, const TextShaperOptions& shaperOptions, const HarfBuzzFontRequest& fontRequest,
         const HarfBuzzFontProvider& fontProvider, const HarfBuzzAdapterOptions& adapterOptions = HarfBuzzAdapterOptions());
 };

@@ -8,11 +8,10 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.plugin.DeferredCustomView
+
 import android.content.Context
-import android.os.Looper
-import android.util.TypedValue
 import android.view.View
-import com.tsuijunxi.markline.native_.plugin.CustomBaseView
 import com.tsuijunxi.markline.native_.plugin.ICustomViewGenerator
 import com.tsuijunxi.markline.native_.plugin.IConstrainedCustomViewGenerator
 import com.tsuijunxi.markline.native_.utils.IView
@@ -41,7 +40,7 @@ typealias CustomViewRender = (Context, Map<String, String>, Double, Double, Doub
  * @property renderFunc Creates an unattached View on main when the attachment is first displayed.
  * It receives the dimensions already chosen by layout, so do not measure the attachment again.
  */
-class CustomViewParam(val layoutFunc: CustomViewLayout, val renderFunc: CustomViewRender) {
+open class CustomViewParam(val layoutFunc: CustomViewLayout, val renderFunc: CustomViewRender) {
     var measureFunc: CustomViewMeasure? = null
         private set
 
@@ -75,31 +74,4 @@ class CustomViewParam(val layoutFunc: CustomViewLayout, val renderFunc: CustomVi
 
     private fun snapshot(attributes: Map<String, String>): Map<String, String> =
         Collections.unmodifiableMap(LinkedHashMap(attributes))
-}
-
-/** Internal wrapper: constructing it is safe on a worker; accessing its View requires main. */
-internal class DeferredCustomView(
-    width: Double,
-    height: Double,
-    depth: Double,
-    private val attributes: Map<String, String>,
-    private val render: CustomViewRender
-) : CustomBaseView(
-    MLSize(width.toFloat(), TypedValue.COMPLEX_UNIT_DIP),
-    MLSize(height.toFloat(), TypedValue.COMPLEX_UNIT_DIP),
-    MLSize(depth.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
-) {
-    override fun getAndroidView(context: Context): View {
-        check(Looper.myLooper() == Looper.getMainLooper()) { "Custom attachment Views must be accessed on the main thread" }
-        return super.getAndroidView(context)
-    }
-
-    override fun createAndroidView(context: Context): View {
-        check(Looper.myLooper() == Looper.getMainLooper()) { "Custom attachment Views must be created on the main thread" }
-        val resolvedAttributes = LinkedHashMap(attributes)
-        resolvedAttributes["width"] = getViewWidth().toString()
-        resolvedAttributes["height"] = getViewHeight().toString()
-        resolvedAttributes["depth"] = getViewDepth().toString()
-        return render(context, Collections.unmodifiableMap(resolvedAttributes), getViewWidth(), getViewHeight(), getViewDepth())
-    }
 }

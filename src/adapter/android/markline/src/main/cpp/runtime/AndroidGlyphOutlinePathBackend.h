@@ -86,6 +86,7 @@ struct AndroidGlyphPathPaintOptions {
 
 struct AndroidGlyphPathPaintResult {
     AndroidGlyphPathPaintStatus status = AndroidGlyphPathPaintStatus::MissingPayload;
+    // Diagnostic counts remain zero in Release; drawing status is always available.
     size_t glyphCount = 0;
     size_t cacheHits = 0;
     bool usedLegacyText = false;

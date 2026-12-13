@@ -7,12 +7,12 @@
 //
 
 #import "BlockContainerMountTarget_iOS.h"
-#import "MLValueBridge.h"
+#import "ValueBridge.h"
 
 namespace md {
 
-BlockContainerMountTarget_iOS::BlockContainerMountTarget_iOS(UIView *owner, NSMutableDictionary<NSString *, BlockContainerView *> *hosts, id<BlockContainerViewDelegate> delegate)
-    : owner_(owner), hosts_(hosts), delegate_(delegate), activeIdentifiers_([NSMutableSet set]) {}
+BlockContainerMountTarget_iOS::BlockContainerMountTarget_iOS(UIView *owner, NSMutableDictionary<NSString *, BlockContainerView *> *hosts, id<BlockContainerViewDelegate> delegate, UIColor *foreground)
+    : owner_(owner), hosts_(hosts), delegate_(delegate), activeIdentifiers_([NSMutableSet set]), foreground_(foreground) {}
 
 void BlockContainerMountTarget_iOS::beginMount(size_t hostCount) {
     (void)hostCount;
@@ -21,7 +21,7 @@ void BlockContainerMountTarget_iOS::beginMount(size_t hostCount) {
 
 void BlockContainerMountTarget_iOS::mountContainer(size_t index, const BlockContainerMountSpec& spec, const std::shared_ptr<const RenderPlan>& renderPlan, const std::shared_ptr<const RenderPlan>& pinnedPlan) {
     (void)index;
-    NSString *identifier = MLValueBridge::string(spec.identifier);
+    NSString *identifier = ValueBridge::string(spec.identifier);
     if (!identifier.length || !spec.ready() || !renderPlan || renderPlan->empty()) {
         if (identifier.length) {
             [hosts_[identifier] removeFromSuperview];
@@ -55,10 +55,12 @@ void BlockContainerMountTarget_iOS::mountContainer(size_t index, const BlockCont
     }
     UIColor *background = nil;
     for (const auto& command : renderPlan->commands) {
-        if (command.frameType == FrameTypeCode) { background = MLValueBridge::color(command.payload.backgroundColor); break; }
+        if (command.frameType == FrameTypeCode) { background = ValueBridge::color(command.payload.backgroundColor); break; }
     }
-    [host configureCodeHeaderWithLanguage:MLValueBridge::string(spec.codeLanguage) showsLanguage:spec.showsCodeLanguage showsCopy:spec.showsCodeCopyButton
-        background:background ?: [UIColor colorWithRed:223.0 / 255 green:226.0 / 255 blue:229.0 / 255 alpha:1]];
+    [host configureCodeHeaderWithLanguage:ValueBridge::string(spec.codeLanguage) showsLanguage:spec.showsCodeLanguage showsCopy:spec.showsCodeCopyButton
+        background:background ?: [UIColor colorWithRed:223.0 / 255 green:226.0 / 255 blue:229.0 / 255 alpha:1] foreground:foreground_];
+    ((BlockContainerRenderView *)host.contentView).foregroundColor = foreground_;
+    pinnedView.foregroundColor = foreground_;
 }
 
 void BlockContainerMountTarget_iOS::endMount() {

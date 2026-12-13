@@ -673,6 +673,9 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
     runtimeOptions.fontGeneration = effectiveFontGeneration(request);
     runtimeOptions.paragraphBidi = paragraphBidi;
     std::vector<FontFallbackRuntimeResult> runtimeResults;
+    runtimeResults.reserve(static_cast<size_t>(std::count_if(requestItems.begin(), requestItems.end(), [](const InlineItem& item) {
+        return item.type == InlineItemType::TextRun && !item.text.empty();
+    })));
     for (size_t itemIndex = 0; itemIndex < requestItems.size(); ++itemIndex) {
         const InlineItem& item = requestItems[itemIndex];
         if (item.type != InlineItemType::TextRun || item.text.empty()) continue;
@@ -707,7 +710,6 @@ std::shared_ptr<ParagraphLayoutTransactionResult> ParagraphLayoutTransactionExec
         result.textRuntimes().begin(), result.textRuntimes().end(), [](const FontFallbackRuntimeResult& runtime) {
             return runtime.fontFallbackCommitReady && runtime.fontIdentityReady;
         });
-    result.publicationDecisionReady = result.shapingCommitReady && result.bidiCommitReady && result.fontFallbackCommitReady;
     if (options.requireCommittedShaping && !result.shapingCommitReady) {
         result.issues.push_back(makeExecutionIssue(ParagraphLayoutTransactionIssueKind::MissingGlyphBuffer, IssueSeverity::Blocking,
             "paragraph publication requires committed shaping for every span", request.sourceRange()));

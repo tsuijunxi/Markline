@@ -9,6 +9,7 @@
 #pragma once
 
 #include "Constants.h"
+#include "CodeSyntaxColors.h"
 #include "Font.h"
 
 #include <array>
@@ -44,6 +45,8 @@ struct MarkdownTypographyStyle {
 struct MarkdownLayoutStyle {
     MarkdownTypographyStyle typography;
 
+    uint32_t tableBackgroundRGBA = 0xffffffff;
+    uint32_t tableHeaderBackgroundRGBA = 0xfff3f4f6;
     double tableBorderWidth = 1.0;
     std::shared_ptr<Color> tableBorderColor;
     LayoutInsets tableCellInsets = {5.0, 8.0, 5.0, 8.0};
@@ -60,6 +63,10 @@ struct MarkdownLayoutStyle {
     bool showsCodeBlockCopyButton = false;
     bool wrapsCodeBlockLines = false;
     uint32_t codeLineNumberRGBA = 0xff8b949e;
+    // Indexed by CodeTokenKind; request-local colors, independent of system theme.
+#define ML_DEFAULT_CODE_COLOR(kind, field, rgba) rgba,
+    std::array<uint32_t, 10> codeTokenColors = {{ MARKLINE_CODE_COLOR_FIELDS(ML_DEFAULT_CODE_COLOR) }};
+#undef ML_DEFAULT_CODE_COLOR
     double listLeftPadding = 0.0;
 
     std::shared_ptr<Color> linkForegroundColor;
@@ -70,7 +77,9 @@ struct MarkdownLayoutStyle {
     std::shared_ptr<Color> strikeThroughColor;
 
     void normalize() {
-        const auto metric = [](double value) { return std::isfinite(value) ? std::max(0.0, std::min(32768.0, value)) : 0.0; };
+        const auto metric = [](double value) {
+            return std::isfinite(value) ? std::max(0.0, std::min(32768.0, value)) : 0.0;
+        };
         const auto insets = [&](LayoutInsets& value) {
             value.top = metric(value.top);
             value.left = metric(value.left);

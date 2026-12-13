@@ -33,13 +33,13 @@ class MarklineHeadingTest {
         failure?.let { throw it }
     }
     private fun build(source: String, width: Float = 200f): MarklineDocument {
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         return requireNotNull(MarklineEngine.buildDocument(MarklineParam(source,
             MLSize(width, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))))
     }
 
     @Test fun streamedOutlineMatchesFullBuildWithoutMutatingThePreviousDocument() {
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         val prefix = "# Stable\n\n## Tail"
         val suffix = " grows\n\n## Stable"
         val stream = MarklineStream(MarklineParam("", MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP)))
@@ -111,7 +111,7 @@ class MarklineHeadingTest {
                         scroll = if (nested) NestedScrollView(activity) else ScrollView(activity)
                         scroll.setPadding(0, 12, 0, 18)
                         val wrapper = FrameLayout(activity)
-                        view = MarklineView(activity); view.bindMarklineDocument(document)
+                        view = MarklineView(activity); view.mountDocument(document)
                         wrapper.addView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), document.getHeight().times(screenDensity).toInt()).apply { topMargin = 40 })
                         scroll.addView(wrapper, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
                         activity.setContentView(scroll)
@@ -134,7 +134,7 @@ class MarklineHeadingTest {
                                 override fun onEvent(view: MarklineView, event: MarklineEvent): MarklineEventDisposition {
                                     if (!replaced && event is MarklineSelectionEvent && event.phase == MarklineSelectionPhase.CANCEL) {
                                         replaced = true
-                                        view.bindMarklineDocument(replacement)
+                                        view.mountDocument(replacement)
                                     }
                                     return MarklineEventDisposition.CONTINUE
                                 }
@@ -154,9 +154,9 @@ class MarklineHeadingTest {
         val closed = build("# Closed"); closed.close(); assertTrue(closed.getHeadings().isEmpty())
         build("# Removed").use { first -> build("## Current").use { next -> main {
             val view = MarklineView(instrumentation.targetContext)
-            view.bindMarklineDocument(first)
+            view.mountDocument(first)
             assertFalse(view.scrollToAnchor("removed", false))
-            view.bindMarklineDocument(next)
+            view.mountDocument(next)
             assertFalse(view.scrollToAnchor("removed", false))
             assertEquals("current", next.getHeadings().single().identifier)
             assertEquals("removed", first.getHeadings().single().identifier)

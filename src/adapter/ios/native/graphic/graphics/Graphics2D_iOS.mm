@@ -8,8 +8,7 @@
 
 #include "Graphics2D_iOS.h"
 #include "Font_iOS.h"
-#include "ColorUtil.h"
-#include "MLImageView_iOS.h"
+#include "ImageView_iOS.h"
 #include "RenderPlanPainter.h"
 
 #include <algorithm>
@@ -90,7 +89,7 @@ Graphics2D_iOS::Graphics2D_iOS(CGContextRef context, CGFloat scale) : _scale(sca
     fontResolver_ = PlatformFontProvider::glyphFontResolver();
     _context = context;
     _font = std::make_shared<Font_iOS>("Serif", Font::PLAIN, 12);
-    _color = std::static_pointer_cast<Color_iOS>(ColorUtil::Instance().RED);
+    _color = std::make_shared<Color_iOS>(255, 0, 0);
     _mountedViews = [[NSMutableArray alloc] init];
     _pendingViews = [[NSMutableArray alloc] init];
     _mountedViewFrames = [[NSMutableArray alloc] init];
@@ -243,11 +242,11 @@ void Graphics2D_iOS::finishViewMountTransaction(bool publishable) {
             [view removeFromSuperview];
             [parentView addSubview:view];
         }
-        if ([view isKindOfClass:MLImageView_iOS.class]) {
+        if ([view isKindOfClass:ImageView_iOS.class]) {
             // A sibling paint surface can mount images after the host layout pass.
             // Commit button geometry before accessibility queries the mounted image.
             [view layoutIfNeeded];
-            [(MLImageView_iOS *)view prepareForDisplay];
+            [(ImageView_iOS *)view prepareForDisplay];
         }
         [parentView bringSubviewToFront:view];
     }
@@ -305,10 +304,10 @@ void Graphics2D_iOS::draw(const std::shared_ptr<View>& view) {
     if (!view) return;
     UIView *nativeView = (__bridge UIView *)view->getNativeView();
     const CGRect frame = nativeView.frame;
-    if ([nativeView isKindOfClass:MLImageView_iOS.class]) {
+    if ([nativeView isKindOfClass:ImageView_iOS.class]) {
         // Keep requests and decoded images alive across immutable document revisions.
         for (UIView *mounted in _mountedViews) {
-            if (mounted.superview == parentView && ![_pendingViews containsObject:mounted] && [mounted isKindOfClass:MLImageView_iOS.class] && [(MLImageView_iOS *)mounted canReuseForImageView:(MLImageView_iOS *)nativeView]) {
+            if (mounted.superview == parentView && ![_pendingViews containsObject:mounted] && [mounted isKindOfClass:ImageView_iOS.class] && [(ImageView_iOS *)mounted canReuseForImageView:(ImageView_iOS *)nativeView]) {
                 nativeView = mounted;
                 break;
             }

@@ -12,7 +12,7 @@ import androidx.annotation.Keep
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontStyle
 import android.os.Build
-import com.tsuijunxi.markline.api.MarklineInitializer
+import com.tsuijunxi.markline.api.MarklineEngine
 
 @Keep
 data class AndroidFontFaceManifest(
@@ -56,7 +56,7 @@ object AndroidFontCatalogHost {
         if (!installed) return false
         val runtimeFonts = mutableMapOf<String, Any>()
         if (Build.VERSION.SDK_INT >= 29) {
-            val assets = MarklineInitializer.application?.assets
+            val assets = MarklineEngine.application?.assets
             if (assets != null) {
                 faces.forEach { face ->
                     val normalizedPath = face.assetPath.trim().replace('\\', '/')

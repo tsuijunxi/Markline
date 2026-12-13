@@ -9,10 +9,12 @@
 package com.tsuijunxi.markline.native_.plugin
 
 import com.tsuijunxi.markline.api.CustomViewParam
+import com.tsuijunxi.markline.api.CustomContainerParam
+import com.tsuijunxi.markline.api.CustomContainerLayoutContext
 import com.tsuijunxi.markline.api.CustomViewMeasureContext
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.native_.utils.IView
-import java.util.*
+import java.util.Locale
 import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
 
@@ -20,23 +22,15 @@ import java.util.concurrent.ConcurrentHashMap
 
 open class CustomViewGeneratorManager(customViews: Map<String, CustomViewParam> = emptyMap()) : ICustomViewGenerator, Closeable {
 
+    private val containers = ConcurrentHashMap<String, CustomContainerParam>()
     private val creatorMap = ConcurrentHashMap<String, ICustomViewGenerator>()
-    private val customViewList = LinkedList<IView>()
-
-    public fun getCustomViewList() : LinkedList<IView> {
-        return customViewList
-    }
-
-    @Synchronized fun beginBuild() {
-        customViewList.clear()
-    }
-
-    @Synchronized fun registerViewGenerator(name: String, generator: ICustomViewGenerator) {
+    @Synchronized fun registerViewGenerator(name: String, generator: ICustomViewGenerator, container: CustomContainerParam? = null) {
         check(nPtr != 0L) { "CustomViewGeneratorManager is closed" }
         val normalizedName = name.trim().toLowerCase(Locale.ROOT)
         require(CUSTOM_TAG_NAME.matches(normalizedName)) { "Invalid custom HTML tag name: $name" }
         creatorMap[normalizedName] = generator
-        nRegister(normalizedName, nPtr)
+        if (container != null) containers[normalizedName] = container
+        nRegister(normalizedName, nPtr, container != null)
     }
 
     var nPtr : Long = 0L
@@ -49,22 +43,16 @@ open class CustomViewGeneratorManager(customViews: Map<String, CustomViewParam> 
         nPtr = nCreate(this)
         try {
             registerViewGenerator("img", CustomImageViewGenerator())
-            customViews.forEach { (name, callbacks) -> registerViewGenerator(name, callbacks.asGenerator()) }
+            customViews.forEach { (name, callbacks) -> registerViewGenerator(name, (callbacks as? CustomContainerParam)?.asContainerGenerator() ?: callbacks.asGenerator(), callbacks as? CustomContainerParam) }
         } catch (error: Throwable) {
             close()
             throw error
         }
     }
 
-    fun interceptTag(name: String): Boolean {
-        return creatorMap.containsKey(name)
-    }
-
     override fun createView(name: String, attribute: Map<String, String>): IView? {
         val generator = creatorMap[name] ?: return null
-        var view = generator.createView(name, attribute)
-        view?.let { customViewList.add(view) }
-        return view
+        return generator.createView(name, attribute)
     }
 
     override fun layoutView(name: String, attribute: Map<String, String>): FloatArray {
@@ -82,6 +70,18 @@ open class CustomViewGeneratorManager(customViews: Map<String, CustomViewParam> 
             else generator.layoutView(name, attribute)
     }
 
+    @Keep fun containerContent(name: String, attributes: Map<String, String>, body: String): Array<String> {
+        val content = requireNotNull(containers[name]).contentFunc(attributes.toMap(), body)
+        return arrayOf(content.identifier, content.source)
+    }
+
+    @Keep fun layoutContainer(name: String, attributes: Map<String, String>, handle: Long, maximumWidth: Double): DoubleArray {
+        val context = CustomContainerLayoutContext(handle, maximumWidth)
+        val layout = try { requireNotNull(containers[name]).containerLayout(attributes.toMap(), context) } finally { context.expire() }
+        val body = layout.markdownRect
+        return doubleArrayOf(body.x, body.y, body.width, body.height, layout.height)
+    }
+
     @Synchronized override fun close() {
         if (nPtr == 0L) return;
         nFinalize(nPtr)
@@ -91,7 +91,7 @@ open class CustomViewGeneratorManager(customViews: Map<String, CustomViewParam> 
 
     private external fun nCreate(customViewGenerator: ICustomViewGenerator): Long
     private external fun nFinalize(ptr: Long)
-    private external fun nRegister(name: String, ptr: Long)
+    private external fun nRegister(name: String, ptr: Long, container: Boolean)
 
     private companion object {
         val CUSTOM_TAG_NAME = Regex("[a-z][a-z0-9_-]*")

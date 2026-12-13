@@ -6,8 +6,7 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-#ifndef TextLayout_iOS_h
-#define TextLayout_iOS_h
+#pragma once
 
 #include "TextLayout.h"
 #include "Font_Android.h"
@@ -26,4 +25,3 @@ public:
 };
 
 }
-#endif /* TextLayout_iOS_h */

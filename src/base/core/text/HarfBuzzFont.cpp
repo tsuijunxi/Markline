@@ -8,7 +8,6 @@
 
 #include "HarfBuzzFont.h"
 #include "CacheKeyFormatting.h"
-#include "DiagnosticConfig.h"
 
 namespace md {
 namespace {
@@ -71,7 +70,9 @@ HarfBuzzFontHandle HarfBuzzFontHandle::prepare(const HarfBuzzFontRequest& reques
     handle.options.faceIndex = blob.faceIndex;
     handle.cacheKey = fontCacheKey(request, handle.options, blob);
     if (!blob.isValid()) handle.diagnostic = "font blob unavailable";
-    else MARKLINE_DIAGNOSTIC(handle.diagnostic = "font handle ready");
+#if defined(DEBUG) && DEBUG
+    else handle.diagnostic = "font handle ready";
+#endif
     return handle;
 }
 

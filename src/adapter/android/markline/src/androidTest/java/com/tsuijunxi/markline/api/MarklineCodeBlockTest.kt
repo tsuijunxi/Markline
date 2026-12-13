@@ -8,6 +8,8 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.view.BlockContainerView
+
 import android.app.Activity
 import android.app.Application
 import android.content.ClipboardManager
@@ -33,7 +35,7 @@ class MarklineCodeBlockTest {
     private val body = "int first = 123456789; // a long line that must scroll beyond the viewport\nint second = first + 42;\n"
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
     private fun build(style: MarklineStyle = MarklineStyle(), text: String = body, width: Float = 200f): MarklineDocument {
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         return requireNotNull(MarklineEngine.buildDocument(MarklineParam("```cpp\n" + text + "```",
             MLSize(width, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), layoutStyle = style)))
     }
@@ -45,7 +47,7 @@ class MarklineCodeBlockTest {
             main {
                 val root = FrameLayout(activity)
                 view = MarklineView(activity)
-                view.bindMarklineDocument(document)
+                view.mountDocument(document)
                 root.addView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
                 activity.setContentView(root)
             }
@@ -99,7 +101,7 @@ class MarklineCodeBlockTest {
     }
 
     @Test fun wrappedStreamingCodeMatchesFreshBuildAfterStablePrefixReuse() {
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         val style = MarklineStyle(wrapsCodeBlockLines = true)
         val param = MarklineParam("", MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), layoutStyle = style)
         val prefix = "```cpp\nint stable = 123456789; // repeated words repeated words\n```\n\n"

@@ -20,7 +20,7 @@ namespace md {
 class BuildAccessGuard final {
 public:
     BuildAccessGuard(std::atomic_flag& active, const char* owner) : active_(active) {
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
         if (active_.test_and_set(std::memory_order_acquire)) throw std::logic_error(std::string(owner) + ": concurrent or reentrant build access");
 #else
         (void)active_;
@@ -29,7 +29,7 @@ public:
     }
 
     ~BuildAccessGuard() {
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
         active_.clear(std::memory_order_release);
 #endif
     }

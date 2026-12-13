@@ -7,7 +7,6 @@
 //
 
 #include "AndroidOwnedFontShaper.h"
-#include "DiagnosticConfig.h"
 
 #include "HarfBuzzTextShaper.h"
 
@@ -41,7 +40,9 @@ AndroidOwnedFontShapeResult AndroidOwnedFontShaper::shape(const AndroidOwnedFont
         result.shapedRun = HarfBuzzTextShaper::shapeFontFace(text, font.storage->data(), font.storage->size(), font.faceIndex, options, script, sourceRange);
     }
     if (result.shapedRun.glyphs.empty()) result.diagnostic = "HarfBuzz produced no glyph mapping";
-    else MARKLINE_DIAGNOSTIC(result.diagnostic = "shared Android font storage shaped");
+#if defined(DEBUG) && DEBUG
+    else result.diagnostic = "shared Android font storage shaped";
+#endif
     return result;
 }
 

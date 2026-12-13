@@ -25,15 +25,6 @@ bool ShapedTextRun::empty() const {
     return glyphs.empty() && clusters.empty();
 }
 
-double ShapedTextRun::advanceBeforeCluster(size_t clusterIndex) const {
-    double advance = 0.0;
-    const size_t safeClusterIndex = std::min(clusterIndex, clusters.size());
-    for (size_t i = 0; i < safeClusterIndex; ++i) {
-        advance += advanceForCluster(clusters[i]);
-    }
-    return advance;
-}
-
 double ShapedTextRun::advanceForCluster(const TextCluster& cluster) const {
     double advance = 0.0;
     const size_t glyphEnd = std::min(cluster.glyphEnd, glyphs.size());
@@ -41,25 +32,6 @@ double ShapedTextRun::advanceForCluster(const TextCluster& cluster) const {
         advance += glyphs[glyphIndex].xAdvance;
     }
     return advance;
-}
-
-SourceRange ShapedTextRun::sourceRangeAtAdvance(double x) const {
-    if (clusters.empty()) return SourceRange();
-    if (x <= 0.0) return clusters.front().sourceRange;
-
-    double cursor = 0.0;
-    for (const auto& cluster : clusters) {
-        const double advance = advanceForCluster(cluster);
-        if (x < cursor + advance) return cluster.sourceRange;
-        cursor += advance;
-    }
-    return clusters.back().sourceRange;
-}
-
-std::vector<TextClusterMapping> ShapedTextRun::clusterMappings() const {
-    std::vector<TextClusterMapping> mappings;
-    writeClusterMappings(mappings);
-    return mappings;
 }
 
 TextClusterMapping TextClusterMapping::single(const std::string& text, SourceRange sourceRange, size_t glyphCount) {

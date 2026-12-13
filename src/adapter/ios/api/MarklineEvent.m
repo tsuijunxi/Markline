@@ -76,10 +76,21 @@
     self = [super init];
     if (self) {
         _sourceOffset = sourceOffset;
+        _sourceRegionIdentifier = @""; _sourceRegionOffset = -1;
         _affinity = affinity;
         _caretRect = caretRect;
         _blockContainerIdentifier = [blockContainerIdentifier copy];
         _rightToLeft = rightToLeft;
+    }
+    return self;
+}
+
+
+- (instancetype)initWithSourceOffset:(NSInteger)sourceOffset affinity:(MarklineTextAffinity)affinity
+                          caretRect:(MarklineSelectionRect *)caretRect blockContainerIdentifier:(NSString *)blockContainerIdentifier
+                        rightToLeft:(BOOL)rightToLeft sourceRegionIdentifier:(NSString *)identifier sourceRegionOffset:(NSInteger)offset {
+    if ((self = [self initWithSourceOffset:sourceOffset affinity:affinity caretRect:caretRect blockContainerIdentifier:blockContainerIdentifier rightToLeft:rightToLeft])) {
+        _sourceRegionIdentifier = [identifier copy]; _sourceRegionOffset = offset;
     }
     return self;
 }

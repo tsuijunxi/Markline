@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -44,12 +45,14 @@ struct AndroidFontFallbackResolution {
     AndroidFontCatalogRequest request;
     int32_t codePoint = 0;
     std::vector<AndroidFontFallbackAttempt> attempts;
-    AndroidOwnedFontBlob selectedFont;
+    size_t selectedAttempt = std::numeric_limits<size_t>::max();
     AndroidFontMatchReason selectedReason = AndroidFontMatchReason::None;
     std::string diagnostic;
     AndroidFontFallbackFailureKind failureKind = AndroidFontFallbackFailureKind::None;
     bool usedNotdefFallback = false;
 
+    // Borrows this result's owned attempt; retain the result while using it.
+    const AndroidOwnedFontBlob& selectedFont() const;
     bool ready() const;
 };
 

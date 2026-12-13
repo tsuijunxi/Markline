@@ -90,12 +90,12 @@ void translateCommandToHost(FrameRenderCommand& command, const FrameRect& hostFr
 BlockContainerRenderPlanSplit BlockContainerPlanner::split(const RenderPlan& plan) {
     BlockContainerRenderPlanSplit split;
     split.mainPlan = emptyPlanLike(plan);
-    split.mainPlan.commands.reserve(plan.commands.size());
     std::unordered_map<std::string, std::vector<const FrameRenderCommand*>> commandsByHost;
     for (const auto& command : plan.commands) {
         if (!command.blockContainerId.empty()) commandsByHost[command.blockContainerId].push_back(&command);
     }
     std::unordered_set<std::string> mountedHostIds;
+    size_t hostedCommandCount = 0;
     for (const BlockContainerPlacement& placement : plan.blockContainerPlacements) {
         if (placement.kind == BlockContainerKind::None || placement.identifier.empty()) continue;
         BlockContainerRenderPlan host;
@@ -107,7 +107,20 @@ BlockContainerRenderPlanSplit BlockContainerPlanner::split(const RenderPlan& pla
         host.renderPlan.layoutWidth = host.spec.viewport.contentRect.width;
         const auto commands = commandsByHost.find(host.spec.identifier);
         if (commands == commandsByHost.end()) continue;
-        host.renderPlan.commands.reserve(commands->second.size());
+        size_t scrollingCount = commands->second.size();
+        size_t pinnedCount = 0;
+        if (host.spec.pinnedLeadingWidth > 0) {
+            for (const auto* command : commands->second) {
+                if (command->payload.semantic == RenderSemantic::CodeLineNumber) {
+                    --scrollingCount;
+                    ++pinnedCount;
+                } else if (command->frameType == FrameTypeCode && command->payload.semantic == RenderSemantic::CodeBlock) {
+                    ++pinnedCount;
+                }
+            }
+        }
+        host.renderPlan.commands.reserve(scrollingCount);
+        host.pinnedPlan.commands.reserve(pinnedCount);
         for (const FrameRenderCommand* command : commands->second) {
             FrameRenderCommand local = *command;
             translateCommandToHost(local, host.spec.frame);
@@ -127,9 +140,10 @@ BlockContainerRenderPlanSplit BlockContainerPlanner::split(const RenderPlan& pla
             appendCommand(host.renderPlan, std::move(local));
         }
         if (host.renderPlan.directCommandCount == 0) continue;
-        mountedHostIds.insert(host.spec.identifier);
+        if (mountedHostIds.insert(host.spec.identifier).second) hostedCommandCount += commands->second.size();
         split.containers.push_back(std::move(host));
     }
+    split.mainPlan.commands.reserve(plan.commands.size() - hostedCommandCount);
     for (const FrameRenderCommand& command : plan.commands) {
         if (!command.blockContainerId.empty() && mountedHostIds.count(command.blockContainerId) != 0) continue;
         appendCommand(split.mainPlan, command);

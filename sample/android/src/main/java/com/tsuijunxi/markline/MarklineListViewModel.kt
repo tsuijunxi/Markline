@@ -24,11 +24,20 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 class MarklineListViewModel : ViewModel() {
+    private val ownedDocuments = mutableListOf<MarklineDocument>()
+    private var cleared = false
+    @Volatile private var loadGeneration = 0
+    private var loadJob: kotlinx.coroutines.Job? = null
     private val plistMap = mutableMapOf<String, List<MarklineModel>>()
     val documentListLiveData = MutableLiveData<List<MarklineDocument>>()
 
-    fun loadDocuments(name: String, assets: AssetManager, combinesSamples: Boolean = false) {
-        viewModelScope.launch(Dispatchers.Default) {
+    fun loadDocuments(name: String, assets: AssetManager, combinesSamples: Boolean = false, darkMode: Boolean = false) {
+        loadJob?.cancel()
+        val generation = ++loadGeneration
+        val theme = SampleTheme(darkMode)
+        documentListLiveData.value = emptyList()
+        synchronized(ownedDocuments) { ownedDocuments.forEach { it.close() }; ownedDocuments.clear() }
+        loadJob = viewModelScope.launch(Dispatchers.Default) {
             val samples = plistMap[name] ?: readModels(name, assets).also {
                 plistMap[name] = it
             }
@@ -38,12 +47,26 @@ class MarklineListViewModel : ViewModel() {
             val documents = mutableListOf<MarklineDocument>()
             models.forEach { model ->
                 ensureActive()
-                buildDocument(model)?.let {
-                    documents.add(it)
-                    documentListLiveData.postValue(documents.toList())
+                buildDocument(model, theme)?.let {
+                    synchronized(ownedDocuments) {
+                        if (cleared || generation != loadGeneration) it.close() else {
+                            ownedDocuments.add(it)
+                            documents.add(it)
+                            documentListLiveData.postValue(documents.toList())
+                        }
+                    }
                 }
             }
         }
+    }
+
+    override fun onCleared() {
+        synchronized(ownedDocuments) {
+            cleared = true
+            ownedDocuments.forEach { it.close() }
+            ownedDocuments.clear()
+        }
+        super.onCleared()
     }
 
     private fun readModels(name: String, assets: AssetManager): List<MarklineModel> {
@@ -55,18 +78,19 @@ class MarklineListViewModel : ViewModel() {
         }
     }
 
-    private fun buildDocument(model: MarklineModel): MarklineDocument? {
+    private fun buildDocument(model: MarklineModel, theme: SampleTheme): MarklineDocument? {
         val param = MarklineParam(
             content = model.text,
             maxWidth = MLSize((screenWidth / screenDensity) - 20, TypedValue.COMPLEX_UNIT_DIP),
             fontName = "sans",
             fontSize = MLSize(16F, TypedValue.COMPLEX_UNIT_SP),
-            foregroundColor = Color.BLACK,
-            backgroundColor = Color.TRANSPARENT,
+            foregroundColor = theme.foreground,
+            backgroundColor = theme.surface,
+            layoutStyle = theme.style(),
             alignment = TexAlignment.NATURAL,
             enableSemanticContentRightToLeft = false,
             customViews = mapOf("markline-input" to inputCustomView()),
         )
-        return MarklineDocumentBuilder(param).build()
+        return MarklineEngine.buildDocument(param)
     }
 }

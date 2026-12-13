@@ -8,7 +8,6 @@
 
 package com.tsuijunxi.markline
 
-import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -36,25 +35,27 @@ class MarklineDocumentAdapter(private val documentList: MutableList<MarklineDocu
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val document = documentList[position]
-        holder.view.bindMarklineDocument(document)
+        holder.view.adoptDocument(document.retain())
+    }
+
+    override fun onViewRecycled(holder: ViewHolder) {
+        holder.view.release()
+        super.onViewRecycled(holder)
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        for (index in 0 until recyclerView.childCount) {
+            recyclerView.getChildAt(index).findViewById<MarklineView>(R.id.markline_view)?.release()
+        }
+        super.onDetachedFromRecyclerView(recyclerView)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val view: View = LayoutInflater.from(parent.context).inflate(R.layout.markline_item, parent, false)
-//        view.findViewById<View>(R.id.root_view).setBackgroundColor(randomColor())
         val holder = ViewHolder(view)
         holder.view.setOnClickListener { clickedView ->
             Toast.makeText(clickedView.context, "你点击了View", Toast.LENGTH_SHORT).show()
         }
         return holder
-    }
-
-    fun randomColor() : Int {
-        val random = java.util.Random()
-        var a: Int = 125;
-        val r: Int = random.nextInt(256)
-        val g: Int = random.nextInt(256)
-        val b: Int = random.nextInt(256)
-        return Color.argb(a,r,g,b)
     }
 }

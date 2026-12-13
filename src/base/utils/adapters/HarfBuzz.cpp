@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <mutex>
 
 #include "hb.h"
 #include "hb-ot.h"
@@ -14,10 +15,15 @@ struct HarfBuzzFace {
     unsigned int index;
     bool applyFontTracking;
     hb_face_t* value;
+    mutable std::once_flag coverageInit;
+    mutable hb_font_t* coverageFont = nullptr;
 
     HarfBuzzFace(std::shared_ptr<const FontData> bytes, unsigned int faceIndex, hb_face_t* face, bool tracking)
         : data(std::move(bytes)), index(faceIndex), applyFontTracking(tracking), value(face) {}
-    ~HarfBuzzFace() { hb_face_destroy(value); }
+    ~HarfBuzzFace() {
+        if (coverageFont) hb_font_destroy(coverageFont);
+        hb_face_destroy(value);
+    }
 };
 
 namespace {
@@ -175,6 +181,17 @@ std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFaceFromData(
     auto retained = std::make_shared<const HarfBuzzFace>(std::move(data), faceIndex, face.get(), applyFontTracking);
     face.release();
     return retained;
+}
+
+bool harfBuzzFaceCoversCodePoint(const std::shared_ptr<const HarfBuzzFace>& face, int32_t codePoint) {
+    if (!face || codePoint < 0 || codePoint > 0x10FFFF) return false;
+    std::call_once(face->coverageInit, [&] {
+        face->coverageFont = hb_font_create(face->value);
+        hb_ot_font_set_funcs(face->coverageFont);
+        hb_font_make_immutable(face->coverageFont);
+    });
+    hb_codepoint_t glyph = 0;
+    return hb_font_get_nominal_glyph(face->coverageFont, static_cast<hb_codepoint_t>(codePoint), &glyph) && glyph != 0;
 }
 
 bool harfBuzzAvailable() {

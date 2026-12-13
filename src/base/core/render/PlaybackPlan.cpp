@@ -26,7 +26,7 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
     plan.width_ = layout.layoutWidth();
     plan.height_ = layout.layoutHeight();
     auto textUnits = collectUnits(layout);
-    for (const auto& item : layout.fragments()) if (item.type == FrameTypeCustomView) {
+    for (const auto& item : layout.fragments()) if (item.type == FrameTypeCustomView && !item.isContainerChrome) {
         TextGeometryUnit unit;
         unit.rect = item.rect;
         unit.sourceRange = item.sourceRange;
@@ -37,14 +37,14 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
     std::vector<Row> rows;
     for (const auto& item : layout.fragments()) {
         // Line numbers reveal with their code row but must not anchor progress to the whole block.
-        if (item.semantic == RenderSemantic::CodeLineNumber) continue;
+        if (item.semantic == RenderSemantic::CodeLineNumber || item.isContainerChrome) continue;
         const bool tableCell = item.type == FrameTypeTableCell;
         const bool attachment = item.type == FrameTypeCustomView;
         const bool code = (item.type == FrameTypeText || item.type == FrameTypeInline || item.type == FrameTypeLine) && item.semantic == RenderSemantic::CodeBlock;
         const bool rule = item.type == FrameTypeRule && item.semantic == RenderSemantic::HorizontalRule;
         if ((!isSelectable(item) && !tableCell && !attachment && !code && !rule) || item.rect.height <= 0.0) continue;
         // At the default 60 units/second, code/table rows pause for 250 ms.
-        rows.push_back({item.rect, tableCell || attachment || code || rule, {}, std::max(0, item.sourceRange.end), code || tableCell ? 15.0 : 4.0});
+        rows.push_back({item.rect, tableCell || attachment || code || rule, {}, std::max(0, item.markdownRegion ? item.markdownRegion->ownerRange.end : item.sourceRange.end), code || tableCell ? 15.0 : 4.0});
     }
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.rect.y < b.rect.y; });
     std::vector<Row> bands;

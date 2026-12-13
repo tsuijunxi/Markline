@@ -19,11 +19,10 @@ import android.widget.ImageView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tsuijunxi.markline.api.MarklinePlaybackView
-import com.tsuijunxi.markline.api.MarklineInitializer
+import com.tsuijunxi.markline.api.MarklineEngine
 import com.tsuijunxi.markline.api.MarklineView
 import com.tsuijunxi.markline.api.MarklineDocument
 import com.tsuijunxi.markline.api.MarklineBlockContainerKind
-import com.tsuijunxi.markline.api.MarklineEngine
 import com.tsuijunxi.markline.api.MarklineParam
 import com.tsuijunxi.markline.api.MLSize
 import com.tsuijunxi.markline.native_.plugin.CustomImageView
@@ -38,7 +37,7 @@ import org.junit.runner.RunWith
 class MarklineStreamDemoTest {
     @Test fun followingRetargetsSmoothlyAndPreservesTheReadersPosition() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MarklineStreamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         lateinit var scroll: StreamDemoScrollView
         lateinit var body: View
@@ -104,7 +103,7 @@ class MarklineStreamDemoTest {
 
     @Test fun emojiPunctuationAndTaskMarkersCanBePublished() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        MarklineInitializer.init(context)
+        MarklineEngine.init(context)
         val sources = listOf("😀🎉✅。下一句", "😀，继续阅读。", "- [x] 完成\n- [ ] 待办", "👩‍💻。继续阅读")
         for (source in sources) {
             val param = MarklineParam(source, MLSize(320F, android.util.TypedValue.COMPLEX_UNIT_DIP), MLSize(16F, android.util.TypedValue.COMPLEX_UNIT_DIP))
@@ -117,7 +116,7 @@ class MarklineStreamDemoTest {
 
     @Test fun everySharedDemoChunkAndFinalRevisionCanBePublished() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         val errors = java.util.concurrent.CopyOnWriteArrayList<String>()
         val listener = object : com.tsuijunxi.markline.api.OnParseErrorListener {
             override fun onParseError(parseContent: String, errorMsg: String) { errors.add(errorMsg) }
@@ -146,7 +145,7 @@ class MarklineStreamDemoTest {
     }
     @Test fun streamingDemoLoadsSharedIOSFixture() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MarklineStreamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             val fixture = activity.assets.open("markline_streaming.md").bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -166,7 +165,7 @@ class MarklineStreamDemoTest {
     }
     @Test fun playbackReachesTheFinalParagraphWithoutShowAll() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MarklineStreamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
         try {
@@ -199,7 +198,7 @@ class MarklineStreamDemoTest {
     }
     @Test fun nestedImageGalleryBuildsImagesAndTableOverflow() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        MarklineInitializer.init(context.applicationContext as Application)
+        MarklineEngine.init(context.applicationContext as Application)
         val fixtures = context.assets.open("plists/markline_production_gallery.plist").use {
             (PropertyListParser.parse(it) as NSArray).array.map { item -> item.toJavaObject(String::class.java) }
         }.filter { it.startsWith("## 图片嵌套：") }
@@ -209,7 +208,7 @@ class MarklineStreamDemoTest {
             requireNotNull(MarklineEngine.buildDocument(param)).use { document ->
                 val quote = source.startsWith("## 图片嵌套：正文与引用")
                 val thumbnail = source.startsWith("## 图片嵌套：表格缩略图")
-                val images = document.getCustomViewList().filterIsInstance<CustomImageView>()
+                val images = MarklineCorpusImageProbe.attachments(document).filterIsInstance<CustomImageView>()
                 assertEquals(if (quote) 3 else 1, images.size)
                 images.forEach { image ->
                     assertEquals(if (thumbnail) 90.0 else 320.0, image.getViewWidth(), 0.01)
@@ -326,7 +325,7 @@ class MarklineStreamDemoTest {
     }
     @Test fun receivingContinuesWhilePlaybackIsPausedAndResetClearsProgress() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        MarklineInitializer.init(instrumentation.targetContext.applicationContext as Application)
+        MarklineEngine.init(instrumentation.targetContext.applicationContext as Application)
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MarklineStreamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
         fun views() = descendants(activity.window.decorView)
@@ -372,7 +371,7 @@ class MarklineStreamDemoTest {
                 val inner = views().filterIsInstance<MarklinePlaybackView>().single().contentView
                 val documentField = MarklineView::class.java.getDeclaredField("document").apply { isAccessible = true }
                 val document = documentField.get(inner) as MarklineDocument
-                val attachment = document.getCustomViewList().single { it.getAndroidView(activity) === badge }
+                val attachment = MarklineCorpusImageProbe.attachments(document).single { it.getAndroidView(activity) === badge }
                 assertTrue(attachment.getViewDepth() > 0)
                 assertEquals(attachment.getViewHeight() * screenDensity, badge.baseline.toDouble(), 1.0)
                 assertEquals((attachment.getViewHeight() + attachment.getViewDepth()) * screenDensity, badge.height.toDouble(), 1.0)

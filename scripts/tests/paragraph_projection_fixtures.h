@@ -44,7 +44,6 @@ inline md::ParagraphLayoutTransactionResult transaction(bool separateRuntimes = 
         shaped.glyphs.push_back(glyph);
         shaped.clusters.push_back({0, 1, 0, 1, item.sourceRange});
         md::FontFallbackRuntimeRun run;
-        run.text = item.text;
         run.textStart = index;
         run.textEnd = index + 1;
         run.sourceRange = item.sourceRange;
@@ -58,7 +57,6 @@ inline md::ParagraphLayoutTransactionResult transaction(bool separateRuntimes = 
         run.shaping = std::move(shaping);
         auto& runtime = (*runtimes)[separateRuntimes ? index : 0];
         runtime.ready = true;
-        runtime.item = item;
         runtime.runs.push_back(run);
         md::InlineFrame frame;
         frame.item = item;
@@ -258,11 +256,11 @@ inline bool sharedClusterPaintMatchesSplitReference() {
             if (actual.text != expected.text || actual.direction != expected.direction || actual.advanceX != expected.advanceX || actual.advanceY != expected.advanceY || actual.hasResolvedGlyphIds != expected.hasResolvedGlyphIds || actual.sourceRange.start != expected.sourceRange.start || actual.sourceRange.end != expected.sourceRange.end || actual.glyphs.size() != expected.glyphs.size() || actual.clusters.size() != expected.clusters.size()) return false;
             for (size_t i = 0; i < actual.glyphs.size(); ++i) {
                 const auto& a = actual.glyphs[i]; const auto& b = expected.glyphs[i];
-                if (std::tie(a.glyphIndex,a.clusterIndex,a.glyphId,a.x,a.y,a.xAdvance,a.yAdvance,a.sourceRange.start,a.sourceRange.end) != std::tie(b.glyphIndex,b.clusterIndex,b.glyphId,b.x,b.y,b.xAdvance,b.yAdvance,b.sourceRange.start,b.sourceRange.end)) return false;
+                if (std::tie(a.glyphId,a.x,a.y,a.xAdvance,a.yAdvance,a.sourceRange.start,a.sourceRange.end) != std::tie(b.glyphId,b.x,b.y,b.xAdvance,b.yAdvance,b.sourceRange.start,b.sourceRange.end)) return false;
             }
             for (size_t i = 0; i < actual.clusters.size(); ++i) {
                 const auto& a = actual.clusters[i]; const auto& b = expected.clusters[i];
-                if (std::tie(a.clusterIndex,a.utf8Start,a.utf8End,a.utf16Start,a.utf16End,a.scalarStart,a.scalarEnd,a.graphemeStart,a.graphemeEnd,a.glyphStart,a.glyphEnd,a.sourceRange.start,a.sourceRange.end) != std::tie(b.clusterIndex,b.utf8Start,b.utf8End,b.utf16Start,b.utf16End,b.scalarStart,b.scalarEnd,b.graphemeStart,b.graphemeEnd,b.glyphStart,b.glyphEnd,b.sourceRange.start,b.sourceRange.end)) return false;
+                if (std::tie(a.utf8Start,a.utf8End,a.glyphStart,a.glyphEnd,a.sourceRange.start,a.sourceRange.end) != std::tie(b.utf8Start,b.utf8End,b.glyphStart,b.glyphEnd,b.sourceRange.start,b.sourceRange.end)) return false;
             }
         }
     }

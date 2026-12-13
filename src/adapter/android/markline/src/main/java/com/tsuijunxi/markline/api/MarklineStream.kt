@@ -8,12 +8,15 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.runtime.MarklineDroppableTask
+import com.tsuijunxi.markline.native_.runtime.MarklineLatestOnlyExecutor
+
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.BuildConfig
 import com.tsuijunxi.markline.native_.plugin.CustomViewGeneratorManager
-import com.tsuijunxi.markline.native_.plugin.ICustomViewGenerator
+import com.tsuijunxi.markline.native_.bridge.MarklineStreamProfileBridge
 import java.io.Closeable
 
 /** Result status: PUBLISHED carries a document; other statuses report why no document was delivered. */
@@ -94,22 +97,13 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
     private val mainHandler = Handler(Looper.getMainLooper())
     private var nativePtr: Long
     private var closed = false
-    private var requestsStarted = false
-    private val layoutStyle: MarklineStyle
 
     init {
         MarklineEngine.requireInitialized()
-        layoutStyle = baseParam.layoutStyle ?: MarklineConfig.snapshot()
+        val layoutStyle = baseParam.layoutStyle ?: MarklineConfig.snapshot()
         this.baseParam = baseParam.withLayoutStyle(layoutStyle)
         customViewGenerator = CustomViewGeneratorManager(this.baseParam.customViews)
         nativePtr = nCreate(this.baseParam, customViewGenerator.nPtr, renderObjectReuseEnabled)
-    }
-
-    /** Legacy wrapper API; register before input starts. Prefer baseParam.customViews to retain callbacks across rebuilds. */
-    @Synchronized fun registerViewGenerator(name: String, generator: ICustomViewGenerator) {
-        check(!closed && nativePtr != 0L && !nClosed(nativePtr)) { "MarklineStream is closed" }
-        check(!requestsStarted) { "View generators must be registered before the first stream request" }
-        customViewGenerator.registerViewGenerator(name, generator)
     }
 
     /** Appends text; returns the queued revision, or zero if the request is rejected. */
@@ -133,7 +127,6 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
             return 0L
         }
         val revision = operation()
-        if (revision != 0L) requestsStarted = true
         return schedule(revision, completion)
     }
 
@@ -167,7 +160,6 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
                     onDropped()
                     return
                 }
-                customViewGenerator.beginBuild()
                 val values = nRender(handle, revision)
                 val status = MarklineStreamRenderStatus.values().getOrElse(values.getOrElse(0) { 4L }.toInt()) { MarklineStreamRenderStatus.INVALID_REQUEST }
                 val resultRevision = values.getOrElse(1) { revision }
@@ -179,7 +171,7 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
                 } else null
                 val current = nIsPublishedRevision(handle, resultRevision)
                 val document = if (status == MarklineStreamRenderStatus.PUBLISHED && documentHandle != 0L && current) {
-                    val param = baseParam.withContent(nDocumentContent(documentHandle)).withLayoutStyle(layoutStyle)
+                    val param = baseParam.withContent(nDocumentContent(documentHandle))
                     MarklineDocument(documentHandle, param).also {
                         param.presentationSourceEnd = it.presentationSourceEnd()
                         it.captureCustomViews()

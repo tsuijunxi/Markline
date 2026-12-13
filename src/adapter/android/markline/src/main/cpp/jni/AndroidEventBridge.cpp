@@ -143,12 +143,13 @@ private:
     static jobject toJava(JNIEnv* env, const SelectionPosition& position) {
         JniScopedLocalRef<jclass> type(env, env->FindClass("com/tsuijunxi/markline/api/MarklineSelectionPosition"));
         if (!type.get()) return nullptr;
-        const jmethodID construct = env->GetMethodID(type.get(), "<init>", "(ILcom/tsuijunxi/markline/api/MarklineTextAffinity;Lcom/tsuijunxi/markline/api/MarklineSelectionRect;Ljava/lang/String;Z)V");
+        const jmethodID construct = env->GetMethodID(type.get(), "<init>", "(ILcom/tsuijunxi/markline/api/MarklineTextAffinity;Lcom/tsuijunxi/markline/api/MarklineSelectionRect;Ljava/lang/String;ZLjava/lang/String;I)V");
         JniScopedLocalRef<jobject> affinity(env, enumValue(env, "com/tsuijunxi/markline/api/MarklineTextAffinity", static_cast<int>(position.affinity)));
         JniScopedLocalRef<jobject> caret(env, toJava(env, position.caretRect, {}, position.blockContainerId));
         JniScopedLocalRef<jstring> host(env, JNIValueBridge::toJavaString(env, position.blockContainerId));
         if (!construct || !affinity.get() || !caret.get() || !host.get()) return nullptr;
-        return env->NewObject(type.get(), construct, position.sourceOffset, affinity.get(), caret.get(), host.get(), position.rightToLeft ? JNI_TRUE : JNI_FALSE);
+        JniScopedLocalRef<jstring> region(env, JNIValueBridge::toJavaString(env, position.sourceRegionIdentifier));
+        return env->NewObject(type.get(), construct, position.sourceOffset, affinity.get(), caret.get(), host.get(), position.rightToLeft ? JNI_TRUE : JNI_FALSE, region.get(), position.sourceRegionOffset);
     }
 
     static jobject toJava(JNIEnv* env, const SelectionSnapshot& snapshot) {

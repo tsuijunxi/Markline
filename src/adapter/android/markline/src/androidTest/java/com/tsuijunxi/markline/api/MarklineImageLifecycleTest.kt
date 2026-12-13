@@ -73,7 +73,7 @@ class MarklineImageLifecycleTest {
     }
 
     @Before fun setUp() {
-        MarklineInitializer.init(context.applicationContext as Application)
+        MarklineEngine.init(context.applicationContext as Application)
         previous = MarklineEngine.getImageLoader()
         loader = Loader()
         MarklineEngine.registerImageLoader(loader)
@@ -98,7 +98,7 @@ class MarklineImageLifecycleTest {
                 lateinit var host: RetryImageLayout
                 main {
                     view = MarklineView(context)
-                    view.bindMarklineDocument(document)
+                    view.mountDocument(document)
                     val pixelsWide = kotlin.math.ceil(width * screenDensity.toDouble()).toInt()
                     val pixelsHigh = kotlin.math.ceil(document.getHeight() * screenDensity.toDouble()).toInt()
                     view.measure(View.MeasureSpec.makeMeasureSpec(pixelsWide, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(pixelsHigh, View.MeasureSpec.EXACTLY))
@@ -134,10 +134,10 @@ class MarklineImageLifecycleTest {
             try {
                 main {
                     view = MarklineView(context)
-                    view.bindMarklineDocument(first)
+                    view.mountDocument(first)
                     paint(view, first)
                     val request = loader.requests.last()
-                    view.bindMarklineDocument(next)
+                    view.mountDocument(next)
                     paint(view, next)
                     assertEquals(baseline + 1, loader.requests.size)
                     assertFalse(loader.cancelled.contains(request.receiver))
@@ -146,7 +146,7 @@ class MarklineImageLifecycleTest {
                 }
                 drain()
                 main {
-                    view.bindMarklineDocument(next)
+                    view.mountDocument(next)
                     paint(view, next)
                     val image = images(view).single()
                     assertNotNull(image.imageView.drawable)
@@ -253,13 +253,13 @@ class MarklineImageLifecycleTest {
             build("Replacement text").use { next ->
                 main {
                     val view = MarklineView(context)
-                    view.bindMarklineDocument(original)
+                    view.mountDocument(original)
                     paint(view, original)
                     assertTrue(loader.requests.isNotEmpty())
                     val request = loader.requests.last()
-                    view.bindMarklineDocument(next)
+                    view.mountDocument(next)
                     assertTrue(loader.cancelled.contains(request.receiver))
-                    view.bindMarklineDocument(original)
+                    view.mountDocument(original)
                     paint(view, original)
                     val resumed = loader.requests.last()
                     assertNotSame(request.receiver, resumed.receiver)
@@ -282,7 +282,7 @@ class MarklineImageLifecycleTest {
                         return MarklineEventDisposition.HANDLED
                     }
                 })
-                view.bindMarklineDocument(document)
+                view.mountDocument(document)
                 paint(view, document)
                 loader.requests.last().receiver.setImageDrawable(drawable(Color.BLUE))
             }
@@ -389,7 +389,7 @@ class MarklineImageLifecycleTest {
                     }
                 })
                 activity.setContentView(FrameLayout(activity).apply { addView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT)) })
-                view.bindMarklineDocument(document)
+                view.mountDocument(document)
             }
             main {}
             main { paint(view, document) }

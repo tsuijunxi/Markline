@@ -46,7 +46,7 @@ void prepareParagraphProjections(RenderNode& node, double x, double y, bool reta
     if (paragraph && paragraph->paragraphTransaction() && paragraph->supportsStructuralReuse()) {
         const DiagnosticTimer timer;
         const bool reused = paragraph->prepareFragmentProjection(x, y, retained);
-#if MARKLINE_DEBUG_DIAGNOSTICS
+#if defined(DEBUG) && DEBUG
         metrics.paragraphProjectionNanoseconds += timer.elapsedNanoseconds();
         const auto& projection = paragraph->fragmentProjection();
         if (reused) {
@@ -78,7 +78,7 @@ RenderTree::RenderTree(std::shared_ptr<const RenderNode> root, BuildProfile* pro
 
 std::shared_ptr<const RenderTree> RenderTree::build(std::unique_ptr<RenderNode> root, BuildProfile* profile) {
     if (profile) *profile = BuildProfile();
-#if !MARKLINE_DEBUG_DIAGNOSTICS
+#if !defined(DEBUG) || !DEBUG
     profile = nullptr;
 #endif
     if (!root) return {};

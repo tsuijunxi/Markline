@@ -11,23 +11,23 @@
 #include "FriBidiResolver.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace md {
 
-FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(AndroidFontRunProviderResult input, const FontFallbackRuntimeOptions& options) {
+FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(const InlineItem& item, AndroidFontRunProviderResult input, const FontFallbackRuntimeOptions& options) {
     FontFallbackRuntimeResult result;
-    result.item = std::move(input.item);
     FriBidiResolver bidi;
     result.bidiParagraph = options.paragraphBidi ? sliceBidiParagraph(*options.paragraphBidi, options.paragraphTextOffset,
-                             options.paragraphTextOffset + result.item.text.size(), result.item.sourceRange)
-        : bidi.resolve(result.item.text, result.item.sourceRange);
+                             options.paragraphTextOffset + item.text.size(), item.sourceRange)
+        : bidi.resolve(item.text, item.sourceRange);
     result.usedFriBidi = FriBidiResolver::available();
     result.usedRealShaping = true;
     result.completeTextCoverage = input.rangesContinuous && input.allScalarsMapped;
     result.missingGlyphCount = input.missingGlyphCount;
 
-    auto validBidiRun = [&result](const BidiRun& run) {
-        return run.textStart < run.textEnd && run.textEnd <= result.item.text.size() && (!result.item.sourceRange.isValid() || run.sourceRange.isValid());
+    auto validBidiRun = [&item](const BidiRun& run) {
+        return run.textStart < run.textEnd && run.textEnd <= item.text.size() && (!item.sourceRange.isValid() || run.sourceRange.isValid());
     };
     std::vector<std::pair<size_t, size_t>> logicalRanges;
     std::vector<std::pair<size_t, size_t>> visualRanges;
@@ -51,16 +51,16 @@ FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(AndroidFontR
         return result;
     }
 
+    result.runs.reserve(input.runs.size());
     for (AndroidFontShapingRun& source : input.runs) {
         FontFallbackRuntimeRun run;
         run.textStart = source.textStart;
         run.textEnd = source.textEnd;
-        run.text = result.item.text.substr(source.textStart, source.textEnd - source.textStart);
         run.sourceRange = source.sourceRange;
-        run.font.familyName = source.font.request.familyName;
+        run.font.familyName = std::move(source.font.request.familyName);
         run.font.fontStyle = source.font.request.fontStyle;
         run.font.fontSize = source.font.request.fontSize;
-        run.stableFontId = source.font.stableFontId;
+        run.stableFontId = std::move(source.font.stableFontId);
         run.font.role = source.script == UnicodeScript::Emoji ? FontFallbackRole::Emoji : FontFallbackRole::Fallback;
         run.script = source.script;
         run.direction = source.direction;
@@ -73,7 +73,9 @@ FontFallbackRuntimeResult AndroidParagraphTextRuntimeAdapter::adapt(AndroidFontR
         shaping.usedRealShaper = source.shaping.usedRealShaper;
         shaping.usedFallback = false;
         shaping.productionTransactionCommitted = committed;
-        shaping.diagnostic = source.shaping.diagnostic;
+#if defined(DEBUG) && DEBUG
+        shaping.diagnostic = std::move(source.shaping.diagnostic);
+#endif
         result.usedRealShaping = result.usedRealShaping && source.shaping.usedRealShaper;
         if (shaping.productionTransactionCommitted) {
             ++result.committedShapingTransactionCount;

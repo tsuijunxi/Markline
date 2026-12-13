@@ -88,6 +88,12 @@ struct FrameRenderTextRun {
 
 constexpr uint32_t kGlyphPaintSchemaVersion = 1;
 
+struct MarkdownRegionSource {
+    std::string identifier;
+    std::string source;
+    SourceRange ownerRange;
+};
+
 struct FrameRenderItem {
     int id = -1;
     int parentId = -1;
@@ -133,7 +139,10 @@ struct FrameRenderItem {
     uint64_t providerRolloverGeneration = 0;
     uint64_t providerRolloverSequence = 0;
     bool containsColorGlyphs = false;
+    // Visual-only chrome; the body remains selectable child fragments.
+    bool isContainerChrome = false;
     std::shared_ptr<const GlyphRunPaintContract> retainedGlyphRun;
+    std::shared_ptr<const MarkdownRegionSource> markdownRegion;
     std::string blockContainerId;
     // UTF-8 start in the decoded paragraph text, independent of source ranges.
     size_t decodedTextOffset = std::numeric_limits<size_t>::max();

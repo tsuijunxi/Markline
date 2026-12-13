@@ -74,6 +74,7 @@ bool isHorizontalRuleLine(const std::string& content, size_t lineStart, size_t l
 }
 
 bool repairHorizontalRuleRanges(const std::string& content, const std::shared_ptr<SyntaxNode>& root) {
+    if (root && root->isCustomContainer()) return false;
     if (!root) return false;
     bool repaired = false;
     for (size_t index = 0; index < root->mChildren.size(); ++index) {
@@ -214,6 +215,7 @@ MarkdownParser::MarkdownParser(const std::shared_ptr<MLBuildParam>& param) : mBu
 
 void MarkdownParser::parse(const std::string& content) {
     mSourceContent = content;
+    opaqueBlocks_.clear(); readingOpaqueBlock_ = false;
     mPendingHtmlTag.clear(); mPendingHtmlRange = {};
     const char *input = content.c_str();
     const size_t contentSize = content.size();
@@ -301,8 +303,10 @@ void MarkdownParser::parse(const std::string& content) {
     const unsigned parser_flags = MarkdownExtensionCatalog::md4cFlags(mExtensionRegistry.registry);
     MD_PARSER parser = {0,       parser_flags, &MarkdownParser::enterBlock, &MarkdownParser::leaveBlock, &MarkdownParser::enterSpan, &MarkdownParser::leaveSpan, &MarkdownParser::foundText,
         nullptr, NULL};
+    parser.custom_block = &MarkdownParser::customBlock;
 
     int ret = md_parse(input, input_size, &parser, this);
+    opaqueBlocks_.clear();
     if (mRootNode) {
         for (const auto& candidate : MarkdownSyntaxCandidateCollector::collect(mDiagnostics, content)) {
             const char* nodeName = MarkdownSyntaxCandidateCollector::kindName(candidate.kind);
@@ -320,10 +324,40 @@ void MarkdownParser::parse(const std::string& content) {
         }
         mRootNode->finalizeSubtreeIdentity();
         if (repairHorizontalRuleRanges(content, mRootNode)) mRootNode->finalizeSubtreeIdentity();
+
     }
     mInputBegin = nullptr;
     mInputSize = 0;
     this->parseErrorProcess(ret);
+}
+
+MD_OFFSET MarkdownParser::customBlock(MD_OFFSET beg, void* userdata) {
+    auto* parser = static_cast<MarkdownParser*>(userdata);
+    const auto& input = parser->mSourceContent;
+    if (!parser->customNodeFactory_ || beg >= input.size()) return 0;
+    size_t end = beg; char quote = 0;
+    for (; end < input.size(); ++end) {
+        const char ch = input[end];
+        if (quote) { if (ch == quote) quote = 0; }
+        else if (ch == '\'' || ch == '"') quote = ch;
+        else if (ch == '>') { ++end; break; }
+        else if (ch == '\n' || ch == '\r') return 0;
+    }
+    if (end == beg || end > input.size() || input[end - 1] != '>') return 0;
+    HtmlTagParser tag(input.substr(beg, end - beg));
+    if (tag.isEndTag() || !parser->isCustomHtmlTagAllowed(tag.tagName())) return 0;
+    auto node = parser->customNodeFactory_(tag.tagName(), parser->sanitizeHtmlAttributes(tag.tagName(), tag.attributes(), {static_cast<int>(beg), static_cast<int>(end)}));
+    if (!node || !node->isCustomContainer()) return 0;
+    size_t bodyEnd = end, closeEnd = end;
+    if (!tag.isSelfClosing()) {
+        const std::string close = "</" + tag.tagName() + ">";
+        // The business block is opaque to Markdown. Its explicit closing tag terminates ownership.
+        bodyEnd = input.find(close, end);
+        if (bodyEnd == std::string::npos) bodyEnd = closeEnd = input.size();
+        else closeEnd = bodyEnd + close.size();
+    }
+    parser->opaqueBlocks_[beg] = {std::move(node), end, bodyEnd};
+    return static_cast<MD_OFFSET>(closeEnd);
 }
 
 int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) {
@@ -415,6 +449,37 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
             break;
         }
         case MD_BLOCK_HTML: {
+            const auto* html = static_cast<const MD_BLOCK_HTML_DETAIL*>(detail);
+            if (html && html->custom) {
+                const auto found = parser->opaqueBlocks_.find(html->source_beg);
+                if (found == parser->opaqueBlocks_.end()) return 1;
+                const auto& block = found->second;
+                node = block.node;
+                node->setSourceRange({static_cast<int>(html->source_beg), static_cast<int>(html->source_end)});
+                node->prepareCustomContent(parser->mSourceContent.substr(block.bodyStart, block.bodyEnd - block.bodyStart),
+                    [parser](const std::string& source) {
+                        MarkdownParser nested(parser->mBuildParam);
+                        nested.setLimits(parser->mLimits);
+                        nested.setUrlPolicy(parser->mUrlPolicy);
+                        nested.setHtmlAttributePolicy(parser->mHtmlAttributePolicy);
+                        MarkdownExtensionOptions options;
+                        options.preset = parser->mExtensionRegistry.preset;
+                        options.overrides = parser->mExtensionRegistry.registry.states;
+                        options.platformFeatureMask = parser->mExtensionRegistry.platformFeatureMask;
+                        // Business widgets are not recursively intercepted inside an engine-owned region.
+                        nested.setExtensionOptions(options);
+                        nested.setCustomNodeFactory(parser->customNodeFactory_);
+                        nested.parse(source);
+                        if (!nested.rootNode() || nested.budgetExceeded()) throw std::runtime_error("custom Markdown region parse failed");
+                        const size_t count = nested.rootNode()->subtreeNodeCount();
+                        if (count > parser->mLimits.maxNodeCount - std::min(parser->mNodeCount, parser->mLimits.maxNodeCount))
+                            throw std::runtime_error("custom Markdown region node budget exceeded");
+                        parser->mNodeCount += count;
+                        return nested.rootNode();
+                    });
+                parser->readingOpaqueBlock_ = true;
+                break;
+            }
             parser->recordDiagnostic(ParserDiagnostic::create(ParserDiagnosticSeverity::Warning, ParserDiagnosticKind::UnsupportedBlock, "raw HTML block skipped", "html"));
             break;
         }
@@ -463,6 +528,12 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
 }
 
 int MarkdownParser::leaveBlock(MD_BLOCKTYPE type, void* detail, void* userdata) {
+    auto* owner = static_cast<MarkdownParser*>(userdata);
+    if (type == MD_BLOCK_HTML && owner->readingOpaqueBlock_) {
+        owner->readingOpaqueBlock_ = false;
+        owner->popNode(owner->mCurrentNode->getName());
+        return 0;
+    }
     if (type == MD_BLOCK_HTML) return 0;
     std::string name = "";
     
@@ -629,9 +700,12 @@ int MarkdownParser::foundText(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE siz
         callbackRange.end = callbackRange.start + static_cast<int>(size);
     }
     
+    if (parser->readingOpaqueBlock_) return 0;
     if (type == MD_TEXT_HTML) {
         std::string html = std::string(text, text+size);
+#if defined(DEBUG) && DEBUG
         parser->recordDiagnostic(ParserDiagnostic::create(ParserDiagnosticSeverity::Info, ParserDiagnosticKind::RawHtml, "raw inline HTML encountered", "html", callbackRange));
+#endif
         parser->parseHtmlTag(html, callbackRange);
         return 0;
     }
@@ -744,7 +818,9 @@ void MarkdownParser::parseHtmlTag(const std::string& fragment, SourceRange sourc
         return;
     }
     tagParser.setAttributes(sanitizeHtmlAttributes(tagParser.tagName(), tagParser.attributes(), sourceRange));
+#if defined(DEBUG) && DEBUG
     recordDiagnostic(ParserDiagnostic::create(ParserDiagnosticSeverity::Info, ParserDiagnosticKind::HtmlInline, "inline HTML tag parsed", tagParser.tagName(), sourceRange));
+#endif
     if (tagParser.tagName() == "img" || isCustomHtmlTagAllowed(tagParser.tagName())) {
         tagParser.setCustomNodeFactory(customNodeFactory_);
     }

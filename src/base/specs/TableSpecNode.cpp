@@ -29,7 +29,6 @@ void appendTableCell(const std::shared_ptr<md::SpecNode>& element, md::TableRowR
     cell->setSourceRange(element->sourceRange);
     cell->setStyleToken(header ? "table.header" : "table.cell");
     cell->setSemantic(header ? RenderSemantic::TableHeader : RenderSemantic::TableCell);
-    cell->setForegroundColor(0xff1f2937);
     std::unique_ptr<md::RenderNode> content = element->buildRenderNode();
     if (content) cell->appendChild(std::move(content));
     row.appendChild(std::move(cell));

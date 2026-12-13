@@ -1,23 +1,23 @@
 //
-//  MLImageView_iOS.mm
+//  ImageView_iOS.mm
 //  Markline
 //
 //  Created by tsuijunxi on 28/3/2026.
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-#include "MLImageView_iOS.h"
+#include "ImageView_iOS.h"
 #include "ImageSyntaxNode_iOS.h"
 #include "MarklineParam.h"
 #include "SyntaxNode.h"
-#include "MLValueBridge.h"
+#include "ValueBridge.h"
 #include "ResourceSizeRegistry.h"
 
 NSNotificationName const MarklineImageIntrinsicSizeDidChangeNotification = @"MarklineImageIntrinsicSizeDidChangeNotification";
 
 typedef NS_ENUM(NSUInteger, ImageLoadState) { ImageLoadStateLoading, ImageLoadStateLoaded, ImageLoadStateFailed, ImageLoadStateCancelled };
 
-@interface MLImageView_iOS ()
+@interface ImageView_iOS ()
 @property (nonatomic, strong) UIImageView *imageView;
 @property (nonatomic, strong) UILabel *stateLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *activityIndicator;
@@ -30,11 +30,11 @@ typedef NS_ENUM(NSUInteger, ImageLoadState) { ImageLoadStateLoading, ImageLoadSt
 @property std::shared_ptr<md::MLBuildParam> buildParam;
 @end
 
-@implementation MLImageView_iOS {
+@implementation ImageView_iOS {
     
 }
 
-- (NSString *)sourceURL { return md::MLValueBridge::string(_imageData->src) ?: @""; }
+- (NSString *)sourceURL { return md::ValueBridge::string(_imageData->src) ?: @""; }
 
 - (void)notifyReadingStateChanged {
     if (self.window) UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
@@ -57,7 +57,7 @@ typedef NS_ENUM(NSUInteger, ImageLoadState) { ImageLoadStateLoading, ImageLoadSt
     return self;
 }
 
-- (BOOL)canReuseForImageView:(MLImageView_iOS *)other {
+- (BOOL)canReuseForImageView:(ImageView_iOS *)other {
     return other && _imageData->src == other.imageData->src && _imageData->alt == other.imageData->alt && _imageData->title == other.imageData->title;
 }
 
@@ -87,7 +87,7 @@ typedef NS_ENUM(NSUInteger, ImageLoadState) { ImageLoadStateLoading, ImageLoadSt
     self.stateLabel.numberOfLines = 2;
     self.stateLabel.font = [UIFont systemFontOfSize:fontSize];
     self.stateLabel.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
-    self.stateLabel.text = md::MLValueBridge::string(_imageData->alt);
+    self.stateLabel.text = md::ValueBridge::string(_imageData->alt);
     [self addSubview:self.stateLabel];
 
     self.activityIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
@@ -124,7 +124,7 @@ typedef NS_ENUM(NSUInteger, ImageLoadState) { ImageLoadStateLoading, ImageLoadSt
     [self notifyReadingStateChanged];
     const BOOL changed = md::ResourceSizeRegistry::shared().publish(_imageData->src, {image.size.width, image.size.height, 0.0});
     if (changed) {
-        NSString *resource = md::MLValueBridge::string(_imageData->src) ?: @"";
+        NSString *resource = md::ValueBridge::string(_imageData->src) ?: @"";
         [NSNotificationCenter.defaultCenter postNotificationName:MarklineImageIntrinsicSizeDidChangeNotification object:resource];
     }
 }

@@ -9,14 +9,15 @@
 #pragma once
 
 #include "AndroidFontRunProvider.h"
-#include "ParagraphLayoutTransaction.h"
+#include "FontFallbackRuntime.h"
 
 namespace md {
 
 class AndroidParagraphTextRuntimeAdapter final {
 public:
+    // Borrow input only during adaptation; the result owns its glyph/source data.
     // Consume provider temporaries; callers passing an lvalue retain their own copy.
-    static FontFallbackRuntimeResult adapt(AndroidFontRunProviderResult input, const FontFallbackRuntimeOptions& options = FontFallbackRuntimeOptions());
+    static FontFallbackRuntimeResult adapt(const InlineItem& item, AndroidFontRunProviderResult input, const FontFallbackRuntimeOptions& options = FontFallbackRuntimeOptions());
 };
 
 }
