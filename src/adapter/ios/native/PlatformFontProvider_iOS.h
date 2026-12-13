@@ -41,6 +41,9 @@ public:
     // Returns an owned CoreText font. The caller must release it.
     static CTFontRef createFont(const std::string& familyName, int fontStyle, int fontSize);
     static GlyphFontCreateResolver glyphFontResolver();
+    // Resolve representative characters and retain font data/fingerprints only.
+    // No Markdown parsing, shaping result or paragraph layout is produced.
+    static bool prewarmFonts(const std::string& characters, const FontFallbackOptions& options);
     static CoreTextFontDataCacheStats cacheStats();
     static uint64_t currentGeneration();
     static GenerationObserverNotification lastGenerationNotification();

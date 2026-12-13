@@ -204,6 +204,28 @@ public:
     }
 }
 
++ (void)prewarmFontsWithParam:(MarklineParam *)param completion:(void (^)(BOOL))completion {
+    MarklineParam *snapshot = [self snapshotParam:param];
+    const auto normalized = [self transBuildParam:snapshot];
+    normalized->normalize();
+    const std::string characters = MarklineParamBridge::string(snapshot.content ?: @"");
+    md::FontFallbackOptions options;
+    const int size = std::max(1, static_cast<int>(std::lround(normalized->fontSize)));
+    // Match RenderDocumentBuilder's effective style, including the plain bit.
+    const int style = normalized->style | md::Font::PLAIN;
+    options.primaryFont = {normalized->fontName.empty() ? "System" : normalized->fontName, style, size, md::FontFallbackRole::Primary};
+    options.fallbackFont = {"SystemFallback", style, size, md::FontFallbackRole::Fallback};
+    options.emojiFont = {"SystemEmoji", style, size, md::FontFallbackRole::Emoji};
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        BOOL ready = NO;
+        @autoreleasepool {
+            try { ready = md::PlatformFontProvider::prewarmFonts(characters, options); }
+            catch (const std::exception&) { ready = NO; }
+        }
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(ready); });
+    });
+}
+
 + (std::shared_ptr<md::ParagraphLayoutRuntime>)paragraphLayoutRuntimeWithParam:(MarklineParam *)param {
     const std::shared_ptr<md::MLBuildParam> normalized = [self transBuildParam:param];
     normalized->normalize();

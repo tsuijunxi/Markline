@@ -15892,6 +15892,35 @@ static NSString *MLSearchDemoTestSource(void) {
 
 @implementation MarklineFontReuseXCTest
 
+- (void)testTableProviderReleasesNativeOwnerAndTablesAfterLastFace {
+    using namespace md;
+    CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica"), 14, nullptr);
+    std::shared_ptr<const void> owner(font, [](const void* value) { CFRelease(value); });
+    std::weak_ptr<const void> weak = owner;
+    auto liveTables = std::make_shared<std::atomic<int>>(0);
+    auto face = adapters::makeHarfBuzzFaceFromTables([owner, liveTables](uint32_t tag) -> std::shared_ptr<const FontData> {
+        CFDataRef data = CTFontCopyTable(static_cast<CTFontRef>(owner.get()), tag, kCTFontTableOptionNoOptions);
+        if (!data) return {};
+        liveTables->fetch_add(1);
+        std::shared_ptr<const void> table(data, [liveTables](const void* value) {
+            CFRelease(value); liveTables->fetch_sub(1);
+        });
+        return std::make_shared<const FontData>(std::move(table), CFDataGetBytePtr(data), CFDataGetLength(data));
+    }, CTFontGetUnitsPerEm(font));
+    owner.reset();
+    XCTAssertFalse(weak.expired());
+    XCTAssertTrue(adapters::harfBuzzFaceCoversCodePoint(face, 'A'));
+    XCTAssertGreaterThan(liveTables->load(), 0);
+    auto retained = face;
+    face.reset();
+    XCTAssertFalse(weak.expired());
+    XCTAssertTrue(adapters::harfBuzzFaceCoversCodePoint(retained, 'Z'));
+    retained.reset();
+    XCTAssertTrue(weak.expired());
+    XCTAssertEqual(liveTables->load(), 0);
+}
+
+
 - (void)testConcurrentCoreTextFontLoadsShareOneBacking {
     using namespace md;
     PlatformFontProvider::clearCache();
@@ -15927,36 +15956,30 @@ static NSString *MLSearchDemoTestSource(void) {
 #endif
 }
 
-- (void)testCoreTextExportChecksumsAndLiveBytesSurviveCacheClear {
+- (void)testCoreTextTableFacesSurviveCacheClearWithoutAssembledBytes {
     using namespace md;
     const auto provider = PlatformFontProvider::blobProvider();
     for (const std::string name : {"PingFangSC-Regular", "HiraginoSans-W3", "AppleSDGothicNeo-Regular", "AppleColorEmoji", "Helvetica"}) {
         PlatformFontBridgeRequest request;
         request.kind = PlatformFontBridgeKind::IOSCoreText;
-        request.familyName = name;
-        request.fontStyle = Font::PLAIN;
-        request.fontSize = 14;
-        const auto before = provider(request);
+        request.familyName = name; request.fontStyle = Font::PLAIN; request.fontSize = 14;
+        auto before = provider(request);
         XCTAssertTrue(before.isValid());
-        if (!before.isValid()) continue;
-        XCTAssertEqual(before.byteSize() % 4, static_cast<size_t>(0));
-        uint32_t sum = 0;
-        for (size_t offset = 0; offset + 4 <= before.byteSize(); offset += 4) {
-            uint32_t word = 0;
-            for (size_t byte = 0; byte < 4; ++byte) word = (word << 8) | before.bytes()[offset + byte];
-            sum += word;
-        }
-        XCTAssertEqual(sum, static_cast<uint32_t>(0xB1B0AFBAu), @"%s", name.c_str());
+        XCTAssertTrue(before.face != nullptr);
+        XCTAssertEqual(before.byteSize(), static_cast<size_t>(0));
+        XCTAssertTrue(before.sharedData == nullptr && before.backing == nullptr && before.data.empty());
+        TextShaperOptions options; options.fontSize = 14;
+        auto handle = HarfBuzzFontHandle::prepare(PlatformFontBridge::harfBuzzRequest(request), before);
         PlatformFontProvider::clearCache();
         const auto after = provider(request);
         XCTAssertTrue(after.isValid());
         XCTAssertFalse(before.sharesBackingWith(after));
-        XCTAssertEqual(before.fingerprint, after.fingerprint);
-        XCTAssertEqual(before.byteSize(), after.byteSize());
-        if (before.byteSize() == after.byteSize()) XCTAssertEqual(std::memcmp(before.bytes(), after.bytes(), before.byteSize()), 0);
-        TextShaperOptions options; options.fontSize = 14;
-        const auto a = HarfBuzzTextShaper::shapeFontFace("ABC", before.bytes(), before.byteSize(), 0, options, "Latn", {0, 3});
-        const auto b = HarfBuzzTextShaper::shapeFontFace("ABC", after.bytes(), after.byteSize(), 0, options, "Latn", {0, 3});
+        XCTAssertNotEqual(before.fingerprint, after.fingerprint);
+        const auto next = HarfBuzzFontHandle::prepare(PlatformFontBridge::harfBuzzRequest(request), after);
+        XCTAssertNotEqual(handle.cacheKey, next.cacheKey);
+        const auto a = HarfBuzzTextShaper::shapeFontFace("ABC", handle, options, "Latn", {0, 3});
+        const auto b = HarfBuzzTextShaper::shapeFontFace("ABC", next, options, "Latn", {0, 3});
+        XCTAssertFalse(a.glyphs.empty());
         XCTAssertEqual(a.glyphs.size(), b.glyphs.size());
         XCTAssertEqual(a.advanceX, b.advanceX);
         for (size_t i = 0; i < std::min(a.glyphs.size(), b.glyphs.size()); ++i) XCTAssertEqual(a.glyphs[i].glyphId, b.glyphs[i].glyphId);
@@ -16028,8 +16051,11 @@ static NSString *MLSearchDemoTestSource(void) {
             while (!start.load()) std::this_thread::yield();
             for (size_t n = 0; n < 32; ++n) {
                 const auto blob = provider(request);
-                if (!blob.isValid() || blob.byteSize() != expected.byteSize() || blob.fingerprint != expected.fingerprint ||
-                    std::memcmp(blob.bytes(), expected.bytes(), expected.byteSize()) != 0) valid.store(false);
+                if (!blob.isValid() || !blob.face || blob.byteSize() != 0) { valid.store(false); continue; }
+                TextShaperOptions options; options.fontSize = 14;
+                const auto handle = HarfBuzzFontHandle::prepare(PlatformFontBridge::harfBuzzRequest(request), blob);
+                const auto shaped = HarfBuzzTextShaper::shapeFontFace("ABC", handle, options, "Latn", {0, 3});
+                if (shaped.glyphs.size() != 3 || shaped.advanceX <= 0) valid.store(false);
                 std::this_thread::yield();
             }
         }
@@ -16043,7 +16069,7 @@ static NSString *MLSearchDemoTestSource(void) {
     for (auto& worker : workers) worker.join();
     XCTAssertTrue(valid.load());
     const auto after = provider(request);
-    XCTAssertEqual(expected.fingerprint, after.fingerprint);
+    XCTAssertNotEqual(expected.fingerprint, after.fingerprint);
 }
 
 @end
@@ -16209,4 +16235,75 @@ static NSString *MLSearchDemoTestSource(void) {
     XCTAssertTrue([self isDark:document.param.backgroundColor]);
     [controller performSelector:NSSelectorFromString(@"stopAnswer")];
 }
+@end
+
+@interface MarklineFontPrewarmXCTest : XCTestCase
+@end
+
+@implementation MarklineFontPrewarmXCTest
+
+- (void)testFontPrewarmLoadsSharedFontsWithoutShapingMeasuredContent {
+    md::PlatformFontProvider::clearCache();
+    auto runtime = md::PlatformFontProvider::sharedFallbackRuntime();
+    const auto shapingBefore = runtime->stats();
+    MarklineParam *param = [MarklineParam new];
+    param.fontName = @"PingFangSC";
+    param.fontSize = 14;
+    param.content = @"Aa中文あ한😀";
+    XCTestExpectation *first = [self expectationWithDescription:@"font prewarm"];
+    [MarklineEngine prewarmFontsWithParam:param completion:^(BOOL ready) {
+        XCTAssertTrue(NSThread.isMainThread);
+        XCTAssertTrue(ready);
+        [first fulfill];
+    }];
+    param.content = @""; // The asynchronous operation must own its input snapshot.
+    [self waitForExpectations:@[first] timeout:15];
+    const auto loaded = md::PlatformFontProvider::cacheStats();
+#if DEBUG
+    XCTAssertGreaterThan(loaded.loads, static_cast<size_t>(0));
+#endif
+    const auto shapingAfter = runtime->stats();
+    XCTAssertEqual(shapingBefore.shapingHits, shapingAfter.shapingHits);
+    XCTAssertEqual(shapingBefore.shapingMisses, shapingAfter.shapingMisses);
+    md::PlatformFontBridgeRequest plain;
+    plain.kind = md::PlatformFontBridgeKind::IOSCoreText;
+    plain.familyName = "PingFangSC";
+    plain.fontSize = 14;
+    plain.fontStyle = md::Font::PLAIN;
+    plain.fontGeneration = md::PlatformFontProvider::currentGeneration();
+    XCTAssertTrue(md::PlatformFontProvider::blobProvider()(plain).isValid());
+    XCTAssertEqual(loaded.loads, md::PlatformFontProvider::cacheStats().loads);
+    param.content = @"Aa中文あ한😀";
+    param.maxWidth = 320;
+    const auto beforeBuild = md::PlatformFontProvider::cacheStats();
+    XCTAssertNotNil([MarklineEngine buildDocumentWithParam:param]);
+#if DEBUG
+    // A small additional Latin face is allowed; multi-MB CJK faces must be reused.
+    XCTAssertLessThan(md::PlatformFontProvider::cacheStats().loadedBytes - beforeBuild.loadedBytes, static_cast<size_t>(1024 * 1024));
+#endif
+    const auto afterBuild = md::PlatformFontProvider::cacheStats();
+    XCTestExpectation *second = [self expectationWithDescription:@"reused font data"];
+    [MarklineEngine prewarmFontsWithParam:param completion:^(BOOL ready) {
+        XCTAssertTrue(ready);
+        [second fulfill];
+    }];
+    [self waitForExpectations:@[second] timeout:15];
+    XCTAssertEqual(afterBuild.loads, md::PlatformFontProvider::cacheStats().loads);
+}
+
+- (void)testFontPrewarmEmptySampleCompletesOnMainWithoutLoadingFonts {
+    md::PlatformFontProvider::clearCache();
+    MarklineParam *param = [MarklineParam new];
+    param.content = @"";
+    const auto before = md::PlatformFontProvider::cacheStats();
+    XCTestExpectation *done = [self expectationWithDescription:@"empty font prewarm"];
+    [MarklineEngine prewarmFontsWithParam:param completion:^(BOOL ready) {
+        XCTAssertTrue(NSThread.isMainThread);
+        XCTAssertFalse(ready);
+        [done fulfill];
+    }];
+    [self waitForExpectations:@[done] timeout:15];
+    XCTAssertEqual(before.loads, md::PlatformFontProvider::cacheStats().loads);
+}
+
 @end

@@ -3,6 +3,7 @@
 #include "FontTypes.h"
 #include "FontData.h"
 
+#include <functional>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -17,6 +18,11 @@ std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFace(
     std::shared_ptr<const std::vector<uint8_t>> data, unsigned int faceIndex, bool applyFontTracking = true);
 std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFaceFromData(
     std::shared_ptr<const FontData> data, unsigned int faceIndex, bool applyFontTracking = true);
+
+// Each returned immutable table view owns its storage independently of the face.
+using FontTableProvider = std::function<std::shared_ptr<const FontData>(uint32_t)>;
+std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFaceFromTables(
+    FontTableProvider provider, unsigned int unitsPerEm, bool applyFontTracking = true);
 
 // Read-only nominal lookup. The face owns one lazily initialized immutable font.
 bool harfBuzzFaceCoversCodePoint(const std::shared_ptr<const HarfBuzzFace>& face, int32_t codePoint);

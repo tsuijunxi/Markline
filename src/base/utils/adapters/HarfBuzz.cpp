@@ -89,14 +89,13 @@ hb_face_t* withoutFontTracking(hb_face_t* face) {
 FontHandle makeFont(const uint8_t* data, size_t size, unsigned int faceIndex,
                     const std::shared_ptr<const HarfBuzzFace>& retainedFace = nullptr, bool applyFontTracking = true) {
     FontHandle result;
-    if (!data || size == 0) return result;
-    if (retainedFace && retainedFace->data->data() == data &&
-        retainedFace->data->size() == size && retainedFace->index == faceIndex &&
+    if (retainedFace && (!retainedFace->data || (retainedFace->data->data() == data &&
+        retainedFace->data->size() == size)) && retainedFace->index == faceIndex &&
         retainedFace->applyFontTracking == applyFontTracking) {
         result.retainedFace = retainedFace;
         result.face.reset(hb_face_reference(retainedFace->value));
-        result.blob.reset(hb_face_reference_blob(result.face.get()));
     } else {
+        if (!data || !size || size > std::numeric_limits<unsigned int>::max()) return result;
         result.blob.reset(hb_blob_create(reinterpret_cast<const char*>(data),
                                      static_cast<unsigned int>(size),
                                      HB_MEMORY_MODE_READONLY, nullptr, nullptr));
@@ -183,6 +182,26 @@ std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFaceFromData(
     return retained;
 }
 
+std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFaceFromTables(
+    FontTableProvider provider, unsigned int unitsPerEm, bool applyFontTracking) {
+    if (!provider || !unitsPerEm) return nullptr;
+    Face face(hb_face_create_for_tables([](hb_face_t*, hb_tag_t tag, void* context) -> hb_blob_t* {
+        auto table = (*static_cast<FontTableProvider*>(context))(tag);
+        if (!table || table->empty() || table->size() > std::numeric_limits<unsigned int>::max()) return hb_blob_get_empty();
+        auto* owner = new std::shared_ptr<const FontData>(std::move(table));
+        return hb_blob_create(reinterpret_cast<const char*>((*owner)->data()),
+            static_cast<unsigned int>((*owner)->size()), HB_MEMORY_MODE_READONLY, owner,
+            [](void* value) { delete static_cast<std::shared_ptr<const FontData>*>(value); });
+    }, new FontTableProvider(std::move(provider)), [](void* value) { delete static_cast<FontTableProvider*>(value); }));
+    if (face.get() == hb_face_get_empty()) return nullptr;
+    hb_face_set_upem(face.get(), unitsPerEm);
+    if (!applyFontTracking) face.reset(withoutFontTracking(face.get()));
+    hb_face_make_immutable(face.get());
+    auto retained = std::make_shared<const HarfBuzzFace>(nullptr, 0, face.get(), applyFontTracking);
+    face.release();
+    return retained;
+}
+
 bool harfBuzzFaceCoversCodePoint(const std::shared_ptr<const HarfBuzzFace>& face, int32_t codePoint) {
     if (!face || codePoint < 0 || codePoint > 0x10FFFF) return false;
     std::call_once(face->coverageInit, [&] {
@@ -202,7 +221,7 @@ std::vector<GlyphRecord> shapeHarfBuzzText(const std::string& text, const uint8_
     if (metrics) *metrics = {};
     if (text.empty()) return {};
     FontHandle handle = makeFont(fontData, fontDataSize, faceIndex, options.face, options.applyFontTracking);
-    if (!handle.blob || !handle.face || !handle.font) return {};
+    if (!handle.face || !handle.font) return {};
 
     const int scale = std::max(1, options.fontSize) * 64;
     hb_font_set_scale(handle.font.get(), scale, scale);
@@ -279,7 +298,7 @@ bool harfBuzzFontCoversCodePoint(const uint8_t* fontData, size_t fontDataSize,
                                   int32_t codePoint, unsigned int faceIndex) {
     if (!fontData || fontDataSize == 0 || codePoint < 0) return false;
     FontHandle handle = makeFont(fontData, fontDataSize, faceIndex);
-    if (!handle.blob || !handle.face || !handle.font) return false;
+    if (!handle.face || !handle.font) return false;
     hb_codepoint_t glyph = 0;
     return hb_font_get_nominal_glyph(handle.font.get(),
         static_cast<hb_codepoint_t>(codePoint), &glyph) && glyph != 0;
@@ -324,7 +343,7 @@ HarfBuzzOutline extractHarfBuzzGlyphOutline(
     HarfBuzzOutline result;
     result.glyphId = glyphId;
     FontHandle handle = makeFont(fontData, fontDataSize, faceIndex);
-    if (!handle.blob || !handle.face || !handle.font) return result;
+    if (!handle.face || !handle.font) return result;
     result.unitsPerEm = static_cast<int>(hb_face_get_upem(handle.face.get()));
     result.format = outlineFormat(handle.face.get());
     result.formatSupported = result.format == GlyphOutlineFormat::TrueTypeGlyf ||

@@ -143,6 +143,9 @@ API_AVAILABLE(ios(15.0))
 @property (nonatomic, strong) NSDictionary *memoryAfterDisplay;
 @property (nonatomic, strong) NSDictionary *memoryAfterRelease;
 @property (nonatomic, weak) UIView *memoryRenderedView;
+@property (nonatomic) BOOL fontPrewarmStarted;
+@property (nonatomic) BOOL fontPrewarmCompleted;
+@property (nonatomic, copy) NSDictionary *fontPrewarmReport;
 @property (nonatomic) BOOL started;
 @property (nonatomic) BOOL canceled;
 @property (nonatomic) BOOL probesEnabled;
@@ -270,6 +273,28 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
 
 - (void)startBenchmark {
     if (self.started || self.canceled || !self.view.window) return;
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--benchmark-font-prewarm"] && !self.fontPrewarmCompleted) {
+        if (self.fontPrewarmStarted) return;
+        self.fontPrewarmStarted = YES;
+        NSDictionary *before = MLMemorySample();
+        CFTimeInterval begin = CACurrentMediaTime();
+        MarklineParam *warm = [MarklineParam new];
+        warm.content = @"Aa中文あ한😀"; // Representative scripts, never the measured article.
+        warm.fontName = @"PingFangSC";
+        warm.fontSize = 14;
+        __weak __typeof__(self) weakSelf = self;
+        [MarklineEngine prewarmFontsWithParam:warm completion:^(BOOL ready) {
+            __strong __typeof__(weakSelf) self = weakSelf;
+            if (!self || self.canceled) return;
+            self.fontPrewarmReport = @{@"enabled":@YES, @"ready":@(ready),
+                @"elapsedMs":@((CACurrentMediaTime() - begin) * 1000),
+                @"before":before, @"after":MLMemorySample(), @"sample":@"Aa中文あ한😀",
+                @"scope":@"Font resolution/export/fingerprint only; no measured-article shaping or layout"};
+            self.fontPrewarmCompleted = YES;
+            [self startBenchmark];
+        }];
+        return;
+    }
     self.started = YES;
     self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayTick:)];
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -597,6 +622,7 @@ static void MLBenchmarkStart(CFNotificationCenterRef center, void *observer, CFS
 - (void)saveResults:(BOOL)complete {
     NSDictionary *report = @{
         @"schemaVersion":@3, @"runID":self.runID, @"complete":@(complete), @"rounds":self.results,
+        @"fontPrewarm":self.fontPrewarmReport ?: @{@"enabled":@NO},
         @"memoryComparison":@{
             @"engine":self.memoryEngine ?: @"",
             @"baselineBeforeCaseInputs":self.memoryBaseline ?: NSNull.null,

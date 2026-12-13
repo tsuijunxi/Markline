@@ -30,6 +30,13 @@ NS_ASSUME_NONNULL_BEGIN
 /// For example: familyName:PingFangSC regularName:PingFangSC semiBoldName:PingFangSC-Semibold boldName:PingFangSC-Bold
 + (void)registerFont:(NSString *)familyName regularName:(NSString *)regularName semiBoldName:(NSString *)semiBoldName boldName:(NSString *)boldName;
 
+/// Optionally prepares fonts on a utility queue; completion is delivered on main.
+/// param.content is a small representative plain-text sample (for example "Aa中文あ한😀").
+/// Only content, fontName, fontSize and fontStyle are used; no document is built.
+/// ready is NO for empty/unavailable fonts or a concurrent font generation change.
+/// Cached fonts may be evicted under memory pressure; prewarming is not required for correctness.
++ (void)prewarmFontsWithParam:(MarklineParam *)param completion:(void (^ _Nullable)(BOOL ready))completion;
+
 /// Installs a process-wide build/parse diagnostic callback; nil removes it.
 /// Diagnostics are delivered on the main thread, asynchronously when reported by a worker.
 + (void)setupParseErrorCallback:(void (^ _Nullable)(NSError *error))parseErrorCallback;

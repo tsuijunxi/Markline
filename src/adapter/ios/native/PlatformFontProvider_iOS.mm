@@ -30,7 +30,7 @@
 
 @interface MarklineSharedFontData : NSObject {
 @public
-    std::shared_ptr<const std::vector<uint8_t>> bytes;
+    std::shared_ptr<const md::adapters::HarfBuzzFace> face;
     std::shared_ptr<const std::vector<double>> horizontalAdvances;
     std::shared_ptr<const std::vector<md::FontVariationAxis>> variations;
     std::string fingerprint;
@@ -57,85 +57,6 @@ namespace {
 
 class CoreTextFontFaceData final {
 public:
-    static std::shared_ptr<const std::vector<uint8_t>> extract(CTFontRef font) {
-        if (!font) return nullptr;
-        CFArrayRef availableTables = CTFontCopyAvailableTables(font, kCTFontTableOptionNoOptions);
-        if (!availableTables) return nullptr;
-
-        std::vector<Table> tables;
-        const CFIndex count = CFArrayGetCount(availableTables);
-        tables.reserve(static_cast<size_t>(std::max<CFIndex>(0, count)));
-        for (CFIndex index = 0; index < count; ++index) {
-            const auto tag = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(CFArrayGetValueAtIndex(availableTables, index)));
-            if (!isShapingTable(tag)) continue;
-            CFDataRef data = CTFontCopyTable(font, tag, kCTFontTableOptionNoOptions);
-            if (!data || CFDataGetLength(data) <= 0) {
-                if (data) CFRelease(data);
-                continue;
-            }
-            Table table;
-            table.tag = tag;
-            // Retain CoreText's immutable table until assembly; avoid a second
-            // owning byte vector for every table.
-            table.data.reset(data);
-            tables.push_back(std::move(table));
-        }
-        CFRelease(availableTables);
-        if (tables.empty() || tables.size() > std::numeric_limits<uint16_t>::max()) return nullptr;
-
-        std::sort(tables.begin(), tables.end(), [](const Table& lhs, const Table& rhs) { return lhs.tag < rhs.tag; });
-        const uint16_t tableCount = static_cast<uint16_t>(tables.size());
-        size_t cursor = 12 + tables.size() * 16;
-        uint32_t tableChecksums = 0;
-        for (Table& table : tables) {
-            table.offset = static_cast<uint32_t>(cursor);
-            table.checksum = checksum(table.bytes(), table.size());
-            if (table.tag == makeTag('h', 'e', 'a', 'd') && table.size() >= 12) {
-                table.checksum -= readU32(table.bytes() + 8);
-            }
-            tableChecksums += table.checksum;
-            cursor += alignedSize(table.size());
-        }
-        if (cursor > std::numeric_limits<uint32_t>::max()) return nullptr;
-
-        auto result = std::make_shared<std::vector<uint8_t>>(cursor, 0);
-        const bool isCff = hasTable(tables, makeTag('C', 'F', 'F', ' ')) || hasTable(tables, makeTag('C', 'F', 'F', '2'));
-        writeU32(*result, 0, isCff ? makeTag('O', 'T', 'T', 'O') : 0x00010000u);
-        writeU16(*result, 4, tableCount);
-        uint16_t powerOfTwo = 1;
-        uint16_t entrySelector = 0;
-        while (static_cast<uint32_t>(powerOfTwo) * 2u <= tableCount) {
-            powerOfTwo = static_cast<uint16_t>(powerOfTwo * 2u);
-            ++entrySelector;
-        }
-        const uint16_t searchRange = static_cast<uint16_t>(powerOfTwo * 16u);
-        writeU16(*result, 6, searchRange);
-        writeU16(*result, 8, entrySelector);
-        writeU16(*result, 10, static_cast<uint16_t>(tableCount * 16u - searchRange));
-
-        size_t recordOffset = 12;
-        size_t headOffset = 0;
-        for (const Table& table : tables) {
-            writeU32(*result, recordOffset, table.tag);
-            writeU32(*result, recordOffset + 4, table.checksum);
-            writeU32(*result, recordOffset + 8, table.offset);
-            writeU32(*result, recordOffset + 12, static_cast<uint32_t>(table.size()));
-            std::memcpy(result->data() + table.offset, table.bytes(), table.size());
-            if (table.tag == makeTag('h', 'e', 'a', 'd') && table.size() >= 12) {
-                headOffset = table.offset;
-                writeU32(*result, headOffset + 8, 0);
-            }
-            recordOffset += 16;
-        }
-        if (headOffset > 0 && headOffset + 12 <= result->size()) {
-            // SFNT tables are four-byte aligned and padding is zero. Their
-            // checksums plus the header/directory checksum equal the full sum.
-            const uint32_t adjustment = 0xB1B0AFBAu - (checksum(result->data(), recordOffset) + tableChecksums);
-            writeU32(*result, headOffset + 8, adjustment);
-        }
-        return result;
-    }
-
     static bool coversCodePoint(CTFontRef font, int32_t codePoint) {
         if (!font || codePoint < 0 || codePoint > 0x10FFFF) return false;
         const UTF32Char scalar = static_cast<UTF32Char>(codePoint);
@@ -150,100 +71,6 @@ public:
         return covered && std::any_of(glyphs.begin(), glyphs.end(), [](CGGlyph glyph) { return glyph != 0; });
     }
 
-private:
-    struct Table {
-        uint32_t tag = 0;
-        uint32_t checksum = 0;
-        uint32_t offset = 0;
-        std::unique_ptr<const void, decltype(&CFRelease)> data{nullptr, &CFRelease};
-
-        const uint8_t* bytes() const { return CFDataGetBytePtr(static_cast<CFDataRef>(data.get())); }
-        size_t size() const { return static_cast<size_t>(CFDataGetLength(static_cast<CFDataRef>(data.get()))); }
-    };
-
-    static constexpr uint32_t makeTag(char a, char b, char c, char d) {
-        return (static_cast<uint32_t>(static_cast<uint8_t>(a)) << 24) | (static_cast<uint32_t>(static_cast<uint8_t>(b)) << 16) |
-               (static_cast<uint32_t>(static_cast<uint8_t>(c)) << 8) | static_cast<uint32_t>(static_cast<uint8_t>(d));
-    }
-
-    static bool isShapingTable(uint32_t tag) {
-        switch (tag) {
-            case makeTag('c', 'm', 'a', 'p'):
-            case makeTag('h', 'e', 'a', 'd'):
-            case makeTag('h', 'h', 'e', 'a'):
-            case makeTag('h', 'm', 't', 'x'):
-            case makeTag('m', 'a', 'x', 'p'):
-            case makeTag('O', 'S', '/', '2'):
-            case makeTag('n', 'a', 'm', 'e'):
-            case makeTag('p', 'o', 's', 't'):
-            case makeTag('G', 'D', 'E', 'F'):
-            case makeTag('G', 'P', 'O', 'S'):
-            case makeTag('G', 'S', 'U', 'B'):
-            case makeTag('B', 'A', 'S', 'E'):
-            case makeTag('J', 'S', 'T', 'F'):
-            case makeTag('k', 'e', 'r', 'n'):
-            case makeTag('m', 'o', 'r', 't'):
-            case makeTag('m', 'o', 'r', 'x'):
-            case makeTag('k', 'e', 'r', 'x'):
-            case makeTag('t', 'r', 'a', 'k'):
-            case makeTag('a', 'n', 'k', 'r'):
-            case makeTag('f', 'e', 'a', 't'):
-            case makeTag('l', 'c', 'a', 'r'):
-            case makeTag('o', 'p', 'b', 'd'):
-            case makeTag('p', 'r', 'o', 'p'):
-            case makeTag('f', 'v', 'a', 'r'):
-            case makeTag('a', 'v', 'a', 'r'):
-            case makeTag('S', 'T', 'A', 'T'):
-            case makeTag('H', 'V', 'A', 'R'):
-            case makeTag('V', 'V', 'A', 'R'):
-            case makeTag('M', 'V', 'A', 'R'):
-            case makeTag('g', 'v', 'a', 'r'):
-            case makeTag('v', 'h', 'e', 'a'):
-            case makeTag('v', 'm', 't', 'x'):
-            case makeTag('V', 'O', 'R', 'G'):
-            case makeTag('C', 'F', 'F', ' '):
-            case makeTag('C', 'F', 'F', '2'):
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    static size_t alignedSize(size_t size) { return (size + 3u) & ~size_t(3u); }
-
-    static bool hasTable(const std::vector<Table>& tables, uint32_t tag) {
-        return std::any_of(tables.begin(), tables.end(), [tag](const Table& table) { return table.tag == tag; });
-    }
-
-    static uint32_t readU32(const uint8_t* bytes) {
-        uint32_t word;
-        std::memcpy(&word, bytes, sizeof(word));
-        return CFSwapInt32BigToHost(word);
-    }
-
-    static uint32_t checksum(const uint8_t *bytes, size_t size) {
-        uint32_t value = 0;
-        size_t offset = 0;
-        const size_t wholeWords = size & ~size_t(3);
-        for (; offset < wholeWords; offset += 4) value += readU32(bytes + offset);
-        uint32_t tail = 0;
-        for (size_t byte = 0; offset + byte < size; ++byte) {
-            tail |= static_cast<uint32_t>(bytes[offset + byte]) << (24 - byte * 8);
-        }
-        return value + tail;
-    }
-
-    static void writeU16(std::vector<uint8_t>& bytes, size_t offset, uint16_t value) {
-        bytes[offset] = static_cast<uint8_t>(value >> 8);
-        bytes[offset + 1] = static_cast<uint8_t>(value);
-    }
-
-    static void writeU32(std::vector<uint8_t>& bytes, size_t offset, uint32_t value) {
-        bytes[offset] = static_cast<uint8_t>(value >> 24);
-        bytes[offset + 1] = static_cast<uint8_t>(value >> 16);
-        bytes[offset + 2] = static_cast<uint8_t>(value >> 8);
-        bytes[offset + 3] = static_cast<uint8_t>(value);
-    }
 };
 
 class PlatformFontRuntime final {
@@ -275,30 +102,37 @@ public:
         if (!font) return blob;
 
         NSString *key = fontDataCacheKey(request, resolved);
-        // A miss is published only after bytes, axes and fingerprint are ready.
+        // Publish only after the table face, axes and instance identity are ready.
         // Serialize this small font-data cache so concurrent first users share
-        // one export; clear/rollover cannot race with an in-flight publication.
+        // one native instance; clear/rollover cannot race with publication.
         std::lock_guard<std::mutex> loadLock(fontDataLoadMutex_);
         MarklineSharedFontData *entry = [fontDataCache_ objectForKey:key];
 #if defined(DEBUG) && DEBUG
         if (entry) fontDiagnostics_.dataHit(); else fontDiagnostics_.dataMiss();
 #endif
         if (!entry) {
-            const std::shared_ptr<const std::vector<uint8_t>> data = CoreTextFontFaceData::extract(font);
-            if (data && !data->empty()) {
+            // The face retains the native font; every requested table separately owns
+            // its CFData reference through the HarfBuzz blob destruction callback.
+            std::shared_ptr<const void> native(CFRetain(font), [](const void* value) { CFRelease(value); });
+            auto face = adapters::makeHarfBuzzFaceFromTables([native](uint32_t tag) -> std::shared_ptr<const FontData> {
+                CFDataRef table = CTFontCopyTable(static_cast<CTFontRef>(native.get()), tag, kCTFontTableOptionNoOptions);
+                if (!table) return {};
+                std::shared_ptr<const void> owner(table, [](const void* value) { CFRelease(value); });
+                return std::make_shared<const FontData>(std::move(owner), CFDataGetBytePtr(table), static_cast<size_t>(CFDataGetLength(table)));
+            }, CTFontGetUnitsPerEm(font), false);
+            if (face) {
                 entry = [[MarklineSharedFontData alloc] init];
-                entry->bytes = data;
+                entry->face = std::move(face);
 #if defined(DEBUG) && DEBUG
                 fontDiagnostics_.dataLoaded();
-                fontDiagnostics_.bytesLoaded(data->size());
 #endif
             }
         }
-        if (entry && entry->bytes && !entry->bytes->empty()) {
+        if (entry && entry->face) {
             blob.familyName = request.familyName.empty() ? "System" : request.familyName;
             blob.fontStyle = request.fontStyle;
             blob.unitsPerEm = static_cast<int>(CTFontGetUnitsPerEm(font));
-            blob.sharedData = entry->bytes;
+            blob.face = entry->face;
             blob.horizontalAdvances = entry->horizontalAdvances;
             blob.applyFontTracking = false; // Default UIKit text has no additional font tracking.
             if (entry->fingerprint.empty()) {
@@ -333,7 +167,11 @@ public:
             }
             blob.faceIndex = 0;
             if (blob.fingerprint.empty()) {
-                blob.fingerprint = HarfBuzzShapingRequest::computeFontBlobFingerprint(blob);
+                // Process-local identity is unique per retained native instance, even
+                // after cache eviction or catalog rollover. It is not a persisted digest.
+                static std::atomic<uint64_t> nextIdentity{1};
+                blob.fingerprint = "coretext-instance:" + std::to_string(nextIdentity.fetch_add(1, std::memory_order_relaxed))
+                    + ":generation:" + std::to_string(generation());
                 entry->horizontalAdvances = blob.horizontalAdvances;
                 entry->fingerprint = blob.fingerprint;
                 const size_t cost = blob.byteSize() + (blob.horizontalAdvances ? blob.horizontalAdvances->size() * sizeof(double) : 0)
@@ -361,8 +199,8 @@ public:
             if (result.covered) {
                 result.resolvedFamilyName = cached.UTF8String ? std::string(cached.UTF8String) : std::string();
             }
-            if (!result.covered) result.diagnostic = "CoreText cached cmap miss";
 #if defined(DEBUG) && DEBUG
+            if (!result.covered) result.diagnostic = "CoreText cached cmap miss";
             else result.diagnostic = "CoreText cached concrete font hit";
 #endif
             return result;
@@ -373,7 +211,9 @@ public:
 #endif
         CTFontRef font = createFont(request.font);
         if (!font) {
+#if defined(DEBUG) && DEBUG
             result.diagnostic = "CoreText font unavailable";
+#endif
             return result;
         }
         if (request.codePoint >= 0 && request.codePoint <= 0x10FFFF) {
@@ -401,8 +241,8 @@ public:
                 }
             }
         }
-        if (!result.covered) result.diagnostic = "CoreText cmap miss";
 #if defined(DEBUG) && DEBUG
+        if (!result.covered) result.diagnostic = "CoreText cmap miss";
         else result.diagnostic = "CoreText concrete font resolved";
 #endif
         NSString *resolvedName = result.resolvedFamilyName.empty() ? @"" : ValueBridge::string(result.resolvedFamilyName);
@@ -772,6 +612,31 @@ PlatformFontBlobProvider PlatformFontProvider::blobProvider() {
     return [](const PlatformFontBridgeRequest& request) {
         return PlatformFontRuntime::shared().loadBlob(request);
     };
+}
+
+bool PlatformFontProvider::prewarmFonts(const std::string& characters, const FontFallbackOptions& options) {
+    if (characters.empty()) return false;
+    const uint64_t generation = currentGeneration();
+    const auto resolved = FontFallbackResolverResult::resolvePlan(characters, options, coverageProvider());
+    if (resolved.missingGlyphCount != 0 || resolved.plan.runs.empty()) return false;
+    std::vector<FontFallbackCandidate> fonts{options.primaryFont};
+    for (const auto& run : resolved.plan.runs) {
+        const auto duplicate = std::find_if(fonts.begin(), fonts.end(), [&](const FontFallbackCandidate& font) {
+            return font.familyName == run.font.familyName && font.fontStyle == run.font.fontStyle && font.fontSize == run.font.fontSize;
+        });
+        if (duplicate == fonts.end()) fonts.push_back(run.font);
+    }
+    for (const auto& font : fonts) {
+        PlatformFontBridgeRequest request;
+        request.kind = PlatformFontBridgeKind::IOSCoreText;
+        request.familyName = font.familyName;
+        request.fontStyle = font.fontStyle;
+        request.fontSize = font.fontSize;
+        request.fontGeneration = generation;
+        const auto blob = PlatformFontRuntime::shared().loadBlob(request);
+        if (!blob.isValid() || blob.fingerprint.empty()) return false;
+    }
+    return generation == currentGeneration();
 }
 
 CoreTextFontDataCacheStats PlatformFontProvider::cacheStats() {
