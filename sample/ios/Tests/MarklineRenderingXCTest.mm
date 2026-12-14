@@ -13324,6 +13324,55 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     window.hidden = YES;
 }
 
+- (void)testOuterScrollingDoesNotRedrawOffscreenOrUnchangedBlockLayers {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    MarklineParam *param = instanceStyleParam(nil, @"```cpp\nint first = 123456789; // long code that scrolls horizontally\nint second = first + 42;\n```\n");
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 240, 400)];
+    window.rootViewController = [UIViewController new]; window.hidden = NO;
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 200, 150)];
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [window.rootViewController.view addSubview:scroll];
+    MarklineView *view = [[MarklineView alloc] initWithDocument:document];
+    view.frame = CGRectMake(0, 300, 200, document.height);
+    scroll.contentSize = CGSizeMake(200, 600 + document.height); [scroll addSubview:view];
+    [view layoutIfNeeded];
+    BlockContainerView *host = view.blockContainers.allValues.firstObject;
+    [host layoutIfNeeded]; [host updateVisiblePaintRect];
+    [host.contentView.layer display]; [host.pinnedContentView.layer display];
+    __block NSUInteger blockPaints = 0;
+    md::diagnostics::setSamplePaintObserver(view, ^(bool mainHost, double milliseconds) { if (!mainHost) ++blockPaints; });
+    @try {
+        scroll.contentOffset = CGPointMake(0, 10);
+        XCTAssertFalse(host.contentView.layer.needsDisplay); XCTAssertFalse(host.pinnedContentView.layer.needsDisplay);
+        [host.contentView.layer displayIfNeeded]; [host.pinnedContentView.layer displayIfNeeded];
+        XCTAssertEqual(blockPaints, 0u, @"Scrolling past an offscreen block must not schedule native paint");
+        scroll.contentOffset = CGPointMake(0, 300);
+        XCTAssertTrue(host.contentView.layer.needsDisplay); XCTAssertTrue(host.pinnedContentView.layer.needsDisplay);
+        [host.contentView.layer displayIfNeeded]; [host.pinnedContentView.layer displayIfNeeded];
+        XCTAssertEqual(blockPaints, 2u, @"Body and pinned gutter must paint when revealed");
+        [host updateVisiblePaintRect];
+        [host.contentView.layer displayIfNeeded]; [host.pinnedContentView.layer displayIfNeeded];
+        XCTAssertEqual(blockPaints, 2u, @"The same visible rectangle must reuse existing layer pixels");
+        host.scrollView.contentOffset = CGPointMake(100, 0);
+        XCTAssertTrue(host.contentView.layer.needsDisplay); XCTAssertFalse(host.pinnedContentView.layer.needsDisplay);
+        [host.contentView.layer displayIfNeeded];
+        XCTAssertEqual(blockPaints, 3u, @"Horizontal scrolling redraws new body content without repainting the fixed gutter");
+        UIImage *image = codeHostImage(host);
+        XCTAssertGreaterThan(codeHostColumn(image, host.pinnedLeadingWidth, 0, host.bounds.size.height).length, 0u);
+        const NSUInteger beforeHiding = blockPaints;
+        scroll.contentOffset = CGPointZero;
+        XCTAssertNil(host.contentView.layer.contents);
+        XCTAssertNil(host.pinnedContentView.layer.contents);
+        [host.contentView.layer displayIfNeeded]; [host.pinnedContentView.layer displayIfNeeded];
+        XCTAssertEqual(blockPaints, beforeHiding, @"Offscreen pixels are released without an empty paint pass");
+        scroll.contentOffset = CGPointMake(0, 300);
+        [host.contentView.layer displayIfNeeded]; [host.pinnedContentView.layer displayIfNeeded];
+        XCTAssertEqual(blockPaints, beforeHiding + 2, @"Released body and gutter repaint when scrolling back");
+    } @finally { md::diagnostics::setSamplePaintObserver(view, nil); window.hidden = YES; }
+#endif
+}
+
 - (void)testCompleteCopyPreservesBodyTabsUnicodeAndNewlineWithoutFencesOrNumbers {
     NSString *body = @"let\tname = \"中文\";\n\nreturn name;\n";
     MarklineStyle *style = [[MarklineStyle alloc] init];

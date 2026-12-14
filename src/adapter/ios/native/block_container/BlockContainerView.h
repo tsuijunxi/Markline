@@ -31,6 +31,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, readonly) UIView *pinnedContentView;
 @property (nonatomic, strong, readonly) UIButton *codeCopyButton;
 
+/// Refreshes only native renderers whose visible content region changed.
+- (void)updateVisiblePaintRect;
+
 - (void)configureWithContentSize:(CGSize)contentSize
                     viewportSize:(CGSize)viewportSize
        allowsHorizontalScrolling:(BOOL)allowsHorizontalScrolling

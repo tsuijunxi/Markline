@@ -7,6 +7,7 @@
 //
 
 #import "BlockContainerView.h"
+#import "BlockContainerRenderView.h"
 
 @interface MarklineAxisScrollView : UIScrollView
 @property (nonatomic) BOOL allowsHorizontalScrolling;
@@ -224,8 +225,15 @@
     if ([self.delegate respondsToSelector:@selector(blockContainerViewDidRequestCodeCopy:)]) [self.delegate blockContainerViewDidRequestCodeCopy:self];
 }
 
+- (void)updateVisiblePaintRect {
+    for (UIView *view in self.pinnedContentView ? @[self.contentView, self.pinnedContentView] : @[self.contentView]) {
+        if ([view isKindOfClass:BlockContainerRenderView.class]) [(BlockContainerRenderView *)view updateVisiblePaintRect];
+        else [view setNeedsDisplay];
+    }
+}
+
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
-    [self.contentView setNeedsDisplay];
+    [self updateVisiblePaintRect];
     if ([self.delegate respondsToSelector:@selector(blockContainerViewDidScroll:)]) {
         [self.delegate blockContainerViewDidScroll:self];
     }

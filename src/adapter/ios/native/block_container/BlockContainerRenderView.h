@@ -19,6 +19,9 @@
 @property (nonatomic) CGFloat headerInset;
 @property (nonatomic, strong) UIColor *foregroundColor;
 
+/// Requests painting only when the scroll-clipped local viewport changes.
+- (void)updateVisiblePaintRect;
+
 - (void)setRenderPlan:(std::shared_ptr<const md::RenderPlan>)renderPlan;
 
 @end

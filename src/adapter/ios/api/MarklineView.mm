@@ -687,8 +687,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     }];
     if (!CGRectIsEmpty(visible)) [self setNeedsDisplayInRect:visible];
     for (BlockContainerView *host in _blockContainers.allValues) {
-        [host.contentView setNeedsDisplay];
-        [host.pinnedContentView setNeedsDisplay];
+        [host updateVisiblePaintRect];
     }
 }
 

@@ -14,6 +14,8 @@
 @interface BlockContainerRenderView () {
     std::shared_ptr<const md::RenderPlan> _renderPlan;
     std::shared_ptr<md::Graphics2D_iOS> _graphics;
+    CGRect _lastVisiblePaintRect;
+    BOOL _hasVisiblePaintRect;
 }
 @end
 
@@ -22,6 +24,7 @@
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
+    self.contentMode = UIViewContentModeRedraw;
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
     _graphics = std::make_shared<md::Graphics2D_iOS>();
@@ -46,6 +49,17 @@
     } else {
         [self setNeedsDisplay];
     }
+}
+
+- (void)updateVisiblePaintRect {
+    const CGRect visible = self.hidden ? CGRectZero : md::Graphics2D_iOS::paintViewportRect(self);
+    if (_hasVisiblePaintRect && CGRectEqualToRect(visible, _lastVisiblePaintRect)) return;
+    _hasVisiblePaintRect = YES;
+    _lastVisiblePaintRect = visible;
+    // Scroll clipping can change without any change to the plan. Keep newly
+    // exposed pixels current, but do not dirty offscreen or unchanged layers.
+    if (!CGRectIsEmpty(visible) && !CGRectIsNull(visible)) [self setNeedsDisplayInRect:visible];
+    else self.layer.contents = nil; // Drop offscreen pixels without scheduling an empty draw.
 }
 
 - (void)drawRect:(CGRect)rect {
