@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D01400010000000000000003 /* markline_large_message_profile.md in Resources */ = {isa = PBXBuildFile; fileRef = D01400010000000000000004 /* markline_large_message_profile.md */; };
+		D01400010000000000000001 /* MLLargeMessageProfileViewController.mm in Sources */ = {isa = PBXBuildFile; fileRef = D01400010000000000000002 /* MLLargeMessageProfileViewController.mm */; };
 		B33300129E6AA0000552149 /* benchmark fixtures in Resources */ = {isa = PBXBuildFile; fileRef = B33300029E6AA0000552149; };
 		C01208010000000000000001 /* MLTextBenchmarkViewController.mm in Sources */ = {isa = PBXBuildFile; fileRef = C01208010000000000000002 /* MLTextBenchmarkViewController.mm */; };
 		6003F58E195388D20070C39A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6003F58D195388D20070C39A /* Foundation.framework */; };
@@ -56,6 +58,9 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		D01400010000000000000005 /* MLLargeMessageProfileViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLLargeMessageProfileViewController.h; sourceTree = "<group>"; };
+		D01400010000000000000004 /* markline_large_message_profile.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = ../../resource/markline_large_message_profile.md; sourceTree = "<group>"; };
+		D01400010000000000000002 /* MLLargeMessageProfileViewController.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLLargeMessageProfileViewController.mm; sourceTree = "<group>"; };
 		B33300029E6AA0000552149 = {isa = PBXFileReference; lastKnownFileType = text.json; name = markline_text_benchmark_fixtures.json; path = ../../resource/markline_text_benchmark_fixtures.json; sourceTree = "<group>"; };
 		C01208010000000000000002 /* MLTextBenchmarkViewController.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLTextBenchmarkViewController.mm; sourceTree = "<group>"; };
 		C01208010000000000000003 /* MLTextBenchmarkViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLTextBenchmarkViewController.h; sourceTree = "<group>"; };
@@ -198,7 +203,10 @@
 				6003F5A5195388D20070C39A /* MLViewController.h */,
 				6003F5A6195388D20070C39A /* MLViewController.mm */,
 				C01208010000000000000002 /* MLTextBenchmarkViewController.mm */,
+				D01400010000000000000004 /* markline_large_message_profile.md */,
+				D01400010000000000000002 /* MLLargeMessageProfileViewController.mm */,
 				C01208010000000000000003 /* MLTextBenchmarkViewController.h */,
+				D01400010000000000000005 /* MLLargeMessageProfileViewController.h */,
 				91E65F7D29C6089700F3B92B /* MLTableViewCell.h */,
 				91E65F7E29C6089700F3B92B /* MLTableViewCell.mm */,
 				91E65F8029C609A300F3B92B /* MLDetailViewController.h */,
@@ -363,6 +371,7 @@
 				A22200129E6AA0000552149 /* markline_production_gallery.plist in Resources */,
 				B33300129E6AA0000552149,
 				A33300129E6AA0000552149 /* markline_streaming.md in Resources */,
+				D01400010000000000000003 /* markline_large_message_profile.md in Resources */,
 				A22200139E6AA0000552149 /* markline_code_blocks.plist in Resources */,
 				91A9E19F29E69B7900552149 /* markline_basic_grammar.plist in Resources */,
 				91A9E1A029E69B7900552149 /* markline_extended_grammar.plist in Resources */,
@@ -465,6 +474,7 @@
 				C01102010000000000000001 /* MLSceneDelegate.m in Sources */,
 				6003F5A7195388D20070C39A /* MLViewController.mm in Sources */,
 				C01208010000000000000001 /* MLTextBenchmarkViewController.mm in Sources */,
+				D01400010000000000000001 /* MLLargeMessageProfileViewController.mm in Sources */,
 				6003F59A195388D20070C39A /* main.m in Sources */,
 				A6AB017BE386E113A3B68AF8 /* MLChatViewController.m in Sources */,
 			);
@@ -586,6 +596,8 @@
 			baseConfigurationReference = 27B8FDF98D9901B353FAD2BA /* Pods-Markline_Example.debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "MARKLINE_ENABLE_STREAM_PROFILING=1");
+				HEADER_SEARCH_PATHS = ("$(inherited)", "$(PODS_CONFIGURATION_BUILD_DIR)/Markline/Markline.framework/PrivateHeaders");
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
@@ -604,6 +616,8 @@
 			baseConfigurationReference = 6207122D79B12CCA28E9F84B /* Pods-Markline_Example.release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "MARKLINE_ENABLE_STREAM_PROFILING=1");
+				HEADER_SEARCH_PATHS = ("$(inherited)", "$(PODS_CONFIGURATION_BUILD_DIR)/Markline/Markline.framework/PrivateHeaders");
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;

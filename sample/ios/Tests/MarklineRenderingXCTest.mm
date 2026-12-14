@@ -16476,3 +16476,177 @@ static NSString *MLSearchDemoTestSource(void) {
 }
 
 @end
+
+// The opt-in probe counts work at its execution site, independently of delivery.
+#import "MLLargeMessageProfileViewController.h"
+@interface MLLargeMessageProfileViewController (LayoutProbeTest)
+- (void)startRun;
+- (void)sendNext;
+- (void)releaseRun;
+@end
+@interface MarklineLargeMessageProfileXCTest : XCTestCase
+@end
+@implementation MarklineLargeMessageProfileXCTest
+- (void)testScopedWorkCaptureCountsActualBuildAndRestoresOuterScope {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    MarklineParam *param = [MarklineParam new];
+    param.content = @"# Heading\n\nHello **world** 😀.\n";
+    param.maxWidth = 320;
+    md::diagnostics::StreamWorkMetrics outer, inner;
+    {
+        md::diagnostics::StreamWorkCapture capture(&outer);
+        XCTAssertNotNil([MarklineEngine buildDocumentWithParam:param]);
+        {
+            md::diagnostics::StreamWorkCapture nested(&inner);
+            XCTAssertNotNil([MarklineEngine buildDocumentWithParam:param]);
+        }
+        XCTAssertNotNil([MarklineEngine buildDocumentWithParam:param]);
+    }
+    for (int stage = 0; stage < 3; ++stage) {
+        XCTAssertEqual(outer.stages[stage].count, uint64_t(2));
+        XCTAssertEqual(inner.stages[stage].count, uint64_t(1));
+        XCTAssertGreaterThan(outer.stages[stage].nanoseconds, uint64_t(0));
+    }
+    XCTAssertNotNil([MarklineEngine buildDocumentWithParam:param]);
+    XCTAssertEqual(outer.stages[0].count, uint64_t(2));
+#endif
+}
+- (void)testCoalescedCallbacksAreSeparateFromExecutedBuilds {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    MarklineParam *param = [MarklineParam new]; param.maxWidth = 320;
+    MarklineStream *stream = [[MarklineStream alloc] initWithParam:param];
+    NSMutableDictionary<NSString *, NSNumber *> *totals = [NSMutableDictionary dictionary];
+    [stream ml_setBuildObserver:^(uint64_t revision, NSDictionary<NSString *,NSNumber *> *work) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (NSString *key in work) totals[key] = @([totals[key] doubleValue] + work[key].doubleValue);
+        });
+    }];
+    XCTestExpectation *callbacks = [self expectationWithDescription:@"Every submission completes, including stale ones"];
+    callbacks.expectedFulfillmentCount = 51;
+    __block MarklineDocument *finalDocument = nil;
+    NSMutableString *source = [NSMutableString string];
+    for (NSUInteger i = 0; i < 50; ++i) {
+        NSString *chunk = [NSString stringWithFormat:@"Paragraph %lu with **bold** and emoji 😀.\n\n", (unsigned long)i];
+        [source appendString:chunk];
+        [stream appendChunk:chunk completion:^(MarklineStreamUpdate *update) {
+            XCTAssertTrue(NSThread.isMainThread);
+            [callbacks fulfill];
+        }];
+    }
+    [stream finishWithCompletion:^(MarklineStreamUpdate *update) {
+        XCTAssertTrue(update.isPublished);
+        finalDocument = update.document;
+        [callbacks fulfill];
+    }];
+    [self waitForExpectations:@[callbacks] timeout:30];
+    XCTAssertGreaterThan([totals[@"buildCount"] integerValue], 0);
+    XCTAssertLessThan([totals[@"buildCount"] integerValue], 51);
+    XCTAssertGreaterThan([totals[@"parseCount"] integerValue], 0);
+    XCTAssertGreaterThan([totals[@"layoutCount"] integerValue], 0);
+    XCTAssertGreaterThan([totals[@"publishCount"] integerValue], 0);
+    XCTAssertLessThanOrEqual([totals[@"layoutCount"] integerValue], [totals[@"buildCount"] integerValue]);
+    param.content = source;
+    XCTAssertEqualObjects(finalDocument.rawContent, [MarklineEngine buildDocumentWithParam:param].rawContent);
+#endif
+}
+- (void)testDedicatedInputKeepsCodeAndRemovesImageAndFormulaSyntax {
+    NSURL *url = [NSBundle.mainBundle URLForResource:@"markline_large_message_profile" withExtension:@"md"];
+    NSString *source = [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:nil];
+    XCTAssertGreaterThan(source.length, 10000u);
+    XCTAssertFalse([source containsString:@"!["]);
+    XCTAssertFalse([source containsString:@"$$"]);
+    XCTAssertFalse([source containsString:@"<img"]);
+    XCTAssertTrue([source containsString:@"```cpp"]);
+    XCTAssertTrue([source containsString:@"| Feature | Engine Layer | Sample Expectation |"]);
+    MLViewController *menu = [MLViewController new];
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:menu];
+    [menu loadViewIfNeeded];
+    [menu tableView:menu.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:7 inSection:0]];
+    XCTAssertEqualObjects(NSStringFromClass(navigation.topViewController.class), @"MLLargeMessageProfileViewController");
+}
+- (void)testPaintObserverIncludesDescendantsAndExcludesUnrelatedHosts {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
+    UIView *child = [[UIView alloc] initWithFrame:host.bounds]; [host addSubview:child];
+    UIView *unrelated = [[UIView alloc] initWithFrame:host.bounds];
+    __block NSUInteger mainCount = 0, childCount = 0;
+    md::diagnostics::setSamplePaintObserver(host, ^(bool mainHost, double milliseconds) {
+        if (mainHost) ++mainCount; else ++childCount;
+        XCTAssertGreaterThanOrEqual(milliseconds, 0.0);
+    });
+    UIGraphicsBeginImageContextWithOptions(host.bounds.size, NO, 1);
+    md::Graphics2D_iOS graphics;
+    graphics.setContext(UIGraphicsGetCurrentContext());
+    graphics.setColor(std::make_shared<md::Color_iOS>(UIColor.blackColor.CGColor));
+    auto plan = std::make_shared<md::RenderPlan>(); plan->usesRenderTree = true;
+    for (UIView *view in @[host, child, unrelated]) {
+        graphics.parentView = view;
+        XCTAssertTrue(graphics.paint(plan).publishable);
+    }
+    md::diagnostics::setSamplePaintObserver(host, nil);
+    graphics.parentView = host; graphics.paint(plan);
+    UIGraphicsEndImageContext();
+    XCTAssertEqual(mainCount, 1u); XCTAssertEqual(childCount, 1u);
+#endif
+}
+- (void)testManualStreamResolvesViewportBeforeConstructingSession {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    MLLargeMessageProfileViewController *controller = [MLLargeMessageProfileViewController new];
+    [controller loadViewIfNeeded];
+    controller.view.frame = CGRectMake(0, 0, 320, 640);
+    [controller setValue:@"# Heading\n\nA paragraph with **bold text**, emoji 😀 and ordinary wrapping content.\n" forKey:@"source"];
+    XCTAssertNil([controller valueForKey:@"stream"]);
+    [controller startRun];
+    XCTAssertEqualWithAccuracy([[controller valueForKey:@"buildWidth"] doubleValue], 288, 0.1);
+    NSTimer *timer = [controller valueForKey:@"inputTimer"]; [timer invalidate];
+    NSArray *chunks = [controller valueForKey:@"chunks"];
+    for (NSUInteger i = 0; i <= chunks.count; ++i) [controller sendNext];
+    NSPredicate *done = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        return [[object valueForKey:@"finalCallbackTime"] doubleValue] > 0;
+    }];
+    [self waitForExpectations:@[[self expectationForPredicate:done evaluatedWithObject:controller handler:nil]] timeout:15];
+    UIView *body = [controller valueForKey:@"body"];
+    XCTAssertNotNil(body);
+    XCTAssertEqualWithAccuracy(body.bounds.size.width, 288, 0.1);
+    XCTAssertGreaterThan(body.bounds.size.height, 0);
+    MarklineParam *param = [body valueForKey:@"param"];
+    XCTAssertEqualWithAccuracy(param.maxWidth, 288, 0.1);
+    [controller releaseRun];
+#endif
+}
+- (void)testSlowPlaybackKeepsOriginalInputCadenceAndWaitsForReveal {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    MLLargeMessageProfileViewController *controller = [MLLargeMessageProfileViewController new];
+    [controller loadViewIfNeeded]; controller.view.frame = CGRectMake(0, 0, 320, 640);
+    [controller setValue:@"A paragraph with enough **formatted text** to remain hidden while playback advances.\n" forKey:@"source"];
+    [controller startRun];
+    NSTimer *timer = [controller valueForKey:@"inputTimer"];
+    XCTAssertEqualWithAccuracy(timer.timeInterval, 0.03, 0.0001);
+    [timer invalidate];
+    NSArray *chunks = [controller valueForKey:@"chunks"];
+    for (NSUInteger i = 0; i <= chunks.count; ++i) [controller sendNext];
+    NSPredicate *received = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        return [[object valueForKey:@"finalCallbackTime"] doubleValue] > 0;
+    }];
+    [self waitForExpectations:@[[self expectationForPredicate:received evaluatedWithObject:controller handler:nil]] timeout:15];
+    MarklinePlaybackView *playback = [controller valueForKey:@"playback"];
+    XCTAssertTrue(playback.playbackEnabled);
+    XCTAssertGreaterThan(playback.playbackRate, 0.0);
+    XCTAssertEqualWithAccuracy(playback.playbackRate * 30, [[controller valueForKey:@"playbackTotalUnits"] doubleValue], 0.001);
+    XCTAssertTrue([[controller valueForKey:@"running"] boolValue]);
+    XCTAssertEqual([[controller valueForKey:@"playbackCompleteTime"] doubleValue], 0.0);
+    [controller releaseRun];
+#endif
+}
+- (void)testStartButtonDoesNotDependOnDetailedProfiling {
+    MLLargeMessageProfileViewController *controller = [MLLargeMessageProfileViewController new];
+    [controller loadViewIfNeeded]; controller.view.frame = CGRectMake(0, 0, 320, 640);
+    XCTAssertTrue(controller.navigationItem.rightBarButtonItems.firstObject.enabled);
+    [controller setValue:@"An ordinary paragraph.\n" forKey:@"source"];
+    [controller startRun];
+    XCTAssertNotNil([controller valueForKey:@"stream"]);
+    XCTAssertTrue([[controller valueForKey:@"running"] boolValue]);
+    XCTAssertNotNil([controller valueForKey:@"inputTimer"]);
+    [controller releaseRun];
+}
+@end

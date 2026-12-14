@@ -17,6 +17,36 @@
 
 
 namespace md {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+namespace diagnostics {
+namespace {
+__weak UIView* samplePaintHost;
+void (^samplePaintObserver)(bool, double);
+}
+void setSamplePaintObserver(UIView* host, void (^observer)(bool, double)) {
+    NSCAssert(NSThread.isMainThread, @"Paint observation is main-thread only");
+    if (!observer && samplePaintHost != host) return;
+    samplePaintHost = observer ? host : nil;
+    samplePaintObserver = [observer copy];
+}
+class SamplePaintScope final {
+public:
+    explicit SamplePaintScope(UIView* view) {
+        if (!NSThread.isMainThread || !samplePaintHost || !view || ![view isDescendantOfView:samplePaintHost]) return;
+        observer_ = samplePaintObserver; mainHost_ = view == samplePaintHost;
+        if (observer_) start_ = std::chrono::steady_clock::now();
+    }
+    ~SamplePaintScope() {
+        if (observer_) observer_(mainHost_, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count());
+    }
+private:
+    void (^observer_)(bool, double) = nil;
+    bool mainHost_ = false;
+    std::chrono::steady_clock::time_point start_;
+};
+}
+#endif
+
 
 CGRect Graphics2D_iOS::visibleRect(UIView* view) {
     CGRect visible = view.bounds;
@@ -58,6 +88,9 @@ RenderPlanPaintResult Graphics2D_iOS::paint(const std::shared_ptr<const RenderPl
         return rejected;
     }
 
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    const diagnostics::SamplePaintScope samplePaint(parentView);
+#endif
     RetainedGlyphPaintOptions options;
     options.currentFontGeneration = plan->retainedGlyphSummary().fontGeneration;
     const GenerationObserverNotification receipt = PlatformFontProvider::lastGenerationNotification();

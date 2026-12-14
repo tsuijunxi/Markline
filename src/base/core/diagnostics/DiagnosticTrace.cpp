@@ -8,6 +8,21 @@
 
 #include "DiagnosticTrace.h"
 
+#if MARKLINE_STREAM_PROFILING_ENABLED
+namespace md { namespace diagnostics {
+namespace { thread_local StreamWorkMetrics* activeStreamWork = nullptr; }
+StreamWorkCapture::StreamWorkCapture(StreamWorkMetrics* metrics) : previous_(activeStreamWork) { activeStreamWork = metrics; }
+StreamWorkCapture::~StreamWorkCapture() { activeStreamWork = previous_; }
+StreamWorkScope::StreamWorkScope(StreamWorkStage stage)
+    : sample_(activeStreamWork ? &activeStreamWork->stages[static_cast<unsigned>(stage)] : nullptr) {
+    if (sample_) { ++sample_->count; start_ = std::chrono::steady_clock::now(); }
+}
+StreamWorkScope::~StreamWorkScope() {
+    if (sample_) sample_->nanoseconds += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start_).count());
+}
+} }
+#endif
+
 #if defined(DEBUG) && DEBUG
 #include "StreamDocumentBuildContext.h"
 #include <cstdio>

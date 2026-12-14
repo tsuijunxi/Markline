@@ -12,6 +12,13 @@
 #include <cstdint>
 #include <string>
 
+#if (defined(DEBUG) && DEBUG) || (defined(MARKLINE_ENABLE_STREAM_PROFILING) && MARKLINE_ENABLE_STREAM_PROFILING)
+#define MARKLINE_STREAM_PROFILING_ENABLED 1
+#include <chrono>
+#else
+#define MARKLINE_STREAM_PROFILING_ENABLED 0
+#endif
+
 #if defined(DEBUG) && DEBUG
 #include "DiagnosticTimer.h"
 #endif
@@ -39,6 +46,33 @@ inline void streamPublication(uint64_t, const char*) {}
 inline void astReuseRejected(const std::string&) {}
 inline void renderPlanRejected(const std::string&) {}
 #endif
+// Per-worker capture, enabled only by the private sample observer. Counts actual
+// executions, including work whose update becomes stale before main-thread delivery.
+#if MARKLINE_STREAM_PROFILING_ENABLED
+enum class StreamWorkStage { Parse, Layout, Publish };
+struct StreamWorkSample { uint64_t count = 0; uint64_t nanoseconds = 0; };
+struct StreamWorkMetrics { StreamWorkSample stages[3]; };
+class StreamWorkCapture final {
+public:
+    explicit StreamWorkCapture(StreamWorkMetrics* metrics);
+    ~StreamWorkCapture();
+    StreamWorkCapture(const StreamWorkCapture&) = delete;
+    StreamWorkCapture& operator=(const StreamWorkCapture&) = delete;
+private:
+    StreamWorkMetrics* previous_;
+};
+class StreamWorkScope final {
+public:
+    explicit StreamWorkScope(StreamWorkStage stage);
+    ~StreamWorkScope();
+    StreamWorkScope(const StreamWorkScope&) = delete;
+    StreamWorkScope& operator=(const StreamWorkScope&) = delete;
+private:
+    StreamWorkSample* sample_;
+    std::chrono::steady_clock::time_point start_;
+};
+#endif
+
 // All code-block trace timing and counting lives outside the node builder.
 class CodeBlockTrace final {
 public:

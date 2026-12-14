@@ -12,6 +12,7 @@
 #import "MLChatViewController.h"
 #import "MLBusinessCardViewController.h"
 #import "MLTextBenchmarkViewController.h"
+#import "MLLargeMessageProfileViewController.h"
 #import <Markline/Markline.h>
 #include <string>
 
@@ -24,6 +25,12 @@
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    static BOOL streamProfileStarted = NO;
+    if (!streamProfileStarted && [NSProcessInfo.processInfo.arguments containsObject:@"--markline-large-message-profile"]) {
+        streamProfileStarted = YES;
+        [self.navigationController pushViewController:[MLLargeMessageProfileViewController new] animated:NO];
+        return;
+    }
     static BOOL cardStarted = NO;
     if (!cardStarted && [NSProcessInfo.processInfo.arguments containsObject:@"--markline-business-card"]) {
         cardStarted = YES;
@@ -43,7 +50,7 @@
     [super viewDidLoad];
     self.title = @"Markline Demo (Objective-C)";
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"UITableViewCell"];
-    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试", @"文字性能对比（三个口径）", @"业务组合卡片"].mutableCopy;
+    self.dataSource = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试", @"文字性能对比（三个口径）", @"业务组合卡片", @"大消息流式统计"].mutableCopy;
     
 }
 
@@ -108,6 +115,10 @@
         }
         case 6: {
             [self.navigationController pushViewController:[MLBusinessCardViewController new] animated:YES];
+            break;
+        }
+        case 7: {
+            [self.navigationController pushViewController:[MLLargeMessageProfileViewController new] animated:YES];
             break;
         }
         default:

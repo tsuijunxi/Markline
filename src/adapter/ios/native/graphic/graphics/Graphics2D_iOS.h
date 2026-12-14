@@ -14,6 +14,7 @@
 #import <UIKit/UIKit.h>
 
 #include "Graphics2D.h"
+#include "DiagnosticTrace.h"
 #include "Font.h"
 #include "Color.h"
 #include "View.h"
@@ -24,6 +25,14 @@
 
 
 namespace md {
+
+#if MARKLINE_STREAM_PROFILING_ENABLED
+namespace diagnostics {
+// Main-thread sample-only observation, restricted to this host's descendant views.
+// Configure/clear on main; the host is weak and the callback must not retain it.
+void setSamplePaintObserver(UIView* host, void (^observer)(bool mainHost, double milliseconds));
+}
+#endif
 
 struct RetainedGlyphPaintOptions {
     uint64_t currentFontGeneration = 0;

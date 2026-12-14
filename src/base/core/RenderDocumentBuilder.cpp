@@ -163,6 +163,9 @@ void RenderDocumentBuilder::parse(const std::string& str) {
 }
 
 void RenderDocumentBuilder::parseInternal(const std::string& str) {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    const diagnostics::StreamWorkScope work(diagnostics::StreamWorkStage::Parse);
+#endif
     presentationSourceEnd_ = std::string::npos;
     reusedBlockRenderObjectCount_ = 0;
     buildProfile_ = BuildProfile();
@@ -237,6 +240,9 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
 }
 
 std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared_ptr<const RenderTree>& tree) {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    const diagnostics::StreamWorkScope work(diagnostics::StreamWorkStage::Publish);
+#endif
     if (!tree || !tree->layoutRoot()) return parsedDocumentReady() ? rejectBuild("publish", "render-tree-missing") : nullptr;
 
     std::shared_ptr<RenderDocument> document = std::make_shared<RenderDocument>();
@@ -307,6 +313,9 @@ MeasureContext RenderDocumentBuilder::layoutEnvironment(int reusableSourcePrefix
 }
 
 std::shared_ptr<const RenderTree> RenderDocumentBuilder::layout(std::unique_ptr<RenderNode> root, const MeasureContext& measureContext) {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    const diagnostics::StreamWorkScope work(diagnostics::StreamWorkStage::Layout);
+#endif
     if (!root) return {};
     LayoutContext layoutContext = measureContext;
     const DiagnosticTimer measureTimer;

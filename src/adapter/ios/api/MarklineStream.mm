@@ -88,12 +88,21 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
 @property (nonatomic, copy, nullable) MarklineStreamCompletion pendingCompletion;
 @property std::shared_ptr<md::StreamRenderSession> session;
 @property std::shared_ptr<md::StreamDocumentBuildContext> buildContext;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+@property (atomic, copy) void (^ml_buildObserver)(uint64_t, NSDictionary<NSString *, NSNumber *> *);
+#endif
 - (uint64_t)scheduleRequest:(const md::StreamRenderRequest&)request completion:(nullable MarklineStreamCompletion)completion;
 - (void)drainPendingRequests;
 - (void)deliverStaleRevision:(uint64_t)revision completion:(nullable MarklineStreamCompletion)completion;
 @end
 
 @implementation MarklineStream
+#if MARKLINE_STREAM_PROFILING_ENABLED
+- (void)ml_setBuildObserver:(void (^)(uint64_t, NSDictionary<NSString *, NSNumber *> *))observer {
+    NSAssert(self.revision == 0, @"Configure the sample observer before starting the stream");
+    self.ml_buildObserver = observer;
+}
+#endif
 
 - (instancetype)initWithParam:(MarklineParam *)param {
     return [self initWithParam:param renderObjectReuseEnabled:YES];
@@ -187,8 +196,17 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
             if (!request.finalUpdate()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(_session->recommendedCoalescingDelayMilliseconds()));
             }
+#if MARKLINE_STREAM_PROFILING_ENABLED
+            const auto observer = self.ml_buildObserver;
+            md::diagnostics::StreamWorkMetrics work;
+            const md::diagnostics::StreamWorkCapture capture(observer ? &work : nullptr);
+            NSUInteger executedBuilds = 0;
+#endif
             md::StreamPreparedDocument prepared;
-            md::StreamRenderResult result = _session->render(request, [&prepared, self](const std::string& content, uint64_t currentRevision) {
+            md::StreamRenderResult result = _session->render(request, [&](const std::string& content, uint64_t currentRevision) {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+                ++executedBuilds;
+#endif
                 prepared = self.buildContext->prepare(content, currentRevision, *self.session);
                 return prepared.document;
             });
@@ -196,6 +214,14 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
                 _buildContext->commit(prepared);
                 _session->recordBuildDuration(result.revision(), prepared.profile.totalNanoseconds);
             }
+#if MARKLINE_STREAM_PROFILING_ENABLED
+            if (observer) observer(result.revision(), @{
+                @"buildCount":@(executedBuilds), @"corePublishedCount":@(result.published()),
+                @"parseCount":@(work.stages[0].count), @"parseMs":@(work.stages[0].nanoseconds / 1e6),
+                @"layoutCount":@(work.stages[1].count), @"layoutMs":@(work.stages[1].nanoseconds / 1e6),
+                @"publishCount":@(work.stages[2].count), @"publishMs":@(work.stages[2].nanoseconds / 1e6),
+                @"buildMs":@(prepared.profile.totalNanoseconds / 1e6)});
+#endif
             MarklineStreamUpdate *update = [[MarklineStreamUpdate alloc] init];
             update.revision = result.revision();
             update.status = StreamValueBridge::status(result.status());
