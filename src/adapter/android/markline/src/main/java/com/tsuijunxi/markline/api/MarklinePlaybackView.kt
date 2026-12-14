@@ -95,10 +95,14 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     var buildDemandHandler: ((Boolean) -> Unit)? = null
         set(value) { requireMainThread(); field = value; lastBuildDemand = null; updateBuildDemand() }
     private fun updateBuildDemand() {
-        val handler = buildDemandHandler ?: return
+        if (buildDemandHandler == null) return
         val visible = Rect()
         val active = !playbackPaused && isAttachedToWindow && isShown && windowVisibility == VISIBLE && (height == 0 || getGlobalVisibleRect(visible))
         val needed = !playbackEnabled || (active && pending == null && max(0.0, frame.total - frame.progress) <= playbackRate * 0.5)
+        reportBuildDemand(needed)
+    }
+    private fun reportBuildDemand(needed: Boolean) {
+        val handler = buildDemandHandler ?: return
         if (lastBuildDemand == needed) return
         lastBuildDemand = needed
         handler(needed)
@@ -281,7 +285,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); viewTreeObserver.addOnScrollChangedListener(scrollListener); updateClock() }
 
-    override fun onDetachedFromWindow() { stopClock(); if (viewTreeObserver.isAlive) viewTreeObserver.removeOnScrollChangedListener(scrollListener); super.onDetachedFromWindow(); updateBuildDemand() }
+    override fun onDetachedFromWindow() { stopClock(); if (viewTreeObserver.isAlive) viewTreeObserver.removeOnScrollChangedListener(scrollListener); super.onDetachedFromWindow(); reportBuildDemand(!playbackEnabled) }
 
     override fun onWindowVisibilityChanged(visibility: Int) { super.onWindowVisibilityChanged(visibility); if (ready) updateClock() }
 

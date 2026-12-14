@@ -16682,6 +16682,7 @@ static NSString *MLSearchDemoTestSource(void) {
         [self waitForExpectations:@[first] timeout:10];
         XCTestExpectation *pending = [self expectationWithDescription:@"all pending callbacks exactly once"];
         pending.expectedFulfillmentCount = 3;
+        pending.assertForOverFulfill = YES;
         __block NSUInteger published = 0;
         for (NSUInteger i = 0; i < 3; ++i) [stream appendChunk:@"Tail **bold**.\n\n" completion:^(MarklineStreamUpdate *u) {
             if (u.isPublished) ++published;
@@ -16714,6 +16715,7 @@ static NSString *MLSearchDemoTestSource(void) {
     MarklineStream *stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES schedulingPolicy:MarklineStreamSchedulingPolicyCoalesced];
     XCTestExpectation *done = [self expectationWithDescription:@"all coalesced requests complete"];
     done.expectedFulfillmentCount = 101;
+    done.assertForOverFulfill = YES;
     NSMutableSet<NSNumber *> *revisions = [NSMutableSet set];
     for (NSUInteger i = 0; i < 100; ++i) [stream appendChunk:@"中文 **bold** 😀\n\n" completion:^(MarklineStreamUpdate *u) {
         XCTAssertFalse([revisions containsObject:@(u.revision)]);
@@ -16728,6 +16730,29 @@ static NSString *MLSearchDemoTestSource(void) {
         [done fulfill];
     }];
     [self waitForExpectations:@[done] timeout:20];
+}
+
+- (void)testPlaybackBuildDemandTracksPauseVisibilityAndDetachment {
+    UIWindow *previous = nil;
+    for (UIWindow *window in UIApplication.sharedApplication.windows) if (window.isKeyWindow) previous = window;
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 320, 480)];
+    window.rootViewController = [UIViewController new];
+    [window makeKeyAndVisible];
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 320, 200)];
+    view.playbackEnabled = YES;
+    NSMutableArray<NSNumber *> *demands = [NSMutableArray array];
+    view.buildDemandHandler = ^(BOOL needed) { [demands addObject:@(needed)]; };
+    XCTAssertEqualObjects(demands.lastObject, @NO);
+    [window.rootViewController.view addSubview:view];
+    XCTAssertEqualObjects(demands.lastObject, @YES);
+    view.playbackPaused = YES; XCTAssertEqualObjects(demands.lastObject, @NO);
+    view.playbackPaused = NO; XCTAssertEqualObjects(demands.lastObject, @YES);
+    view.hidden = YES; XCTAssertEqualObjects(demands.lastObject, @NO);
+    view.hidden = NO; XCTAssertEqualObjects(demands.lastObject, @YES);
+    [view removeFromSuperview]; XCTAssertEqualObjects(demands.lastObject, @NO);
+    view.playbackEnabled = NO; XCTAssertEqualObjects(demands.lastObject, @YES);
+    window.hidden = YES;
+    [previous makeKeyWindow];
 }
 
 @end

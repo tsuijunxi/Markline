@@ -28,6 +28,35 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MarklinePlaybackTest {
+    @Test fun buildDemandTracksPauseVisibilityAndDetachment() {
+        val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        lateinit var view: MarklinePlaybackView
+        lateinit var host: FrameLayout
+        val demands = mutableListOf<Boolean>()
+        try {
+            main {
+                host = FrameLayout(activity)
+                view = MarklinePlaybackView(activity)
+                view.playbackEnabled = true
+                view.buildDemandHandler = { demands.add(it) }
+                assertEquals(false, demands.last())
+                host.addView(view, FrameLayout.LayoutParams(320, 300))
+                activity.setContentView(host)
+            }
+            instrumentation.waitForIdleSync()
+            main {
+                assertEquals(true, demands.last())
+                view.playbackPaused = true; assertEquals(false, demands.last())
+                view.playbackPaused = false; assertEquals(true, demands.last())
+                view.visibility = View.GONE; assertEquals(false, demands.last())
+                view.visibility = View.VISIBLE; assertEquals(true, demands.last())
+                host.removeView(view); assertEquals(false, demands.last())
+                view.playbackEnabled = false; assertEquals(true, demands.last())
+            }
+        } finally { main { view.release(); activity.finish() } }
+    }
+
     @Test fun hardwareWindowRevealsCharactersWithinOneRow() {
         val document = build("ABCDEFGHIJKLMNO\n\nHidden tail")
         val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

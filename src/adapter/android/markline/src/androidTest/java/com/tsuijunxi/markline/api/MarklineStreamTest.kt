@@ -479,6 +479,7 @@ class MarklineStreamTest {
         val first = CountDownLatch(1)
         val callbacks = CountDownLatch(21)
         val failures = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val seen = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
         val publishedTail = AtomicInteger()
         try {
             stream.setBuildDemand(false)
@@ -489,6 +490,7 @@ class MarklineStreamTest {
             assertTrue(first.await(10, TimeUnit.SECONDS))
             repeat(20) {
                 stream.appendChunk("中文 **bold** 😀\n\n") {
+                    if (!seen.add(it.revision)) failures.add(AssertionError("Duplicate callback: ${it.revision}"))
                     if (it.published) publishedTail.incrementAndGet()
                     it.document?.close(); callbacks.countDown()
                 }
@@ -497,6 +499,7 @@ class MarklineStreamTest {
             assertEquals(0, publishedTail.get())
             stream.finish {
                 try {
+                    assertTrue(seen.add(it.revision))
                     assertTrue(it.published); assertTrue(it.final)
                     val final = requireNotNull(it.document)
                     val full = requireNotNull(MarklineEngine.buildDocument(param.withContent(stream.content)))
