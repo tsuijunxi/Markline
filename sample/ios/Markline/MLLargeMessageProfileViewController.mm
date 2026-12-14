@@ -58,7 +58,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
 @property (nonatomic, strong) MarklinePlaybackView *playback;
 @property (nonatomic) CFTimeInterval playbackCompleteTime;
 @property (nonatomic) double playbackTotalUnits;
-@property (nonatomic) uint64_t acceptedRevision;
+@property (nonatomic) uint64_t installedRevision;
 @property (nonatomic, strong) MarklineStream *stream;
 @property (nonatomic, strong) NSTimer *inputTimer;
 @property (nonatomic, strong) CADisplayLink *clock;
@@ -175,7 +175,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     self.memorySamples = [NSMutableArray array];
     self.settledMemory = nil; self.releasedMemory = nil;
     self.cursor = 0; self.pendingCallbacks = 0; self.finalRevision = 0;
-    self.playbackCompleteTime = 0; self.playbackTotalUnits = 0; self.acceptedRevision = 0;
+    self.playbackCompleteTime = 0; self.playbackTotalUnits = 0; self.installedRevision = 0;
     self.inputStartTime = 0; self.finalCallbackTime = 0; self.lastPaintEnd = 0; self.lastSampleTime = 0;
     self.followBottom = YES; self.runID = NSUUID.UUID.UUIDString;
     NSMutableArray *chunks = [NSMutableArray array];
@@ -270,7 +270,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
                 if (!self.running) return;
                 NSString *kind;
                 switch (event) {
-                    case MLPlaybackDiagnosticInstalled: kind = @"installed"; [self add:@"installedDocuments" value:1]; break;
+                    case MLPlaybackDiagnosticInstalled: self.installedRevision = revision; kind = @"installed"; [self add:@"installedDocuments" value:1]; break;
                     case MLPlaybackDiagnosticBuffered: kind = @"buffered"; [self add:@"bufferedDocuments" value:1]; break;
                     case MLPlaybackDiagnosticDiscarded: kind = @"discardedPending"; [self add:@"discardedPendingDocuments" value:1]; break;
                     case MLPlaybackDiagnosticBufferEmpty: kind = @"bufferEmpty"; [self add:@"bufferEmptyEvents" value:1]; break;
@@ -301,7 +301,6 @@ static double MLStreamArgument(NSString *flag, double fallback) {
             self.playbackTotalUnits = core ? core->playbackFrame(0, -1, false).total : 0;
             self.playback.playbackRate = MAX(1, self.playbackTotalUnits / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 30)));
         }
-        self.acceptedRevision = update.revision;
         adopted = [self.playback applyStreamUpdate:update replacingContent:NO];
         if (!self.body && self.playback.contentView) {
             self.body = self.playback.contentView;
@@ -313,7 +312,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
                 [self add:@"renderCount" value:1]; [self add:@"renderMs" value:milliseconds];
                 [self add:mainHost ? @"mainPaintCount" : @"blockPaintCount" value:1];
                 self.lastPaintEnd = CACurrentMediaTime();
-                [self record:@"planPaint" revision:self.acceptedRevision fields:@{@"mainHost":@(mainHost), @"cpuMs":@(milliseconds)}];
+                [self record:@"planPaint" revision:self.installedRevision fields:@{@"mainHost":@(mainHost), @"cpuMs":@(milliseconds)}];
             });
 #endif
         }
