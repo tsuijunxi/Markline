@@ -111,7 +111,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     NSURL *url = [NSBundle.mainBundle URLForResource:@"markline_large_message_profile" withExtension:@"md"];
     NSError *error = nil;
     self.source = url ? [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:&error] : nil;
-    if (self.source.length) self.stats.text = @"准备就绪：点击右上角“开始”。输入约 6 秒，上屏播放约 30 秒。\n过程和完成后均保留正文，统计日志自动保存。";
+    if (self.source.length) self.stats.text = @"准备就绪：点击右上角“开始”。输入约 12 秒，上屏播放约 38 秒。\n过程和完成后均保留正文，统计日志自动保存。";
     if (!self.source.length) self.stats.text = [NSString stringWithFormat:@"无法读取输入：%@", error ?: @"资源缺失"];
 }
 - (void)viewDidLayoutSubviews {
@@ -215,7 +215,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     target.tick = ^{ [weakSelf sampleAndSettle]; };
     self.clock = [CADisplayLink displayLinkWithTarget:target selector:@selector(fire:)];
     [self.clock addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    NSTimeInterval interval = MIN(1, MAX(0.001, MLStreamArgument(@"--stream-profile-interval-ms", 30) / 1000));
+    NSTimeInterval interval = MIN(1, MAX(0.001, MLStreamArgument(@"--stream-profile-interval-ms", 60) / 1000));
     self.inputTimer = [NSTimer timerWithTimeInterval:interval repeats:YES block:^(NSTimer *timer) { [weakSelf sendNext]; }];
     [NSRunLoop.mainRunLoop addTimer:self.inputTimer forMode:NSRunLoopCommonModes];
     self.navigationItem.rightBarButtonItems.firstObject.title = @"重跑";
@@ -262,7 +262,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         if (!self.playback) {
             self.playback = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, self.buildWidth, 1)];
             self.playback.playbackEnabled = YES;
-            self.playback.playbackRate = MAX(1, self.source.length / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 30)));
+            self.playback.playbackRate = MAX(1, self.source.length / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 38)));
             __weak __typeof__(self) weakSelf = self;
 #if MARKLINE_STREAM_PROFILING_ENABLED
             [self.playback ml_setLifecycleObserver:^(MLPlaybackDiagnosticEvent event, uint64_t revision) {
@@ -299,7 +299,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         if (update.isFinal) {
             const auto core = update.document.document;
             self.playbackTotalUnits = core ? core->playbackFrame(0, -1, false).total : 0;
-            self.playback.playbackRate = MAX(1, self.playbackTotalUnits / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 30)));
+            self.playback.playbackRate = MAX(1, self.playbackTotalUnits / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 38)));
         }
         adopted = [self.playback applyStreamUpdate:update replacingContent:NO];
         if (!self.body && self.playback.contentView) {
@@ -430,7 +430,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         @"peakDeltaBytes":@((int64_t)self.peakMemory - [self.baseline[@"bytes"] longLongValue]),
         @"sampledPeakBytes":@(self.peakMemory), @"inputChunks":@(self.chunks.count), @"pendingCallbacks":@(self.pendingCallbacks),
         @"buildWidth":@(self.buildWidth), @"documentWidth":@(self.body.bounds.size.width), @"documentHeight":@(self.body.bounds.size.height),
-        @"width":@(self.scroll.bounds.size.width), @"intervalMs":@(MLStreamArgument(@"--stream-profile-interval-ms",30)),
+        @"width":@(self.scroll.bounds.size.width), @"intervalMs":@(MLStreamArgument(@"--stream-profile-interval-ms",60)),
         @"osVersion":UIDevice.currentDevice.systemVersion,
         @"configuration":
 #if DEBUG
@@ -439,7 +439,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         @"Release",
 #endif
         @"displayHeight":@(self.playback.displayHeight), @"reduceMotionEnabled":@(UIAccessibilityIsReduceMotionEnabled()),
-        @"presentationMode":@"weighted-playback", @"playbackTargetSeconds":@(MLStreamArgument(@"--stream-profile-playback-seconds",30)),
+        @"presentationMode":@"weighted-playback", @"playbackTargetSeconds":@(MLStreamArgument(@"--stream-profile-playback-seconds",38)),
         @"playbackRate":@(self.playback.playbackRate), @"playbackTotalUnits":@(self.playbackTotalUnits),
         @"playbackCompleteWallMs":self.playbackCompleteTime ? @((self.playbackCompleteTime - self.inputStartTime) * 1000) : NSNull.null,
         @"finalCallbackWallMs":self.finalCallbackTime ? @((self.finalCallbackTime - self.inputStartTime) * 1000) : NSNull.null,
@@ -448,7 +448,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         @"contracts":@{
             @"counts":@"Input callbacks submit chunks; update callbacks include stale/rejected/finish. Actual parse/layout/publication attempts are counted on the worker, including discarded work. Full-document layout count is not paragraph count. Paint event revision is the host-bound stream revision at observation, not a native layer generation.",
             @"stages":@"Parser invocation; layout includes measure, placement and fragment/index projection; publication includes render-plan preparation and commit. Build total also includes setup, tree creation and baseline commit. Render counts cover native RenderPlan paint passes in the host and its code/table descendants; hostDraw is separately measured and overlaps main paint. Per-stage durations are cumulative wall durations, not additive to end-to-end latency.",
-            @"total":@"Input completion, last observed CPU plan paint, and playback completion are separate clocks. Playback also reveals masks through compositing without a new CPU paint for every character. Input pacing remains 30ms by default; playback targets about 30s using weighted units. GPU/presentation are not measured.",
+            @"total":@"Input completion, last observed CPU plan paint, and playback completion are separate clocks. Playback also reveals masks through compositing without a new CPU paint for every character. Input pacing is 60ms by default; playback targets about 38s using weighted units. GPU/presentation are not measured.",
             @"memory":@"TASK_VM_INFO.phys_footprint process-wide; baseline after fixture/chunk loading, before session creation. 10ms independent background sampling tracks the peak; 250ms main-thread samples form the sparse curve; either can miss shorter peaks; includes measurement buffers, platform caches and backing stores; not exclusive C++ bytes. Later runs reuse process caches; compare runOrdinal and baseline rather than treating reruns as cold starts.",
             @"logging":@"Events buffered in sample; JSON and one summary log after observation. No raw source logged. Full detail only Debug or uniformly opt-in MARKLINE_ENABLE_STREAM_PROFILING=1."}} mutableCopy];
     NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;

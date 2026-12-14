@@ -16614,14 +16614,14 @@ static NSString *MLSearchDemoTestSource(void) {
     [controller releaseRun];
 #endif
 }
-- (void)testSlowPlaybackKeepsOriginalInputCadenceAndWaitsForReveal {
+- (void)testSlowPlaybackUsesConfiguredInputCadenceAndWaitsForReveal {
 #if MARKLINE_STREAM_PROFILING_ENABLED
     MLLargeMessageProfileViewController *controller = [MLLargeMessageProfileViewController new];
     [controller loadViewIfNeeded]; controller.view.frame = CGRectMake(0, 0, 320, 640);
     [controller setValue:@"A paragraph with enough **formatted text** to remain hidden while playback advances.\n" forKey:@"source"];
     [controller startRun];
     NSTimer *timer = [controller valueForKey:@"inputTimer"];
-    XCTAssertEqualWithAccuracy(timer.timeInterval, 0.03, 0.0001);
+    XCTAssertEqualWithAccuracy(timer.timeInterval, 0.06, 0.0001);
     [timer invalidate];
     NSArray *chunks = [controller valueForKey:@"chunks"];
     for (NSUInteger i = 0; i <= chunks.count; ++i) [controller sendNext];
@@ -16632,7 +16632,7 @@ static NSString *MLSearchDemoTestSource(void) {
     MarklinePlaybackView *playback = [controller valueForKey:@"playback"];
     XCTAssertTrue(playback.playbackEnabled);
     XCTAssertGreaterThan(playback.playbackRate, 0.0);
-    XCTAssertEqualWithAccuracy(playback.playbackRate * 30, [[controller valueForKey:@"playbackTotalUnits"] doubleValue], 0.001);
+    XCTAssertEqualWithAccuracy(playback.playbackRate * 38, [[controller valueForKey:@"playbackTotalUnits"] doubleValue], 0.001);
     XCTAssertTrue([[controller valueForKey:@"running"] boolValue]);
     XCTAssertEqual([[controller valueForKey:@"playbackCompleteTime"] doubleValue], 0.0);
     [controller releaseRun];
