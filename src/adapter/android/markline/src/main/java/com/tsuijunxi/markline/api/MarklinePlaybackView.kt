@@ -46,6 +46,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     private var scheduled = false
     private var lastTick = 0L
     private var ready = false
+    private var lastBuildDemand: Boolean? = null
     private var notifiedHeight = Float.NaN
     private var notifiedPlaying = false
     private var completionNotified = false
@@ -80,7 +81,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         set(value) { requireMainThread(); field = value; updateClock() }
     /** Weighted units per second, default 60. Text clusters cost 1, code/table rows 15, attachments 4. */
     var playbackRate = 60.0
-        set(value) { requireMainThread(); field = if (value.isFinite() && value > 0) min(value, 10000.0) else 60.0 }
+        set(value) { requireMainThread(); field = if (value.isFinite() && value > 0) min(value, 10000.0) else 60.0; updateBuildDemand() }
     /** True while current content is not fully revealed, including while paused. */
     val isPlaying: Boolean get() = current != null && !frame.complete
     /** True after the accepted final revision and any pending document are fully revealed. */
@@ -89,6 +90,19 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     val displayHeight: Float get() = if (playbackEnabled && !frame.complete) max(frame.height, minimumPlaybackHeight) else (current?.getHeight() ?: 0).toFloat()
     /** Main-thread callback with playing state and current revealed height in logical units. */
     var playbackChangeHandler: ((Boolean, Float) -> Unit)? = null
+    /** Optional PLAYBACK_BUFFERED feedback, emitted on changes and immediately on assignment.
+     * Connect to stream.setBuildDemand; false also covers pause/offscreen. Lead time is 0.5s. */
+    var buildDemandHandler: ((Boolean) -> Unit)? = null
+        set(value) { requireMainThread(); field = value; lastBuildDemand = null; updateBuildDemand() }
+    private fun updateBuildDemand() {
+        val handler = buildDemandHandler ?: return
+        val visible = Rect()
+        val active = !playbackPaused && isAttachedToWindow && isShown && windowVisibility == VISIBLE && (height == 0 || getGlobalVisibleRect(visible))
+        val needed = !playbackEnabled || (active && pending == null && max(0.0, frame.total - frame.progress) <= playbackRate * 0.5)
+        if (lastBuildDemand == needed) return
+        lastBuildDemand = needed
+        handler(needed)
+    }
     /** Main-thread callback once the accepted final revision has been fully revealed. */
     var playbackCompletionHandler: (() -> Unit)? = null
 
@@ -149,6 +163,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
             discardPending(next)
             installDocument(next, offset)
         }
+        updateBuildDemand()
         return true
     }
 
@@ -230,6 +245,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
 
     private fun updateClock() {
         if (!ready) return
+        updateBuildDemand()
         if (isPlaying && Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) { showAll(); return }
         val visible = Rect()
         val inViewport = height == 0 || getGlobalVisibleRect(visible)
@@ -265,7 +281,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); viewTreeObserver.addOnScrollChangedListener(scrollListener); updateClock() }
 
-    override fun onDetachedFromWindow() { stopClock(); if (viewTreeObserver.isAlive) viewTreeObserver.removeOnScrollChangedListener(scrollListener); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { stopClock(); if (viewTreeObserver.isAlive) viewTreeObserver.removeOnScrollChangedListener(scrollListener); super.onDetachedFromWindow(); updateBuildDemand() }
 
     override fun onWindowVisibilityChanged(visibility: Int) { super.onWindowVisibilityChanged(visibility); if (ready) updateClock() }
 

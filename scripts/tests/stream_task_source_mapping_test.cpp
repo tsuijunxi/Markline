@@ -384,6 +384,36 @@ void testIncompleteFencePresentation() {
 }
 
 void testStreamTaskSourceMapping() {
+    {
+        md::StreamRenderSession session;
+        require(session.configureScheduling({md::StreamBuildSchedulingPolicy::PlaybackBuffered, 80}), "configure before input");
+        session.setBuildDemand(false);
+        const auto first = session.append("First paragraph.\n\n");
+        require(session.latestRequest(first.revision()).kind() == md::StreamUpdateKind::Append, "latest request preserves append kind");
+        require(session.nextBuildDecision().kind == md::StreamBuildDecisionKind::Ready, "first bypasses demand");
+        auto documentBuilder = builder();
+        const auto build = [&](const std::string& source, uint64_t) { return documentBuilder->build(source); };
+        require(session.render(first, build).published(), "first publication");
+        const auto pending = session.append("Second paragraph.\n\n");
+        require(session.nextBuildDecision().kind == md::StreamBuildDecisionKind::DemandBlocked, "buffer demand stops speculative work");
+        require(!session.configureScheduling({}), "cannot change policy during active input");
+        const auto replacement = session.replace("Replacement.\n\n");
+        require(session.latestRequest(replacement.revision()).kind() == md::StreamUpdateKind::Replace, "latest request preserves replacement kind");
+        require(session.nextBuildDecision().kind == md::StreamBuildDecisionKind::Ready, "replacement bypasses demand");
+        require(!session.render(pending, build).published(), "superseded source cannot publish");
+        require(session.render(replacement, build).published(), "replacement publication");
+        session.append("Final tail");
+        const auto final = session.finish();
+        require(session.nextBuildDecision().kind == md::StreamBuildDecisionKind::Ready, "finish bypasses demand");
+        const auto result = session.render(final, build);
+        require(result.published() && result.finalUpdate(), "final publication succeeds");
+        require(session.content() == "Replacement.\n\nFinal tail", "all replacement and append bytes preserved");
+        require(session.nextBuildDecision().kind == md::StreamBuildDecisionKind::Idle, "finished work not repeated");
+        session.cancel();
+        require(session.nextBuildDecision().kind == md::StreamBuildDecisionKind::Idle, "cancel never requests new work");
+        std::cout << "stream scheduling session: latest kind, demand, replacement, finish and cancellation passed\n";
+    }
+
     testBuildReuseInputsDoNotLeakAcrossCalls();
     testIncompleteFencePresentation();
     testRenderHotPaths();

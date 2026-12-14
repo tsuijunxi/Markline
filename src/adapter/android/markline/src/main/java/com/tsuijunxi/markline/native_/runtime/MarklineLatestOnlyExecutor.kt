@@ -18,6 +18,18 @@ internal interface MarklineDroppableTask : Runnable {
 }
 
 internal class MarklineLatestOnlyExecutor(threadName: String) {
+    private val wakeLock = java.util.concurrent.locks.ReentrantLock()
+    private val changed = wakeLock.newCondition()
+    private var wakeGeneration = 0L
+
+    fun wakeGeneration(): Long { wakeLock.lock(); try { return wakeGeneration } finally { wakeLock.unlock() } }
+    fun signalChange() { wakeLock.lock(); try { ++wakeGeneration; changed.signalAll() } finally { wakeLock.unlock() } }
+    fun awaitChange(generation: Long, milliseconds: Long) {
+        wakeLock.lock()
+        try { if (wakeGeneration == generation) changed.await(milliseconds, TimeUnit.MILLISECONDS) }
+        finally { wakeLock.unlock() }
+    }
+
     @Volatile private var workerThread: Thread? = null
     private val queue = LinkedBlockingDeque<Runnable>(1)
     private val executor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, queue) { runnable ->

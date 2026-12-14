@@ -16649,4 +16649,85 @@ static NSString *MLSearchDemoTestSource(void) {
     XCTAssertNotNil([controller valueForKey:@"inputTimer"]);
     [controller releaseRun];
 }
+- (void)testPlaybackLifecycleSeparatesAcceptedInstalledAndDiscardedRevisions {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 320, 200)];
+    view.playbackEnabled = YES;
+    NSMutableArray<NSNumber *> *installed = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *discarded = [NSMutableArray array];
+    [view ml_setLifecycleObserver:^(MLPlaybackDiagnosticEvent event, uint64_t revision) {
+        if (event == MLPlaybackDiagnosticInstalled) [installed addObject:@(revision)];
+        if (event == MLPlaybackDiagnosticDiscarded) [discarded addObject:@(revision)];
+    }];
+    for (NSUInteger revision = 1; revision <= 3; ++revision) {
+        NSString *source = [@"A long initial paragraph for progressive playback." stringByPaddingToLength:60 + revision * 12 withString:@" more text" startingAtIndex:0];
+        MarklineParam *param = [MarklineParam new]; param.maxWidth = 320; param.content = source;
+        XCTAssertTrue([view applyStreamUpdate:playbackUpdate([MarklineEngine buildDocumentWithParam:param], revision, revision == 3) replacingContent:NO]);
+    }
+    XCTAssertEqualObjects(installed, (@[@1]));
+    XCTAssertEqualObjects(discarded, (@[@2]));
+    [view showAll];
+    XCTAssertEqualObjects(installed, (@[@1, @3]));
+    XCTAssertTrue(view.isPlaybackComplete);
+    [view releaseContent];
+#endif
+}
+- (void)testPlaybackBufferedStreamFinishesAndCancelsWhileDemandIsBlocked {
+    for (NSNumber *cancel in @[@NO, @YES]) {
+        MarklineParam *param = [MarklineParam new]; param.maxWidth = 320;
+        MarklineStream *stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES schedulingPolicy:MarklineStreamSchedulingPolicyPlaybackBuffered];
+        [stream setBuildDemand:NO];
+        XCTestExpectation *first = [self expectationWithDescription:@"first bypasses demand"];
+        [stream appendChunk:@"First paragraph.\n\n" completion:^(MarklineStreamUpdate *u) { XCTAssertTrue(u.isPublished); [first fulfill]; }];
+        [self waitForExpectations:@[first] timeout:10];
+        XCTestExpectation *pending = [self expectationWithDescription:@"all pending callbacks exactly once"];
+        pending.expectedFulfillmentCount = 3;
+        __block NSUInteger published = 0;
+        for (NSUInteger i = 0; i < 3; ++i) [stream appendChunk:@"Tail **bold**.\n\n" completion:^(MarklineStreamUpdate *u) {
+            if (u.isPublished) ++published;
+            else XCTAssertEqual(u.status, MarklineStreamRenderStatusStale);
+            [pending fulfill];
+        }];
+        XCTestExpectation *settled = [self expectationWithDescription:@"demand remains blocked"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [settled fulfill]; });
+        [self waitForExpectations:@[settled] timeout:3];
+        XCTAssertEqual(published, 0u);
+        if (cancel.boolValue) [stream cancel];
+        else {
+            XCTestExpectation *final = [self expectationWithDescription:@"finish bypasses demand"];
+            [stream finishWithCompletion:^(MarklineStreamUpdate *u) {
+                XCTAssertTrue(u.isPublished); XCTAssertTrue(u.isFinal);
+                param.content = stream.content;
+                MarklineDocument *full = [MarklineEngine buildDocumentWithParam:param];
+                XCTAssertEqualObjects(u.document.rawContent, full.rawContent);
+                XCTAssertEqualWithAccuracy(u.document.height, full.height, 0.01);
+                [final fulfill];
+            }];
+            [self waitForExpectations:@[final] timeout:10];
+        }
+        [self waitForExpectations:@[pending] timeout:10];
+    }
+}
+
+- (void)testCoalescedStreamRetainsLatestContentAndEveryCallback {
+    MarklineParam *param = [MarklineParam new]; param.maxWidth = 320;
+    MarklineStream *stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES schedulingPolicy:MarklineStreamSchedulingPolicyCoalesced];
+    XCTestExpectation *done = [self expectationWithDescription:@"all coalesced requests complete"];
+    done.expectedFulfillmentCount = 101;
+    NSMutableSet<NSNumber *> *revisions = [NSMutableSet set];
+    for (NSUInteger i = 0; i < 100; ++i) [stream appendChunk:@"中文 **bold** 😀\n\n" completion:^(MarklineStreamUpdate *u) {
+        XCTAssertFalse([revisions containsObject:@(u.revision)]);
+        [revisions addObject:@(u.revision)]; [done fulfill];
+    }];
+    [stream finishWithCompletion:^(MarklineStreamUpdate *u) {
+        XCTAssertTrue(u.isPublished); XCTAssertEqual(u.revision, uint64_t(101));
+        param.content = stream.content;
+        MarklineDocument *full = [MarklineEngine buildDocumentWithParam:param];
+        XCTAssertEqualObjects(u.document.rawContent, full.rawContent);
+        XCTAssertEqualWithAccuracy(u.document.height, full.height, 0.01);
+        [done fulfill];
+    }];
+    [self waitForExpectations:@[done] timeout:20];
+}
+
 @end

@@ -16,6 +16,29 @@
 #include <algorithm>
 
 namespace md {
+namespace {
+uint64_t schedulingTime() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+}
+
+bool StreamRenderSession::configureScheduling(StreamBuildSchedulingOptions options) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (revision_ != 0) return false;
+    scheduler_ = StreamBuildScheduler(options);
+    return true;
+}
+
+StreamBuildDecision StreamRenderSession::nextBuildDecision() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return scheduler_.decide(!cancelled_ && revision_ > lastStartedRevision_, schedulingTime());
+}
+
+void StreamRenderSession::setBuildDemand(bool demand) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    scheduler_.setDemand(demand);
+}
+
 StreamRenderRequest StreamRenderSession::append(const std::string& chunk) {
     return update(StreamUpdateKind::Append, chunk, false);
 }
@@ -36,6 +59,8 @@ StreamRenderRequest StreamRenderSession::update(StreamUpdateKind kind, const std
         content_ = value;
         invalidatedRevision_ = revision_;
     }
+    latestKind_ = kind;
+    scheduler_.inputChanged(kind == StreamUpdateKind::Replace, finalUpdate);
     ++revision_;
     if (finalUpdate) closed_ = true;
     return StreamRenderRequest(revision_, kind, finalUpdate);
@@ -44,7 +69,7 @@ StreamRenderRequest StreamRenderSession::update(StreamUpdateKind kind, const std
 StreamRenderRequest StreamRenderSession::latestRequest(uint64_t revision) const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (revision == 0 || revision != revision_) return {};
-    return StreamRenderRequest(revision_, closed_ ? StreamUpdateKind::Finish : StreamUpdateKind::Replace, closed_);
+    return StreamRenderRequest(revision_, latestKind_, closed_);
 }
 
 StreamRenderResult StreamRenderSession::render(const StreamRenderRequest& request, const BuildFunction& build) {
@@ -60,6 +85,8 @@ StreamRenderResult StreamRenderSession::render(const StreamRenderRequest& reques
             diagnostics::streamPublication(request.revision(), "STALE_BEFORE_BUILD");
             return StreamRenderResult(StreamRenderStatus::Stale, request.revision(), request.finalUpdate(), {});
         }
+        lastStartedRevision_ = request.revision();
+        scheduler_.started(schedulingTime());
         content = content_;
     }
     std::shared_ptr<RenderDocument> document;
@@ -91,6 +118,7 @@ StreamRenderResult StreamRenderSession::render(const StreamRenderRequest& reques
     }
     publishedDocument_ = document;
     publishedRevision_ = request.revision();
+    scheduler_.published();
     diagnostics::streamPublication(request.revision(), "PUBLISHED");
     return StreamRenderResult(StreamRenderStatus::Published, request.revision(), request.finalUpdate(), std::move(document));
 }
@@ -100,6 +128,7 @@ void StreamRenderSession::cancel() {
     ++revision_;
     invalidatedRevision_ = revision_;
     closed_ = true;
+    cancelled_ = true;
     publishedDocument_.reset();
 }
 

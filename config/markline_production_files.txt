@@ -119,6 +119,7 @@ src/base/core/event/SelectionResolver.h
 src/base/core/event/EventTarget.h
 src/base/core/stream/StreamRenderSession.cpp
 src/base/core/stream/StreamRenderSession.h
+src/base/core/stream/StreamBuildScheduler.h
 src/base/core/stream/StreamDocumentBuildContext.cpp
 src/base/core/stream/StreamDocumentBuildContext.h
 src/base/core/stream/StreamDocumentSnapshot.cpp

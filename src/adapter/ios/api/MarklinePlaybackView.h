@@ -38,6 +38,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// Main-thread notification of effective playing state or revealed-height changes.
 @property (nonatomic, copy, nullable) void (^playbackChangeHandler)(BOOL playing, CGFloat displayHeight);
 
+/// Optional main-thread consumer feedback for a PlaybackBuffered stream. Capture the stream weakly.
+/// YES means the visible buffer has at most 0.5 seconds left; NO also covers pause/offscreen.
+/// Assigning a handler immediately reports current demand. Does not change input or reveal speed.
+@property (nonatomic, copy, nullable) void (^buildDemandHandler)(BOOL needed);
+
 /// Once per accepted final revision after its latest document has been fully revealed.
 @property (nonatomic, copy, nullable) void (^playbackCompletionHandler)(void);
 

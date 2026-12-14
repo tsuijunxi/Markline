@@ -19,12 +19,15 @@ namespace md {
 
 class AndroidStreamJniBridge final {
 public:
-    static jlong create(jobject param, jlong generatorHandle, bool renderObjectReuseEnabled) {
+    static jlong create(jobject param, jlong generatorHandle, bool renderObjectReuseEnabled, int policy) {
         const std::shared_ptr<MLBuildParam> buildParam = JNIValueBridge::buildParam(param);
         const auto style = JNIValueBridge::layoutStyle(param);
         const std::shared_ptr<MLCustomViewGenerator> generator = AndroidCustomGeneratorHandleRegistry::acquire(generatorHandle);
         if (!buildParam || !generator || !style) return 0L;
-        return AndroidStreamHandleRegistry::insert(std::make_shared<AndroidStreamRenderState>(buildParam, generator, renderObjectReuseEnabled, style));
+        auto stream = std::make_shared<AndroidStreamRenderState>(buildParam, generator, renderObjectReuseEnabled, style);
+        if (policy < 0 || policy > 2) return 0L;
+        stream->configureScheduling({static_cast<StreamBuildSchedulingPolicy>(policy), 80});
+        return AndroidStreamHandleRegistry::insert(std::move(stream));
     }
 
     static jlong request(jlong handle, const std::string& value, StreamUpdateKind kind) {
@@ -55,8 +58,8 @@ public:
 
 } // namespace md
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nCreate(JNIEnv*, jobject, jobject param, jlong generatorHandle, jboolean renderObjectReuseEnabled) {
-    return md::AndroidStreamJniBridge::create(param, generatorHandle, renderObjectReuseEnabled == JNI_TRUE);
+extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nCreate(JNIEnv*, jobject, jobject param, jlong generatorHandle, jboolean renderObjectReuseEnabled, jint policy) {
+    return md::AndroidStreamJniBridge::create(param, generatorHandle, renderObjectReuseEnabled == JNI_TRUE, policy);
 }
 extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nAppend(JNIEnv* env, jobject, jlong handle, jstring chunk) {
     return md::AndroidStreamJniBridge::request(handle, md::JNIValueBridge::toString(env, chunk), md::StreamUpdateKind::Append);
@@ -108,4 +111,22 @@ extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_api_MarklineStream
 }
 extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nFinalize(JNIEnv*, jobject, jlong handle) {
     md::AndroidStreamHandleRegistry::remove(handle);
+}
+
+// Private JNI decision encoding: ready=0, timed wait=positive ms, demand blocked=-1, idle=-2.
+extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nNextBuildDelay(JNIEnv*, jobject, jlong handle) {
+    const auto stream = md::AndroidStreamHandleRegistry::acquire(handle);
+    if (!stream) return -2;
+    const auto d = stream->nextBuildDecision();
+    switch (d.kind) {
+        case md::StreamBuildDecisionKind::Ready: return 0;
+        case md::StreamBuildDecisionKind::Wait: return static_cast<jint>(d.delayMilliseconds);
+        case md::StreamBuildDecisionKind::DemandBlocked: return -1;
+        case md::StreamBuildDecisionKind::Idle: return -2;
+    }
+    return -2;
+}
+extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nSetBuildDemand(JNIEnv*, jobject, jlong handle, jboolean needed) {
+    const auto stream = md::AndroidStreamHandleRegistry::acquire(handle);
+    if (stream) stream->setBuildDemand(needed == JNI_TRUE);
 }

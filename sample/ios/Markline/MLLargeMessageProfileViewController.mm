@@ -197,7 +197,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     param.content = @""; param.maxWidth = self.buildWidth; param.fontSize = 14;
     // Fixed colors keep per-run comparisons independent of the device theme.
     param.foregroundColor = UIColor.blackColor; param.backgroundColor = UIColor.whiteColor;
-    self.stream = [[MarklineStream alloc] initWithParam:param];
+    self.stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES schedulingPolicy:(MarklineStreamSchedulingPolicy)(NSInteger)MIN(2, MAX(0, MLStreamArgument(@"--stream-profile-scheduling", 0)))];
     __weak __typeof__(self) weakSelf = self;
 #if MARKLINE_STREAM_PROFILING_ENABLED
     NSUInteger token = self.runToken;
@@ -264,6 +264,21 @@ static double MLStreamArgument(NSString *flag, double fallback) {
             self.playback.playbackEnabled = YES;
             self.playback.playbackRate = MAX(1, self.source.length / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 30)));
             __weak __typeof__(self) weakSelf = self;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+            [self.playback ml_setLifecycleObserver:^(MLPlaybackDiagnosticEvent event, uint64_t revision) {
+                __typeof__(self) self = weakSelf;
+                if (!self.running) return;
+                NSString *kind;
+                switch (event) {
+                    case MLPlaybackDiagnosticInstalled: kind = @"installed"; [self add:@"installedDocuments" value:1]; break;
+                    case MLPlaybackDiagnosticBuffered: kind = @"buffered"; [self add:@"bufferedDocuments" value:1]; break;
+                    case MLPlaybackDiagnosticDiscarded: kind = @"discardedPending"; [self add:@"discardedPendingDocuments" value:1]; break;
+                    case MLPlaybackDiagnosticBufferEmpty: kind = @"bufferEmpty"; [self add:@"bufferEmptyEvents" value:1]; break;
+                    case MLPlaybackDiagnosticBufferResumed: kind = @"bufferResumed"; [self add:@"bufferResumedEvents" value:1]; break;
+                }
+                [self record:kind revision:revision fields:@{}];
+            }];
+#endif
             self.playback.playbackChangeHandler = ^(BOOL playing, CGFloat height) { [weakSelf layoutPlayback]; };
             self.playback.playbackCompletionHandler = ^{
                 __typeof__(self) self = weakSelf;
@@ -272,6 +287,13 @@ static double MLStreamArgument(NSString *flag, double fallback) {
                 [self record:@"playbackComplete" revision:self.finalRevision fields:@{}];
                 [self layoutPlayback];
             };
+            if (MLStreamArgument(@"--stream-profile-scheduling", 0) == 2) {
+                __weak MarklineStream *weakStream = self.stream;
+                self.playback.buildDemandHandler = ^(BOOL needed) {
+                    [weakStream setBuildDemand:needed];
+                    [weakSelf add:needed ? @"buildDemandOn" : @"buildDemandOff" value:1];
+                };
+            }
             [self.scroll addSubview:self.playback];
         }
         if (update.isFinal) {
@@ -396,6 +418,9 @@ static double MLStreamArgument(NSString *flag, double fallback) {
 #else
         @"physical-device",
 #endif
+        @"buildConfiguration":NSBundle.mainBundle.infoDictionary[@"MLBuildConfiguration"] ?: @"unknown",
+        @"schedulingPolicy":@(MLStreamArgument(@"--stream-profile-scheduling", 0)),
+        @"measurementSchema":@"actual-md4c-and-playback-lifecycle-v1",
         @"sourceSHA256":MLStreamDigest(self.source ?: @""), @"utf8Bytes":@([self.source lengthOfBytesUsingEncoding:NSUTF8StringEncoding]),
         @"totals":self.totals ?: @{}, @"events":self.events ?: @[], @"memorySamples":self.memorySamples ?: @[],
         @"memoryBaseline":self.baseline ?: @{}, @"memorySettled":self.settledMemory ?: @{}, @"memoryReleased":self.releasedMemory ?: @{},

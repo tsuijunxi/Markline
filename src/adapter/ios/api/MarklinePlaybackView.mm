@@ -7,6 +7,7 @@
 //
 
 #import "MarklinePlaybackView.h"
+#import "MarklineStreamProfileInternal.h"
 #import "MarklineView.h"
 #import "MarklineParam.h"
 #import "MarklineStream.h"
@@ -43,6 +44,13 @@ static char MarklinePlaybackViewportContext;
 @property (nonatomic) md::PlaybackFrame playbackFrame;
 @property (nonatomic) NSTimeInterval lastTick;
 @property (nonatomic) uint64_t lastRevision;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+@property (nonatomic) uint64_t installedRevision;
+@property (nonatomic) BOOL observedBufferEmpty;
+@property (nonatomic, copy) void (^lifecycleObserver)(MLPlaybackDiagnosticEvent, uint64_t);
+#endif
+@property (nonatomic) BOOL lastBuildDemand;
+@property (nonatomic) BOOL hasBuildDemand;
 @property (nonatomic) BOOL sourceFinished;
 @property (nonatomic) BOOL applicationActive;
 @property (nonatomic) CGFloat documentWidth;
@@ -55,6 +63,19 @@ static char MarklinePlaybackViewportContext;
 @end
 
 @implementation MarklinePlaybackView
+#if MARKLINE_STREAM_PROFILING_ENABLED
+- (void)ml_setLifecycleObserver:(void (^)(MLPlaybackDiagnosticEvent, uint64_t))observer { self.lifecycleObserver = observer; }
+- (void)observeEvent:(MLPlaybackDiagnosticEvent)event revision:(uint64_t)revision {
+    if (self.lifecycleObserver) self.lifecycleObserver(event, revision);
+}
+- (void)observeBuffer {
+    if (!self.lifecycleObserver) return;
+    BOOL empty = self.playbackEnabled && !self.playbackPaused && self.window && self.applicationActive && [self isInViewport] && self.currentDocument && !self.sourceFinished && !self.isPlaying && !self.pendingUpdate;
+    if (empty == self.observedBufferEmpty) return;
+    self.observedBufferEmpty = empty;
+    [self observeEvent:empty ? MLPlaybackDiagnosticBufferEmpty : MLPlaybackDiagnosticBufferResumed revision:self.installedRevision];
+}
+#endif
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
@@ -74,6 +95,24 @@ static char MarklinePlaybackViewportContext;
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
+- (void)setBuildDemandHandler:(void (^)(BOOL))handler {
+    if (!NSThread.isMainThread) return;
+    _buildDemandHandler = [handler copy];
+    self.hasBuildDemand = NO;
+    [self updateBuildDemand];
+}
+
+- (void)updateBuildDemand {
+    if (!self.buildDemandHandler) return;
+    const BOOL active = !self.playbackPaused && self.window && self.applicationActive && [self isInViewport];
+    const double remaining = MAX(0, _playbackFrame.total - _playbackFrame.progress);
+    const BOOL needed = !self.playbackEnabled || (active && !self.pendingUpdate && remaining <= self.playbackRate * 0.5);
+    if (self.hasBuildDemand && self.lastBuildDemand == needed) return;
+    self.hasBuildDemand = YES;
+    self.lastBuildDemand = needed;
+    self.buildDemandHandler(needed);
+}
+
 - (BOOL)isPlaying { return self.currentDocument && !_playbackFrame.complete; }
 
 - (BOOL)isPlaybackComplete { return self.sourceFinished && !self.isPlaying && !self.pendingUpdate; }
@@ -82,7 +121,11 @@ static char MarklinePlaybackViewportContext;
 
 - (CGSize)intrinsicContentSize { return CGSizeMake(self.currentDocument.width, self.displayHeight); }
 
-- (void)setPlaybackRate:(double)rate { if (NSThread.isMainThread) _playbackRate = std::isfinite(rate) && rate > 0 ? MIN(rate, 10000) : 60; }
+- (void)setPlaybackRate:(double)rate {
+    if (!NSThread.isMainThread) return;
+    _playbackRate = std::isfinite(rate) && rate > 0 ? MIN(rate, 10000) : 60;
+    [self updateBuildDemand];
+}
 
 - (void)setPlaybackEnabled:(BOOL)enabled {
     if (!NSThread.isMainThread || _playbackEnabled == enabled) return;
@@ -107,6 +150,9 @@ static char MarklinePlaybackViewportContext;
     self.lastRevision = 0;
     self.sourceFinished = YES;
     self.completionNotified = NO;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    self.installedRevision = 0;
+#endif
     [self installDocument:document resumeSource:-1];
 }
 
@@ -138,6 +184,9 @@ static char MarklinePlaybackViewportContext;
     self.contentView.summaryLineLimit = 0;
     self.playbackFrame = document.document->playbackFrame(self.playbackEnabled ? 0 : INFINITY, source, false);
     [self updatePresentation];
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    [self observeEvent:MLPlaybackDiagnosticInstalled revision:self.installedRevision];
+#endif
 }
 
 - (BOOL)applyStreamUpdate:(MarklineStreamUpdate *)update replacingContent:(BOOL)replacing {
@@ -147,24 +196,42 @@ static char MarklinePlaybackViewportContext;
     self.sourceFinished = update.isFinal;
     const BOOL append = self.currentDocument && update.document.document->sourceExtends(*self.currentDocument.document);
     if (replacing || !append || !self.currentDocument) {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        if (self.pendingUpdate) [self observeEvent:MLPlaybackDiagnosticDiscarded revision:self.pendingUpdate.revision];
+        self.installedRevision = update.revision;
+#endif
         self.pendingUpdate = nil;
         [self installDocument:update.document resumeSource:-1];
     } else if (self.isPlaying && self.playbackEnabled) {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        if (self.pendingUpdate) [self observeEvent:MLPlaybackDiagnosticDiscarded revision:self.pendingUpdate.revision];
+#endif
         self.pendingUpdate = update;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        [self observeEvent:MLPlaybackDiagnosticBuffered revision:update.revision];
+#endif
     } else {
         const int offset = _playbackFrame.sourceEnd;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        if (self.pendingUpdate) [self observeEvent:MLPlaybackDiagnosticDiscarded revision:self.pendingUpdate.revision];
+        self.installedRevision = update.revision;
+#endif
         self.pendingUpdate = nil;
         [self installDocument:update.document resumeSource:offset];
     }
+    [self updateBuildDemand];
     return YES;
 }
 
 - (void)advancePlayback:(NSTimeInterval)elapsed {
     if (!NSThread.isMainThread || !self.playbackEnabled || self.playbackPaused || !self.isPlaying || !std::isfinite(elapsed) || elapsed <= 0) return;
     const double progress = _playbackFrame.progress + MIN(elapsed, 0.15) * self.playbackRate;
-    if (progress < _playbackFrame.nextProgress) { _playbackFrame.progress = progress; return; }
+    if (progress < _playbackFrame.nextProgress) { _playbackFrame.progress = progress; [self updateBuildDemand]; return; }
     self.playbackFrame = self.currentDocument.document->playbackFrame(progress, -1, false);
     if (_playbackFrame.complete && self.pendingUpdate) {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        self.installedRevision = self.pendingUpdate.revision;
+#endif
         MarklineDocument *next = self.pendingUpdate.document;
         const int offset = _playbackFrame.sourceEnd;
         self.pendingUpdate = nil;
@@ -176,6 +243,9 @@ static char MarklinePlaybackViewportContext;
     if (!NSThread.isMainThread) return;
     [self stopClock];
     if (self.pendingUpdate) {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        self.installedRevision = self.pendingUpdate.revision;
+#endif
         MarklineDocument *next = self.pendingUpdate.document;
         self.pendingUpdate = nil;
         [self installDocument:next resumeSource:INT_MAX];
@@ -218,6 +288,9 @@ static char MarklinePlaybackViewportContext;
         self.notifiedPlaying = self.isPlaying;
         if (self.playbackChangeHandler) self.playbackChangeHandler(self.isPlaying, self.displayHeight);
     }
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    [self observeBuffer];
+#endif
     if (self.isPlaybackComplete && !self.completionNotified) {
         self.completionNotified = YES;
         if (self.playbackCompletionHandler) self.playbackCompletionHandler();
@@ -227,6 +300,7 @@ static char MarklinePlaybackViewportContext;
 - (void)stopClock { [self.playbackDisplayLink invalidate]; self.playbackDisplayLink = nil; self.lastTick = 0; }
 
 - (void)updateClock {
+    [self updateBuildDemand];
     if (!self.playbackEnabled || !self.isPlaying || self.playbackPaused || !self.window || !self.applicationActive || ![self isInViewport] || UIAccessibilityIsReduceMotionEnabled()) {
         [self stopClock];
         if (self.isPlaying && UIAccessibilityIsReduceMotionEnabled()) [self showAll];
@@ -298,6 +372,9 @@ static char MarklinePlaybackViewportContext;
 - (void)releaseContent {
     if (!NSThread.isMainThread) return;
     [self stopClock];
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    if (self.pendingUpdate) [self observeEvent:MLPlaybackDiagnosticDiscarded revision:self.pendingUpdate.revision];
+#endif
     self.pendingUpdate = nil;
     [self.contentView removeFromSuperview];
     self.contentView = nil;

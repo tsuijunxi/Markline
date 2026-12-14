@@ -85,6 +85,8 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
 @property (nonatomic, strong) dispatch_queue_t renderQueue;
 @property (nonatomic, assign) uint64_t pendingRevision;
 @property (nonatomic, assign) BOOL renderWorkerScheduled;
+@property (nonatomic, assign) BOOL wakePending;
+@property (nonatomic, assign) MarklineStreamSchedulingPolicy schedulingPolicy;
 @property (nonatomic, copy, nullable) MarklineStreamCompletion pendingCompletion;
 @property std::shared_ptr<md::StreamRenderSession> session;
 @property std::shared_ptr<md::StreamDocumentBuildContext> buildContext;
@@ -109,12 +111,18 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
 }
 
 - (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled {
+    return [self initWithParam:param renderObjectReuseEnabled:renderObjectReuseEnabled schedulingPolicy:MarklineStreamSchedulingPolicyAdaptive];
+}
+
+- (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled schedulingPolicy:(MarklineStreamSchedulingPolicy)policy {
     self = [super init];
     if (self) {
         _renderObjectReuseEnabled = renderObjectReuseEnabled;
         _baseParam = [MarklineEngine snapshotParam:copyParam(param, @"")];
         _renderQueue = dispatch_queue_create("com.markline.stream-render", DISPATCH_QUEUE_SERIAL);
         _session = std::make_shared<md::StreamRenderSession>();
+        _schedulingPolicy = policy;
+        _session->configureScheduling({static_cast<md::StreamBuildSchedulingPolicy>(policy), 80});
         MarklineParam *runtimeParam = _baseParam;
         md::StreamDocumentBuildContext::RuntimeFactory runtimeFactory = [runtimeParam] { return [MarklineEngine paragraphLayoutRuntimeWithParam:runtimeParam]; };
         md::StreamDocumentBuildContext::ParseErrorHandler parseErrorHandler = [](const std::string& content, const std::string& message) { [MarklineEngine handleErrorWithContent:StreamValueBridge::string(content) message:StreamValueBridge::string(message)]; };
@@ -172,6 +180,16 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
     return revision;
 }
 
+- (void)setBuildDemand:(BOOL)needed {
+    @synchronized (self) {
+        _session->setBuildDemand(needed);
+        if (needed && self.pendingRevision && !self.renderWorkerScheduled) {
+            self.renderWorkerScheduled = YES;
+            dispatch_async(_renderQueue, ^{ [self drainPendingRequests]; });
+        }
+    }
+}
+
 - (void)drainPendingRequests {
     dispatch_assert_queue(_renderQueue);
     while (YES) {
@@ -179,6 +197,27 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
             uint64_t revision = 0;
             MarklineStreamCompletion completion = nil;
             @synchronized (self) {
+                if (self.pendingRevision && self.schedulingPolicy != MarklineStreamSchedulingPolicyAdaptive) {
+                    const auto decision = _session->nextBuildDecision();
+                    if (decision.kind == md::StreamBuildDecisionKind::Wait || decision.kind == md::StreamBuildDecisionKind::DemandBlocked) {
+                        self.renderWorkerScheduled = NO;
+                        if (decision.kind == md::StreamBuildDecisionKind::Wait && !self.wakePending) {
+                            self.wakePending = YES;
+                            __weak MarklineStream *weakSelf = self;
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, decision.delayMilliseconds * NSEC_PER_MSEC), _renderQueue, ^{
+                                MarklineStream *stream = weakSelf;
+                                if (!stream) return;
+                                @synchronized (stream) {
+                                    stream.wakePending = NO;
+                                    if (!stream.pendingRevision || stream.renderWorkerScheduled) return;
+                                    stream.renderWorkerScheduled = YES;
+                                }
+                                [stream drainPendingRequests];
+                            });
+                        }
+                        return;
+                    }
+                }
                 revision = self.pendingRevision;
                 completion = self.pendingCompletion;
                 self.pendingRevision = 0;
@@ -193,7 +232,7 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
                 [self deliverStaleRevision:revision completion:completion];
                 continue;
             }
-            if (!request.finalUpdate()) {
+            if (self.schedulingPolicy == MarklineStreamSchedulingPolicyAdaptive && !request.finalUpdate()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(_session->recommendedCoalescingDelayMilliseconds()));
             }
 #if MARKLINE_STREAM_PROFILING_ENABLED
@@ -273,6 +312,11 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
 - (void)cancel {
     @synchronized (self) {
         if (_session) _session->cancel();
+        if (self.pendingRevision) {
+            [self deliverStaleRevision:self.pendingRevision completion:self.pendingCompletion];
+            self.pendingRevision = 0;
+            self.pendingCompletion = nil;
+        }
     }
 }
 

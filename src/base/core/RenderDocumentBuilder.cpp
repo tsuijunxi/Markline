@@ -163,9 +163,6 @@ void RenderDocumentBuilder::parse(const std::string& str) {
 }
 
 void RenderDocumentBuilder::parseInternal(const std::string& str) {
-#if MARKLINE_STREAM_PROFILING_ENABLED
-    const diagnostics::StreamWorkScope work(diagnostics::StreamWorkStage::Parse);
-#endif
     presentationSourceEnd_ = std::string::npos;
     reusedBlockRenderObjectCount_ = 0;
     buildProfile_ = BuildProfile();

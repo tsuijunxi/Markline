@@ -24,6 +24,10 @@ class AndroidStreamRenderState final {
 public:
     AndroidStreamRenderState(std::shared_ptr<MLBuildParam> buildParam, std::shared_ptr<MLCustomViewGenerator> customViewGenerator, bool renderObjectReuseEnabled = true, std::shared_ptr<const MarkdownLayoutStyle> style = {});
 
+    bool configureScheduling(StreamBuildSchedulingOptions options) { return session_.configureScheduling(options); }
+    StreamBuildDecision nextBuildDecision() const { return session_.nextBuildDecision(); }
+    void setBuildDemand(bool needed) { session_.setBuildDemand(needed); }
+
     StreamRenderRequest append(const std::string& chunk);
     StreamRenderRequest replace(const std::string& content);
     StreamRenderRequest finish();

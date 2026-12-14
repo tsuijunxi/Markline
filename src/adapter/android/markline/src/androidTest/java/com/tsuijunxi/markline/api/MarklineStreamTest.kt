@@ -472,4 +472,75 @@ class MarklineStreamTest {
         if (chunk.isNotEmpty()) chunks.add(chunk.toString())
         return chunks
     }
+    @Test fun bufferedSchedulingKeepsAllInputAndFinishesWithoutDemand() {
+        MarklineEngine.init(InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application)
+        val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
+        val stream = MarklineStream(param, true, MarklineStreamSchedulingPolicy.PLAYBACK_BUFFERED)
+        val first = CountDownLatch(1)
+        val callbacks = CountDownLatch(21)
+        val failures = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val publishedTail = AtomicInteger()
+        try {
+            stream.setBuildDemand(false)
+            stream.appendChunk("First paragraph.\n\n") {
+                try { assertTrue(it.published) } catch (t: Throwable) { failures.add(t) }
+                finally { it.document?.close(); first.countDown() }
+            }
+            assertTrue(first.await(10, TimeUnit.SECONDS))
+            repeat(20) {
+                stream.appendChunk("中文 **bold** 😀\n\n") {
+                    if (it.published) publishedTail.incrementAndGet()
+                    it.document?.close(); callbacks.countDown()
+                }
+            }
+            Thread.sleep(150)
+            assertEquals(0, publishedTail.get())
+            stream.finish {
+                try {
+                    assertTrue(it.published); assertTrue(it.final)
+                    val final = requireNotNull(it.document)
+                    val full = requireNotNull(MarklineEngine.buildDocument(param.withContent(stream.content)))
+                    try {
+                        assertEquals(stream.content, final.sourceContent())
+                        assertEquals(full.getRawContent(), final.getRawContent())
+                        assertEquals(full.getHeight(), final.getHeight())
+                    } finally { full.close() }
+                } catch (t: Throwable) { failures.add(t) }
+                finally { it.document?.close(); callbacks.countDown() }
+            }
+            assertTrue(callbacks.await(15, TimeUnit.SECONDS))
+            assertTrue(failures.toString(), failures.isEmpty())
+        } finally { stream.close() }
+    }
+
+    @Test fun bufferedSchedulingDemandResumesAndCancelCompletesPending() {
+        MarklineEngine.init(InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application)
+        val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
+        val stream = MarklineStream(param, true, MarklineStreamSchedulingPolicy.PLAYBACK_BUFFERED)
+        fun awaitSubmit(submit: (((MarklineStreamUpdate) -> Unit)) -> Unit): MarklineStreamUpdate {
+            val done = CountDownLatch(1)
+            var result: MarklineStreamUpdate? = null
+            submit { result = it; done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            return requireNotNull(result)
+        }
+        try {
+            stream.setBuildDemand(false)
+            awaitSubmit { stream.appendChunk("First.\n\n", it) }.document?.close()
+            val done = CountDownLatch(1)
+            var resumed: MarklineStreamUpdate? = null
+            stream.appendChunk("Second.\n\n") { resumed = it; done.countDown() }
+            assertTrue(!done.await(150, TimeUnit.MILLISECONDS))
+            stream.setBuildDemand(true)
+            assertTrue(done.await(10, TimeUnit.SECONDS)); assertTrue(resumed?.published == true)
+            resumed?.document?.close()
+            stream.setBuildDemand(false)
+            val stale = awaitSubmit { completion ->
+                stream.appendChunk("Cancelled tail", completion)
+                stream.cancel()
+            }
+            assertEquals(MarklineStreamRenderStatus.STALE, stale.status)
+        } finally { stream.close() }
+    }
+
 }

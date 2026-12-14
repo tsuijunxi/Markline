@@ -45,6 +45,9 @@ sources += File.readlines("config/markline_fribidi_files.txt", chomp: true).sele
 sources << "src/base/thirdparty/harfbuzz/src/harfbuzz.cc"
 
 Dir.mktmpdir("markline-entity-mapping-") do |directory|
+  scheduler_test = File.join(directory, "stream-build-scheduler")
+  run!(*cxx, "-std=c++14", "-O2", "-UNDEBUG", "-I", "src/base/core/stream", "scripts/tests/stream_build_scheduler_test.cpp", "-o", scheduler_test)
+  puts run!(scheduler_test)
   line_state_test = File.join(directory, "md4c-line-state")
   run!(*cc, "-std=c99", "-O0", "-UNDEBUG", *flags, "scripts/tests/md4c_line_state_test.c", "-o", line_state_test)
   puts run!(line_state_test)

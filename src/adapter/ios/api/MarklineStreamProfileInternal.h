@@ -8,6 +8,7 @@
 
 #pragma once
 #import "MarklineStream.h"
+#import "MarklinePlaybackView.h"
 namespace md { struct StreamBuildProfile; }
 // Private adapter conversion. Public profile shape is identical in Debug and Release.
 FOUNDATION_EXPORT MarklineStreamProfile * _Nonnull MLMakeStreamProfile(const md::StreamBuildProfile& value);
@@ -18,5 +19,19 @@ FOUNDATION_EXPORT MarklineStreamProfile * _Nonnull MLMakeStreamProfile(const md:
 /// serial worker even for completed work later discarded as stale. Never block it.
 @interface MarklineStream (SampleProfiling)
 - (void)ml_setBuildObserver:(void (^ _Nullable)(uint64_t revision, NSDictionary<NSString *, NSNumber *> *work))observer;
+@end
+#endif
+
+#if MARKLINE_STREAM_PROFILING_ENABLED
+// Private diagnostic events, independent of accepted-update counts.
+typedef NS_ENUM(NSUInteger, MLPlaybackDiagnosticEvent) {
+    MLPlaybackDiagnosticInstalled,
+    MLPlaybackDiagnosticBuffered,
+    MLPlaybackDiagnosticDiscarded,
+    MLPlaybackDiagnosticBufferEmpty,
+    MLPlaybackDiagnosticBufferResumed
+};
+@interface MarklinePlaybackView (SampleProfiling)
+- (void)ml_setLifecycleObserver:(void (^ _Nullable)(MLPlaybackDiagnosticEvent event, uint64_t revision))observer;
 @end
 #endif

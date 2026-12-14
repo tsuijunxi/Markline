@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "StreamBuildScheduler.h"
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -69,6 +71,11 @@ public:
     StreamRenderResult render(const StreamRenderRequest& request, const BuildFunction& build);
     void cancel();
 
+    // Configure before the first input. Demand gates work, never source ingestion.
+    bool configureScheduling(StreamBuildSchedulingOptions options);
+    StreamBuildDecision nextBuildDecision() const;
+    void setBuildDemand(bool demand);
+
     uint64_t revision() const;
     bool isCurrentRevision(uint64_t revision) const;
     bool canPublishRevision(uint64_t revision) const;
@@ -88,6 +95,10 @@ private:
     uint64_t publishedRevision_ = 0;
     std::string content_;
     bool closed_ = false;
+    bool cancelled_ = false;
+    StreamUpdateKind latestKind_ = StreamUpdateKind::Append;
+    uint64_t lastStartedRevision_ = 0;
+    StreamBuildScheduler scheduler_;
     std::shared_ptr<RenderDocument> publishedDocument_;
     uint64_t lastBuildNanoseconds_ = 0;
 };

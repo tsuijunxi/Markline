@@ -21,6 +21,13 @@ typedef NS_ENUM(NSInteger, MarklineStreamRenderStatus) {
     MarklineStreamRenderStatusInvalidRequest
 };
 
+/// Construction policy. All modes retain every input byte and complete every request callback.
+typedef NS_ENUM(NSInteger, MarklineStreamSchedulingPolicy) {
+    MarklineStreamSchedulingPolicyAdaptive,
+    MarklineStreamSchedulingPolicyCoalesced,
+    MarklineStreamSchedulingPolicyPlaybackBuffered
+};
+
 typedef NS_ENUM(NSInteger, MarklineStreamParseMode) {
     MarklineStreamParseModeFull,
     MarklineStreamParseModeIncremental,
@@ -163,7 +170,15 @@ typedef void (^MarklineStreamCompletion)(MarklineStreamUpdate *update);
 - (instancetype)initWithParam:(MarklineParam *)param;
 
 /// Controls RenderNode reuse only; AST and paragraph-transaction caches remain enabled.
-- (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled;
+
+/// Coalesced modes select the newest revision at build time, with an 80ms minimum start interval.
+/// PlaybackBuffered additionally honors setBuildDemand; first content, replace and finish bypass it.
+- (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled schedulingPolicy:(MarklineStreamSchedulingPolicy)policy NS_DESIGNATED_INITIALIZER;
+
+/// Optional consumer feedback. YES resumes pending work; input and finalization remain independent.
+/// Cancel on owner teardown to complete callbacks retained while demand is blocked.
+- (void)setBuildDemand:(BOOL)needed;
 
 - (instancetype)init NS_UNAVAILABLE;
 

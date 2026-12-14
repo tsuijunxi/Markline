@@ -21,6 +21,8 @@ import java.io.Closeable
 
 /** Result status: PUBLISHED carries a document; other statuses report why no document was delivered. */
 enum class MarklineStreamRenderStatus { PUBLISHED, STALE, BUILD_FAILED, CLOSED, INVALID_REQUEST }
+/** Construction policy; playback demand never suppresses ingestion, first content or finish. */
+enum class MarklineStreamSchedulingPolicy { ADAPTIVE, COALESCED, PLAYBACK_BUFFERED }
 /** Actual parse path: full, tail-only, unchanged baseline reuse, or full fallback. */
 enum class MarklineStreamParseMode { FULL, INCREMENTAL, REUSED, FULL_FALLBACK }
 
@@ -90,20 +92,23 @@ data class MarklineStreamUpdate(val revision: Long, val status: MarklineStreamRe
  * @property renderObjectReuseEnabled Enables stable RenderNode cloning; other caches remain independent.
  */
 @Keep
-class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val renderObjectReuseEnabled: Boolean = true) : Closeable {
+class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val renderObjectReuseEnabled: Boolean = true, val schedulingPolicy: MarklineStreamSchedulingPolicy = MarklineStreamSchedulingPolicy.ADAPTIVE) : Closeable {
     private val baseParam: MarklineParam
     private val customViewGenerator: CustomViewGeneratorManager
     private val executor = MarklineLatestOnlyExecutor("markline-stream-render")
     private val mainHandler = Handler(Looper.getMainLooper())
     private var nativePtr: Long
     private var closed = false
+    private data class Pending(val revision: Long, val completion: ((MarklineStreamUpdate) -> Unit)?)
+    private var pending: Pending? = null
+    private var draining = false
 
     init {
         MarklineEngine.requireInitialized()
         val layoutStyle = baseParam.layoutStyle ?: MarklineConfig.snapshot()
         this.baseParam = baseParam.withLayoutStyle(layoutStyle)
         customViewGenerator = CustomViewGeneratorManager(this.baseParam.customViews)
-        nativePtr = nCreate(this.baseParam, customViewGenerator.nPtr, renderObjectReuseEnabled)
+        nativePtr = nCreate(this.baseParam, customViewGenerator.nPtr, renderObjectReuseEnabled, schedulingPolicy.ordinal)
     }
 
     /** Appends text; returns the queued revision, or zero if the request is rejected. */
@@ -140,6 +145,13 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
             deliver(MarklineStreamUpdate(currentRevision(), status, false, null), completion)
             return 0L
         }
+        if (schedulingPolicy != MarklineStreamSchedulingPolicy.ADAPTIVE) {
+            pending?.let { deliver(MarklineStreamUpdate(it.revision, MarklineStreamRenderStatus.STALE, false, null), it.completion) }
+            pending = Pending(revision, completion)
+            executor.signalChange()
+            kickDrain()
+            return revision
+        }
         val handle = nativePtr
         executor.execute(object : MarklineDroppableTask {
             override fun onDropped() {
@@ -160,31 +172,82 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
                     onDropped()
                     return
                 }
-                val values = nRender(handle, revision)
-                val status = MarklineStreamRenderStatus.values().getOrElse(values.getOrElse(0) { 4L }.toInt()) { MarklineStreamRenderStatus.INVALID_REQUEST }
-                val resultRevision = values.getOrElse(1) { revision }
-                val final = values.getOrElse(2) { 0L } != 0L
-                val documentHandle = values.getOrElse(3) { 0L }
-                val profile = if (values.getOrElse(4) { 0L } != 0L) {
-                    MarklineStreamProfileBridge.decode(values, nFallbackReason(handle, resultRevision),
-                        if (BuildConfig.DEBUG) nBuildMetrics(handle, resultRevision) ?: emptyMap() else emptyMap())
-                } else null
-                val current = nIsPublishedRevision(handle, resultRevision)
-                val document = if (status == MarklineStreamRenderStatus.PUBLISHED && documentHandle != 0L && current) {
-                    val param = baseParam.withContent(nDocumentContent(documentHandle))
-                    MarklineDocument(documentHandle, param).also {
-                        param.presentationSourceEnd = it.presentationSourceEnd()
-                        it.captureCustomViews()
-                    }
-                } else {
-                    if (documentHandle != 0L) MarklineDocument(documentHandle, baseParam).close()
-                    null
-                }
-                val effectiveStatus = if (status == MarklineStreamRenderStatus.PUBLISHED && !current) MarklineStreamRenderStatus.STALE else status
-                deliver(MarklineStreamUpdate(resultRevision, effectiveStatus, final, document, profile), completion)
+                renderRevision(handle, revision, completion)
             }
         })
         return revision
+    }
+
+
+    private fun renderRevision(handle: Long, revision: Long, completion: ((MarklineStreamUpdate) -> Unit)?) {
+        val values = nRender(handle, revision)
+        val status = MarklineStreamRenderStatus.values().getOrElse(values.getOrElse(0) { 4L }.toInt()) { MarklineStreamRenderStatus.INVALID_REQUEST }
+        val resultRevision = values.getOrElse(1) { revision }
+        val final = values.getOrElse(2) { 0L } != 0L
+        val documentHandle = values.getOrElse(3) { 0L }
+        val profile = if (values.getOrElse(4) { 0L } != 0L) {
+            MarklineStreamProfileBridge.decode(values, nFallbackReason(handle, resultRevision),
+                if (BuildConfig.DEBUG) nBuildMetrics(handle, resultRevision) ?: emptyMap() else emptyMap())
+        } else null
+        val current = nIsPublishedRevision(handle, resultRevision)
+        val document = if (status == MarklineStreamRenderStatus.PUBLISHED && documentHandle != 0L && current) {
+            val param = baseParam.withContent(nDocumentContent(documentHandle))
+            MarklineDocument(documentHandle, param).also {
+                param.presentationSourceEnd = it.presentationSourceEnd()
+                it.captureCustomViews()
+            }
+        } else {
+            if (documentHandle != 0L) MarklineDocument(documentHandle, baseParam).close()
+            null
+        }
+        val effectiveStatus = if (status == MarklineStreamRenderStatus.PUBLISHED && !current) MarklineStreamRenderStatus.STALE else status
+        deliver(MarklineStreamUpdate(resultRevision, effectiveStatus, final, document, profile), completion)
+    }
+
+    // Called while holding this stream's monitor; demand-blocked drains release their worker.
+    private fun kickDrain() {
+        if (draining || pending == null || closed) return
+        draining = true
+        executor.execute(object : MarklineDroppableTask {
+            override fun onDropped() { synchronized(this@MarklineStream) { draining = false; dropPending() } }
+            override fun run() { drainPending() }
+        })
+    }
+
+    private fun dropPending() {
+        pending?.let { deliver(MarklineStreamUpdate(it.revision, MarklineStreamRenderStatus.STALE, false, null), it.completion) }
+        pending = null
+    }
+
+    private fun drainPending() {
+        executor.checkWorkerThread()
+        while (true) {
+            val generation = executor.wakeGeneration()
+            var delay = 0
+            var handle = 0L
+            val work = synchronized(this) {
+                if (closed || pending == null) { draining = false; return }
+                handle = nativePtr
+                delay = nNextBuildDelay(handle)
+                if (delay == -1) { draining = false; return }
+                if (delay <= 0) pending.also { pending = null } else null
+            }
+            if (work != null) renderRevision(handle, work.revision, work.completion)
+            else try { executor.awaitChange(generation, delay.toLong()) }
+            catch (_: InterruptedException) {
+                synchronized(this) { draining = false; dropPending() }
+                return
+            }
+        }
+    }
+
+    /** Consumer feedback for PLAYBACK_BUFFERED. First, replacement and final builds bypass demand.
+     * Close on owner teardown to complete callbacks retained while demand is blocked. */
+    @Synchronized fun setBuildDemand(needed: Boolean) {
+        if (closed || nativePtr == 0L) return
+        nSetBuildDemand(nativePtr, needed)
+        executor.signalChange()
+        if (needed) kickDrain()
     }
 
     private fun deliver(update: MarklineStreamUpdate, completion: ((MarklineStreamUpdate) -> Unit)?) {
@@ -216,6 +279,8 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
     /** Closes input and invalidates pending work without synchronously interrupting an in-flight build. */
     @Synchronized fun cancel() {
         if (nativePtr != 0L) nCancel(nativePtr)
+        dropPending()
+        executor.signalChange()
     }
 
     /** Releases this stream's handles. Already delivered documents remain caller-owned. */
@@ -229,7 +294,7 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
         customViewGenerator.close()
     }
 
-    private external fun nCreate(param: MarklineParam, generatorPtr: Long, renderObjectReuseEnabled: Boolean): Long
+    private external fun nCreate(param: MarklineParam, generatorPtr: Long, renderObjectReuseEnabled: Boolean, policy: Int): Long
 
     private external fun nAppend(ptr: Long, chunk: String): Long
 
@@ -254,6 +319,10 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
     private external fun nClosed(ptr: Long): Boolean
 
     private external fun nRecommendedCoalescingDelayMilliseconds(ptr: Long): Int
+
+    private external fun nNextBuildDelay(ptr: Long): Int
+
+    private external fun nSetBuildDemand(ptr: Long, needed: Boolean)
 
     private external fun nCancel(ptr: Long)
 

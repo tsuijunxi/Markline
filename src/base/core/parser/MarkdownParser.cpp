@@ -7,6 +7,7 @@
 //
 
 #include "MarkdownParser.h"
+#include "DiagnosticTrace.h"
 #include "md4c.h"
 extern "C" {
 #include "entity.h"
@@ -305,7 +306,13 @@ void MarkdownParser::parse(const std::string& content) {
         nullptr, NULL};
     parser.custom_block = &MarkdownParser::customBlock;
 
-    int ret = md_parse(input, input_size, &parser, this);
+    int ret;
+    {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        const diagnostics::StreamWorkScope work(diagnostics::StreamWorkStage::Parse);
+#endif
+        ret = md_parse(input, input_size, &parser, this);
+    }
     opaqueBlocks_.clear();
     if (mRootNode) {
         for (const auto& candidate : MarkdownSyntaxCandidateCollector::collect(mDiagnostics, content)) {
