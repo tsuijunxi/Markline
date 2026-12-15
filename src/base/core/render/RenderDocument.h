@@ -25,6 +25,7 @@ namespace md { class HasForegroundColor; }
 namespace md {
 struct RenderPlan;
 struct BlockContainerRenderPlanSplit;
+enum class BlockPaintLayer;
 class BlockContainerMountTarget;
 }
 namespace md {
@@ -68,6 +69,11 @@ private:
     mutable std::mutex playbackMutex_;
     mutable std::weak_ptr<const PublishedRenderDocument> playbackPublication_;
     mutable PlaybackPlan playbackPlan_;
+    // Only the active block needs split paint layers; do not cache a second
+    // command tree for every code block/table in a long document.
+    mutable std::weak_ptr<const PublishedRenderDocument> playbackLayerPublication_;
+    mutable size_t playbackLayerIndex_ = static_cast<size_t>(-1);
+    mutable std::shared_ptr<const RenderPlan> playbackLayers_[2][2];
     mutable std::mutex selectionGeometryMutex_;
     mutable std::weak_ptr<const PublishedRenderDocument> selectionPublication_;
     mutable std::shared_ptr<const SelectionResolver> selectionResolver_;
@@ -104,6 +110,8 @@ public:
     TextSummary summarize(size_t lineLimit) const;
     /// Queries immutable reveal geometry; resumeSource is a UTF-8 byte offset, includeText=false skips prefix copying.
     PlaybackFrame playbackFrame(double progress, int resumeSource = -1, bool includeText = true) const;
+    /// Advances ready playback units against native horizontal viewport overrides; no parsing/layout.
+    double advancePlaybackProgress(double progress, double budget, const std::vector<PlaybackViewport>& overrides = {}) const;
 
     // Stage text for the next commit; existing publications remain unchanged.
     // Temporary text transfers its storage; lvalue text remains independent.
@@ -133,6 +141,8 @@ public:
     std::shared_ptr<const BlockContainerRenderPlanSplit> getBlockContainerRenderPlanSplit() const;
     /// Returns a host subplan, or its pinned layer; null for a missing index/layer.
     std::shared_ptr<const RenderPlan> getBlockContainerRenderPlan(size_t index, bool pinned = false) const;
+    /// Lazily splits the active block for paint-only foreground masking.
+    std::shared_ptr<const RenderPlan> getBlockContainerPlaybackPlan(size_t index, bool pinned, BlockPaintLayer layer) const;
     /// Describes overflow hosts to a platform mount target; invoke on that target's required UI thread.
     void mountBlockContainers(BlockContainerMountTarget& target) const;
     /// Resolves activation at a document-local logical point without executing a host action.

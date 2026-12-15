@@ -85,6 +85,20 @@ void translateCommandToHost(FrameRenderCommand& command, const FrameRect& hostFr
 }
 
 
+RenderPlan BlockContainerPlanner::playbackLayer(const RenderPlan& plan, BlockPaintLayer layer) {
+    RenderPlan result = emptyPlanLike(plan);
+    for (const auto& command : plan.commands) {
+        // Inline decorations belong to the foreground, so hidden cell text does
+        // not leave underlines/highlight backgrounds visible in advance.
+        const bool background = command.type == FrameRenderCommandType::DrawTable ||
+            command.type == FrameRenderCommandType::DrawTableCell ||
+            command.frameType == FrameTypeCode;
+        if (layer == BlockPaintLayer::Complete || background == (layer == BlockPaintLayer::Background))
+            appendCommand(result, command);
+    }
+    return result;
+}
+
 BlockContainerRenderPlanSplit BlockContainerPlanner::split(const RenderPlan& plan) {
     BlockContainerRenderPlanSplit split;
     split.mainPlan = emptyPlanLike(plan);

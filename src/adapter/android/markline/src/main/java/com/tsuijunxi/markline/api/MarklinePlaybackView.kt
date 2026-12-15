@@ -79,7 +79,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     /** Pauses the reveal clock only; input and document construction may continue. */
     var playbackPaused = false
         set(value) { requireMainThread(); field = value; updateClock() }
-    /** Weighted units per second, default 60. Text clusters cost 1, code/table rows 15, attachments 4. */
+    /** Weighted units per second, default 60. Text/grapheme clusters cost 1, attachments 4; hidden block units do not consume time. */
     var playbackRate = 60.0
         set(value) { requireMainThread(); field = if (value.isFinite() && value > 0) min(value, 10000.0) else 60.0; updateBuildDemand() }
     /** True while current content is not fully revealed, including while paused. */
@@ -98,7 +98,8 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         if (buildDemandHandler == null) return
         val visible = Rect()
         val active = !playbackPaused && isAttachedToWindow && isShown && windowVisibility == VISIBLE && (height == 0 || getGlobalVisibleRect(visible))
-        val needed = !playbackEnabled || (active && pending == null && max(0.0, frame.total - frame.progress) <= playbackRate * 0.5)
+        val needed = !playbackEnabled || (active && pending == null &&
+            (current?.advancePlaybackProgress(frame.progress, playbackRate * 0.5, contentView.playbackScrollOverrides()) ?: frame.total) >= frame.total)
         reportBuildDemand(needed)
     }
     private fun reportBuildDemand(needed: Boolean) {
@@ -194,7 +195,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     internal fun advancePlayback(elapsed: Double) {
         requireMainThread()
         if (!playbackEnabled || playbackPaused || !isPlaying || !elapsed.isFinite() || elapsed <= 0) { updateClock(); return }
-        val progress = frame.progress + min(elapsed, 0.15) * playbackRate
+        val progress = current?.advancePlaybackProgress(frame.progress, min(elapsed, 0.15) * playbackRate, contentView.playbackScrollOverrides()) ?: 0.0
         if (progress < frame.nextProgress) { frame.progress = progress; updateClock(); return }
         frame = current?.playbackFrame(progress, includeText = false) ?: MarklinePlaybackFrame()
         val next = pending?.document
@@ -223,8 +224,9 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         contentView.importantForAccessibility = if (revealing) IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else IMPORTANT_FOR_ACCESSIBILITY_AUTO
         importantForAccessibility = if (revealing) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
         if (revealing) sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        contentView.applyPlaybackFrame(if (revealing) frame else null)
         revealPath.reset()
-        val clips = frame.clips
+        val clips = frame.chromeClips.takeIf { it.isNotEmpty() } ?: frame.clips
         for (i in clips.indices step 4) revealPath.addRect((clips[i] * screenDensity).toFloat(), (clips[i + 1] * screenDensity).toFloat(),
             ((clips[i] + clips[i + 2]) * screenDensity).toFloat(), ((clips[i + 1] + clips[i + 3]) * screenDensity).toFloat(), Path.Direction.CW)
         val heightChanged = notifiedHeight.isNaN() || abs(notifiedHeight - displayHeight) > 0.01f

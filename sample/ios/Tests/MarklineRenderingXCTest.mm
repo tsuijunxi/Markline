@@ -7382,7 +7382,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     }
 }
 
-- (void)testStreamPresentationPublishesGrowingTextAndKeepsAtomicRows {
+- (void)testStreamPresentationPublishesCodeTailAndKeepsCompleteTableRows {
     const std::vector<std::pair<std::string, std::string>> cases = {
         {"Before **nested *text", "Before **nested *text"},
         {"Before **nested *text***.\n", "Before **nested *text***.\n"},
@@ -7400,7 +7400,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         {"| A | B |\n| --- | --- |\n| unfinished", "| A | B |\n| --- | --- |\n"},
         {"# Stable\n\n| A | B |\n| --- | --- |\n| [name](https://", "# Stable\n\n| A | B |\n| --- | --- |\n"},
         {"```cpp", ""},
-        {"```cpp\nint a;\nint b", "```cpp\nint a;\n"},
+        {"```cpp\nint a;\nint b", "```cpp\nint a;\nint b"},
         {"```cpp\nint a;\n``", "```cpp\nint a;\n"},
         {"```md\n![photo](https://example.com/a\n", "```md\n![photo](https://example.com/a\n"},
         {"    ![photo](https://example.com/a\n", "    ![photo](https://example.com/a\n"},
@@ -15146,16 +15146,207 @@ static NSString *MLSearchDemoTestSource(void) {
     }
     XCTAssertEqual(before, document.document->publicationSnapshot());
 }
-- (void)testCodeAndTableUseAtomicRowsInsteadOfWholeBlocks {
-    MarklineDocument *code = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"```text\nalpha\n\nomega\n```")];
-    auto early = code.document->playbackFrame(14), first = code.document->playbackFrame(15), blank = code.document->playbackFrame(30);
-    XCTAssertTrue(early.clips.empty()); XCTAssertNotEqual(first.text.find("alpha"), std::string::npos);
-    XCTAssertEqual(first.text.find("omega"), std::string::npos); XCTAssertGreaterThan(blank.contentHeight, first.contentHeight);
-    XCTAssertEqualWithAccuracy(code.document->playbackFrame(INFINITY).total, 45, 0.01);
-    MarklineDocument *table = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"| A | B |\n|---|---|\n| C | D |\n| E | F |")];
-    auto row = table.document->playbackFrame(15);
-    XCTAssertNotEqual(row.text.find("A"), std::string::npos); XCTAssertNotEqual(row.text.find("B"), std::string::npos);
-    XCTAssertEqual(row.text.find("C"), std::string::npos); XCTAssertFalse(row.complete);
+- (void)testCodeAndTableMasksAdvanceWithoutRepaintingTheBlock {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    NSUInteger fixture = 0;
+    for (NSString *source in @[@"```text\nabcdefghijklmnop\nqrstuvwxyz\n```", @"| abcdefghijklmnop | qrstuvwxyz |\n|---|---|\n| next | row |\n"]) {
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
+        const auto publication = document.document->publicationSnapshot();
+        MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, document.height)];
+        view.playbackEnabled = YES; view.playbackRate = 10; [view bindDocument:document];
+        [view advancePlayback:0.1];
+        UIImage *first = codeHostImage(view);
+        XCTAssertTrue(([UIImagePNGRepresentation(first) writeToFile:[NSString stringWithFormat:@"/private/tmp/markline-block-%lu-first.png", (unsigned long)fixture] atomically:YES]));
+        __block NSUInteger paints = 0;
+        md::diagnostics::setSamplePaintObserver(view.contentView, ^(bool mainHost, double milliseconds) { if (!mainHost) ++paints; });
+        @try {
+            [view advancePlayback:0.1];
+            UIImage *second = codeHostImage(view);
+            XCTAssertNotEqualObjects(UIImagePNGRepresentation(first), UIImagePNGRepresentation(second));
+            XCTAssertTrue(([UIImagePNGRepresentation(second) writeToFile:[NSString stringWithFormat:@"/private/tmp/markline-block-%lu-second.png", (unsigned long)fixture] atomically:YES]));
+            for (int glyph = 0; glyph < 5; ++glyph) { [view advancePlayback:0.1]; (void)codeHostImage(view); }
+            XCTAssertEqual(paints, 0u, @"Mask-only glyph advances must reuse the block's rendered layers");
+            XCTAssertEqual(document.document->publicationSnapshot(), publication);
+            [view showAll];
+            XCTAssertTrue(([UIImagePNGRepresentation(codeHostImage(view)) writeToFile:[NSString stringWithFormat:@"/private/tmp/markline-block-%lu-full.png", (unsigned long)fixture] atomically:YES]));
+        } @finally { md::diagnostics::setSamplePaintObserver(view.contentView, nil); }
+        ++fixture;
+    }
+#endif
+}
+
+- (void)testCodeAndTablePlaybackKeepsUnicodeClustersAndScrollableCompletedRows {
+    for (NSString *source in @[@"```text\né👨‍👩‍👧‍👦中文שלום\nabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\nlast\n```", @"| é👨‍👩‍👧‍👦中文שלום | abcdefghijklmnopqrstuvwxyz |\n|---|---|\n| last | row |\n"]) {
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
+        const auto publication = document.document->publicationSnapshot();
+        const auto complete = document.document->playbackFrame(INFINITY);
+        int previousSource = 0;
+        for (double progress = 1; progress < complete.total; ++progress) {
+            const auto frame = document.document->playbackFrame(progress);
+            XCTAssertNotNil([[NSString alloc] initWithBytes:frame.text.data() length:frame.text.size() encoding:NSUTF8StringEncoding]);
+            if (frame.text.find("👨") != std::string::npos) XCTAssertNotEqual(frame.text.find("👨‍👩‍👧‍👦"), std::string::npos);
+            XCTAssertTrue(frame.text.empty() || frame.text.compare(0, std::string("é").size(), "é") == 0, @"source %@ progress %g text [%s]", source, progress, frame.text.c_str());
+            XCTAssertGreaterThanOrEqual(frame.sourceEnd, previousSource); previousSource = frame.sourceEnd;
+        }
+        XCTAssertEqual(document.document->publicationSnapshot(), publication);
+    }
+}
+
+- (void)testPlaybackForegroundRetainsCompletedCodeColumnsAfterHorizontalScroll {
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil,
+        @"```text\nabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\nnext line remains partly hidden\n```")];
+    const auto first = document.document->playbackFrame(1);
+    double progress = 1;
+    auto frame = first;
+    while (!frame.complete && frame.rowTop <= first.rowTop + 0.01) frame = document.document->playbackFrame(++progress);
+    XCTAssertFalse(frame.complete);
+    XCTAssertGreaterThan(frame.clips.front().width, 200.0);
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, document.height)];
+    view.playbackEnabled = YES; [view bindDocument:document]; view.playbackRate = 10;
+    for (int step = 0; step < 120 && ![view.accessibilityLabel containsString:@"\nn"]; ++step) [view advancePlayback:0.1];
+    XCTAssertTrue(view.isPlaying); [view layoutIfNeeded];
+    BlockContainerView *host = view.contentView.blockContainers.allValues.firstObject;
+    host.scrollView.contentOffset = CGPointMake(160, 0); [host updateVisiblePaintRect];
+    const CGRect completedRow = CGRectMake(0, 0, 200, floor(first.contentHeight));
+    const auto crop = [&](UIImage *image) {
+        CGImageRef pixels = CGImageCreateWithImageInRect(image.CGImage, completedRow);
+        NSData *data = UIImagePNGRepresentation([UIImage imageWithCGImage:pixels]);
+        CGImageRelease(pixels);
+        return data;
+    };
+    NSData *partial = crop(codeHostImage(view));
+    [partial writeToFile:@"/private/tmp/markline-overflow-partial.png" atomically:YES];
+    [view showAll];
+    NSData *full = crop(codeHostImage(view));
+    [full writeToFile:@"/private/tmp/markline-overflow-full.png" atomically:YES];
+    // Transparent foreground compositing changes antialiased edge rounding.
+    // Compare pixel error rather than PNG bytes here; the completion tests
+    // separately require exact pixels after the normal paint path is restored.
+    NSData *a = codeHostColumn([UIImage imageWithData:partial], 200, 0, completedRow.size.height);
+    NSData *b = codeHostColumn([UIImage imageWithData:full], 200, 0, completedRow.size.height);
+    XCTAssertEqual(a.length, b.length);
+    double error = 0;
+    for (NSUInteger i = 0; i < a.length; ++i) if (i % 4 != 3)
+        error += std::abs(int(((const uint8_t *)a.bytes)[i]) - int(((const uint8_t *)b.bytes)[i]));
+    XCTAssertLessThan(error / (a.length * 0.75), 2.0, @"Completed scrollable columns must remain painted");
+}
+
+- (void)testCodeAppendKeepsAnExtendedCombiningClusterVisible {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"```text\ne")];
+    MarklineDocument *next = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"```text\néX\n```")];
+    const auto shown = first.document->playbackFrame(INFINITY);
+    const auto resumed = next.document->playbackFrame(0, shown.sourceEnd);
+    XCTAssertEqual(resumed.text, "é", @"shown %s source %d resumed [%s] progress %g", shown.text.c_str(), shown.sourceEnd, resumed.text.c_str(), resumed.progress);
+    XCTAssertEqual(resumed.text.find("X"), std::string::npos);
+}
+
+- (void)testBuildDemandLeadTimeCountsVisibleUnitsInsteadOfHiddenTail {
+    NSString *body = [@"W" stringByPaddingToLength:240 withString:@"W" startingAtIndex:0];
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil,
+        [NSString stringWithFormat:@"```text\n%@\n```", body])];
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 200, 400)];
+    window.rootViewController = [UIViewController new]; window.hidden = NO;
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, 200)];
+    [window.rootViewController.view addSubview:view];
+    __block BOOL needed = YES;
+    view.playbackEnabled = YES; view.playbackRate = 10;
+    view.buildDemandHandler = ^(BOOL value) { needed = value; };
+    @try {
+        [view bindDocument:document];
+        XCTAssertFalse(needed);
+        XCTAssertGreaterThan(document.document->playbackFrame(0).total, 200);
+        view.playbackRate = 60;
+        XCTAssertTrue(needed, @"Hidden source must not postpone the half-second prefetch window");
+    } @finally { view.buildDemandHandler = nil; [view releaseContent]; window.hidden = YES; }
+}
+
+- (void)testOffscreenCodeAndTableUnitsDoNotConsumePlaybackBudget {
+    NSString *longWord = [@"W" stringByPaddingToLength:240 withString:@"W" startingAtIndex:0];
+    for (NSString *source in @[[NSString stringWithFormat:@"```text\n%@\nNEXT\n```\n\nAfter", longWord],
+                              [NSString stringWithFormat:@"| ABCDEFGHIJKLMNOPQRSTUVWX | %@ |\n|---|---|\n| NEXT | Tail |\n", longWord]]) {
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
+        const auto publication = document.document->publicationSnapshot();
+        const auto split = document.document->getBlockContainerRenderPlanSplit();
+        XCTAssertTrue(split && !split->containers.empty());
+        const auto& spec = split->containers.front().spec;
+        XCTAssertGreaterThan(spec.viewport.contentRect.width, spec.viewport.viewportRect.width);
+        const double total = document.document->playbackFrame(INFINITY).total;
+        double progress = 0;
+        md::PlaybackFrame frame;
+        int visibleSteps = 0;
+        do {
+            const double next = document.document->advancePlaybackProgress(progress, 1);
+            XCTAssertGreaterThan(next, progress);
+            progress = next; ++visibleSteps;
+            frame = document.document->playbackFrame(progress);
+        } while (!frame.complete && frame.text.find("NEXT") == std::string::npos && visibleSteps < 60);
+        XCTAssertLessThan(visibleSteps, 60, @"A hidden 240-character tail must not add seconds of idle playback");
+        XCTAssertGreaterThan(progress, 240.0);
+        XCTAssertNotEqual(frame.text.find("NEXT"), std::string::npos);
+        XCTAssertEqual(document.document->playbackFrame(INFINITY).total, total);
+        XCTAssertEqual(document.document->publicationSnapshot(), publication);
+    }
+}
+
+- (void)testPlaybackViewportChangesKeepPartialGlyphsAndPreserveSourceProgress {
+    NSString *body = [@"W" stringByPaddingToLength:240 withString:@"W" startingAtIndex:0];
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil,
+        [NSString stringWithFormat:@"```text\n%@\n```\n\nAfter", body])];
+    const auto split = document.document->getBlockContainerRenderPlanSplit();
+    const auto& spec = split->containers.front().spec;
+    const auto units = md::textgeometry::collectUnits(*document.document->getRenderTree()->renderSnapshot());
+    const auto& glyph = units.front().rect;
+    std::vector<md::PlaybackViewport> partial{{spec.identifier, glyph.x + glyph.width / 2, glyph.x + glyph.width + 1}};
+    XCTAssertEqual(document.document->advancePlaybackProgress(0, 0, partial), 0);
+    const auto first = document.document->playbackFrame(document.document->advancePlaybackProgress(0, 1, partial));
+    XCTAssertTrue(first.text.find("W") == 0);
+    std::vector<md::PlaybackViewport> scrolled{{spec.identifier, spec.frame.x + 400 + spec.pinnedLeadingWidth, spec.frame.x + 600}};
+    const double skipped = document.document->advancePlaybackProgress(0, 0, scrolled);
+    XCTAssertGreaterThan(skipped, 20);
+    XCTAssertLessThan(skipped, 240);
+    XCTAssertEqualWithAccuracy(document.document->advancePlaybackProgress(skipped, 1, scrolled), skipped + 1, 0.0001);
+    const double back = document.document->advancePlaybackProgress(skipped, 0);
+    XCTAssertGreaterThanOrEqual(back, skipped);
+    std::vector<md::PlaybackViewport> hidden{{spec.identifier, spec.frame.x + 100000, spec.frame.x + 100200}};
+    const auto ready = document.document->playbackFrame(document.document->advancePlaybackProgress(0, 0, hidden));
+    XCTAssertEqual(ready.text.find("After"), std::string::npos);
+    XCTAssertNotEqual(ready.text.find(std::string(240, 'W')), std::string::npos);
+    XCTAssertFalse(ready.complete);
+}
+
+- (void)testNativePlaybackUsesCurrentHorizontalScrollOffset {
+    NSString *body = [@"W" stringByPaddingToLength:240 withString:@"W" startingAtIndex:0];
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil,
+        [NSString stringWithFormat:@"```text\n%@\nNEXT\n```", body])];
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, document.height)];
+    view.playbackEnabled = YES; view.playbackRate = 10; [view bindDocument:document]; [view layoutIfNeeded];
+    BlockContainerView *host = view.contentView.blockContainers.allValues.firstObject;
+    host.scrollView.contentOffset = CGPointMake(400, 0);
+    [view advancePlayback:0.1];
+    XCTAssertGreaterThan(view.accessibilityLabel.length, 20u);
+    NSString *shown = view.accessibilityLabel;
+    view.playbackPaused = YES; host.scrollView.contentOffset = CGPointZero;
+    [view advancePlayback:0.1]; XCTAssertEqualObjects(view.accessibilityLabel, shown);
+    view.playbackPaused = NO; [view advancePlayback:0.1];
+    XCTAssertTrue([view.accessibilityLabel hasPrefix:shown]);
+    [view showAll];
+    MarklinePlaybackView *immediate = [[MarklinePlaybackView alloc] initWithFrame:view.frame]; [immediate bindDocument:document];
+    XCTAssertEqualObjects(UIImagePNGRepresentation(codeHostImage(view)), UIImagePNGRepresentation(codeHostImage(immediate)));
+}
+
+- (void)testCodeAndTableRevealClustersWithIndependentRowChrome {
+    for (NSString *source in @[@"```text\nalpha\n\nomega\n```", @"| alpha | beta |\n|---|---|\n| gamma | delta |\n"]) {
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
+        const auto first = document.document->playbackFrame(1), second = document.document->playbackFrame(2);
+        XCTAssertEqual(first.text, "a");
+        XCTAssertEqual(second.text, "al");
+        XCTAssertFalse(first.complete);
+        XCTAssertFalse(first.activeBlockContainerId.empty());
+        XCTAssertEqual(first.chromeClips.size(), 1u);
+        XCTAssertGreaterThan(first.chromeClips.front().width, first.clips.back().width);
+        XCTAssertEqualWithAccuracy(first.contentHeight, second.contentHeight, 0.01);
+        XCTAssertEqual(first.text.find("beta"), std::string::npos);
+    }
 }
 - (void)testCodePlaybackAppendPreservesRevealedRowsWithAndWithoutLineNumbers {
     for (NSNumber *lineNumbers in @[@NO, @YES]) {
@@ -15165,7 +15356,7 @@ static NSString *MLSearchDemoTestSource(void) {
         MarklineDocument *next = [MarklineEngine buildDocumentWithParam:instanceStyleParam(style, @"```text\nalpha\nbeta\ngamma\n```\n\nAfter code.")];
         XCTAssertTrue(first.document && next.document);
         if (!first.document || !next.document) return;
-        for (double progress : {15.0, 30.0}) {
+        for (double progress : {2.0, 5.0}) {
             const auto shown = first.document->playbackFrame(progress);
             const auto resumed = next.document->playbackFrame(0, shown.sourceEnd);
             XCTAssertEqual(resumed.text, shown.text);
@@ -15175,33 +15366,21 @@ static NSString *MLSearchDemoTestSource(void) {
         }
     }
 }
-- (void)testDefaultCodeAndTablePlaybackRevealsFourRowsPerSecond {
-    for (NSString *source in @[@"```text\nalpha\n\nomega\n```", @"| A | B |\n|---|---|\n| C | D |\n| E | F |\n"]) {
+- (void)testCodeAndTableUseTheProsePlaybackRate {
+    for (NSString *source in @[@"```text\nabcdefghijklmnop\n```", @"| abcdefghijklmnop | other |\n|---|---|\n| tail | tail |\n"]) {
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
         MarklinePlaybackView *view = [MarklinePlaybackView new];
-        view.playbackEnabled = YES;
-        [view bindDocument:document];
+        view.playbackEnabled = YES; [view bindDocument:document];
         XCTAssertEqual(view.playbackRate, 60.0);
-        for (int tick = 0; tick < 4; ++tick) [view advancePlayback:0.05];
-        XCTAssertEqual(view.displayHeight, 0.0);
-        [view advancePlayback:0.05];
-        CGFloat firstHeight = view.displayHeight;
-        XCTAssertGreaterThan(firstHeight, 0.0);
-        NSString *firstText = view.accessibilityLabel;
-        for (int tick = 0; tick < 4; ++tick) [view advancePlayback:0.05];
-        XCTAssertEqualWithAccuracy(view.displayHeight, firstHeight, 0.01);
-        XCTAssertEqualObjects(view.accessibilityLabel, firstText);
-        [view advancePlayback:0.05];
-        XCTAssertGreaterThan(view.displayHeight, firstHeight);
-        [view bindDocument:document];
-        view.playbackRate = 120.0;
-        [view advancePlayback:0.1];
-        XCTAssertEqual(view.displayHeight, 0.0);
         [view advancePlayback:0.05];
         XCTAssertGreaterThan(view.displayHeight, 0.0);
+        XCTAssertEqualObjects(view.accessibilityLabel, @"abc");
+        [view advancePlayback:0.05];
+        XCTAssertEqualObjects(view.accessibilityLabel, @"abcdef");
+        [view bindDocument:document]; view.playbackRate = 120.0;
+        [view advancePlayback:0.05];
+        XCTAssertEqualObjects(view.accessibilityLabel, @"abcdef");
     }
-    MarklineDocument *text = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABC")];
-    XCTAssertEqual(text.document->playbackFrame(INFINITY).total, 3.0);
     MarklineDocument *image = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"![Image](https://example.com/row-pacing.png)")];
     XCTAssertEqual(image.document->playbackFrame(INFINITY).total, 4.0);
 }
@@ -15213,7 +15392,8 @@ static NSString *MLSearchDemoTestSource(void) {
     const auto shown = first.document->playbackFrame(INFINITY);
     const auto resumed = next.document->playbackFrame(0, shown.sourceEnd);
     XCTAssertEqualWithAccuracy(resumed.progress, shown.progress, 0.01);
-    XCTAssertNotEqual(resumed.text.find("beta grows"), std::string::npos);
+    XCTAssertNotEqual(resumed.text.find("bet"), std::string::npos);
+    XCTAssertEqual(resumed.text.find("beta grows"), std::string::npos);
     XCTAssertEqual(resumed.text.find("next row"), std::string::npos);
     XCTAssertGreaterThanOrEqual(resumed.contentHeight + 0.01, shown.contentHeight);
 }

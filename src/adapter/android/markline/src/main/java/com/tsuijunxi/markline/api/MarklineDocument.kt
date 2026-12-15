@@ -10,6 +10,7 @@ package com.tsuijunxi.markline.api
 
 import com.tsuijunxi.markline.native_.plugin.DeferredCustomView
 import com.tsuijunxi.markline.native_.runtime.MarklinePlaybackFrame
+import com.tsuijunxi.markline.native_.runtime.BlockPaintLayer
 
 import androidx.annotation.Keep
 import android.graphics.RectF
@@ -242,12 +243,16 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
 
     @Synchronized internal fun presentationSourceEnd(): Long = if (nativePtr != 0L) nGetPresentationSourceEnd(nativePtr) else -1L
 
+    @Synchronized internal fun advancePlaybackProgress(progress: Double, budget: Double, scrollOverrides: DoubleArray?): Double =
+        if (nativePtr != 0L) nAdvancePlaybackProgress(nativePtr, progress, budget, scrollOverrides) else 0.0
+
     @Synchronized internal fun playbackFrame(progress: Double, resumeSource: Int = -1, includeText: Boolean = true): MarklinePlaybackFrame {
         val map = if (nativePtr != 0L) nGetPlaybackFrame(nativePtr, progress, resumeSource, includeText) else null
         return MarklinePlaybackFrame((map?.get("progress") as? Double) ?: 0.0, (map?.get("total") as? Double) ?: 0.0,
             (map?.get("height") as? Float) ?: 0f, (map?.get("sourceEnd") as? Int) ?: 0,
             (map?.get("complete") as? Boolean) ?: true, (map?.get("text") as? String).orEmpty(),
-            (map?.get("clips") as? DoubleArray) ?: doubleArrayOf(), (map?.get("rowTop") as? Float) ?: 0f, (map?.get("nextProgress") as? Double) ?: Double.POSITIVE_INFINITY)
+            (map?.get("clips") as? DoubleArray) ?: doubleArrayOf(), (map?.get("rowTop") as? Float) ?: 0f, (map?.get("nextProgress") as? Double) ?: Double.POSITIVE_INFINITY,
+            (map?.get("activeBlockContainerId") as? String).orEmpty(), (map?.get("chromeClips") as? DoubleArray) ?: doubleArrayOf())
     }
 
     @Synchronized internal fun paintDamageFrom(previous: MarklineDocument?): RectF? {
@@ -316,9 +321,9 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
     }
 
     /** Paints the indexed overflow plan, or its fixed line-number layer when pinned is true; false on failure. */
-    @JvmOverloads @Synchronized internal fun paintBlockContainer(index: Int, g2: Graphics2D, pinned: Boolean = false): Boolean {
+    @JvmOverloads @Synchronized internal fun paintBlockContainer(index: Int, g2: Graphics2D, pinned: Boolean = false, layer: BlockPaintLayer = BlockPaintLayer.Complete): Boolean {
         if (nativePtr == 0L || index < 0) return false
-        return nPaintBlockContainer(nativePtr, index, g2, android.os.Build.VERSION.SDK_INT, param.foregroundColor, pinned)
+        return nPaintBlockContainer(nativePtr, index, g2, android.os.Build.VERSION.SDK_INT, param.foregroundColor, pinned, layer.nativeValue)
     }
 
     /** Returns visible rendered text, not Markdown source; streaming may exclude the waiting suffix. */
@@ -462,7 +467,7 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
 
         private external fun nPaintMain(ptr: Long, g2: Graphics2D, x: Int, y: Int, apiLevel: Int, foregroundColor: Int): Boolean
 
-        private external fun nPaintBlockContainer(ptr: Long, index: Int, g2: Graphics2D, apiLevel: Int, foregroundColor: Int, pinned: Boolean): Boolean
+        private external fun nPaintBlockContainer(ptr: Long, index: Int, g2: Graphics2D, apiLevel: Int, foregroundColor: Int, pinned: Boolean, layer: Int): Boolean
 
         private external fun nGetWidth(ptr: Long): Int
 
@@ -501,6 +506,8 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
         private external fun nGetSummary(ptr: Long, lineLimit: Int): HashMap<String, Any>?
 
         private external fun nSourceExtends(ptr: Long, previous: Long): Boolean
+        private external fun nAdvancePlaybackProgress(ptr: Long, progress: Double, budget: Double, scrollOverrides: DoubleArray?): Double
+
         private external fun nGetPlaybackFrame(ptr: Long, progress: Double, resumeSource: Int, includeText: Boolean): HashMap<String, Any>?
 
         private external fun nPreparePlayback(ptr: Long): Boolean

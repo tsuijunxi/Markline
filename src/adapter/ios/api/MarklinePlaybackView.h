@@ -23,7 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Pauses only the reveal clock; input and background document builds may continue.
 @property (nonatomic) BOOL playbackPaused;
 
-/// Weighted units per second, default 60. Text clusters cost 1, code/table rows 15, attachments 4.
+/// Weighted units per second, default 60. Text/grapheme clusters cost 1, attachments 4; hidden block units do not consume time.
 @property (nonatomic) double playbackRate;
 
 /// YES while the current document is not fully revealed, including while playback is paused.

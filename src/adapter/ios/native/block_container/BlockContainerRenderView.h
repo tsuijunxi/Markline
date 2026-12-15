@@ -22,6 +22,11 @@
 /// Requests painting only when the scroll-clipped local viewport changes.
 - (void)updateVisiblePaintRect;
 
+/// Keeps chrome static while only the foreground layer's mask advances.
+- (void)setPlaybackBackground:(std::shared_ptr<const md::RenderPlan>)background
+                  foreground:(std::shared_ptr<const md::RenderPlan>)foreground
+                       clips:(const std::vector<md::FrameRect>&)clips origin:(CGPoint)origin;
+
 - (void)setRenderPlan:(std::shared_ptr<const md::RenderPlan>)renderPlan;
 
 @end

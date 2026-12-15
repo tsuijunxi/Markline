@@ -19,6 +19,14 @@ namespace md {
 
 class RenderSnapshot;
 
+// Horizontal body interval in unscrolled document-content coordinates.
+// The pinned gutter is excluded; vertical clipping does not affect pacing.
+struct PlaybackViewport {
+    std::string blockContainerId;
+    double left = 0.0;
+    double right = 0.0;
+};
+
 struct PlaybackFrame {
     double progress = 0.0;
     double total = 0.0;
@@ -29,6 +37,11 @@ struct PlaybackFrame {
     int sourceEnd = 0;
     bool complete = true;
     std::vector<FrameRect> clips;
+    // The active native block shows its row chrome independently of glyphs.
+    // Empty outside a partially revealed code/table row. Coordinates stay in
+    // document content space, including horizontally overflowing glyphs.
+    std::string activeBlockContainerId;
+    std::vector<FrameRect> chromeClips;
     std::string text;
 };
 
@@ -38,6 +51,9 @@ public:
     static PlaybackPlan build(const RenderSnapshot& layout);
     // Geometry-only queries skip the visible-prefix string allocation.
     PlaybackFrame frame(double progress, int resumeSource = -1, bool includeText = true) const;
+    // Spends budget only on visible units; hidden ready units advance for free.
+    // Overrides reflect user scrolling; absent entries use the layout viewport.
+    double advance(double progress, double budget, const std::vector<PlaybackViewport>& overrides = {}) const;
 private:
     struct Unit {
         FrameRect rect;
@@ -52,8 +68,11 @@ private:
     };
     std::vector<Unit> units_;
     std::unordered_map<size_t, std::vector<FrameRect>> rowDecorations_;
+    std::unordered_map<size_t, std::string> rowContainers_;
+    std::unordered_map<std::string, PlaybackViewport> blockViewports_;
     std::string text_;
     double width_ = 0.0;
+    double paintWidth_ = 0.0;
     double height_ = 0.0;
 };
 

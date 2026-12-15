@@ -218,6 +218,30 @@ std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerRenderPlan(si
     if (!blockContainers || index >= blockContainers->containers.size()) return nullptr;
     return std::shared_ptr<const RenderPlan>(blockContainers, pinned ? &blockContainers->containers[index].pinnedPlan : &blockContainers->containers[index].renderPlan);
 }
+std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerPlaybackPlan(size_t index, bool pinned, BlockPaintLayer layer) const {
+    if (layer == BlockPaintLayer::Complete) return getBlockContainerRenderPlan(index, pinned);
+    const auto publication = publicationSnapshot();
+    const auto split = publication ? publication->blockContainers : nullptr;
+    if (!split || index >= split->containers.size()) return {};
+    std::lock_guard<std::mutex> lock(playbackMutex_);
+    if (playbackLayerPublication_.lock() != publication || playbackLayerIndex_ != index) {
+        for (auto& plans : playbackLayers_) for (auto& plan : plans) plan.reset();
+        playbackLayerPublication_ = publication;
+        playbackLayerIndex_ = index;
+    }
+    auto& cached = playbackLayers_[pinned ? 1 : 0][layer == BlockPaintLayer::Background ? 0 : 1];
+    if (!cached) {
+        const auto& source = pinned ? split->containers[index].pinnedPlan : split->containers[index].renderPlan;
+        auto plan = BlockContainerPlanner::playbackLayer(source, layer);
+        // A paint layer retains the publication receipt even if it contains no
+        // glyphs. Validate against the original committed plan, not a new build.
+        auto owned = std::make_shared<RenderPlan>(std::move(plan));
+        owned->prepareForPainting(source.validationForPaint());
+        cached = std::move(owned);
+    }
+    return cached;
+}
+
 void RenderDocument::mountBlockContainers(BlockContainerMountTarget& target) const {
     const std::shared_ptr<const BlockContainerRenderPlanSplit> blockContainers = getBlockContainerRenderPlanSplit();
     const size_t count = blockContainers ? blockContainers->containers.size() : 0;
@@ -341,6 +365,17 @@ std::vector<SelectionSnapshot> RenderDocument::findText(const std::string& query
 TextSummary RenderDocument::summarize(size_t lineLimit) const {
     const auto publication = publicationSnapshot();
     return publication && publication->tree ? SelectionResolver::summarize(*publication->tree->renderSnapshot(), publication->sourceContent, lineLimit) : TextSummary();
+}
+
+double RenderDocument::advancePlaybackProgress(double progress, double budget, const std::vector<PlaybackViewport>& overrides) const {
+    const auto publication = publicationSnapshot();
+    if (!publication || !publication->tree) return 0.0;
+    std::lock_guard<std::mutex> lock(playbackMutex_);
+    if (playbackPublication_.lock() != publication) {
+        playbackPlan_ = PlaybackPlan::build(*publication->tree->renderSnapshot());
+        playbackPublication_ = publication;
+    }
+    return playbackPlan_.advance(progress, budget, overrides);
 }
 
 PlaybackFrame RenderDocument::playbackFrame(double progress, int resumeSource, bool includeText) const {

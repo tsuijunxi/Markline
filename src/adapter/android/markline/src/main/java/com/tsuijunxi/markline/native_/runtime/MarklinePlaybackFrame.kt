@@ -2,4 +2,10 @@ package com.tsuijunxi.markline.native_.runtime
 
 internal data class MarklinePlaybackFrame(var progress: Double = 0.0, val total: Double = 0.0,
     val height: Float = 0f, val sourceEnd: Int = 0, val complete: Boolean = true,
-    val text: String = "", val clips: DoubleArray = doubleArrayOf(), val rowTop: Float = 0f, val nextProgress: Double = Double.POSITIVE_INFINITY)
+    val text: String = "", val clips: DoubleArray = doubleArrayOf(), val rowTop: Float = 0f, val nextProgress: Double = Double.POSITIVE_INFINITY,
+    val activeBlockContainerId: String = "", val chromeClips: DoubleArray = doubleArrayOf())
+
+// Must match the shared C++ BlockPaintLayer values at the JNI boundary.
+internal enum class BlockPaintLayer(val nativeValue: Int) {
+    Complete(0), Background(1), Foreground(2)
+}

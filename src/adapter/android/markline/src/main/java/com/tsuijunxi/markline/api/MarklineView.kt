@@ -244,6 +244,25 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
     internal var willRebuildHandler: (() -> Unit)? = null
     internal var documentBoundHandler: ((MarklineDocument) -> Unit)? = null
 
+    // (container index, logical scroll offset) pairs. Null is the common
+    // unscrolled path; do not allocate/copy every container's viewport per tick.
+    internal fun playbackScrollOverrides(): DoubleArray? {
+        var offsets: DoubleArray? = null
+        var count = 0
+        for (host in blockContainers.values) {
+            val offset = host.scrollView.scrollX / screenDensity
+            if (offset == host.spec.offsetX) continue
+            val values = offsets ?: DoubleArray(blockContainers.size * 2).also { offsets = it }
+            values[count++] = host.spec.index.toDouble()
+            values[count++] = offset.toDouble()
+        }
+        return offsets?.let { if (count == it.size) it else it.copyOf(count) }
+    }
+
+    internal fun applyPlaybackFrame(frame: com.tsuijunxi.markline.native_.runtime.MarklinePlaybackFrame?) {
+        blockContainers.values.forEach { it.applyPlaybackFrame(frame) }
+    }
+
     internal fun invalidatePlaybackRegion(top: Float, bottom: Float) {
         g2.invalidateTextRender(RectF(0f, top, width / screenDensity, bottom))
         invalidate(0, (top * screenDensity).toInt(), width, kotlin.math.ceil(bottom * screenDensity).toInt())

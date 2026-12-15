@@ -22,6 +22,8 @@ static char MarklinePlaybackViewportContext;
 @end
 
 @interface MarklineView (PlaybackObservation)
+- (void)applyPlaybackFrame:(const md::PlaybackFrame *)frame;
+- (double)advancePlaybackProgress:(double)progress budget:(double)budget;
 @property (nonatomic, copy) void (^documentBoundHandler)(MarklineDocument *);
 @end
 
@@ -105,8 +107,9 @@ static char MarklinePlaybackViewportContext;
 - (void)updateBuildDemand {
     if (!self.buildDemandHandler) return;
     const BOOL active = !self.playbackPaused && self.window && self.applicationActive && [self isInViewport];
-    const double remaining = MAX(0, _playbackFrame.total - _playbackFrame.progress);
-    const BOOL needed = !self.playbackEnabled || (active && !self.pendingUpdate && remaining <= self.playbackRate * 0.5);
+    // Lead time follows visible playback, not raw units in hidden columns.
+    const BOOL needed = !self.playbackEnabled || (active && !self.pendingUpdate &&
+        [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:self.playbackRate * 0.5] >= _playbackFrame.total);
     if (self.hasBuildDemand && self.lastBuildDemand == needed) return;
     self.hasBuildDemand = YES;
     self.lastBuildDemand = needed;
@@ -225,7 +228,7 @@ static char MarklinePlaybackViewportContext;
 
 - (void)advancePlayback:(NSTimeInterval)elapsed {
     if (!NSThread.isMainThread || !self.playbackEnabled || self.playbackPaused || !self.isPlaying || !std::isfinite(elapsed) || elapsed <= 0) return;
-    const double progress = _playbackFrame.progress + MIN(elapsed, 0.15) * self.playbackRate;
+    const double progress = [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:MIN(elapsed, 0.15) * self.playbackRate];
     if (progress < _playbackFrame.nextProgress) { _playbackFrame.progress = progress; [self updateBuildDemand]; return; }
     self.playbackFrame = self.currentDocument.document->playbackFrame(progress, -1, false);
     if (_playbackFrame.complete && self.pendingUpdate) {
@@ -268,10 +271,11 @@ static char MarklinePlaybackViewportContext;
     self.contentView.accessibilityElementsHidden = revealing;
     self.isAccessibilityElement = revealing;
 
+    [self.contentView applyPlaybackFrame:revealing ? &_playbackFrame : nullptr];
     if (revealing) {
         if (!self.revealMask) self.revealMask = [CAShapeLayer layer];
         CGMutablePathRef path = CGPathCreateMutable();
-        for (const auto& rect : _playbackFrame.clips) CGPathAddRect(path, nullptr, CGRectMake(rect.x, rect.y, rect.width, rect.height));
+        for (const auto& rect : _playbackFrame.chromeClips.empty() ? _playbackFrame.clips : _playbackFrame.chromeClips) CGPathAddRect(path, nullptr, CGRectMake(rect.x, rect.y, rect.width, rect.height));
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         self.revealMask.path = path;
         self.contentView.layer.mask = self.revealMask;

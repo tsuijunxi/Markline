@@ -8,6 +8,7 @@
 
 
 #include <cstdint>
+#include <cmath>
 #include <algorithm>
 #include <memory>
 #include <string>
@@ -91,9 +92,9 @@ public:
         return plan && canvas.paint(plan, x, y).publishable;
     }
 
-    static bool paintHost(const std::shared_ptr<RenderDocument>& document, size_t index, jobject graphics, int apiLevel, uint32_t foregroundRGBA, bool pinned) {
+    static bool paintHost(const std::shared_ptr<RenderDocument>& document, size_t index, jobject graphics, int apiLevel, uint32_t foregroundRGBA, bool pinned, BlockPaintLayer layer) {
         if (!document || !graphics) return false;
-        const auto plan = document->getBlockContainerRenderPlan(index, pinned);
+        const auto plan = document->getBlockContainerPlaybackPlan(index, pinned, layer);
         Graphics2D_Android canvas(graphics, apiLevel);
         canvas.setColor(std::make_shared<Color_Android>(foregroundRGBA));
         return plan && canvas.paint(plan).publishable;
@@ -121,9 +122,9 @@ public:
         return AndroidBlockContainerBridge::paintMain(AndroidDocumentHandleRegistry::acquire(handle), graphics, x, y, apiLevel, foregroundRGBA);
     }
 
-    static bool paintBlockContainer(jlong handle, int index, jobject graphics, int apiLevel, uint32_t foregroundRGBA, bool pinned) {
+    static bool paintBlockContainer(jlong handle, int index, jobject graphics, int apiLevel, uint32_t foregroundRGBA, bool pinned, BlockPaintLayer layer) {
         if (index < 0) return false;
-        return AndroidBlockContainerBridge::paintHost(AndroidDocumentHandleRegistry::acquire(handle), static_cast<size_t>(index), graphics, apiLevel, foregroundRGBA, pinned);
+        return AndroidBlockContainerBridge::paintHost(AndroidDocumentHandleRegistry::acquire(handle), static_cast<size_t>(index), graphics, apiLevel, foregroundRGBA, pinned, layer);
     }
 };
 
@@ -304,8 +305,9 @@ Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nPaintMain(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nPaintBlockContainer(
     JNIEnv*, jobject, jlong handle, jint index, jobject graphics,
-    jint apiLevel, jint foregroundColor, jboolean pinned) {
-    return md::AndroidDocumentPaintBridge::paintBlockContainer(handle, index, graphics, apiLevel, static_cast<uint32_t>(foregroundColor), pinned == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+    jint apiLevel, jint foregroundColor, jboolean pinned, jint layer) {
+    if (layer < 0 || layer > 2) return JNI_FALSE;
+    return md::AndroidDocumentPaintBridge::paintBlockContainer(handle, index, graphics, apiLevel, static_cast<uint32_t>(foregroundColor), pinned == JNI_TRUE, static_cast<md::BlockPaintLayer>(layer)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nRetain(JNIEnv*, jobject, jlong handle) {
@@ -422,6 +424,29 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
     return md::AndroidEventBridge::findText(env, handle, query, caseSensitive == JNI_TRUE, limit);
 }
 
+extern "C" JNIEXPORT jdouble JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nAdvancePlaybackProgress(JNIEnv* env, jobject, jlong handle, jdouble progress, jdouble budget, jdoubleArray scrollOverrides) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    if (!document) return 0.0;
+    std::vector<md::PlaybackViewport> overrides;
+    if (scrollOverrides) {
+        const auto split = document->getBlockContainerRenderPlanSplit();
+        const jsize count = env->GetArrayLength(scrollOverrides);
+        if (split && count > 0 && count % 2 == 0 && static_cast<size_t>(count / 2) <= split->containers.size()) {
+            std::vector<jdouble> offsets(static_cast<size_t>(count));
+            env->GetDoubleArrayRegion(scrollOverrides, 0, count, offsets.data());
+            if (env->ExceptionCheck()) return progress;
+            for (jsize i = 0; i < count; i += 2) {
+                const double index = offsets[i], offset = offsets[i + 1];
+                if (!std::isfinite(index) || index < 0 || index >= split->containers.size() || std::floor(index) != index || !std::isfinite(offset)) continue;
+                const auto& spec = split->containers[static_cast<size_t>(index)].spec;
+                overrides.push_back({spec.identifier, spec.frame.x + offset + spec.pinnedLeadingWidth,
+                    spec.frame.x + offset + spec.viewport.viewportRect.width});
+            }
+        }
+    }
+    return document->advancePlaybackProgress(progress, budget, overrides);
+}
+
 extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPlaybackFrame(JNIEnv* env, jobject, jlong handle, jdouble progress, jint resumeSource, jboolean includeText) {
     const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
     const auto frame = document ? document->playbackFrame(progress, resumeSource, includeText == JNI_TRUE) : md::PlaybackFrame();
@@ -437,9 +462,13 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
     writer.putInt("sourceEnd", frame.sourceEnd);
     writer.putBoolean("complete", frame.complete);
     writer.putString("text", frame.text);
+    writer.putString("activeBlockContainerId", frame.activeBlockContainerId);
     std::vector<double> clips;
     for (const auto& rect : frame.clips) clips.insert(clips.end(), {rect.x, rect.y, rect.width, rect.height});
     writer.putDoubleArray("clips", clips);
+    clips.clear();
+    for (const auto& rect : frame.chromeClips) clips.insert(clips.end(), {rect.x, rect.y, rect.width, rect.height});
+    writer.putDoubleArray("chromeClips", clips);
     return map.release();
 }
 

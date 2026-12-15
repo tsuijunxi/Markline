@@ -17,6 +17,8 @@
 
 namespace md {
 
+enum class BlockPaintLayer { Complete = 0, Background = 1, Foreground = 2 };
+
 struct BlockContainerMountSpec {
     BlockContainerKind kind = BlockContainerKind::CodeBlock;
     FrameRect frame = {0, 0, 0, 0};
@@ -58,6 +60,8 @@ public:
 class BlockContainerPlanner final {
 public:
     static BlockContainerRenderPlanSplit split(const RenderPlan& plan);
+    // Shares retained glyph/text payloads; call once when a block begins playback.
+    static RenderPlan playbackLayer(const RenderPlan& plan, BlockPaintLayer layer);
 };
 
 }

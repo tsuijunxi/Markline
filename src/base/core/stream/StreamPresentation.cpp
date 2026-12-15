@@ -124,23 +124,35 @@ void pendingInline(const std::string& source, SyntaxNode& node, size_t unitStart
     for (const auto& child : node.mChildren) if (child) pendingInline(source, *child, unitStart, boundary);
 }
 
-void atomicRows(const std::string& source, SyntaxNode& node, StreamPresentationBoundary& boundary) {
+void pendingBlockContent(const std::string& source, SyntaxNode& node, StreamPresentationBoundary& boundary) {
     const SourceRange range = node.getSourceRange();
+    if (const auto* fence = dynamic_cast<FenceCodeSyntaxNode*>(&node)) {
+        // A line containing only a possible closing marker must not flash as
+        // code while the remaining closing backticks/tildes are arriving.
+        const size_t tail = lineStart(source, source.size());
+        const size_t marker = source.find_first_not_of(" ", tail);
+        const auto character = fence->mAttributes.find("fence-char");
+        if (range.isValid() && static_cast<size_t>(range.start) <= tail && static_cast<size_t>(range.end) > tail &&
+            marker != std::string::npos && marker - tail <= 3 && character != fence->mAttributes.end() &&
+            !character->second.empty() && source[marker] == character->second.front() &&
+            source.find_first_not_of(character->second.front(), marker) == std::string::npos)
+            defer(boundary, tail, StreamPresentationWait::Line);
+        return;
+    }
     const bool table = dynamic_cast<TableSyntaxNode*>(&node);
-    const bool code = dynamic_cast<FenceCodeSyntaxNode*>(&node);
-    if (range.isValid() && (table || code)) {
+    // Fenced bodies are literal text: an unterminated body line is already
+    // displayable. Tables still require complete rows to stabilize cell syntax.
+    if (range.isValid() && table) {
         const size_t tail = lineStart(source, source.size());
         if (tail < source.size() && static_cast<size_t>(range.end) > tail)
             defer(boundary, tail, StreamPresentationWait::Line);
-        if (table) {
-            const size_t start = lineStart(source, static_cast<size_t>(range.start));
-            const size_t delimiter = nextLine(source, start);
-            if (delimiter == std::string::npos || nextLine(source, delimiter) == std::string::npos)
-                defer(boundary, start, StreamPresentationWait::TableHeader);
-        }
+        const size_t start = lineStart(source, static_cast<size_t>(range.start));
+        const size_t delimiter = nextLine(source, start);
+        if (delimiter == std::string::npos || nextLine(source, delimiter) == std::string::npos)
+            defer(boundary, start, StreamPresentationWait::TableHeader);
         return;
     }
-    for (const auto& child : node.mChildren) if (child) atomicRows(source, *child, boundary);
+    for (const auto& child : node.mChildren) if (child) pendingBlockContent(source, *child, boundary);
 }
 
 bool trimPrefix(SyntaxNode& node, int end) {
@@ -175,7 +187,7 @@ StreamPresentationBoundary StreamPresentation::analyze(const std::string& source
         if (!markerChar->second.empty() && source.find(std::string(3, markerChar->second.front()), tail) != std::string::npos)
             defer(boundary, tail, StreamPresentationWait::Line);
     }
-    atomicRows(source, *root, boundary);
+    pendingBlockContent(source, *root, boundary);
     pendingInline(source, *root, 0, boundary);
     return boundary;
 }

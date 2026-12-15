@@ -57,8 +57,15 @@ class MarklinePlaybackTest {
         } finally { main { view.release(); activity.finish() } }
     }
 
-    @Test fun hardwareWindowRevealsCharactersWithinOneRow() {
-        val document = build("ABCDEFGHIJKLMNO\n\nHidden tail")
+    @Test fun hardwareWindowRevealsCharactersWithinOneRow() =
+        assertHardwareCharacters("ABCDEFGHIJKLMNO\n\nHidden tail")
+    @Test fun hardwareWindowRevealsCodeCharactersWithinOneRow() =
+        assertHardwareCharacters("```text\nABCDEFGHIJKLMNO\nsecond line\n```")
+    @Test fun hardwareWindowRevealsTableCharactersWithinOneCell() =
+        assertHardwareCharacters("| ABCDEFGHIJKLMNO | other |\n|---|---|\n| next | row |\n")
+
+    private fun assertHardwareCharacters(source: String) {
+        val document = build(source)
         val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = instrumentation.startActivitySync(intent)
         lateinit var view: MarklinePlaybackView
@@ -279,47 +286,118 @@ class MarklinePlaybackTest {
             } }
         }
     }
-    @Test fun codeBlankRowsAndTableRowsAreAtomic() {
-        build("```text\nalpha\n\nomega\n```").use { code ->
-            assertTrue(code.playbackFrame(14.0).clips.isEmpty())
-            val first = code.playbackFrame(15.0)
-            assertTrue(first.text.contains("alpha")); assertFalse(first.text.contains("omega"))
-            assertTrue(code.playbackFrame(30.0).height > first.height)
-            assertEquals(45.0, code.playbackFrame(Double.POSITIVE_INFINITY).total, 0.01)
-        }
-        build("| A | B |\n|---|---|\n| C | D |\n| E | F |").use { table ->
-            val row = table.playbackFrame(15.0)
-            assertTrue(row.text.contains("A")); assertTrue(row.text.contains("B")); assertFalse(row.text.contains("C")); assertFalse(row.complete)
+    @Test fun codeAndTableRevealClustersWithIndependentRowChrome() {
+        for (source in listOf("```text\nalpha\n\nomega\n```", "| alpha | beta |\n|---|---|\n| gamma | delta |\n")) {
+            build(source).use { document ->
+                val first = document.playbackFrame(1.0)
+                val second = document.playbackFrame(2.0)
+                assertEquals("a", first.text); assertEquals("al", second.text)
+                assertFalse(first.complete)
+                assertTrue(first.activeBlockContainerId.isNotEmpty())
+                assertTrue(first.chromeClips.isNotEmpty())
+                assertTrue(first.chromeClips[2] > first.clips[first.clips.size - 2])
+                assertEquals(first.height, second.height, 0.01f)
+            }
         }
     }
-    @Test fun defaultCodeAndTablePlaybackRevealsFourRowsPerSecond() {
-        for (source in listOf("```text\nalpha\n\nomega\n```", "| A | B |\n|---|---|\n| C | D |\n| E | F |\n")) {
+    @Test fun codeAndTableKeepGraphemesIntactAcrossFallbackRuns() {
+        for (source in listOf("```text\né👨‍👩‍👧‍👦X\n```", "| é👨‍👩‍👧‍👦X | other |\n|---|---|\n| next | row |\n")) {
+            build(source).use { document ->
+                val total = document.playbackFrame(Double.POSITIVE_INFINITY).total
+                for (progress in 1 until total.toInt()) {
+                    val text = document.playbackFrame(progress.toDouble()).text
+                    assertTrue(text.startsWith("é"))
+                    if (text.contains("👨")) assertTrue(text.contains("👨‍👩‍👧‍👦"))
+                }
+            }
+        }
+        build("```text\ne").use { first -> build("```text\néX\n```").use { next ->
+            assertEquals("é", next.playbackFrame(0.0, first.playbackFrame(Double.POSITIVE_INFINITY).sourceEnd).text)
+        } }
+    }
+
+    @Test fun nativeScrollPositionControlsPlaybackWithoutRewindingOnScrollBack() {
+        build("```text\n${"W".repeat(240)}\nNEXT\n```").use { document -> main {
+            val view = MarklinePlaybackView(context)
+            view.playbackEnabled = true; view.playbackRate = 10.0; view.adoptDocument(document.retain())
+            view.advancePlayback(0.1); paint(view)
+            val host = view.contentView.getChildAt(0) as com.tsuijunxi.markline.native_.view.BlockContainerView
+            host.scrollView.scrollTo((400 * screenDensity).toInt(), 0)
+            view.advancePlayback(0.1)
+            val shown = view.contentDescription.toString()
+            assertTrue(shown.length > 20)
+            view.playbackPaused = true; host.scrollView.scrollTo(0, 0)
+            view.advancePlayback(0.1); assertEquals(shown, view.contentDescription)
+            view.playbackPaused = false; view.advancePlayback(0.1)
+            assertTrue(view.contentDescription.toString().startsWith(shown))
+            view.release()
+        } }
+    }
+
+    @Test fun buildDemandLeadTimeIgnoresHiddenCodeTail() {
+        build("```text\n${"W".repeat(240)}\n```").use { document ->
+            val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val activity = instrumentation.startActivitySync(intent)
+            lateinit var view: MarklinePlaybackView
+            try { main {
+                view = MarklinePlaybackView(activity)
+                view.playbackEnabled = true; view.playbackRate = 10.0
+                var needed = true
+                view.buildDemandHandler = { needed = it }
+                activity.setContentView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), 300))
+                view.adoptDocument(document.retain())
+                assertFalse(needed)
+                assertTrue(document.playbackFrame(0.0).total > 200)
+                view.playbackRate = 60.0
+                assertTrue("Hidden columns postponed prefetch", needed)
+            } } finally { main { view.release(); activity.finish() } }
+        }
+    }
+
+    @Test fun hiddenCodeAndTableTailsDoNotConsumeVisiblePlaybackTime() {
+        for (source in listOf("```text\n${"W".repeat(240)}\nNEXT\n```", "| ABCDEFGHIJKLMNOPQRSTUVWX | ${"W".repeat(240)} |\n|---|---|\n| NEXT | Tail |\n")) {
             build(source).use { document -> main {
+                val total = document.playbackFrame(Double.POSITIVE_INFINITY).total
                 val view = MarklinePlaybackView(context)
-                view.playbackEnabled = true
-                view.adoptDocument(document.retain())
-                assertEquals(60.0, view.playbackRate, 0.0)
-                repeat(4) { view.advancePlayback(0.05) }
-                assertEquals(0f, view.displayHeight, 0.0f)
-                view.advancePlayback(0.05)
-                val firstHeight = view.displayHeight
-                val firstText = view.contentDescription
-                assertTrue(firstHeight > 0f)
-                repeat(4) { view.advancePlayback(0.05) }
-                assertEquals(firstHeight, view.displayHeight, 0.01f)
-                assertEquals(firstText, view.contentDescription)
-                view.advancePlayback(0.05)
-                assertTrue(view.displayHeight > firstHeight)
-                view.adoptDocument(document.retain())
-                view.playbackRate = 120.0
-                view.advancePlayback(0.1)
-                assertEquals(0f, view.displayHeight, 0.0f)
-                view.advancePlayback(0.05)
-                assertTrue(view.displayHeight > 0f)
+                view.playbackEnabled = true; view.playbackRate = 10.0; view.adoptDocument(document.retain())
+                var steps = 0
+                while (view.isPlaying && view.contentDescription?.contains("NEXT") != true && steps < 60) {
+                    view.advancePlayback(0.1); ++steps
+                }
+                assertTrue("Hidden suffix still consumed per-character time", steps < 60)
+                assertTrue(view.contentDescription?.contains("NEXT") == true || view.isPlaybackComplete)
+                assertEquals(total, document.playbackFrame(Double.POSITIVE_INFINITY).total, 0.0)
                 view.release()
             } }
         }
-        build("ABC").use { assertEquals(3.0, it.playbackFrame(Double.POSITIVE_INFINITY).total, 0.0) }
+    }
+
+    @Test fun horizontalViewportOverridesSkipOnlyHiddenReadyClusters() {
+        build("```text\n${"W".repeat(240)}\n```\n\nAfter").use { document ->
+            val skipped = document.advancePlaybackProgress(0.0, 0.0, doubleArrayOf(0.0, 400.0))
+            assertTrue(skipped > 20 && skipped < 240)
+            assertEquals(skipped + 1, document.advancePlaybackProgress(skipped, 1.0, doubleArrayOf(0.0, 400.0)), 0.0001)
+            assertTrue(document.advancePlaybackProgress(skipped, 0.0, null) >= skipped)
+            val hidden = document.playbackFrame(document.advancePlaybackProgress(0.0, 0.0, doubleArrayOf(0.0, 100000.0)))
+            assertTrue(hidden.text.contains("W".repeat(240)))
+            assertFalse(hidden.text.contains("After")); assertFalse(hidden.complete)
+        }
+    }
+
+    @Test fun codeAndTableUseTheProsePlaybackRate() {
+        for (source in listOf("```text\nabcdefghijklmnop\n```", "| abcdefghijklmnop | other |\n|---|---|\n| tail | tail |\n")) {
+            build(source).use { document -> main {
+                val view = MarklinePlaybackView(context)
+                view.playbackEnabled = true; view.adoptDocument(document.retain())
+                assertEquals(60.0, view.playbackRate, 0.0)
+                view.advancePlayback(0.05)
+                assertTrue(view.displayHeight > 0f); assertEquals("abc", view.contentDescription)
+                view.advancePlayback(0.05); assertEquals("abcdef", view.contentDescription)
+                view.adoptDocument(document.retain()); view.playbackRate = 120.0
+                view.advancePlayback(0.05); assertEquals("abcdef", view.contentDescription)
+                view.release()
+            } }
+        }
         build("![Image](https://example.com/row-pacing.png)").use { assertEquals(4.0, it.playbackFrame(Double.POSITIVE_INFINITY).total, 0.0) }
     }
     @Test fun disabledByDefaultAndHostOwnedDocumentsRemainOpen() {

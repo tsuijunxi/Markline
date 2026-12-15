@@ -19,6 +19,7 @@
 #include "MarklineSelectView.h"
 #include "ValueBridge.h"
 #include "BlockContainerView.h"
+#include "BlockContainerRenderView.h"
 #include "BlockContainerMountTarget_iOS.h"
 #include "MarklineEventAdapter.h"
 #include "ImageView_iOS.h"
@@ -969,6 +970,42 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 #pragma mark - Rect
+
+// Only scroll overrides cross into the playback query. Unscrolled hosts use
+// the immutable layout's initial viewport, including RTL and pinned gutters.
+- (double)advancePlaybackProgress:(double)progress budget:(double)budget {
+    if (!_document) return 0;
+    std::vector<md::PlaybackViewport> overrides;
+    const auto split = _document->getBlockContainerRenderPlanSplit();
+    if (split) for (const auto& block : split->containers) {
+        const auto& spec = block.spec;
+        BlockContainerView *host = self.blockContainers[md::ValueBridge::string(spec.identifier)];
+        if (!host || host.scrollView.contentOffset.x == spec.viewport.offset.x) continue;
+        const double offset = host.scrollView.contentOffset.x;
+        overrides.push_back({spec.identifier, spec.frame.x + offset + spec.pinnedLeadingWidth,
+            spec.frame.x + offset + spec.viewport.viewportRect.width});
+    }
+    return _document->advancePlaybackProgress(progress, budget, overrides);
+}
+
+// Internal playback presentation; never changes the published layout or source.
+- (void)applyPlaybackFrame:(const md::PlaybackFrame *)frame {
+    const auto split = _document ? _document->getBlockContainerRenderPlanSplit() : nullptr;
+    if (!split) return;
+    for (size_t index = 0; index < split->containers.size(); ++index) {
+        const auto& spec = split->containers[index].spec;
+        BlockContainerView *host = self.blockContainers[md::ValueBridge::string(spec.identifier)];
+        const bool active = frame && frame->activeBlockContainerId == spec.identifier;
+        for (NSNumber *pinned in @[@NO, @YES]) {
+            UIView *view = pinned.boolValue ? host.pinnedContentView : host.contentView;
+            if (![view isKindOfClass:BlockContainerRenderView.class]) continue;
+            auto background = active ? _document->getBlockContainerPlaybackPlan(index, pinned.boolValue, md::BlockPaintLayer::Background) : nullptr;
+            auto foreground = active ? _document->getBlockContainerPlaybackPlan(index, pinned.boolValue, md::BlockPaintLayer::Foreground) : nullptr;
+            [(BlockContainerRenderView *)view setPlaybackBackground:background foreground:foreground
+                clips:frame ? frame->clips : std::vector<md::FrameRect>{} origin:CGPointMake(spec.frame.x, spec.frame.y)];
+        }
+    }
+}
 
 - (void)mountBlockContainers {
     if (!_document) {

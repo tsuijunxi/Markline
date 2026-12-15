@@ -10,10 +10,14 @@
 
 #import "Graphics2D_iOS.h"
 #import "ValueBridge.h"
+#import <QuartzCore/QuartzCore.h>
 
 @interface BlockContainerRenderView () {
     std::shared_ptr<const md::RenderPlan> _renderPlan;
     std::shared_ptr<md::Graphics2D_iOS> _graphics;
+    std::shared_ptr<const md::RenderPlan> _playbackBackground;
+    BlockContainerRenderView *_playbackForeground;
+    CAShapeLayer *_playbackMask;
     CGRect _lastVisiblePaintRect;
     BOOL _hasVisiblePaintRect;
 }
@@ -36,11 +40,14 @@
 - (void)setForegroundColor:(UIColor *)foregroundColor {
     if ([_foregroundColor isEqual:foregroundColor]) return;
     _foregroundColor = foregroundColor;
+    _playbackForeground.foregroundColor = foregroundColor;
     _graphics->setColor(md::ValueBridge::color(foregroundColor ?: UIColor.blackColor));
     [self setNeedsDisplay];
 }
 
 - (void)setRenderPlan:(std::shared_ptr<const md::RenderPlan>)renderPlan {
+    if (_renderPlan == renderPlan) return;
+    [self setPlaybackBackground:nullptr foreground:nullptr clips:{} origin:CGPointZero];
     const auto previous = _renderPlan;
     _renderPlan = std::move(renderPlan);
     if (previous && _renderPlan) {
@@ -51,7 +58,45 @@
     }
 }
 
+- (void)setPlaybackBackground:(std::shared_ptr<const md::RenderPlan>)background
+                  foreground:(std::shared_ptr<const md::RenderPlan>)foreground
+                       clips:(const std::vector<md::FrameRect>&)clips origin:(CGPoint)origin {
+    if (!background || !foreground) {
+        if (!_playbackForeground) return;
+        [_playbackForeground removeFromSuperview];
+        _playbackForeground = nil;
+        _playbackMask = nil;
+        _playbackBackground.reset();
+        [self setNeedsDisplay];
+        return;
+    }
+    if (!_playbackForeground) {
+        _playbackForeground = [[BlockContainerRenderView alloc] initWithFrame:self.bounds];
+        _playbackForeground.userInteractionEnabled = NO;
+        _playbackForeground.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _playbackMask = [CAShapeLayer layer];
+        _playbackForeground.layer.mask = _playbackMask;
+        [self addSubview:_playbackForeground];
+    }
+    if (_playbackBackground != background) {
+        _playbackBackground = std::move(background);
+        [self setNeedsDisplay];
+    }
+    _playbackForeground.foregroundColor = self.foregroundColor;
+    _playbackForeground.pinnedLeadingInset = self.pinnedLeadingInset;
+    _playbackForeground.headerInset = self.headerInset;
+    [_playbackForeground setRenderPlan:foreground];
+    CGMutablePathRef path = CGPathCreateMutable();
+    for (const auto& rect : clips) CGPathAddRect(path, nullptr, CGRectMake(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height));
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _playbackMask.path = path;
+    [CATransaction commit];
+    CGPathRelease(path);
+}
+
 - (void)updateVisiblePaintRect {
+    [_playbackForeground updateVisiblePaintRect];
     const CGRect visible = self.hidden ? CGRectZero : md::Graphics2D_iOS::paintViewportRect(self);
     if (_hasVisiblePaintRect && CGRectEqualToRect(visible, _lastVisiblePaintRect)) return;
     _hasVisiblePaintRect = YES;
@@ -69,7 +114,11 @@
     if (!context) return;
     CGContextClipToRect(context, md::Graphics2D_iOS::paintViewportRect(self));
     if (self.pinnedLeadingInset > 0 || self.headerInset > 0) {
-        const CGFloat offsetX = [self.superview isKindOfClass:UIScrollView.class] ? self.superview.bounds.origin.x : 0;
+        // Playback inserts a foreground layer between this renderer and the
+        // scrolling host; keep the pinned gutter in viewport coordinates.
+        UIView *scroll = self.superview;
+        while (scroll && ![scroll isKindOfClass:UIScrollView.class]) scroll = scroll.superview;
+        const CGFloat offsetX = scroll ? scroll.bounds.origin.x : 0;
         CGContextClipToRect(context, CGRectMake(offsetX + self.pinnedLeadingInset, self.headerInset,
             MAX(0, self.bounds.size.width - offsetX - self.pinnedLeadingInset), MAX(0, self.bounds.size.height - self.headerInset)));
     }
@@ -80,7 +129,7 @@
     CGContextSetTextMatrix(context, transform);
     const auto graphics = _graphics;
     graphics->setContext(context);
-    graphics->paint(_renderPlan);
+    graphics->paint(_playbackBackground ? _playbackBackground : _renderPlan);
     graphics->setContext(nullptr);
 }
 

@@ -14,6 +14,9 @@ import com.tsuijunxi.markline.api.MarklineDocument
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Path
+import com.tsuijunxi.markline.native_.runtime.MarklinePlaybackFrame
+import com.tsuijunxi.markline.native_.runtime.BlockPaintLayer
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -139,16 +142,87 @@ internal class BlockContainerView(
         post { scrollView.scrollTo(ceil(spec.offsetX * screenDensity).toInt(), ceil(spec.offsetY * screenDensity).toInt()) }
     }
 
+    fun applyPlaybackFrame(frame: MarklinePlaybackFrame?) {
+        val active = frame?.takeIf { it.activeBlockContainerId == spec.identifier }
+        (scrollView.getChildAt(0) as BlockContainerRenderView).applyPlaybackFrame(active)
+        for (index in 0 until childCount) (getChildAt(index) as? BlockContainerRenderView)?.applyPlaybackFrame(active)
+    }
+
     private fun pixels(value: Float): Int = max(1, ceil(value * screenDensity).toInt())
 }
 
+// The wrapper records changing clips while the paint children retain their
+// display lists. Advancing a glyph does not call JNI or rebuild the text bitmap.
 private class BlockContainerRenderView(
+    context: Context, private var document: MarklineDocument,
+    private var spec: MarklineBlockContainerSpec,
+    private var contentWidth: Int, private var contentHeight: Int,
+    private val pinned: Boolean = false
+) : FrameLayout(context) {
+    private val body = BlockContainerPaintView(context, document, spec, contentWidth, contentHeight, pinned)
+    private var reveal: ForegroundRevealView? = null
+    init { addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+
+    fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec, width: Int, height: Int) {
+        applyPlaybackFrame(null)
+        document = nextDocument; spec = next; contentWidth = width; contentHeight = height
+        layoutParams = LayoutParams(width, height)
+        body.bind(nextDocument, next, width, height)
+        requestLayout()
+    }
+
+    fun applyPlaybackFrame(frame: MarklinePlaybackFrame?) {
+        if (frame == null) {
+            if (reveal == null) return
+            removeView(reveal)
+            reveal = null
+            body.paintLayer = BlockPaintLayer.Complete
+            body.invalidate()
+            return
+        }
+        val foreground = reveal ?: ForegroundRevealView(context,
+            BlockContainerPaintView(context, document, spec, contentWidth, contentHeight, pinned, BlockPaintLayer.Foreground)).also {
+            reveal = it
+            body.paintLayer = BlockPaintLayer.Background
+            body.invalidate()
+            addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+        foreground.updateClips(frame.clips, spec.x, spec.y)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(MeasureSpec.makeMeasureSpec(resolveSize(contentWidth, widthMeasureSpec), MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(resolveSize(contentHeight, heightMeasureSpec), MeasureSpec.EXACTLY))
+    }
+}
+
+private class ForegroundRevealView(context: Context, body: View) : FrameLayout(context) {
+    private val path = Path()
+    init { addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+    fun updateClips(clips: DoubleArray, originX: Float, originY: Float) {
+        path.reset()
+        for (i in clips.indices step 4) path.addRect(
+            ((clips[i] - originX) * screenDensity).toFloat(), ((clips[i + 1] - originY) * screenDensity).toFloat(),
+            ((clips[i] + clips[i + 2] - originX) * screenDensity).toFloat(),
+            ((clips[i + 1] + clips[i + 3] - originY) * screenDensity).toFloat(), Path.Direction.CW)
+        invalidate()
+    }
+    override fun dispatchDraw(canvas: Canvas) {
+        val saved = canvas.save()
+        canvas.clipPath(path)
+        super.dispatchDraw(canvas)
+        canvas.restoreToCount(saved)
+    }
+}
+
+private class BlockContainerPaintView(
     context: Context,
     private var document: MarklineDocument,
     private var spec: MarklineBlockContainerSpec,
     private var contentWidth: Int,
     private var contentHeight: Int,
-    private val pinned: Boolean = false
+    private val pinned: Boolean = false,
+    var paintLayer: BlockPaintLayer = BlockPaintLayer.Complete
 ) : FrameLayout(context) {
     private val graphics = Graphics2D(context)
 
@@ -187,10 +261,10 @@ private class BlockContainerRenderView(
         graphics.setCanvas(canvas)
         canvas.scale(screenDensity, screenDensity)
         if (!pinned) {
-            val offset = (parent as? HorizontalScrollView)?.scrollX?.div(screenDensity) ?: 0f
+            val offset = generateSequence(parent) { it.parent }.filterIsInstance<HorizontalScrollView>().firstOrNull()?.scrollX?.div(screenDensity) ?: 0f
             canvas.clipRect(offset + spec.pinnedLeadingWidth, spec.headerHeight, contentWidth / screenDensity, contentHeight / screenDensity)
         }
-        val publishable = document.paintBlockContainer(spec.index, graphics, pinned)
+        val publishable = document.paintBlockContainer(spec.index, graphics, pinned, paintLayer)
         canvas.restore()
         graphics.finishViewMountTransaction(publishable)
     }
