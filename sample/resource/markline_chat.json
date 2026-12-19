@@ -8,7 +8,6 @@
     6
   ],
   "intervalMillis": 50,
-  "androidIntervalMillis": 100,
   "turns": [
     {
       "question": "为什么聊天回答适合用 Markdown？",

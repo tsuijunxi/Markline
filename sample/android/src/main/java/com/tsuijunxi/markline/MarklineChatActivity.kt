@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
@@ -38,8 +39,10 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.exp
+import kotlin.math.roundToInt
 
-/** Local-only QA host: the message model owns documents, while rows own mounted Views. */
+/** Local-only QA host: messages retain documents and in-progress playback across row recycling. */
 class MarklineChatActivity : AppCompatActivity() {
     private class Message(val id: Long, val assistant: Boolean, var source: String, val fixture: Int) {
         var status = "已完成"
@@ -50,6 +53,9 @@ class MarklineChatActivity : AppCompatActivity() {
         var nextChunk = 0
         var awaiting = false
         var finishing = false
+        var inputFinished = false
+        var stopRequested = false
+        var playback: MarklinePlaybackView? = null
     }
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -78,11 +84,32 @@ class MarklineChatActivity : AppCompatActivity() {
     private var destroyed = false
     private var restored: String? = null
     private var followPosted = false
+    private var refreshPosted = false
+    private val frameClock = Choreographer.getInstance()
+    private var followClockPosted = false
+    private var lastFollowFrame = 0L
+    private val followTick = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            followClockPosted = false
+            if (destroyed || !following || !list.isAttachedToWindow || list.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
+                stopFollowingClock(); return
+            }
+            val last = manager.findViewByPosition(messages.lastIndex) ?: run { stopFollowingClock(); return }
+            val distance = manager.getDecoratedBottom(last) - (list.height - list.paddingBottom)
+            if (abs(distance) <= 1) { list.scrollBy(0, distance); stopFollowingClock(); return }
+            val elapsed = if (lastFollowFrame > 0) (frameTimeNanos - lastFollowFrame) / 1e9 else 1.0 / 60.0
+            lastFollowFrame = frameTimeNanos
+            val step = (distance * (1.0 - exp(-elapsed.coerceAtMost(0.05) * 16.0))).roundToInt()
+                .let { if (it == 0) distance.compareTo(0) else it }
+            list.scrollBy(0, step)
+            if (list.canScrollVertically(distance.compareTo(0))) startFollowingClock() else stopFollowingClock()
+        }
+    }
     private val tick = object : Runnable {
         override fun run() {
             if (destroyed || active == null || active?.finishing == true) return
             pump()
-            if (active?.finishing == false) main.postDelayed(this, fixture.optLong("androidIntervalMillis", fixture.optLong("intervalMillis", 50L)))
+            if (active?.finishing == false) main.postDelayed(this, fixture.optLong("intervalMillis", 50L))
         }
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -107,9 +134,16 @@ class MarklineChatActivity : AppCompatActivity() {
             setPadding(dp(16), dp(8), dp(16), dp(8)); clipToPadding = false
             contentDescription = "chat-list"; tag = "chat-list"
             addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrollStateChanged(view: RecyclerView, state: Int) {
+                    if (state == RecyclerView.SCROLL_STATE_DRAGGING) { following = false; stopFollowingClock(); updateControls() }
+                    else if (state == RecyclerView.SCROLL_STATE_IDLE && following) followToBottom()
+                }
                 override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) {
                     if (view.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
-                        following = !view.canScrollVertically(1); updateControls()
+                        following = manager.findViewByPosition(messages.lastIndex)?.let {
+                            manager.getDecoratedBottom(it) - (list.height - list.paddingBottom) < dp(48)
+                        } ?: !view.canScrollVertically(1)
+                        updateControls()
                     }
                 }
             })
@@ -130,7 +164,7 @@ class MarklineChatActivity : AppCompatActivity() {
         entry.addView(button("发送") { autoRemaining = 0; sendQuestion() }, LinearLayout.LayoutParams(dp(64), dp(48)))
         composer.addView(entry)
         val commands = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        stop = button("停止") { autoRemaining = 0; finishActive("已停止") }
+        stop = button("停止") { stopAnswer() }
         retry = button("重试") { retryAnswer() }
         latest = button("回到底部") { following = true; followToBottom(); updateControls() }
         hint = TextView(this).apply { textSize = 11f; setTextColor(Color.GRAY) }
@@ -177,16 +211,27 @@ class MarklineChatActivity : AppCompatActivity() {
         applyThemeToChrome()
         main.removeCallbacks(tick)
         val receiving = active
-        messages.filter { it.assistant && it !== receiving }.forEach { rebuild(it) }
+        messages.filter { it.assistant && it !== receiving }.forEach { releasePlayback(it); rebuild(it) }
         if (receiving != null) {
             val completing = receiving.finishing
             receiving.stream?.close()
             val generation = ++receiving.generation
             val requestEpoch = epoch
+            releasePlayback(receiving)
+            createPlayback(receiving)
             val source = MarklineStream(param(""))
             receiving.stream = source; receiving.awaiting = true; receiving.finishing = false
-            source.replaceContent(receiving.source) {
-                accept(receiving, source, generation, requestEpoch, it)
+            source.replaceContent(receiving.source) { update ->
+                if (!destroyed && receiving.stream === source && receiving.generation == generation) {
+                    update.document?.takeIf { update.published }?.let { document ->
+                        receiving.playback?.let { playback ->
+                            val retained = document.retain()
+                            if (!playback.adoptDocument(retained)) retained.close()
+                            playback.showAll()
+                        }
+                    }
+                }
+                accept(receiving, source, generation, requestEpoch, update)
                 if (!destroyed && receiving.stream === source && active === receiving) {
                     if (completing) finishActive(receiving.status) else main.post(tick)
                 }
@@ -277,11 +322,61 @@ class MarklineChatActivity : AppCompatActivity() {
     }
     private fun start(message: Message) {
         message.stream?.close(); ++message.generation
+        releasePlayback(message)
+        message.inputFinished = false; message.stopRequested = false
         val previous = message.document; message.document = null
         message.source = ""; message.status = "正在回答"; message.nextChunk = 0; message.awaiting = false; message.finishing = false
         message.chunks = chunks(turns.getJSONObject(message.fixture).getString("answer"))
         message.stream = MarklineStream(param("")); active = message
+        createPlayback(message)
         main.removeCallbacks(tick); main.post(tick); refreshRows(); previous?.close(); updateControls()
+    }
+    private fun createPlayback(message: Message) {
+        val generation = message.generation
+        val requestEpoch = epoch
+        val playback = MarklinePlaybackView(this).apply { playbackEnabled = true; playbackRate = 60.0 }
+        message.playback = playback
+        playback.setOnTouchListener { _, event ->
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) { following = false; stopFollowingClock(); updateControls() }
+            false
+        }
+        playback.playbackChangeHandler = { _, _ ->
+            if (!destroyed && requestEpoch == epoch && message.generation == generation) scheduleRefresh()
+        }
+        playback.playbackCompletionHandler = {
+            if (message.inputFinished) main.post {
+                if (!destroyed && requestEpoch == epoch && message.generation == generation && message.playback === playback && message in messages) {
+                    releasePlayback(message)
+                    if (!message.stopRequested) message.status = "已完成"
+                    scheduleRefresh(); continueConversationAfter(message)
+                }
+            }
+        }
+    }
+    private fun releasePlayback(message: Message) {
+        val playback = message.playback ?: return
+        message.playback = null
+        if (message.status == "展示中") message.status = if (message.stopRequested) "已停止" else "已完成"
+        playback.playbackChangeHandler = null; playback.playbackCompletionHandler = null
+        (playback.parent as? ViewGroup)?.removeView(playback)
+        playback.release()
+    }
+    private fun continueConversationAfter(message: Message) {
+        if (autoRemaining <= 0 || active != null || messages.lastOrNull() !== message) return
+        --autoRemaining
+        val requestEpoch = epoch; val generation = message.generation
+        main.postDelayed({
+            if (!destroyed && requestEpoch == epoch && message.generation == generation && autoRemaining > 0 && active == null && messages.lastOrNull() === message)
+                sendQuestion()
+        }, 800)
+    }
+    private fun scheduleRefresh() {
+        if (refreshPosted || destroyed) return
+        refreshPosted = true
+        list.postOnAnimation {
+            refreshPosted = false
+            if (!destroyed) { refreshRows(); updateControls() }
+        }
     }
     private fun pump() {
         val message = active ?: return
@@ -299,19 +394,26 @@ class MarklineChatActivity : AppCompatActivity() {
         }
         message.awaiting = false
         val previous = message.document
-        if (update.published) message.document = update.document else update.document?.close()
+        if (update.final) message.inputFinished = true
+        if (update.published) {
+            message.document = update.document
+            message.playback?.let { playback ->
+                val retained = update.document!!.retain()
+                if (!playback.applyStreamUpdate(update.copy(document = retained))) retained.close()
+                if (message.stopRequested) playback.showAll()
+            }
+        } else update.document?.close()
         if (update.status == MarklineStreamRenderStatus.BUILD_FAILED) {
             message.status = "构建失败，可重试"; source.close(); message.stream = null
+            releasePlayback(message)
             if (active === message) { active = null; main.removeCallbacks(tick); autoRemaining = 0 }
         }
         if (update.final) {
             source.close(); message.stream = null
             if (active === message) {
                 active = null
-                if (autoRemaining > 0) {
-                    --autoRemaining
-                    main.postDelayed({ if (!destroyed && epoch == requestEpoch && autoRemaining > 0) sendQuestion() }, 350)
-                }
+                if (!message.stopRequested && message.playback?.isPlaybackComplete == false) message.status = "展示中"
+                if (message.playback == null) continueConversationAfter(message)
             }
         }
         refreshRows()
@@ -323,9 +425,20 @@ class MarklineChatActivity : AppCompatActivity() {
         val message = active ?: return
         if (message.finishing) return
         message.finishing = true; message.status = status
+        message.stopRequested = status != "已完成"
+        if (message.stopRequested) message.playback?.showAll()
         val source = message.stream ?: return
         val generation = message.generation; val requestEpoch = epoch
         source.finish { accept(message, source, generation, requestEpoch, it) }; updateControls()
+    }
+    private fun stopAnswer() {
+        autoRemaining = 0; finishActive("已停止")
+        messages.forEach { message -> message.playback?.let {
+            message.stopRequested = true
+            if (message.inputFinished) message.status = "已停止"
+            it.showAll()
+        } }
+        updateControls()
     }
     private fun retryAnswer() {
         autoRemaining = 0; finishActive("已停止")
@@ -337,7 +450,9 @@ class MarklineChatActivity : AppCompatActivity() {
             message.stream?.close(); message.stream = null
             if (message.status == "正在回答") message.status = "已停止"
             ++message.generation
+            releasePlayback(message)
         }
+        stopFollowingClock()
     }
     private fun refreshRows() {
         val position = manager.findFirstVisibleItemPosition()
@@ -364,15 +479,24 @@ class MarklineChatActivity : AppCompatActivity() {
             if (manager.findViewByPosition(last) == null) manager.scrollToPosition(last)
             list.post {
                 if (!destroyed && following && list.scrollState == RecyclerView.SCROLL_STATE_IDLE) {
-                    manager.findViewByPosition(last)?.let { list.scrollBy(0, manager.getDecoratedBottom(it)-(list.height-list.paddingBottom)) }
+                    startFollowingClock()
                 }
             }
         }
     }
+    private fun startFollowingClock() {
+        if (followClockPosted || destroyed || !following || !list.isAttachedToWindow) return
+        followClockPosted = true
+        frameClock.postFrameCallback(followTick)
+    }
+    private fun stopFollowingClock() {
+        frameClock.removeFrameCallback(followTick); followClockPosted = false; lastFollowFrame = 0L
+    }
     private fun updateControls() {
-        stop.isEnabled = active != null && active?.finishing == false; retry.isEnabled = messages.isNotEmpty()
+        val presenting = messages.any { it.playback?.isPlaying == true }
+        stop.isEnabled = (active != null && active?.finishing == false) || presenting; retry.isEnabled = messages.isNotEmpty()
         latest.visibility = if (following) View.INVISIBLE else View.VISIBLE
-        hint.text = if (active != null) "本地模拟 · 接收中" else "本地模拟 · 就绪"
+        hint.text = if (active != null) "本地模拟 · 接收中" else if (presenting) "本地模拟 · 展示中" else "本地模拟 · 就绪"
     }
     private inner class ChatHolder(val row: LinearLayout) : RecyclerView.ViewHolder(row) {
         val bubble = LinearLayout(this@MarklineChatActivity).apply {
@@ -393,6 +517,7 @@ class MarklineChatActivity : AppCompatActivity() {
             }
         }
         private var boundDocument: MarklineDocument? = null
+        private var mountedPlayback: MarklinePlaybackView? = null
         var message: Message? = null
         init {
             header.addView(status, LinearLayout.LayoutParams(0, dp(24), 1f))
@@ -414,16 +539,30 @@ class MarklineChatActivity : AppCompatActivity() {
             copy.setTextColor(theme.foreground)
             copy.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.surface)
             status.text = "Markline · ${next.status}"
-            val document = if (next.assistant) next.document else null
-            placeholder.visibility = if (next.assistant && (document == null || document.getHeight() == 0)) View.VISIBLE else View.GONE
-            copy.isEnabled = !document?.getRawContent().isNullOrEmpty()
+            val playback = if (next.assistant) next.playback else null
+            if (mountedPlayback !== playback) {
+                mountedPlayback?.let { if (it.parent === bubble) bubble.removeView(it) }
+                mountedPlayback = playback
+            }
+            if (playback != null && playback.parent !== bubble) {
+                (playback.parent as? ViewGroup)?.removeView(playback)
+                bubble.addView(playback, LinearLayout.LayoutParams(-1, -2))
+            }
+            val document = if (next.assistant && playback == null) next.document else null
+            val displayHeight = playback?.displayHeight?.toDouble() ?: document?.getHeight()?.toDouble() ?: 0.0
+            placeholder.visibility = if (next.assistant && displayHeight <= 0) View.VISIBLE else View.GONE
+            copy.isEnabled = next.assistant && !next.document?.getRawContent().isNullOrEmpty()
             markdown.visibility = if (document == null || document.getHeight() == 0) View.GONE else View.VISIBLE
             if (boundDocument !== document) {
                 if (document == null) markdown.release() else markdown.adoptDocument(document.retain())
                 boundDocument = document
             }
         }
-        fun unbind() { markdown.release(); boundDocument = null; holders.remove(this) }
+        fun unbind() {
+            mountedPlayback?.let { if (it.parent === bubble) bubble.removeView(it) }
+            mountedPlayback = null
+            markdown.release(); boundDocument = null; holders.remove(this)
+        }
     }
     private inner class ChatAdapter : RecyclerView.Adapter<ChatHolder>() {
         init { setHasStableIds(true) }
@@ -452,8 +591,17 @@ class MarklineChatActivity : AppCompatActivity() {
         }
         sampleIndex = messages.count { it.assistant }; chatAdapter.notifyDataSetChanged(); updateControls()
     }
-    override fun onStart() { super.onStart(); if (active != null && active?.finishing == false) main.post(tick) }
-    override fun onStop() { main.removeCallbacks(tick); super.onStop() }
+    override fun onStart() {
+        super.onStart()
+        messages.forEach { it.playback?.playbackPaused = false }
+        if (active != null && active?.finishing == false) main.post(tick)
+        if (following) followToBottom()
+    }
+    override fun onStop() {
+        main.removeCallbacks(tick); stopFollowingClock()
+        messages.forEach { it.playback?.playbackPaused = true }
+        super.onStop()
+    }
     override fun onDestroy() {
         destroyed = true; ++epoch; cancelStreams()
         holders.toList().forEach { it.unbind() }; messages.forEach { it.document?.close() }
