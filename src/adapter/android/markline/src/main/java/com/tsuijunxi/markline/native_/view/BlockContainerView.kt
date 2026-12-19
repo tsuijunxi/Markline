@@ -177,14 +177,12 @@ private class BlockContainerRenderView(
             removeView(reveal)
             reveal = null
             body.paintLayer = BlockPaintLayer.Complete
-            body.invalidate()
             return
         }
         val foreground = reveal ?: ForegroundRevealView(context,
             BlockContainerPaintView(context, document, spec, contentWidth, contentHeight, pinned, BlockPaintLayer.Foreground)).also {
             reveal = it
             body.paintLayer = BlockPaintLayer.Background
-            body.invalidate()
             addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
         foreground.updateClips(frame.clips, spec.x, spec.y)
@@ -222,9 +220,19 @@ private class BlockContainerPaintView(
     private var contentWidth: Int,
     private var contentHeight: Int,
     private val pinned: Boolean = false,
-    var paintLayer: BlockPaintLayer = BlockPaintLayer.Complete
+    initialPaintLayer: BlockPaintLayer = BlockPaintLayer.Complete
 ) : FrameLayout(context) {
     private val graphics = Graphics2D(context)
+    var paintLayer: BlockPaintLayer = initialPaintLayer
+        set(value) {
+            if (field == value) return
+            field = value
+            // A layer switch changes commands even when document, viewport and
+            // damage are unchanged. Do not reuse a background-only display list
+            // as complete content (or retain complete text behind a reveal mask).
+            graphics.invalidateTextRender(null)
+            invalidate()
+        }
 
     fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec, width: Int, height: Int) {
         document = nextDocument

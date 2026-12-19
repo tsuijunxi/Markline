@@ -64,31 +64,102 @@ class MarklinePlaybackTest {
     @Test fun hardwareWindowRevealsTableCharactersWithinOneCell() =
         assertHardwareCharacters("| ABCDEFGHIJKLMNO | other |\n|---|---|\n| next | row |\n")
 
+    private fun captureHardware(view: MarklinePlaybackView, activity: android.app.Activity): IntArray {
+        SystemClock.sleep(200)
+        val rect = android.graphics.Rect()
+        main {
+            assertTrue(view.isHardwareAccelerated)
+            val position = IntArray(2)
+            view.getLocationInWindow(position)
+            rect.set(position[0], position[1], position[0] + view.width, position[1] + view.height)
+        }
+        val bitmap = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
+        val done = java.util.concurrent.CountDownLatch(1)
+        var status = -1
+        android.view.PixelCopy.request(activity.window, rect, bitmap, { status = it; done.countDown() }, android.os.Handler(android.os.Looper.getMainLooper()))
+        assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(android.view.PixelCopy.SUCCESS, status)
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        bitmap.recycle()
+        return pixels
+    }
+    @Test fun reboundTableSurvivesNaturalHardwarePlaybackCompletion() =
+        assertReboundBlockCompletion("| First | Second |\n|---|---|\n| alpha | beta |\n", "| gamma continues | delta continues |\n")
+
+    @Test fun reboundCodeSurvivesNaturalHardwarePlaybackCompletion() =
+        assertReboundBlockCompletion("```text\nalpha\n", "beta continues for another line\n```\n")
+
+    private fun assertReboundBlockCompletion(prefix: String, suffix: String) {
+        val first = build(prefix)
+        val latest = build(prefix + suffix)
+        val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        lateinit var view: MarklinePlaybackView
+        var reference: MarklinePlaybackView? = null
+        try {
+            main {
+                activity.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE))
+                view = MarklinePlaybackView(activity)
+                view.playbackEnabled = true; view.playbackPaused = true; view.playbackRate = 10.0
+                view.applyStreamUpdate(update(first.retain(), 1))
+                view.showAll()
+                // Scrollbar fade timing is independent of the retained content.
+                (view.contentView.getChildAt(0) as com.tsuijunxi.markline.native_.view.BlockContainerView).scrollView.isHorizontalScrollBarEnabled = false
+                activity.setContentView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
+            }
+            captureHardware(view, activity)
+            main {
+                val host = view.contentView.getChildAt(0)
+                view.applyStreamUpdate(update(latest.retain(), 2, true))
+                assertSame("Regression must exercise a reused native block", host, view.contentView.getChildAt(0))
+                (host as com.tsuijunxi.markline.native_.view.BlockContainerView).scrollView.isHorizontalScrollBarEnabled = false
+                assertTrue(view.isPlaying)
+                view.playbackPaused = false; view.advancePlayback(0.1); view.playbackPaused = true
+            }
+            // Commit the background-only display list before removing its foreground.
+            captureHardware(view, activity)
+            main {
+                view.playbackPaused = false
+                var ticks = 0
+                while (view.isPlaying && ticks++ < 1000) view.advancePlayback(0.1)
+                view.playbackPaused = true
+                assertTrue(view.isPlaybackComplete)
+            }
+            val completed = captureHardware(view, activity)
+            // A second hardware frame also verifies that this was not a one-frame glitch.
+            assertArrayEquals(completed, captureHardware(view, activity))
+            main {
+                view.playbackEnabled = false
+                view.playbackEnabled = true
+                view.playbackPaused = false; view.advancePlayback(0.1); view.playbackPaused = true
+            }
+            val restarted = captureHardware(view, activity)
+            assertTrue(restarted.size <= completed.size)
+            assertFalse("Restart must not reuse complete text behind the foreground mask",
+                restarted.contentEquals(completed.copyOf(restarted.size)))
+            main { view.showAll() }
+            assertArrayEquals(completed, captureHardware(view, activity))
+            main {
+                reference = MarklinePlaybackView(activity).also {
+                    it.adoptDocument(latest.retain())
+                    (it.contentView.getChildAt(0) as com.tsuijunxi.markline.native_.view.BlockContainerView).scrollView.isHorizontalScrollBarEnabled = false
+                    activity.setContentView(it, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
+                }
+            }
+            val expected = captureHardware(requireNotNull(reference), activity)
+            assertArrayEquals("Natural playback completion must retain all table/code pixels", expected, completed)
+        } finally {
+            main { view.release(); reference?.release(); activity.finish() }
+            first.close(); latest.close()
+        }
+    }
+
     private fun assertHardwareCharacters(source: String) {
         val document = build(source)
         val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = instrumentation.startActivitySync(intent)
         lateinit var view: MarklinePlaybackView
-        fun capture(): IntArray {
-            SystemClock.sleep(200)
-            val rect = android.graphics.Rect()
-            main {
-                assertTrue(view.isHardwareAccelerated)
-                val position = IntArray(2)
-                view.getLocationInWindow(position)
-                rect.set(position[0], position[1], position[0] + view.width, position[1] + view.height)
-            }
-            val bitmap = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
-            val done = java.util.concurrent.CountDownLatch(1)
-            var status = -1
-            android.view.PixelCopy.request(activity.window, rect, bitmap, { status = it; done.countDown() }, android.os.Handler(android.os.Looper.getMainLooper()))
-            assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
-            assertEquals(android.view.PixelCopy.SUCCESS, status)
-            val pixels = IntArray(bitmap.width * bitmap.height)
-            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            bitmap.recycle()
-            return pixels
-        }
         try {
             main {
                 view = MarklinePlaybackView(activity)
@@ -100,13 +171,13 @@ class MarklinePlaybackTest {
                 view.playbackPaused = true
                 activity.setContentView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
             }
-            val first = capture()
+            val first = captureHardware(view, activity)
             main {
                 view.playbackPaused = false
                 view.advancePlayback(0.1)
                 view.playbackPaused = true
             }
-            val second = capture()
+            val second = captureHardware(view, activity)
             assertEquals(first.size, second.size)
             assertFalse("Hardware window must reveal another character without waiting for a new row", first.contentEquals(second))
         } finally {
