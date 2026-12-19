@@ -45,6 +45,7 @@ public:
         AndroidStreamHandleRegistry::drain();
     }
 
+#if defined(DEBUG) && DEBUG
     static jlongArray handleTelemetry(JNIEnv* env) {
         const AndroidOpaqueHandleTelemetry values[] = {AndroidBuilderHandleRegistry::telemetry(), AndroidDocumentHandleRegistry::telemetry(),
             AndroidCustomGeneratorHandleRegistry::telemetry(), AndroidStreamHandleRegistry::telemetry()};
@@ -63,6 +64,7 @@ public:
         if (result) env->SetLongArrayRegion(result, 0, 29, payload);
         return result;
     }
+#endif
 
 };
 
@@ -74,9 +76,11 @@ extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_api_MarklineEngine
     md::AndroidEngineJniBridge::shutdown();
 }
 
+#if defined(DEBUG) && DEBUG
 extern "C" JNIEXPORT jlongArray JNICALL Java_com_tsuijunxi_markline_api_MarklineEngine_nNativeHandleTelemetry(JNIEnv* env, jobject) {
     return md::AndroidEngineJniBridge::handleTelemetry(env);
 }
+#endif
 
 extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineEngine_nCanParse(JNIEnv* env, jobject, jstring content) {
     return md::AndroidEngineJniBridge::canParse(env, content) ? JNI_TRUE : JNI_FALSE;

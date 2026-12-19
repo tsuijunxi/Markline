@@ -8,6 +8,7 @@
 
 package com.tsuijunxi.markline.native_.runtime
 
+import com.tsuijunxi.markline.BuildConfig
 import com.tsuijunxi.markline.api.MarklineConfig
 import com.tsuijunxi.markline.api.MarklineDocument
 import com.tsuijunxi.markline.api.MarklineEngine
@@ -61,9 +62,9 @@ internal class DocumentBuildSession(private val param: MarklineParam) : Closeabl
 
 
     companion object {
-        @JvmStatic internal fun activeNativeBuilderHandlesForTesting(): Int = nActiveBuilderHandleCount()
+        @JvmStatic internal fun activeNativeBuilderHandlesForTesting(): Int = if (BuildConfig.DEBUG) nActiveBuilderHandleCount() else 0
 
-        @JvmStatic internal fun activeNativeDocumentHandlesForTesting(): Int = nActiveDocumentHandleCount()
+        @JvmStatic internal fun activeNativeDocumentHandlesForTesting(): Int = if (BuildConfig.DEBUG) nActiveDocumentHandleCount() else 0
 
         private external fun nFinalize(ptr: Long)
 

@@ -12,6 +12,7 @@ import com.tsuijunxi.markline.native_.runtime.DocumentBuildSession
 import com.tsuijunxi.markline.native_.runtime.MarklineNativeHandleDomainTelemetry
 import com.tsuijunxi.markline.native_.runtime.MarklineNativeHandleTelemetry
 
+import com.tsuijunxi.markline.BuildConfig
 import androidx.annotation.Keep
 import android.app.Application
 import android.content.ComponentCallbacks2
@@ -175,10 +176,10 @@ object MarklineEngine {
         return nCanParse(content)
     }
 
-    /** Returns native registry counters for leak/capacity diagnostics, not process memory usage. */
+    /** Debug-only registry diagnostics; Release returns an empty schema-compatible snapshot without JNI. */
     @JvmStatic
     internal fun nativeHandleTelemetry(): MarklineNativeHandleTelemetry {
-        val values = nNativeHandleTelemetry()
+        val values = if (BuildConfig.DEBUG) nNativeHandleTelemetry() else longArrayOf(2L)
         fun domain(offset: Int) = MarklineNativeHandleDomainTelemetry(
             values.getOrElse(offset) { 0L }, values.getOrElse(offset + 1) { 0L },
             values.getOrElse(offset + 2) { 0L }, values.getOrElse(offset + 3) { 0L },

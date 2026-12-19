@@ -43,7 +43,7 @@ import kotlin.math.roundToInt
 
 class MarklineStreamActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
-    private lateinit var profileView: TextView
+    private var profileView: TextView? = null
     private lateinit var reuseSwitch: Switch
     private lateinit var marklineView: MarklinePlaybackView
     private lateinit var playbackSwitch: Switch
@@ -62,7 +62,7 @@ class MarklineStreamActivity : ComponentActivity() {
     private var awaitingUpdate = false
     private var profileSampleCount = 0
     private var accumulatedBuildMillis = 0.0
-    private val comparisonSummaries = mutableMapOf<Boolean, String>()
+    private val comparisonSummaries = if (BuildConfig.DEBUG) mutableMapOf<Boolean, String>() else null
 
     private val appendNext = object : Runnable {
         override fun run() {
@@ -145,13 +145,15 @@ class MarklineStreamActivity : ComponentActivity() {
         root.addView(playbackControls)
         playbackStatus = TextView(this).apply { textSize = 12f }
         root.addView(playbackStatus)
-        profileView = TextView(this).apply {
-            setTextColor(Color.DKGRAY)
-            textSize = 12F
-            setPadding(0, 8.dp2px(), 0, 8.dp2px())
-        }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(profileView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        if (BuildConfig.DEBUG) {
+            profileView = TextView(this).apply {
+                setTextColor(Color.DKGRAY)
+                textSize = 12F
+                setPadding(0, 8.dp2px(), 0, 8.dp2px())
+                content.addView(this, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+        }
         scrollView = StreamDemoScrollView(this)
         scrollView.addView(content, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         root.addView(scrollView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -167,9 +169,11 @@ class MarklineStreamActivity : ComponentActivity() {
         awaitingUpdate = false
         receivedFinal = false
         buildError = null
-        profileSampleCount = 0
-        accumulatedBuildMillis = 0.0
-        comparisonSummaries.remove(reuseSwitch.isChecked)
+        if (BuildConfig.DEBUG) {
+            profileSampleCount = 0
+            accumulatedBuildMillis = 0.0
+            comparisonSummaries?.remove(reuseSwitch.isChecked)
+        }
         chunks = chunksForSource(streamingSource(), 240)
         val widthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 32F
         val theme = sampleTheme()
@@ -196,7 +200,7 @@ class MarklineStreamActivity : ComponentActivity() {
         }
         parent?.addView(marklineView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         scrollView.body = marklineView
-        profileView.text = "等待开始"
+        profileView?.text = "等待开始"
         updatePlaybackStatus()
     }
 
@@ -252,6 +256,14 @@ class MarklineStreamActivity : ComponentActivity() {
         currentDocument = null
         receivedFinal = update.final
         updatePlaybackStatus()
+        if (BuildConfig.DEBUG) updateProfile(update)
+    }
+
+    // Collecting/comparing/formatting timings is sample diagnostics, not playback.
+    private fun updateProfile(update: MarklineStreamUpdate) {
+        if (!BuildConfig.DEBUG) return
+        val profileView = profileView ?: return
+        val comparisonSummaries = comparisonSummaries ?: return
         val profile = update.profile ?: return
         if (!update.final) {
             ++profileSampleCount

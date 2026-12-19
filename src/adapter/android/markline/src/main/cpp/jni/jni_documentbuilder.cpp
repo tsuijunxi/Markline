@@ -54,6 +54,7 @@ public:
         return 0L;
     }
 
+#if defined(DEBUG) && DEBUG
     static jint activeBuilderCount() {
         return static_cast<jint>(AndroidBuilderHandleRegistry::size());
     }
@@ -61,6 +62,7 @@ public:
     static jint activeDocumentCount() {
         return static_cast<jint>(AndroidDocumentHandleRegistry::size());
     }
+#endif
 };
 
 } // namespace md
@@ -82,6 +84,7 @@ Java_com_tsuijunxi_markline_native_1_runtime_DocumentBuildSession_00024Companion
     return md::AndroidDocumentBuilderJniBridge::build(builderHandle, env, content, presentationSourceEnd);
 }
 
+#if defined(DEBUG) && DEBUG
 extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_native_1_runtime_DocumentBuildSession_00024Companion_nActiveBuilderHandleCount(JNIEnv *, jobject) {
     return md::AndroidDocumentBuilderJniBridge::activeBuilderCount();
 }
@@ -89,3 +92,4 @@ extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_native_1_runtime_D
 extern "C" JNIEXPORT jint JNICALL Java_com_tsuijunxi_markline_native_1_runtime_DocumentBuildSession_00024Companion_nActiveDocumentHandleCount(JNIEnv *, jobject) {
     return md::AndroidDocumentBuilderJniBridge::activeDocumentCount();
 }
+#endif
