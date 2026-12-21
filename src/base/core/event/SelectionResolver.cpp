@@ -36,6 +36,7 @@ SourceRange documentRange(const TextGeometryUnit& unit) {
 struct SelectionTextIndex {
     std::string text;
     std::vector<size_t> wordBreaks;
+    std::vector<size_t> graphemeBreaks;
 };
 
 bool isWhitespace(int32_t codePoint) {
@@ -140,6 +141,10 @@ SelectionTextIndex buildTextIndex(std::vector<TextGeometryUnit>& units, const st
         previousBoundaryId = unit.structuralBoundaryId;
         previous = &unit;
     }
+    // A user-perceived grapheme can span font/style runs. Cache boundaries of
+    // logical text once, rather than treating each geometry unit as atomic.
+    index.graphemeBreaks.push_back(0);
+    for (const auto& range : graphemeRanges(index.text)) index.graphemeBreaks.push_back(range.second);
     index.wordBreaks.push_back(0);
     for (const TextBoundary& boundary : collectWordBreaksUtf8(index.text)) {
         if (boundary.strength == TextBoundaryStrength::Allow) index.wordBreaks.push_back(boundary.offset);
@@ -154,13 +159,14 @@ SelectionTextIndex buildTextIndex(std::vector<TextGeometryUnit>& units, const st
 }
 
 std::pair<size_t, size_t> expandedRange(const std::vector<TextGeometryUnit>& units, size_t unitIndex, const SelectionTextIndex& textIndex, SelectionGranularity granularity) {
-    if (unitIndex >= units.size() || granularity == SelectionGranularity::Grapheme) return {unitIndex, unitIndex};
+    if (unitIndex >= units.size()) return {unitIndex, unitIndex};
     const TextGeometryUnit& target = units[unitIndex];
     if (target.attachment) return {unitIndex, unitIndex};
-    const auto afterStart = std::upper_bound(textIndex.wordBreaks.begin(), textIndex.wordBreaks.end(), target.logicalStart);
-    const size_t wordStart = afterStart == textIndex.wordBreaks.begin() ? 0 : *std::prev(afterStart);
-    const auto atEnd = std::lower_bound(textIndex.wordBreaks.begin(), textIndex.wordBreaks.end(), target.logicalEnd);
-    const size_t wordEnd = atEnd == textIndex.wordBreaks.end() ? textIndex.text.size() : *atEnd;
+    const auto& breaks = granularity == SelectionGranularity::Grapheme ? textIndex.graphemeBreaks : textIndex.wordBreaks;
+    const auto afterStart = std::upper_bound(breaks.begin(), breaks.end(), target.logicalStart);
+    const size_t wordStart = afterStart == breaks.begin() ? 0 : *std::prev(afterStart);
+    const auto atEnd = std::lower_bound(breaks.begin(), breaks.end(), target.logicalEnd);
+    const size_t wordEnd = atEnd == breaks.end() ? textIndex.text.size() : *atEnd;
     size_t first = unitIndex;
     size_t last = unitIndex;
     while (first > 0 && units[first - 1].structuralBoundaryId == target.structuralBoundaryId && units[first - 1].logicalEnd > wordStart) --first;

@@ -1,0 +1,7 @@
+{
+  "modelVersion": "6.0.0",
+  "name": "markline-harmony-example",
+  "version": "0.2.0",
+  "description": "Markline HarmonyOS build workspace",
+  "dependencies": {}
+}

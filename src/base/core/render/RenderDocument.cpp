@@ -296,11 +296,11 @@ std::shared_ptr<const SelectionEvent> RenderDocument::createSelectAllEvent(Event
     return eventDispatcher_.createSelectionEvent(update.documentGeneration, update.anchorPoint, update.focusPoint, std::move(update.snapshot), SelectionPhase::End, origin);
 }
 
-SelectionSnapshot RenderDocument::resolveSelection(double anchorX, double anchorY, double focusX, double focusY, SelectionGranularity granularity) const {
+SelectionSnapshot RenderDocument::resolveSelection(double anchorX, double anchorY, double focusX, double focusY, SelectionGranularity granularity, bool clampToContent) const {
     const auto document = publicationSnapshot();
     if (!document || !document->tree) return {};
     const auto resolver = selectionResolverFor(document);
-    return resolver ? resolver->resolve(EventPoint(anchorX, anchorY), EventPoint(focusX, focusY), granularity) : SelectionSnapshot();
+    return resolver ? resolver->resolve(EventPoint(anchorX, anchorY), EventPoint(focusX, focusY), granularity, clampToContent) : SelectionSnapshot();
 }
 
 DefaultActionDecision RenderDocument::completeActivateEvent(const ActivateEvent& event, EventDisposition disposition) const {

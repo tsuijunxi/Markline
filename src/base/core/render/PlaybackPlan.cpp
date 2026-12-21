@@ -138,7 +138,9 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
             if (a.sourceRange.start != b.sourceRange.start) return a.sourceRange.start < b.sourceRange.start;
             return a.decodedTextOffset < b.decodedTextOffset;
         });
-        if (!band.blockContainerId.empty()) joinGraphemes(band.text);
+        // Prose can also split one grapheme across fallback font runs.
+        // Merge within the existing structural scope for every row.
+        joinGraphemes(band.text);
         if (!plan.text_.empty()) plan.text_ += '\n';
         const size_t rowStart = plan.units_.size();
         if (!band.blockContainerId.empty()) plan.rowContainers_[rowStart] = std::move(band.blockContainerId);

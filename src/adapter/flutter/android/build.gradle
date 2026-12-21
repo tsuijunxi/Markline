@@ -1,0 +1,57 @@
+//
+//  build.gradle
+//  Markline
+//
+//  Created on 12/19/2026.
+//
+
+group = 'com.tsuijunxi.markline.flutter'
+version = '0.2.0'
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath "com.android.tools.build:gradle:${rootProject.findProperty('markline.agpVersion') ?: '8.9.1'}"
+    }
+}
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace = 'com.tsuijunxi.markline.flutter'
+    compileSdk = 36
+    ndkVersion = rootProject.findProperty('markline.ndkVersion') ?: android.ndkVersion
+
+    defaultConfig {
+        minSdk = 21
+        // A Flutter emulator/device build only needs its requested ABIs. Leave
+        // standalone AAR builds unrestricted when no Flutter target is supplied.
+        def flutterTargets = project.findProperty('target-platform')
+        if (flutterTargets) {
+            def abiNames = ['android-arm': 'armeabi-v7a', 'android-arm64': 'arm64-v8a',
+                            'android-x86': 'x86', 'android-x64': 'x86_64']
+            def requested = flutterTargets.toString().split(',').collect { target ->
+                def abi = abiNames[target.trim()]
+                if (!abi) throw new GradleException("Unsupported Flutter target: ${target}")
+                abi
+            }
+            ndk { abiFilters.addAll(requested) }
+        }
+        externalNativeBuild {
+            cmake {
+                targets 'markline_ffi'
+                arguments '-DANDROID_STL=c++_shared', '-DMARKLINE_BUILD_PORTABLE_TESTS=OFF'
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            // Build the shared engine in place; do not copy core sources into
+            // platform directories or depend on the existing Android view SDK.
+            path = new File(project.projectDir.canonicalFile, '../../common/CMakeLists.txt')
+        }
+    }
+}
