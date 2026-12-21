@@ -334,29 +334,33 @@ class MarklineChatActivity : AppCompatActivity() {
     private fun createPlayback(message: Message) {
         val generation = message.generation
         val requestEpoch = epoch
-        val playback = MarklinePlaybackView(this).apply { playbackEnabled = true; playbackRate = 60.0 }
+        val playback = MarklinePlaybackView(this).apply { playbackEnabled = true; playbackRate = 60.0; loadingIndicatorEnabled = true; textFadeEnabled = true }
         message.playback = playback
         playback.setOnTouchListener { _, event ->
             if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) { following = false; stopFollowingClock(); updateControls() }
             false
         }
-        playback.playbackChangeHandler = { _, _ ->
-            if (!destroyed && requestEpoch == epoch && message.generation == generation) scheduleRefresh()
-        }
-        playback.playbackCompletionHandler = {
-            if (message.inputFinished) main.post {
-                if (!destroyed && requestEpoch == epoch && message.generation == generation && message.playback === playback && message in messages) {
-                    releasePlayback(message)
-                    if (!message.stopRequested) message.status = "已完成"
-                    scheduleRefresh(); continueConversationAfter(message)
+        playback.listener = object : MarklinePlaybackView.Listener {
+            override fun onPresentationChanged(view: MarklinePlaybackView) {
+                if (!destroyed && requestEpoch == epoch && message.generation == generation) scheduleRefresh()
+            }
+            override fun onPlaybackComplete(view: MarklinePlaybackView) {
+                if (message.inputFinished) main.post {
+                    if (!destroyed && requestEpoch == epoch && message.generation == generation && message.playback === view && message in messages) {
+                        releasePlayback(message)
+                        if (!message.stopRequested) message.status = "已完成"
+                        scheduleRefresh(); continueConversationAfter(message)
+                    }
                 }
             }
         }
     }
+
     private fun releasePlayback(message: Message) {
         val playback = message.playback ?: return
         message.playback = null
         if (message.status == "展示中") message.status = if (message.stopRequested) "已停止" else "已完成"
+        playback.listener = null
         playback.playbackChangeHandler = null; playback.playbackCompletionHandler = null
         (playback.parent as? ViewGroup)?.removeView(playback)
         playback.release()

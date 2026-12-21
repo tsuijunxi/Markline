@@ -18,6 +18,7 @@
 #include "Graphics2D_iOS.h"
 #include "MarklineSelectView.h"
 #include "ValueBridge.h"
+#include "PlaybackTextFade.h"
 #include "BlockContainerView.h"
 #include "BlockContainerRenderView.h"
 #include "BlockContainerMountTarget_iOS.h"
@@ -128,6 +129,8 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 @property (nonatomic, assign) NSUInteger capturedInteractionGeneration;
 @property (nonatomic, assign) BOOL interactionCanceled;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, BlockContainerView *> *blockContainers;
+@property (nonatomic, copy) void (^playbackGeometryDidChangeHandler)(void);
+@property (nonatomic) BOOL hasPlaybackTextFade;
 @property (nonatomic, weak) BlockContainerView *selectionBlockContainer;
 @property (nonatomic, assign) BOOL selectionBlockContainerWasScrollEnabled;
 @property (nonatomic, strong) CADisplayLink *selectionAutoScrollLink;
@@ -714,6 +717,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (void)blockContainerViewDidScroll:(BlockContainerView *)host {
+    if (self.playbackGeometryDidChangeHandler) self.playbackGeometryDidChangeHandler();
     (void)host;
     if (_selectView.hasSelection) [_selectView refreshSelectionGeometry];
     [_searchOverlay setNeedsLayout];
@@ -989,6 +993,30 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 // Internal playback presentation; never changes the published layout or source.
+- (void)applyPlaybackTextFade:(const md::PlaybackTextFade&)fade {
+    if (!self.hasPlaybackTextFade && !fade.active()) return;
+    self.hasPlaybackTextFade = fade.active();
+    if (_graphics) _graphics->setTextOpacity(fade.opacity());
+    for (NSString *identifier in self.blockContainers) {
+        BlockContainerView *host = self.blockContainers[identifier];
+        const auto ranges = fade.opacity(identifier.UTF8String ?: "");
+        UIView *views[] = {host.contentView, host.pinnedContentView};
+        for (UIView *view : views)
+            if ([view isKindOfClass:BlockContainerRenderView.class]) [(BlockContainerRenderView *)view setTextOpacity:ranges];
+    }
+    [self setNeedsDisplay];
+}
+- (CGRect)playbackOverlayRect:(CGRect)rect blockIdentifier:(NSString *)identifier {
+    BlockContainerView *host = self.blockContainers[identifier];
+    if (!host) return CGRectNull;
+    rect.origin.x -= host.scrollView.contentOffset.x;
+    rect.origin.y -= host.scrollView.contentOffset.y;
+    CGRect viewport = [host.scrollView convertRect:host.scrollView.bounds toView:self];
+    viewport.origin.x += host.pinnedLeadingWidth;
+    viewport.size.width = MAX(0, viewport.size.width - host.pinnedLeadingWidth);
+    return CGRectContainsRect(viewport, rect) ? rect : CGRectNull;
+}
+
 - (void)applyPlaybackFrame:(const md::PlaybackFrame *)frame {
     const auto split = _document ? _document->getBlockContainerRenderPlanSplit() : nullptr;
     if (!split) return;

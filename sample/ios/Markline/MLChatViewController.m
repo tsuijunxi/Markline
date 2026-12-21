@@ -120,7 +120,7 @@
 }
 @end
 
-@interface MLChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, MarklineViewDelegate>
+@interface MLChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, MarklineViewDelegate, MarklinePlaybackViewDelegate>
 @property (nonatomic, strong) UITableView *table;
 @property (nonatomic, strong) UIView *composer;
 @property (nonatomic, strong) UITextField *input;
@@ -312,29 +312,34 @@
     message.stream = [[MarklineStream alloc] initWithParam:[self param:@""]]; self.active = message;
     message.playback = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, self.documentWidth, 1)];
     message.playback.playbackEnabled = YES; message.playback.playbackRate = 100;
-    NSUInteger playbackGeneration = message.generation;
-    __weak MLChatMessage *weakMessage = message;
-    __weak typeof(self) playbackOwner = self;
-    message.playback.playbackChangeHandler = ^(BOOL playing, CGFloat height) {
-        MLChatMessage *current = weakMessage;
-        if (current && current.generation == playbackGeneration) [playbackOwner scheduleRefresh];
-    };
-    message.playback.playbackCompletionHandler = ^{
-        MLChatViewController *owner = playbackOwner; MLChatMessage *current = weakMessage;
-        if (!owner || !current || current.generation != playbackGeneration || !current.inputFinished) return;
-        // Defer detaching the container until its own completion callback has returned.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (current.generation != playbackGeneration || [owner messageForIdentifier:current.identifier] != current) return;
-            current.playback = nil;
-            if (!current.stopRequested) current.status = @"已完成";
-            [owner scheduleRefresh]; [owner updateControls]; [owner continueConversationAfter:current];
-        });
-    };
+    message.playback.loadingIndicatorEnabled = YES;
+    message.playback.textFadeEnabled = YES;
+    message.playback.delegate = self;
     [self.timer invalidate]; __weak typeof(self) weakSelf = self;
     self.timer = [NSTimer timerWithTimeInterval:self.interval repeats:YES block:^(NSTimer *timer) { [weakSelf pump]; }];
     [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
     [self pump]; [self scheduleRefresh]; [self updateControls];
 }
+// Scrolling, row sizing and conversation state remain business-side responsibilities.
+- (void)playbackViewDidChangePresentation:(MarklinePlaybackView *)view {
+    for (MLChatMessage *message in self.messages) if (message.playback == view) { [self scheduleRefresh]; break; }
+}
+
+- (void)playbackViewDidComplete:(MarklinePlaybackView *)view {
+    MLChatMessage *current = nil;
+    for (MLChatMessage *message in self.messages) if (message.playback == view) { current = message; break; }
+    if (!current || !current.inputFinished) return;
+    NSUInteger generation = current.generation;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        MLChatViewController *owner = weakSelf;
+        if (!owner || current.generation != generation || current.playback != view || [owner messageForIdentifier:current.identifier] != current) return;
+        view.delegate = nil; current.playback = nil;
+        if (!current.stopRequested) current.status = @"已完成";
+        [owner scheduleRefresh]; [owner updateControls]; [owner continueConversationAfter:current];
+    });
+}
+
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
     if (!previous || ![self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous]) return;

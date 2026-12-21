@@ -28,7 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, weak, nullable) id<BlockContainerViewDelegate> delegate;
 @property (nonatomic) CGFloat pinnedLeadingWidth;
 @property (nonatomic) CGFloat codeHeaderHeight;
-@property (nonatomic, strong, readonly) UIView *pinnedContentView;
+@property (nonatomic, strong, readonly, nullable) UIView *pinnedContentView;
 @property (nonatomic, strong, readonly) UIButton *codeCopyButton;
 
 /// Refreshes only native renderers whose visible content region changed.

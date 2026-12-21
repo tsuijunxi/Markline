@@ -88,7 +88,9 @@ AndroidGlyphPathPaintResult AndroidGlyphPathBackend::paint(const GlyphRunPaintRe
 
     AndroidGlyphPathPaintResult result;
     const GlyphRunPaintContract& contract = *paintRequest.run;
-    for (const GlyphPaintSpan& glyph : contract.glyphs) {
+    const size_t glyphEnd = std::min(paintRequest.glyphEnd, contract.glyphs.size());
+    for (size_t index = std::min(paintRequest.glyphBegin, glyphEnd); index < glyphEnd; ++index) {
+        const GlyphPaintSpan& glyph = contract.glyphs[index];
 #if defined(DEBUG) && DEBUG
         bool cacheHit = false;
         bool* cacheHitResult = &cacheHit;

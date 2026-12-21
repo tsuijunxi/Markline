@@ -246,13 +246,18 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
     @Synchronized internal fun advancePlaybackProgress(progress: Double, budget: Double, scrollOverrides: DoubleArray?): Double =
         if (nativePtr != 0L) nAdvancePlaybackProgress(nativePtr, progress, budget, scrollOverrides) else 0.0
 
-    @Synchronized internal fun playbackFrame(progress: Double, resumeSource: Int = -1, includeText: Boolean = true): MarklinePlaybackFrame {
-        val map = if (nativePtr != 0L) nGetPlaybackFrame(nativePtr, progress, resumeSource, includeText) else null
+    @Synchronized internal fun playbackFrame(progress: Double, resumeSource: Int = -1, includeText: Boolean = true, visualSourceStart: Int = Int.MAX_VALUE): MarklinePlaybackFrame {
+        val map = if (nativePtr != 0L) nGetPlaybackFrame(nativePtr, progress, resumeSource, includeText, visualSourceStart) else null
+        val visualUnits = (map?.get("visualUnits") as? DoubleArray) ?: doubleArrayOf()
         return MarklinePlaybackFrame((map?.get("progress") as? Double) ?: 0.0, (map?.get("total") as? Double) ?: 0.0,
             (map?.get("height") as? Float) ?: 0f, (map?.get("sourceEnd") as? Int) ?: 0,
             (map?.get("complete") as? Boolean) ?: true, (map?.get("text") as? String).orEmpty(),
             (map?.get("clips") as? DoubleArray) ?: doubleArrayOf(), (map?.get("rowTop") as? Float) ?: 0f, (map?.get("nextProgress") as? Double) ?: Double.POSITIVE_INFINITY,
-            (map?.get("activeBlockContainerId") as? String).orEmpty(), (map?.get("chromeClips") as? DoubleArray) ?: doubleArrayOf())
+            (map?.get("activeBlockContainerId") as? String).orEmpty(), (map?.get("chromeClips") as? DoubleArray) ?: doubleArrayOf(),
+            (map?.get("hasTrailingCaret") as? Boolean) ?: false,
+            (map?.get("trailingCaret") as? DoubleArray) ?: doubleArrayOf(),
+            (map?.get("trailingBlockContainerId") as? String).orEmpty(), visualUnits,
+            List(visualUnits.size / 8) { (map?.get("visualBlock$it") as? String).orEmpty() })
     }
 
     @Synchronized internal fun paintDamageFrom(previous: MarklineDocument?): RectF? {
@@ -508,7 +513,7 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
         private external fun nSourceExtends(ptr: Long, previous: Long): Boolean
         private external fun nAdvancePlaybackProgress(ptr: Long, progress: Double, budget: Double, scrollOverrides: DoubleArray?): Double
 
-        private external fun nGetPlaybackFrame(ptr: Long, progress: Double, resumeSource: Int, includeText: Boolean): HashMap<String, Any>?
+        private external fun nGetPlaybackFrame(ptr: Long, progress: Double, resumeSource: Int, includeText: Boolean, visualSourceStart: Int): HashMap<String, Any>?
 
         private external fun nPreparePlayback(ptr: Long): Boolean
 

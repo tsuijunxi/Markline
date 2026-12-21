@@ -20,6 +20,7 @@
     CAShapeLayer *_playbackMask;
     CGRect _lastVisiblePaintRect;
     BOOL _hasVisiblePaintRect;
+    BOOL _hasTextOpacity;
 }
 @end
 
@@ -37,6 +38,11 @@
     return self;
 }
 
+- (void)setTextOpacity:(const std::vector<md::GlyphOpacityRange>&)ranges {
+    if (!_hasTextOpacity && ranges.empty()) return;
+    _hasTextOpacity = !ranges.empty(); _graphics->setTextOpacity(ranges);
+    [_playbackForeground setTextOpacity:ranges]; [self setNeedsDisplay];
+}
 - (void)setForegroundColor:(UIColor *)foregroundColor {
     if ([_foregroundColor isEqual:foregroundColor]) return;
     _foregroundColor = foregroundColor;

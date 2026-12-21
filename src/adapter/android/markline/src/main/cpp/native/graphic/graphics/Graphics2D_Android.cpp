@@ -157,6 +157,20 @@ Graphics2D_Android::Graphics2D_Android(jobject javaGraphics2, int apiLevel) : ap
     JNIEnv* env = JNIRuntime::environment();
     javaGraphics2D_ = env ? env->NewGlobalRef(javaGraphics2) : nullptr;
 
+    if (env && javaGraphics2 && JNIRuntime::bindings().graphics.playbackTextOpacity) {
+        auto array = static_cast<jdoubleArray>(env->GetObjectField(javaGraphics2, JNIRuntime::bindings().graphics.playbackTextOpacity));
+        if (array) {
+            const auto count = env->GetArrayLength(array);
+            std::vector<double> values(count);
+            env->GetDoubleArrayRegion(array, 0, count, values.data());
+            for (jsize index = 0; index + 2 < count; index += 3) {
+                if (!std::isfinite(values[index]) || !std::isfinite(values[index + 1]) || !std::isfinite(values[index + 2]) ||
+                    values[index] < 0 || values[index + 1] > std::numeric_limits<int>::max() || values[index] >= values[index + 1]) continue;
+                textOpacity_.push_back({{static_cast<int>(values[index]), static_cast<int>(values[index + 1])}, values[index + 2]});
+            }
+            env->DeleteLocalRef(array);
+        }
+    }
     color_ = std::make_shared<Color_Android>(0x00000000);
     font_ = std::make_shared<Font_Android>("Serif", Font::PLAIN, 12);
 }
@@ -176,6 +190,31 @@ void Graphics2D_Android::setGlyphPainting(AndroidGlyphPaintContext context) {
 }
 
 GlyphPaintResult Graphics2D_Android::drawGlyphRun(const GlyphRunPaintRequest& request, PaintMode mode) {
+    if (textOpacity_.empty() || !request.participatesInTextFade || mode != PaintMode::Draw || !request.valid()) return drawGlyphBatch(request, mode);
+    JNIEnv* env = JNIRuntime::environment();
+    if (!env || !color_ || !javaGraphics2D_) return drawGlyphBatch(request, mode);
+    const auto original = color_->argb;
+    GlyphRunPaintRequest batch = request;
+    GlyphPaintResult result;
+    result.status = GlyphPaintStatus::Painted;
+    const size_t end = std::min(request.glyphEnd, request.run->glyphs.size());
+    for (size_t begin = request.glyphBegin; begin < end;) {
+        const double alpha = glyphOpacity(textOpacity_, request.run->glyphs[begin].sourceRange);
+        size_t next = begin + 1;
+        while (next < end && glyphOpacity(textOpacity_, request.run->glyphs[next].sourceRange) == alpha) ++next;
+        batch.glyphBegin = begin; batch.glyphEnd = next;
+        const uint32_t rgba = (static_cast<uint32_t>(((original >> 24) & 255) * alpha) << 24) | (original & 0x00ffffff);
+        env->CallVoidMethod(javaGraphics2D_, JNIRuntime::bindings().graphics.setColor, static_cast<jint>(rgba));
+        // Even fully transparent glyphs validate the font/backend before publication.
+        result = drawGlyphBatch(batch, mode);
+        if (result.status != GlyphPaintStatus::Painted) break;
+        begin = next;
+    }
+    env->CallVoidMethod(javaGraphics2D_, JNIRuntime::bindings().graphics.setColor, static_cast<jint>(original));
+    return result;
+}
+
+GlyphPaintResult Graphics2D_Android::drawGlyphBatch(const GlyphRunPaintRequest& request, PaintMode mode) {
     const AndroidGlyphDrawSink validationSink = [](const AndroidGlyphDrawRequest&) { return AndroidGlyphSinkStatus::Drawn; };
     const AndroidRetainedGlyphPaintResult retained = AndroidRetainedGlyphBackend::paint(request, mode == PaintMode::Validate ? validationSink : glyphPaint_.glyphSink, glyphPaint_.glyphOptions);
     GlyphPaintResult result;

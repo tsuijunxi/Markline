@@ -16985,3 +16985,98 @@ static NSString *MLSearchDemoTestSource(void) {
 }
 
 @end
+
+@interface MLPlaybackVisualDelegateProbe : NSObject <MarklinePlaybackViewDelegate>
+@property (nonatomic) NSUInteger changes;
+@property (nonatomic) NSUInteger completions;
+@end
+@implementation MLPlaybackVisualDelegateProbe
+- (void)playbackViewDidChangePresentation:(MarklinePlaybackView *)view { ++self.changes; }
+- (void)playbackViewDidComplete:(MarklinePlaybackView *)view { ++self.completions; }
+@end
+
+@interface MarklinePlaybackVisualEffectsXCTest : XCTestCase
+@end
+@implementation MarklinePlaybackVisualEffectsXCTest
+- (void)testLoadingIsOptionalAndFinalPresentationHidesIt {
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"hello 😀")];
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
+    view.playbackEnabled = YES;
+    MLPlaybackVisualDelegateProbe *probe = [MLPlaybackVisualDelegateProbe new]; view.delegate = probe;
+    [view applyStreamUpdate:playbackUpdate(document, 1) replacingContent:NO];
+    XCTAssertFalse(view.loadingIndicatorVisible);
+    view.loadingIndicatorEnabled = YES;
+    XCTAssertTrue(view.loadingIndicatorVisible);
+    XCTAssertFalse(CGRectIsNull(view.loadingIndicatorRect));
+    [view showAll];
+    XCTAssertTrue(view.loadingIndicatorVisible);
+    XCTAssertEqual(document.document->getSourceContent(), std::string("hello 😀"));
+    [view applyStreamUpdate:playbackUpdate(document, 2, YES) replacingContent:NO];
+    [view showAll];
+    XCTAssertFalse(view.loadingIndicatorVisible);
+    XCTAssertTrue(CGRectIsNull(view.loadingIndicatorRect));
+    XCTAssertTrue(probe.changes > 0); XCTAssertEqual(probe.completions, NSUInteger(1));
+    [view releaseContent]; XCTAssertFalse(view.loadingIndicatorVisible);
+}
+- (void)testVisualGeometryIsOptInAndUsesShapedUnits {
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"A👨‍👩‍👧‍👦é العربية")];
+    const auto ordinary = document.document->playbackFrame(INFINITY, -1, false);
+    XCTAssertTrue(ordinary.visualUnits.empty());
+    const auto visual = document.document->playbackFrame(INFINITY, -1, false, -1);
+    XCTAssertTrue(visual.hasTrailingCaret); XCTAssertTrue(visual.visualUnits.size() > 0);
+    for (const auto& unit : visual.visualUnits) {
+        XCTAssertTrue(unit.sourceEnd >= unit.sourceStart);
+        XCTAssertTrue(unit.rect.width >= 0 && unit.rect.height > 0);
+        XCTAssertFalse(unit.attachment);
+    }
+    const auto empty = document.document->playbackFrame(0, -1, false, -1);
+    XCTAssertFalse(empty.hasTrailingCaret); XCTAssertTrue(empty.visualUnits.empty());
+}
+- (void)testFadeSettlesAfterRevealAndShowAllCancelsIt {
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
+    view.playbackEnabled = YES; view.textFadeEnabled = YES; view.playbackRate = 100;
+    MLPlaybackVisualDelegateProbe *probe = [MLPlaybackVisualDelegateProbe new]; view.delegate = probe;
+    [view applyStreamUpdate:playbackUpdate(document, 1, YES) replacingContent:YES];
+    [view advancePlayback:0.1];
+    XCTAssertFalse(view.isPlaying); XCTAssertTrue(view.isFading);
+    XCTAssertFalse(view.isPlaybackComplete); XCTAssertEqual(probe.completions, NSUInteger(0));
+    [view advancePlayback:0.1]; XCTAssertTrue(view.isFading);
+    [view advancePlayback:0.21];
+    XCTAssertFalse(view.isFading); XCTAssertTrue(view.isPlaybackComplete);
+    XCTAssertEqual(probe.completions, NSUInteger(1));
+    [view advancePlayback:0.1]; XCTAssertEqual(probe.completions, NSUInteger(1));
+    [view applyStreamUpdate:playbackUpdate(document, 2, YES) replacingContent:YES];
+    [view advancePlayback:0.1]; XCTAssertTrue(view.isFading);
+    [view showAll]; XCTAssertFalse(view.isFading); XCTAssertTrue(view.isPlaybackComplete);
+    XCTAssertEqual(probe.completions, NSUInteger(2));
+    [view releaseContent];
+}
+
+- (void)testExplicitTrailingBreakMovesCaretToNextLine {
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB<br>")];
+    const auto frame = document.document->playbackFrame(INFINITY, -1, false);
+    XCTAssertTrue(frame.hasTrailingCaret);
+    XCTAssertEqualWithAccuracy(frame.trailingCaret.x, 0, 0.01);
+    XCTAssertTrue(frame.trailingCaret.y > 0);
+}
+- (void)testGlyphFadeChangesPixelsAndRestoresImmediateOutput {
+    for (NSString *source in @[@"AB😀", @"```cpp\nint value = 1;\n```", @"| A | B |\n|---|---|\n| x | y |"] ) {
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
+        MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, 300)];
+        view.playbackEnabled = YES; view.textFadeEnabled = YES; view.playbackRate = 10000;
+        [view applyStreamUpdate:playbackUpdate(document, 1, YES) replacingContent:YES];
+        [view layoutIfNeeded]; [view advancePlayback:0.15]; [view layoutIfNeeded];
+        NSData *first = UIImagePNGRepresentation(codeHostImage(view));
+        [view advancePlayback:0.15];
+        NSData *middle = UIImagePNGRepresentation(codeHostImage(view));
+        XCTAssertNotEqualObjects(first, middle, @"%@", source);
+        [view advancePlayback:0.16];
+        NSData *settled = UIImagePNGRepresentation(codeHostImage(view));
+        [view showAll];
+        XCTAssertEqualObjects(settled, UIImagePNGRepresentation(codeHostImage(view)), @"%@", source);
+        [view releaseContent];
+    }
+}
+
+@end

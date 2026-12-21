@@ -240,6 +240,57 @@ class MarklinePlaybackTest {
         }
     }
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    @Test fun fadingSettlesAfterRevealAndShowAllCancelsIt() {
+        build("AB").use { document -> main {
+            val view = MarklinePlaybackView(context)
+            view.playbackEnabled = true; view.textFadeEnabled = true; view.playbackRate = 100.0
+            var completed = 0
+            view.listener = object : MarklinePlaybackView.Listener {
+                override fun onPlaybackComplete(view: MarklinePlaybackView) { ++completed }
+            }
+            view.adoptDocument(document.retain())
+            view.advancePlayback(0.1)
+            assertFalse(view.isPlaying); assertTrue(view.isFading)
+            assertFalse(view.isPlaybackComplete); assertEquals(0, completed)
+            val first = paint(view)
+            view.advancePlayback(0.1); val middle = paint(view)
+            assertFalse(first.contentEquals(middle))
+            view.advancePlayback(0.21)
+            assertFalse(view.isFading); assertTrue(view.isPlaybackComplete); assertEquals(1, completed)
+            view.advancePlayback(0.1); assertEquals(1, completed)
+            view.adoptDocument(document.retain()); view.advancePlayback(0.1)
+            assertTrue(view.isFading); view.showAll()
+            assertFalse(view.isFading); assertTrue(view.isPlaybackComplete)
+            view.release()
+        } }
+    }
+
+    @Test fun loadingAndNativeBlockFadePreserveFinalPixels() {
+        for (source in listOf("AB😀", "```cpp\nint value = 1;\n```", "| A | B |\n|---|---|\n| x | y |")) {
+            build(source).use { document -> main {
+                val view = MarklinePlaybackView(context)
+                view.playbackEnabled = true; view.textFadeEnabled = true; view.playbackRate = 10000.0
+                view.applyStreamUpdate(update(document.retain(), 1), false)
+                assertFalse(view.loadingIndicatorVisible)
+                view.loadingIndicatorEnabled = true
+                assertTrue(view.loadingIndicatorVisible)
+                assertNotNull(view.loadingIndicatorRect)
+                view.advancePlayback(0.15)
+                view.loadingIndicatorEnabled = false
+                val first = paint(view)
+                view.advancePlayback(0.15); val middle = paint(view)
+                assertFalse(source, first.contentEquals(middle))
+                view.advancePlayback(0.16); val settled = paint(view)
+                view.showAll(); assertArrayEquals(source, settled, paint(view))
+                view.loadingIndicatorEnabled = true
+                assertTrue(view.loadingIndicatorVisible) // Still waiting for final input.
+                view.applyStreamUpdate(update(document.retain(), 2, true), false)
+                view.showAll(); assertFalse(view.loadingIndicatorVisible)
+                view.release()
+            } }
+        }
+    }
+
     private val context get() = instrumentation.targetContext
     private fun main(block: () -> Unit) {
         var failure: Throwable? = null

@@ -58,7 +58,12 @@ public:
     Graphics2D_Android(jobject javaGraphics2D, int apiLevel);
     ~Graphics2D_Android() override;
     void setGlyphPainting(AndroidGlyphPaintContext context);
+    void setTextOpacity(std::vector<GlyphOpacityRange> ranges) { textOpacity_ = std::move(ranges); }
     GlyphPaintResult drawGlyphRun(const GlyphRunPaintRequest& request, PaintMode mode = PaintMode::Draw) override;
+private:
+    GlyphPaintResult drawGlyphBatch(const GlyphRunPaintRequest& request, PaintMode mode);
+    std::vector<GlyphOpacityRange> textOpacity_;
+public:
 
     void setColor(const std::shared_ptr<Color>& color) override;
 

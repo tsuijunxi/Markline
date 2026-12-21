@@ -447,9 +447,9 @@ extern "C" JNIEXPORT jdouble JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
     return document->advancePlaybackProgress(progress, budget, overrides);
 }
 
-extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPlaybackFrame(JNIEnv* env, jobject, jlong handle, jdouble progress, jint resumeSource, jboolean includeText) {
+extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPlaybackFrame(JNIEnv* env, jobject, jlong handle, jdouble progress, jint resumeSource, jboolean includeText, jint visualSourceStart) {
     const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
-    const auto frame = document ? document->playbackFrame(progress, resumeSource, includeText == JNI_TRUE) : md::PlaybackFrame();
+    const auto frame = document ? document->playbackFrame(progress, resumeSource, includeText == JNI_TRUE, visualSourceStart) : md::PlaybackFrame();
     const auto& bindings = md::JNIRuntime::bindings().map;
     md::JniScopedLocalRef<jobject> map(env, env->NewObject(bindings.type, bindings.construct));
     if (!map.get()) return nullptr;
@@ -469,6 +469,18 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
     clips.clear();
     for (const auto& rect : frame.chromeClips) clips.insert(clips.end(), {rect.x, rect.y, rect.width, rect.height});
     writer.putDoubleArray("chromeClips", clips);
+    writer.putBoolean("hasTrailingCaret", frame.hasTrailingCaret);
+    writer.putDoubleArray("trailingCaret", {frame.trailingCaret.x, frame.trailingCaret.y,
+        frame.trailingCaret.width, frame.trailingCaret.height, frame.trailingRightToLeft ? 1.0 : 0.0});
+    writer.putString("trailingBlockContainerId", frame.trailingBlockContainerId);
+    std::vector<double> visualUnits;
+    size_t index = 0;
+    for (const auto& unit : frame.visualUnits) {
+        visualUnits.insert(visualUnits.end(), {unit.rect.x, unit.rect.y, unit.rect.width, unit.rect.height,
+            static_cast<double>(unit.sourceStart), static_cast<double>(unit.sourceEnd), unit.progress, unit.rightToLeft ? 1.0 : 0.0});
+        writer.putString("visualBlock" + std::to_string(index++), unit.blockContainerId);
+    }
+    writer.putDoubleArray("visualUnits", visualUnits);
     return map.release();
 }
 

@@ -142,6 +142,11 @@ internal class BlockContainerView(
         post { scrollView.scrollTo(ceil(spec.offsetX * screenDensity).toInt(), ceil(spec.offsetY * screenDensity).toInt()) }
     }
 
+    fun applyTextOpacity(ranges: DoubleArray?) {
+        (scrollView.getChildAt(0) as BlockContainerRenderView).applyTextOpacity(ranges)
+        for (index in 0 until childCount) (getChildAt(index) as? BlockContainerRenderView)?.applyTextOpacity(ranges)
+    }
+
     fun applyPlaybackFrame(frame: MarklinePlaybackFrame?) {
         val active = frame?.takeIf { it.activeBlockContainerId == spec.identifier }
         (scrollView.getChildAt(0) as BlockContainerRenderView).applyPlaybackFrame(active)
@@ -169,6 +174,11 @@ private class BlockContainerRenderView(
         layoutParams = LayoutParams(width, height)
         body.bind(nextDocument, next, width, height)
         requestLayout()
+    }
+
+    fun applyTextOpacity(ranges: DoubleArray?) {
+        body.applyTextOpacity(ranges)
+        (reveal?.getChildAt(0) as? BlockContainerPaintView)?.applyTextOpacity(ranges)
     }
 
     fun applyPlaybackFrame(frame: MarklinePlaybackFrame?) {
@@ -223,6 +233,15 @@ private class BlockContainerPaintView(
     initialPaintLayer: BlockPaintLayer = BlockPaintLayer.Complete
 ) : FrameLayout(context) {
     private val graphics = Graphics2D(context)
+    fun applyTextOpacity(ranges: DoubleArray?) {
+        val previous = graphics.playbackTextOpacity
+        if (previous == null && ranges == null) return
+        if (previous != null && ranges != null && previous.contentEquals(ranges)) return
+        graphics.playbackTextOpacity = ranges
+        graphics.invalidateTextRender(null)
+        invalidate()
+    }
+
     var paintLayer: BlockPaintLayer = initialPaintLayer
         set(value) {
             if (field == value) return

@@ -13,6 +13,7 @@
 #import "MarklineStream.h"
 #import <QuartzCore/QuartzCore.h>
 #include "RenderDocument.h"
+#include "PlaybackTextFade.h"
 #include <cmath>
 
 static char MarklinePlaybackViewportContext;
@@ -23,8 +24,11 @@ static char MarklinePlaybackViewportContext;
 
 @interface MarklineView (PlaybackObservation)
 - (void)applyPlaybackFrame:(const md::PlaybackFrame *)frame;
+- (void)applyPlaybackTextFade:(const md::PlaybackTextFade&)fade;
 - (double)advancePlaybackProgress:(double)progress budget:(double)budget;
 @property (nonatomic, copy) void (^documentBoundHandler)(MarklineDocument *);
+@property (nonatomic, copy) void (^playbackGeometryDidChangeHandler)(void);
+- (CGRect)playbackOverlayRect:(CGRect)rect blockIdentifier:(NSString *)identifier;
 @end
 
 // CADisplayLink retains its target; the clock must not keep its view alive.
@@ -37,12 +41,15 @@ static char MarklinePlaybackViewportContext;
 - (void)displayLinkDidFire:(CADisplayLink *)link { self.tick(link); }
 @end
 
-@interface MarklinePlaybackView ()
+@interface MarklinePlaybackView () { md::PlaybackTextFade _textFade; }
 @property (nonatomic, strong, readwrite) MarklineView *contentView;
 @property (nonatomic, strong) MarklineDocument *currentDocument;
 @property (nonatomic, strong) MarklineStreamUpdate *pendingUpdate;
 @property (nonatomic, strong) CADisplayLink *playbackDisplayLink;
 @property (nonatomic, strong) CAShapeLayer *revealMask;
+@property (nonatomic, strong) CAShapeLayer *loadingLayer;
+@property (nonatomic) BOOL notifiedLoading;
+@property (nonatomic) CGRect notifiedLoadingRect;
 @property (nonatomic) md::PlaybackFrame playbackFrame;
 @property (nonatomic) NSTimeInterval lastTick;
 @property (nonatomic) uint64_t lastRevision;
@@ -58,6 +65,7 @@ static char MarklinePlaybackViewportContext;
 @property (nonatomic) CGFloat documentWidth;
 @property (nonatomic) CGFloat notifiedHeight;
 @property (nonatomic) BOOL notifiedPlaying;
+@property (nonatomic) BOOL notifiedFading;
 @property (nonatomic) BOOL completionNotified;
 @property (nonatomic) CGFloat paintedHeight;
 @property (nonatomic) CGFloat minimumPlaybackHeight;
@@ -82,6 +90,7 @@ static char MarklinePlaybackViewportContext;
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _playbackRate = 60;
+        _textFadeDuration = 0.3;
         _notifiedHeight = NAN;
         _applicationActive = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
         self.clipsToBounds = YES;
@@ -118,9 +127,86 @@ static char MarklinePlaybackViewportContext;
 
 - (BOOL)isPlaying { return self.currentDocument && !_playbackFrame.complete; }
 
-- (BOOL)isPlaybackComplete { return self.sourceFinished && !self.isPlaying && !self.pendingUpdate; }
+- (BOOL)isFading { return self.textFadeEnabled && _textFade.active(); }
+- (BOOL)isPlaybackComplete { return self.sourceFinished && !self.isPlaying && !self.pendingUpdate && !self.isFading; }
+- (void)setTextFadeEnabled:(BOOL)enabled {
+    if (!NSThread.isMainThread || _textFadeEnabled == enabled) return;
+    _textFadeEnabled = enabled;
+    if (!enabled) _textFade.reset(_playbackFrame.sourceEnd);
+    [self updatePresentation];
+}
+- (void)setTextFadeDuration:(NSTimeInterval)duration {
+    if (!NSThread.isMainThread || !std::isfinite(duration) || duration <= 0) return;
+    _textFadeDuration = duration; [self updatePresentation];
+}
 
-- (CGFloat)displayHeight { return self.playbackEnabled && !_playbackFrame.complete ? MAX(_playbackFrame.contentHeight, self.minimumPlaybackHeight) : self.currentDocument.height; }
+- (CGFloat)bodyDisplayHeight {
+    return self.playbackEnabled && !_playbackFrame.complete ? MAX(_playbackFrame.contentHeight, self.minimumPlaybackHeight) : self.currentDocument.height;
+}
+
+- (BOOL)loadingIndicatorVisible {
+    return self.loadingIndicatorEnabled && self.playbackEnabled && self.currentDocument && !self.isPlaybackComplete;
+}
+
+- (CGRect)loadingIndicatorRect {
+    if (!self.loadingIndicatorVisible) return CGRectNull;
+    const auto& caret = _playbackFrame.trailingCaret;
+    const CGFloat diameter = 6, gap = 4;
+    const CGFloat lineHeight = MAX(diameter, _playbackFrame.hasTrailingCaret ? caret.height : self.currentDocument.param.fontSize);
+    const CGFloat width = self.bounds.size.width > 0 ? self.bounds.size.width : self.documentWidth;
+    const BOOL rtl = _playbackFrame.trailingRightToLeft;
+    CGFloat x = _playbackFrame.hasTrailingCaret ? caret.x : 0;
+    CGFloat y = _playbackFrame.hasTrailingCaret ? caret.y : 0;
+    x += rtl ? -gap - diameter : gap;
+    if (_playbackFrame.trailingBlockContainerId.empty() && (x < 0 || x + diameter > width)) {
+        x = rtl ? MAX(0, width - diameter) : 0;
+        y += lineHeight;
+    }
+    CGRect rect = CGRectMake(x, y + (lineHeight - diameter) / 2, diameter, diameter);
+    if (!_playbackFrame.trailingBlockContainerId.empty()) {
+        NSString *identifier = [NSString stringWithUTF8String:_playbackFrame.trailingBlockContainerId.c_str()];
+        rect = [self.contentView playbackOverlayRect:rect blockIdentifier:identifier];
+    }
+    return rect;
+}
+
+- (CGFloat)displayHeight {
+    const CGRect dot = self.loadingIndicatorRect;
+    return CGRectIsNull(dot) ? self.bodyDisplayHeight : MAX(self.bodyDisplayHeight, CGRectGetMaxY(dot));
+}
+
+- (void)setLoadingIndicatorEnabled:(BOOL)enabled {
+    if (!NSThread.isMainThread || _loadingIndicatorEnabled == enabled) return;
+    _loadingIndicatorEnabled = enabled;
+    [self updatePresentation];
+}
+
+- (void)setLoadingIndicatorColor:(UIColor *)color {
+    if (!NSThread.isMainThread) return;
+    _loadingIndicatorColor = color;
+    [self updateLoadingIndicator];
+}
+
+- (void)updateLoadingIndicator {
+    const CGRect rect = self.loadingIndicatorRect;
+    const BOOL visible = !CGRectIsNull(rect) && self.window && self.applicationActive && !self.hidden && [self isInViewport];
+    if (!visible) { self.loadingLayer.hidden = YES; [self.loadingLayer removeAllAnimations]; return; }
+    if (!self.loadingLayer) { self.loadingLayer = [CAShapeLayer layer]; [self.layer addSublayer:self.loadingLayer]; }
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    self.loadingLayer.hidden = NO;
+    self.loadingLayer.frame = rect;
+    self.loadingLayer.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, rect.size.width, rect.size.height)].CGPath;
+    self.loadingLayer.fillColor = (self.loadingIndicatorColor ?: self.currentDocument.param.foregroundColor).CGColor;
+    [CATransaction commit];
+    const BOOL animate = !self.playbackPaused && !UIAccessibilityIsReduceMotionEnabled();
+    if (!animate) [self.loadingLayer removeAllAnimations];
+    else if (![self.loadingLayer animationForKey:@"breathing"]) {
+        CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        animation.fromValue = @1; animation.toValue = @0.3; animation.duration = 0.4;
+        animation.autoreverses = YES; animation.repeatCount = HUGE_VALF;
+        [self.loadingLayer addAnimation:animation forKey:@"breathing"];
+    }
+}
 
 - (CGSize)intrinsicContentSize { return CGSizeMake(self.currentDocument.width, self.displayHeight); }
 
@@ -160,6 +246,7 @@ static char MarklinePlaybackViewportContext;
 }
 
 - (void)installDocument:(MarklineDocument *)document resumeSource:(int)source {
+    if (source < 0) _textFade.reset();
     // Resume by source position so newly appended revisions do not replay visible rows.
     // A completed prefix includes trailing block spacing that is absent from its last row.
     self.minimumPlaybackHeight = source >= 0 && self.currentDocument ? MIN(self.displayHeight, document.height) : 0;
@@ -170,6 +257,7 @@ static char MarklinePlaybackViewportContext;
         self.contentView = [[MarklineView alloc] initWithDocument:document];
         [self addSubview:self.contentView];
         __weak MarklinePlaybackView *weakSelf = self;
+        self.contentView.playbackGeometryDidChangeHandler = ^{ [weakSelf updatePresentation]; };
         self.contentView.documentBoundHandler = ^(MarklineDocument *rebuilt) {
             MarklinePlaybackView *view = weakSelf;
             if (!view.currentDocument || view.currentDocument.document == rebuilt.document) return;
@@ -186,6 +274,7 @@ static char MarklinePlaybackViewportContext;
     }
     self.contentView.summaryLineLimit = 0;
     self.playbackFrame = document.document->playbackFrame(self.playbackEnabled ? 0 : INFINITY, source, false);
+    if (source == INT_MAX) _textFade.reset(_playbackFrame.sourceEnd);
     [self updatePresentation];
 #if MARKLINE_STREAM_PROFILING_ENABLED
     [self observeEvent:MLPlaybackDiagnosticInstalled revision:self.installedRevision];
@@ -227,9 +316,11 @@ static char MarklinePlaybackViewportContext;
 }
 
 - (void)advancePlayback:(NSTimeInterval)elapsed {
-    if (!NSThread.isMainThread || !self.playbackEnabled || self.playbackPaused || !self.isPlaying || !std::isfinite(elapsed) || elapsed <= 0) return;
+    if (!NSThread.isMainThread || !self.playbackEnabled || self.playbackPaused || (!self.isPlaying && !self.isFading) || !std::isfinite(elapsed) || elapsed <= 0) return;
+    _textFade.advance(elapsed);
+    if (!self.isPlaying) { [self updatePresentation]; return; }
     const double progress = [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:MIN(elapsed, 0.15) * self.playbackRate];
-    if (progress < _playbackFrame.nextProgress) { _playbackFrame.progress = progress; [self updateBuildDemand]; return; }
+    if (progress < _playbackFrame.nextProgress) { _playbackFrame.progress = progress; if (self.isFading) [self updatePresentation]; else [self updateBuildDemand]; return; }
     self.playbackFrame = self.currentDocument.document->playbackFrame(progress, -1, false);
     if (_playbackFrame.complete && self.pendingUpdate) {
 #if MARKLINE_STREAM_PROFILING_ENABLED
@@ -255,18 +346,25 @@ static char MarklinePlaybackViewportContext;
         return;
     }
     if (self.currentDocument) self.playbackFrame = self.currentDocument.document->playbackFrame(INFINITY, -1, false);
+    _textFade.reset(_playbackFrame.sourceEnd);
     [self updatePresentation];
 }
 
 - (NSString *)accessibilityLabel {
-    if (!self.playbackEnabled || !self.isPlaying) return nil;
+    if (!self.playbackEnabled || (!self.isPlaying && !self.isFading)) return nil;
     const auto frame = self.currentDocument.document->playbackFrame(_playbackFrame.progress);
     return [[NSString alloc] initWithBytes:frame.text.data() length:frame.text.size() encoding:NSUTF8StringEncoding] ?: @"";
 }
 
 - (void)updatePresentation {
+    if (self.currentDocument) {
+        const BOOL enabled = self.textFadeEnabled && self.playbackEnabled && !UIAccessibilityIsReduceMotionEnabled();
+        const auto visual = self.currentDocument.document->playbackFrame(_playbackFrame.progress, -1, false,
+            enabled ? _textFade.querySource() : std::numeric_limits<int>::max());
+        _textFade.observe(visual, enabled, self.textFadeDuration);
+    }
     // Reveal one immutable publication; unrevealed text is neither interactive nor accessible.
-    const BOOL revealing = self.playbackEnabled && self.isPlaying;
+    const BOOL revealing = self.playbackEnabled && (self.isPlaying || self.isFading);
     self.contentView.userInteractionEnabled = !revealing;
     self.contentView.accessibilityElementsHidden = revealing;
     self.isAccessibilityElement = revealing;
@@ -281,31 +379,39 @@ static char MarklinePlaybackViewportContext;
         self.contentView.layer.mask = self.revealMask;
         [CATransaction commit]; CGPathRelease(path);
     } else self.contentView.layer.mask = nil;
+    [self.contentView applyPlaybackTextFade:_textFade];
+    [self updateLoadingIndicator];
+    const BOOL loadingChanged = self.notifiedLoading != self.loadingIndicatorVisible || !CGRectEqualToRect(self.notifiedLoadingRect, self.loadingIndicatorRect);
+    self.notifiedLoading = self.loadingIndicatorVisible; self.notifiedLoadingRect = self.loadingIndicatorRect;
     const BOOL heightChanged = !std::isfinite(self.notifiedHeight) || fabs(self.notifiedHeight - self.displayHeight) > 0.01;
-    const BOOL stateChanged = self.notifiedPlaying != self.isPlaying;
+    const BOOL stateChanged = self.notifiedPlaying != self.isPlaying || self.notifiedFading != self.isFading;
     if (heightChanged) { [self invalidateIntrinsicContentSize]; [self setNeedsLayout]; }
     if (self.displayHeight > self.paintedHeight) [self.contentView setNeedsDisplayInRect:CGRectMake(0, MAX(0, self.paintedHeight - 1), self.bounds.size.width, self.displayHeight - self.paintedHeight + 2)];
     self.paintedHeight = self.displayHeight;
     [self updateClock];
     if (heightChanged || stateChanged) {
         self.notifiedHeight = self.displayHeight;
-        self.notifiedPlaying = self.isPlaying;
+        self.notifiedPlaying = self.isPlaying; self.notifiedFading = self.isFading;
         if (self.playbackChangeHandler) self.playbackChangeHandler(self.isPlaying, self.displayHeight);
     }
 #if MARKLINE_STREAM_PROFILING_ENABLED
     [self observeBuffer];
 #endif
+    if ((heightChanged || stateChanged || loadingChanged) && [self.delegate respondsToSelector:@selector(playbackViewDidChangePresentation:)])
+        [self.delegate playbackViewDidChangePresentation:self];
     if (self.isPlaybackComplete && !self.completionNotified) {
         self.completionNotified = YES;
         if (self.playbackCompletionHandler) self.playbackCompletionHandler();
+        if ([self.delegate respondsToSelector:@selector(playbackViewDidComplete:)]) [self.delegate playbackViewDidComplete:self];
     }
 }
 
 - (void)stopClock { [self.playbackDisplayLink invalidate]; self.playbackDisplayLink = nil; self.lastTick = 0; }
 
 - (void)updateClock {
+    [self updateLoadingIndicator];
     [self updateBuildDemand];
-    if (!self.playbackEnabled || !self.isPlaying || self.playbackPaused || !self.window || !self.applicationActive || ![self isInViewport] || UIAccessibilityIsReduceMotionEnabled()) {
+    if (!self.playbackEnabled || (!self.isPlaying && !self.isFading) || self.playbackPaused || !self.window || !self.applicationActive || ![self isInViewport] || UIAccessibilityIsReduceMotionEnabled()) {
         [self stopClock];
         if (self.isPlaying && UIAccessibilityIsReduceMotionEnabled()) [self showAll];
         return;
@@ -370,7 +476,7 @@ static char MarklinePlaybackViewportContext;
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
-    return hit && self.playbackEnabled && self.isPlaying ? self : hit;
+    return hit && self.playbackEnabled && (self.isPlaying || self.isFading) ? self : hit;
 }
 
 - (void)releaseContent {
@@ -380,11 +486,14 @@ static char MarklinePlaybackViewportContext;
     if (self.pendingUpdate) [self observeEvent:MLPlaybackDiagnosticDiscarded revision:self.pendingUpdate.revision];
 #endif
     self.pendingUpdate = nil;
+    self.contentView.playbackGeometryDidChangeHandler = nil;
+    [self.loadingLayer removeFromSuperlayer]; self.loadingLayer = nil;
     [self.contentView removeFromSuperview];
     self.contentView = nil;
     self.currentDocument = nil;
     self.minimumPlaybackHeight = 0;
     self.playbackFrame = md::PlaybackFrame();
+    _textFade.reset();
     self.sourceFinished = NO;
     self.lastRevision = 0;
     [self updatePresentation];

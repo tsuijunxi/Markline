@@ -105,6 +105,7 @@ bool JNIRuntime::loadBindings(JNIEnv* env, JNIBindings& bindings) {
         if (!bindings.graphics.type) return false;
         bindings.graphics.record = env->GetMethodID(bindings.graphics.type, "record", "(ILjava/lang/Object;[F)V");
         bindings.graphics.setColor = env->GetMethodID(bindings.graphics.type, "setColor", "(I)V");
+        bindings.graphics.playbackTextOpacity = env->GetFieldID(bindings.graphics.type, "playbackTextOpacity", "[D");
         bindings.graphics.drawStyledText = env->GetMethodID(bindings.graphics.type, "drawStyledText", "(Ljava/lang/String;FF[I[I[IZFFFF)V");
         bindings.graphics.drawGlyphPathCommands = env->GetMethodID(bindings.graphics.type, "drawGlyphPathCommands", "([I[FF)I");
         bindings.graphics.drawRetainedGlyphs = env->GetMethodID(bindings.graphics.type, "drawRetainedGlyphs", "([I[FLjava/lang/String;JFF)I");

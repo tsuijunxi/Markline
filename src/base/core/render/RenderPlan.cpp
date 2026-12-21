@@ -72,7 +72,7 @@ bool samePaint(const FrameRenderCommand& left, const FrameRenderCommand& right) 
     const FrameRenderPayload& a = left.payload;
     const FrameRenderPayload& b = right.payload;
     if (left.type != right.type || left.frameType != right.frameType || !sameRect(a.rect, b.rect) || !sameRect(a.visibleRect, b.visibleRect) ||
-        a.baseline != b.baseline || a.textData().text != b.textData().text || a.semantic != b.semantic || a.codeTokenKind != b.codeTokenKind || a.textData().fontName != b.textData().fontName || a.textData().fontSize != b.textData().fontSize ||
+        a.independentSourceRegion != b.independentSourceRegion || a.baseline != b.baseline || a.textData().text != b.textData().text || a.semantic != b.semantic || a.codeTokenKind != b.codeTokenKind || a.textData().fontName != b.textData().fontName || a.textData().fontSize != b.textData().fontSize ||
         a.textData().fontStyle != b.textData().fontStyle || a.inlineCodePaddingResolved != b.inlineCodePaddingResolved || a.inlineCodeLeadingPadding != b.inlineCodeLeadingPadding ||
         a.inlineCodeTrailingPadding != b.inlineCodeTrailingPadding || a.foregroundRGBA != b.foregroundRGBA || a.hasForegroundColor != b.hasForegroundColor ||
         a.backgroundRGBA != b.backgroundRGBA || a.hasBackgroundColor != b.hasBackgroundColor || !sameColor(a.foregroundColor, b.foregroundColor) ||
@@ -351,6 +351,7 @@ FrameRenderPayload RenderCommandFactory::payloadFor(const FrameRenderItem& item)
     payload.visibleRect = item.rect;
     payload.baseline = item.baseline;
     payload.shareTextData(item);
+    payload.independentSourceRegion = bool(item.markdownRegion);
 #if defined(DEBUG) && DEBUG
     payload.styleToken = item.styleToken;
 #endif

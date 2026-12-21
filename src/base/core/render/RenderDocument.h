@@ -109,7 +109,7 @@ public:
     /// Computes an attachment-aware preview; zero lineLimit leaves the document untruncated.
     TextSummary summarize(size_t lineLimit) const;
     /// Queries immutable reveal geometry; resumeSource is a UTF-8 byte offset, includeText=false skips prefix copying.
-    PlaybackFrame playbackFrame(double progress, int resumeSource = -1, bool includeText = true) const;
+    PlaybackFrame playbackFrame(double progress, int resumeSource = -1, bool includeText = true, int visualSourceStart = std::numeric_limits<int>::max()) const;
     /// Advances ready playback units against native horizontal viewport overrides; no parsing/layout.
     double advancePlaybackProgress(double progress, double budget, const std::vector<PlaybackViewport>& overrides = {}) const;
 

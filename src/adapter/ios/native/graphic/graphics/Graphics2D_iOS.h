@@ -14,6 +14,7 @@
 #import <UIKit/UIKit.h>
 
 #include "Graphics2D.h"
+#include "GlyphRunPaint.h"
 #include "DiagnosticTrace.h"
 #include "Font.h"
 #include "Color.h"
@@ -78,6 +79,7 @@ public:
     void setGlyphPainting(GlyphFontCreateResolver resolver, RetainedGlyphPaintOptions options = {});
     GlyphPaintResult drawGlyphRun(const GlyphRunPaintRequest& request, PaintMode mode = PaintMode::Draw) override;
     
+    void setTextOpacity(std::vector<GlyphOpacityRange> ranges) { textOpacity_ = std::move(ranges); }
     void setColor(const std::shared_ptr<Color>& color) override;
 
     std::shared_ptr<Color> getColor() override;
@@ -93,6 +95,8 @@ public:
     bool draw(const GraphicsTextPaint& text) override;
     
     void draw(const std::shared_ptr<View>& view) override;
+private:
+    std::vector<GlyphOpacityRange> textOpacity_;
     
 };
 

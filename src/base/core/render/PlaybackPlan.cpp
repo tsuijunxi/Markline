@@ -151,13 +151,13 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
             }
             sourceEnd = std::max(sourceEnd, band.sourceEnd);
             cost += band.cost;
-            plan.units_.push_back({{0, band.rect.y, plan.paintWidth_, band.rect.height}, band.rect.y, band.rect.y + band.rect.height, cost, sourceEnd, plan.text_.size(), rowStart, true, sourceStart});
+            plan.units_.push_back({{0, band.rect.y, plan.paintWidth_, band.rect.height}, band.rect.y, band.rect.y + band.rect.height, cost, sourceEnd, plan.text_.size(), rowStart, true, sourceStart, false, false, !band.atomic && band.text.empty()});
         } else {
             for (const auto& unit : band.text) {
                 plan.text_ += unit.text;
                 sourceEnd = std::max(sourceEnd, unit.sourceRange.end);
                 cost += unit.attachment ? 4.0 : 1.0;
-                plan.units_.push_back({unit.rect, band.rect.y, band.rect.y + band.rect.height, cost, sourceEnd, plan.text_.size(), rowStart, false, unit.sourceRange.start});
+                plan.units_.push_back({unit.rect, band.rect.y, band.rect.y + band.rect.height, cost, sourceEnd, plan.text_.size(), rowStart, false, unit.sourceRange.start, unit.direction == TextDirection::RightToLeft, unit.attachment || bool(unit.markdownRegion)});
             }
         }
     }
@@ -206,7 +206,7 @@ double PlaybackPlan::advance(double progress, double budget, const std::vector<P
     return cursor;
 }
 
-PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includeText) const {
+PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includeText, int visualSourceStart) const {
     PlaybackFrame result;
     result.total = units_.empty() ? 0.0 : units_.back().end;
     if (!std::isfinite(progress)) progress = progress > 0 ? result.total : 0.0;
@@ -217,6 +217,29 @@ PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includ
         // Keep that intersecting cluster visible, without exposing the rest of its row.
         if (next != units_.end() && next->sourceStart >= 0 && next->sourceStart < resumeSource) ++next;
         if (next != units_.begin()) result.progress = std::max(result.progress, (next - 1)->end);
+    }
+    // The source suffix is monotonic in playback order; binary search avoids
+    // scanning stable paragraphs on each animation frame.
+    const auto revealedEnd = std::upper_bound(units_.begin(), units_.end(), result.progress,
+        [](double value, const Unit& unit) { return value < unit.end; });
+    if (revealedEnd != units_.begin()) {
+        const auto& last = *(revealedEnd - 1);
+        result.hasTrailingCaret = true;
+        result.trailingRightToLeft = last.rightToLeft;
+        result.trailingCaret = {last.blankLine ? 0.0 : (last.rightToLeft ? last.rect.x : last.rect.x + last.rect.width),
+            last.rowTop, 0.0, last.rowBottom - last.rowTop};
+        const auto container = rowContainers_.find(last.rowStart);
+        if (container != rowContainers_.end()) result.trailingBlockContainerId = container->second;
+    }
+    if (visualSourceStart != std::numeric_limits<int>::max()) {
+        const auto begin = std::upper_bound(units_.begin(), revealedEnd, visualSourceStart,
+            [](int source, const Unit& unit) { return source < unit.sourceEnd; });
+        for (auto unit = begin; unit != revealedEnd; ++unit) {
+            if (unit->wholeRow || unit->attachment) continue;
+            const auto container = rowContainers_.find(unit->rowStart);
+            result.visualUnits.push_back({unit->rect, unit->sourceStart, unit->sourceEnd, unit->end,
+                unit->rightToLeft, unit->attachment, container == rowContainers_.end() ? std::string() : container->second});
+        }
     }
     result.complete = result.progress >= result.total;
     if (result.complete) {
