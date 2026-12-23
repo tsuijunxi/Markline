@@ -13,6 +13,41 @@ Android CMake. They separate production, platform, optional dependency, and test
 support sources. Add new C++ source and header files to the relevant manifest;
 placing a file in the source directory alone does not include it in a build.
 
+## Portable Adapter Checks
+
+The `Portable C ABI and adapter host tests` CI job builds the shared library and
+runs its C/C++ regressions plus eight HarmonyOS Native API host checks on Linux
+and macOS. It uses local test fonts and matching Node headers:
+
+```sh
+scripts/ci_portable.sh
+```
+
+Set `MARKLINE_NODE_INCLUDE_DIR` when Node headers are outside the runtime prefix.
+`CMAKE_BIN`, `CTEST_BIN`, `MARKLINE_PORTABLE_BUILD_DIR` and
+`MARKLINE_TEST_FALLBACK_FONT` can override local tool/build/font locations.
+Logs remain under `artifacts/portable/` on failure.
+
+The macOS job also analyzes Flutter and runs all package tests against the real
+built `libmarkline_ffi.dylib`, using Flutter 3.50.4. To reproduce locally:
+
+```sh
+cd src/adapter/flutter
+flutter pub get
+flutter analyze
+MARKLINE_TEST_LIBRARY=/absolute/path/to/libmarkline_ffi.dylib \
+MARKLINE_TEST_FALLBACK_FONT=/absolute/path/to/unicode-font.ttf \
+MARKLINE_TEST_TASK_FONT=/absolute/path/to/symbol-font.ttf \
+MARKLINE_TEST_COLOR_FONT=/absolute/path/to/color-emoji-font.ttf \
+  flutter test --reporter expanded
+```
+
+Use platform-local fonts; do not commit system font files. These host checks do
+not cover Flutter device integration tests, strict ArkTS compilation, HAR/HAP
+packaging or ArkUI runtime behavior. Run the SDK/device checks documented in the
+[Flutter adapter](src/adapter/flutter/README.md) and
+[HarmonyOS adapter](src/adapter/harmonyos/README.md) before releasing those adapters.
+
 ## Platform Adapter Naming
 
 Implementations of shared C++ platform interfaces use the interface name followed

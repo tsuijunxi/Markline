@@ -6,7 +6,7 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:markline/markline.dart';
@@ -34,13 +34,12 @@ void main() {
           try {
             expect(document.images, hasLength(2));
             await tester.pumpWidget(
-              MaterialApp(
-                home: Scaffold(
-                  body: MarklineView(
-                    document: document,
-                    imageProvider: runtime.image,
-                    onError: (error, stack) => errors.add(error),
-                  ),
+              WidgetsApp(
+                color: const Color(0xffffffff),
+                builder: (context, child) => MarklineView(
+                  document: document,
+                  imageProvider: runtime.image,
+                  onError: (error, stack) => errors.add(error),
                 ),
               ),
             );

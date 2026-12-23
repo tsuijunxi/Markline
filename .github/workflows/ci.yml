@@ -104,3 +104,59 @@ jobs:
           # Playback honors the system animation setting; test its real clock.
           disable-animations: false
           script: JAVA_HOME="${{ steps.build-java.outputs.path }}" scripts/ci_android_instrumentation.sh
+
+  portable:
+    name: Portable C ABI and adapter host tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    env:
+      MARKLINE_PORTABLE_BUILD_DIR: ${{ runner.temp }}/markline-portable-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Linux test fonts
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-noto-color-emoji
+      - name: Fetch matching Native API headers
+        run: |
+          NODE_VERSION="$(node --version)"
+          curl --fail --silent --show-error --location "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-headers.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          echo "MARKLINE_NODE_INCLUDE_DIR=$RUNNER_TEMP/node-$NODE_VERSION/include/node" >> "$GITHUB_ENV"
+      - name: Build C ABI and run portable and HarmonyOS host tests
+        run: scripts/ci_portable.sh
+      - name: Set up Flutter
+        if: runner.os == 'macOS'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.4"
+          cache: true
+      - name: Analyze and test Flutter against the real C ABI
+        if: runner.os == 'macOS'
+        working-directory: src/adapter/flutter
+        env:
+          MARKLINE_TEST_LIBRARY: ${{ runner.temp }}/markline-portable-build/libmarkline_ffi.dylib
+          MARKLINE_TEST_FALLBACK_FONT: /System/Library/Fonts/Supplemental/Arial.ttf
+          MARKLINE_TEST_TASK_FONT: /System/Library/Fonts/Apple Symbols.ttf
+          MARKLINE_TEST_COLOR_FONT: /System/Library/Fonts/Apple Color Emoji.ttc
+        run: |
+          flutter --version
+          flutter pub get
+          flutter analyze
+          flutter test --reporter expanded
+      - name: Upload portable host logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-host-${{ matrix.os }}
+          path: |
+            artifacts/portable/run.*/*.log
+            ${{ runner.temp }}/markline-portable-build/Testing/Temporary/
+          retention-days: 7
+          if-no-files-found: warn

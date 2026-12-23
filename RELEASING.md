@@ -41,6 +41,24 @@ The package script also runs Debug/Release unit tests and checks diagnostic
 isolation in the unshrunk AAR and sample APK. Android logs and test reports
 are saved locally under `artifacts/android/` even on failure.
 
+## Portable Adapters
+
+Run `scripts/ci_portable.sh` with CMake, Node headers and suitable local fonts.
+The CI matrix covers Linux/macOS C ABI tests and HarmonyOS Native API host tests;
+its macOS job also runs Flutter 3.50.4 analysis and native-backed package tests.
+Keep the native library and all bindings on the same C ABI version.
+
+Pending for the current readiness changes: rerun Flutter analysis, native-backed
+package tests and device image-loading integration tests with a complete SDK.
+The local iOS, Android and portable host results do not cover these Flutter gates.
+
+Before publishing Flutter or HarmonyOS artifacts, additionally complete each
+adapter's documented device/runtime and packaging gates. Host Native API tests
+do not validate ArkUI. Review the [Flutter](src/adapter/flutter/README.md) and
+[HarmonyOS](src/adapter/harmonyos/README.md) status sections and record any unmet
+gates in the release notes. The source adapters are not automatically published
+by the native release-candidate workflow.
+
 ## 4. Review
 
 - Exercise the syntax gallery, mixed-script text, selection, overflow, images,

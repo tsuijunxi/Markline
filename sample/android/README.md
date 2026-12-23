@@ -28,12 +28,15 @@ The Android badge and input field use `MarklineParam.customViews` with paired
 on the build thread; `renderFunc` creates the native View on main when displayed.
 The document retains these callbacks for background width and appearance rebuilds.
 Ordinary `buildDocument()` stays synchronous; run it on a worker thread. Streams
-already build on their own worker queue.
+already build on their own worker queue. Playback consumers should create their
+stream with `preparesPlayback = true` so the index is ready before UI callbacks;
+ordinary streams can retain the default `false`.
 Build failures stop input and show the failed batch while retaining the last
 published content. Reset the demo before retrying. The streaming instrumentation
 tests cover all ten chunks and final publication, automatic playback completion,
 paused playback with continued reception, emoji punctuation and task markers.
-Body text reveals by text cluster; code and tables reveal by row. A hardware-window
+Body text, code and tables reveal by text cluster. Horizontally invisible code
+and table text advances without consuming reveal time. A hardware-window
 PixelCopy regression checks within-row reveal without a playback-container background,
 matching the demo's rendering path.
 Playback advances on display frames through Choreographer. The demo follows the

@@ -4,6 +4,32 @@ All notable Markline changes are documented here.
 
 ## 0.2.0 - Unreleased
 
+### Integration updates
+
+- Added source-integrated Flutter and HarmonyOS adapters backed by the shared C++
+  engine and C ABI. Their READMEs record platform coverage, host verification,
+  packaging and remaining runtime limits; registry publication remains separate.
+- Added opt-in worker-side stream playback preparation with `preparesPlayback`
+  on iOS and Android. Existing initializers keep this disabled by default;
+  progressive native samples enable it before delivering UI callbacks.
+- Reduced playback construction work through compact geometry sorting, immutable
+  stable-prefix row sharing and layout-owned text structure metadata shared with
+  selection. Invalidated source, layout or resource inputs rebuild normally.
+- Added opt-in native loading dots and glyph text fading. Playback completion
+  includes enabled fades; input completion remains independent.
+- Extended CI with Linux/macOS C ABI and HarmonyOS Native API host checks, plus
+  Flutter analysis and native-backed package tests on macOS. Release metadata
+  now also checks Flutter and portable CocoaPods version ownership.
+- Corrected the narrow-line tab carry path to wrap before an overflowing tab and
+  recalculate its stop on the new line. Updated late-style regression assertions
+  to verify all styled text rather than require a particular fragment grouping.
+
+- Clipped Android overflow layers, including scrollbars and native attachments,
+  away from fixed headers and line numbers, and prevented removed code-copy
+  buttons from acting on a replacement publication. Regression tests now restore
+  the system font catalog after fixture installation and use layout precision
+  tolerances for custom attachment dimensions.
+
 ### Changed
 
 - Streams now default to PlaybackBuffered scheduling on iOS and Android. Paced

@@ -2,9 +2,16 @@
 
 Markline is an embeddable, cross-platform Markdown rendering engine for rich text and streaming responses. Its shared C++ core handles parsing, text layout, streaming updates, search, hit testing, and text selection, while platform adapters provide fonts, drawing, native views, and interaction.
 
-Markline currently supports iOS and Android. Support for Flutter, Windows, and Linux is planned.
+iOS and Android provide native integrations. Flutter and HarmonyOS adapters are
+available for source integration and remain in active validation; they are not
+published registry releases. See each adapter's status and verification limits:
 
-[iOS](#ios-quick-start) | [Android](#android-quick-start)
+[iOS](#ios-quick-start) | [Android](#android-quick-start) |
+[Flutter](src/adapter/flutter/README.md) | [HarmonyOS](src/adapter/harmonyos/README.md) |
+[Shared C ABI](src/adapter/common/README.md)
+
+Windows and Linux UI integrations remain planned. Host-side portable-engine tests
+do not constitute a desktop UI adapter.
 
 ## Features
 
@@ -146,8 +153,20 @@ MarklineStreamCompletion publish = ^(MarklineStreamUpdate *update) {
 
 Update the host layout as the view's `displayHeight` changes. When leaving the
 screen, call `[self.stream cancel]` and release the stream and view references.
-For paced reveal, use `MarklinePlaybackView`; its `adoptDocument` and
-`applyStreamUpdate` use the same document ownership rules.
+For paced reveal, use `MarklinePlaybackView` and enable worker-side playback
+preparation when creating its stream:
+
+```objc
+self.stream = [[MarklineStream alloc]
+    initWithParam:param
+    renderObjectReuseEnabled:YES
+    schedulingPolicy:MarklineStreamSchedulingPolicyPlaybackBuffered
+    preparesPlayback:YES];
+```
+
+Bind prepared documents with `bindDocument:` or apply streamed publications with
+`applyStreamUpdate:`. ARC manages iOS document references. `preparesPlayback`
+defaults to `NO`; ordinary streams do not prepare an unused playback index.
 
 ## Android Quick Start
 
@@ -264,7 +283,20 @@ stream?.finish(publish)            // Call once when input ends.
 ```
 
 `finish()` ends input; keep the `close()` and `release()` calls in the Activity's
-cleanup path above. For paced reveal, use `MarklinePlaybackView`.
+cleanup path above. For paced reveal, use `MarklinePlaybackView`, connect its
+`buildDemandHandler` to `stream.setBuildDemand`, and create the stream with:
+
+```kotlin
+stream = MarklineStream(param, preparesPlayback = true)
+```
+
+`preparesPlayback` defaults to `false`. Playback preparation runs on the stream's
+worker before callbacks; drawing and native view operations remain on main.
+
+On both native platforms, loading dots and newly revealed text fading are opt-in
+through `loadingIndicatorEnabled` and `textFadeEnabled` on `MarklinePlaybackView`.
+Both default to disabled. Playback completion waits for any enabled text fades;
+input completion and playback completion are separate events.
 
 ## Contributing
 

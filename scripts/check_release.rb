@@ -24,6 +24,12 @@ fail_check("VERSION is not semantic: #{version.inspect}") unless VERSION_PATTERN
 
 changelog = ROOT.join("CHANGELOG.md").read
 fail_check("CHANGELOG.md has no #{version} section") unless changelog.include?("## #{version} -")
+flutter_pubspec = ROOT.join("src/adapter/flutter/pubspec.yaml").read
+flutter_version = flutter_pubspec[/^version:\s*(\S+)\s*$/, 1]
+fail_check("Flutter package version must match VERSION") unless flutter_version == version
+portable_podspec = ROOT.join("MarklinePortable.podspec").read
+fail_check("portable podspec must read VERSION") unless portable_podspec.include?("File.join(__dir__, 'VERSION')")
+
 
 podspec = ROOT.join("Markline.podspec").read
 fail_check("podspec must read VERSION") unless podspec.include?('File.join(__dir__, "VERSION")')
@@ -56,6 +62,7 @@ required_release_files = %w[
   scripts/ci_ios.sh
   scripts/ci_android.sh
   scripts/ci_android_instrumentation.sh
+  scripts/ci_portable.sh
   sample/android/settings.gradle
   sample/android/app/build.gradle
   sample/android/gradlew
