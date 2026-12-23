@@ -17006,16 +17006,46 @@ static NSString *MLSearchDemoTestSource(void) {
     [view applyStreamUpdate:playbackUpdate(document, 1) replacingContent:NO];
     XCTAssertFalse(view.loadingIndicatorVisible);
     view.loadingIndicatorEnabled = YES;
-    XCTAssertTrue(view.loadingIndicatorVisible);
-    XCTAssertFalse(CGRectIsNull(view.loadingIndicatorRect));
+    XCTAssertFalse(view.loadingIndicatorVisible); // Already has content to reveal.
+    XCTAssertTrue(CGRectIsNull(view.loadingIndicatorRect));
     [view showAll];
     XCTAssertTrue(view.loadingIndicatorVisible);
+    XCTAssertFalse(CGRectIsNull(view.loadingIndicatorRect));
     XCTAssertEqual(document.document->getSourceContent(), std::string("hello 😀"));
     [view applyStreamUpdate:playbackUpdate(document, 2, YES) replacingContent:NO];
     [view showAll];
     XCTAssertFalse(view.loadingIndicatorVisible);
     XCTAssertTrue(CGRectIsNull(view.loadingIndicatorRect));
     XCTAssertTrue(probe.changes > 0); XCTAssertEqual(probe.completions, NSUInteger(1));
+    [view releaseContent]; XCTAssertFalse(view.loadingIndicatorVisible);
+}
+- (void)testLoadingOnlyAppearsWhenRevealBufferIsEmpty {
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
+    view.playbackEnabled = YES; view.playbackRate = 10000;
+    view.loadingIndicatorEnabled = YES; view.textFadeEnabled = YES;
+    MLPlaybackVisualDelegateProbe *probe = [MLPlaybackVisualDelegateProbe new]; view.delegate = probe;
+    XCTAssertFalse(view.loadingIndicatorVisible);
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"A")];
+    MarklineDocument *second = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+    MarklineDocument *third = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABC")];
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    XCTAssertTrue(view.isPlaying); XCTAssertFalse(view.loadingIndicatorVisible);
+    [view advancePlayback:0.15];
+    XCTAssertFalse(view.isPlaying); XCTAssertTrue(view.isFading);
+    XCTAssertTrue(view.loadingIndicatorVisible); // Fading is not buffered content.
+    const NSUInteger changes = probe.changes;
+    view.playbackPaused = YES;
+    XCTAssertFalse(view.loadingIndicatorVisible); XCTAssertTrue(CGRectIsNull(view.loadingIndicatorRect));
+    view.playbackPaused = NO;
+    XCTAssertTrue(view.loadingIndicatorVisible); XCTAssertTrue(probe.changes > changes);
+    [view applyStreamUpdate:playbackUpdate(second, 2) replacingContent:NO];
+    XCTAssertTrue(view.isPlaying); XCTAssertFalse(view.loadingIndicatorVisible);
+    [view applyStreamUpdate:playbackUpdate(third, 3) replacingContent:NO];
+    XCTAssertFalse(view.loadingIndicatorVisible); // Pending publication can still be played.
+    [view advancePlayback:0.15]; [view advancePlayback:0.15];
+    XCTAssertFalse(view.isPlaying); XCTAssertTrue(view.loadingIndicatorVisible);
+    [view applyStreamUpdate:playbackUpdate(third, 4, YES) replacingContent:NO];
+    XCTAssertTrue(view.isFading); XCTAssertFalse(view.loadingIndicatorVisible);
     [view releaseContent]; XCTAssertFalse(view.loadingIndicatorVisible);
 }
 - (void)testVisualGeometryIsOptInAndUsesShapedUnits {

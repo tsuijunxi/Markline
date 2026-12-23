@@ -23,7 +23,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, weak, nullable) id<MarklinePlaybackViewDelegate> delegate;
 
-/// Optional trailing dot; defaults to NO. It never becomes document content.
+/// Optional trailing dot while playback has exhausted available content and awaits more input.
+/// Hidden during reveal, pause and after final input; defaults to NO. Never becomes document content.
 @property (nonatomic) BOOL loadingIndicatorEnabled;
 /// Glyph-only fade; defaults to NO. Images/custom regions keep their existing appearance.
 @property (nonatomic) BOOL textFadeEnabled;

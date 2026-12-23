@@ -145,7 +145,9 @@ static char MarklinePlaybackViewportContext;
 }
 
 - (BOOL)loadingIndicatorVisible {
-    return self.loadingIndicatorEnabled && self.playbackEnabled && self.currentDocument && !self.isPlaybackComplete;
+    // Loading means the reveal buffer is empty, not that playback is unfinished.
+    return self.loadingIndicatorEnabled && self.playbackEnabled && !self.playbackPaused &&
+        self.currentDocument && !self.sourceFinished && !self.isPlaying && !self.pendingUpdate;
 }
 
 - (CGRect)loadingIndicatorRect {
@@ -229,7 +231,7 @@ static char MarklinePlaybackViewportContext;
 - (void)setPlaybackPaused:(BOOL)paused {
     if (!NSThread.isMainThread) return;
     _playbackPaused = paused;
-    [self updateClock];
+    [self updatePresentation];
 }
 
 - (void)bindDocument:(MarklineDocument *)document {

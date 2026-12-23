@@ -43,12 +43,14 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         fun onPlaybackComplete(view: MarklinePlaybackView) {}
     }
     var listener: Listener? = null
+    /** Optional trailing dot only while available content is exhausted and input is unfinished. */
     var loadingIndicatorEnabled = false
         set(value) { requireMainThread(); if (field != value) { field = value; updatePresentation() } }
     /** null inherits the bound document foreground. */
     var loadingIndicatorColor: Int? = null
         set(value) { requireMainThread(); field = value; updateLoadingIndicator() }
-    val loadingIndicatorVisible: Boolean get() = loadingIndicatorEnabled && playbackEnabled && current != null && !isPlaybackComplete
+    val loadingIndicatorVisible: Boolean get() = loadingIndicatorEnabled && playbackEnabled && !playbackPaused &&
+        current != null && !sourceFinished && !isPlaying && pending == null
     /** Logical container coordinates, null if the dot is clipped by a native block. */
     val loadingIndicatorRect: RectF? get() {
         if (!loadingIndicatorVisible) return null
@@ -132,7 +134,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         }
     /** Pauses the reveal clock only; input and document construction may continue. */
     var playbackPaused = false
-        set(value) { requireMainThread(); field = value; updateClock() }
+        set(value) { requireMainThread(); field = value; updatePresentation() }
     /** Weighted units per second, default 60. Text/grapheme clusters cost 1, attachments 4; hidden block units do not consume time. */
     var playbackRate = 60.0
         set(value) { requireMainThread(); field = if (value.isFinite() && value > 0) min(value, 10000.0) else 60.0; updateBuildDemand() }

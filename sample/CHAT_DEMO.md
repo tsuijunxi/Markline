@@ -55,6 +55,12 @@ Both effects are off by default and belong to `MarklinePlaybackView`. They do no
 append characters to Markdown or change published document geometry. The playback
 container may temporarily grow to show a trailing dot on a wrapped line.
 
+The dot means waiting: it appears only after available laid-out content has been
+revealed, with no pending publication and no accepted final input. It disappears
+as soon as more content becomes playable, while paused, or when final input is
+accepted. Text still fading in does not count as buffered content. It is not a
+cursor that follows ordinary progressive reveal.
+
 ```objc
 playback.playbackEnabled = YES;
 playback.loadingIndicatorEnabled = YES;

@@ -311,7 +311,7 @@
     message.chunks = [self chunks:self.turns[message.fixture][@"answer"]];
     message.stream = [[MarklineStream alloc] initWithParam:[self param:@""]]; self.active = message;
     message.playback = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, self.documentWidth, 1)];
-    message.playback.playbackEnabled = YES; message.playback.playbackRate = 100;
+    message.playback.playbackEnabled = YES; message.playback.playbackRate = 30;
     message.playback.loadingIndicatorEnabled = YES;
     message.playback.textFadeEnabled = YES;
     message.playback.delegate = self;

@@ -273,9 +273,12 @@ class MarklinePlaybackTest {
                 view.applyStreamUpdate(update(document.retain(), 1), false)
                 assertFalse(view.loadingIndicatorVisible)
                 view.loadingIndicatorEnabled = true
-                assertTrue(view.loadingIndicatorVisible)
-                assertNotNull(view.loadingIndicatorRect)
+                assertFalse(view.loadingIndicatorVisible)
+                assertNull(view.loadingIndicatorRect)
                 view.advancePlayback(0.15)
+                assertTrue(view.loadingIndicatorVisible) // No buffered content, though text is fading.
+                // Native blocks may clip their trailing caret; only prose guarantees a dot rect here.
+                if (source == "AB😀") assertNotNull(view.loadingIndicatorRect)
                 view.loadingIndicatorEnabled = false
                 val first = paint(view)
                 view.advancePlayback(0.15); val middle = paint(view)
@@ -289,6 +292,32 @@ class MarklinePlaybackTest {
                 view.release()
             } }
         }
+    }
+
+    @Test fun loadingOnlyAppearsWhenRevealBufferIsEmpty() {
+        build("A").use { first -> build("AB").use { second -> build("ABC").use { third -> main {
+            val view = MarklinePlaybackView(context)
+            view.playbackEnabled = true; view.playbackRate = 10000.0
+            view.loadingIndicatorEnabled = true; view.textFadeEnabled = true
+            assertFalse(view.loadingIndicatorVisible)
+            view.applyStreamUpdate(update(first.retain(), 1), false)
+            assertTrue(view.isPlaying); assertFalse(view.loadingIndicatorVisible)
+            view.advancePlayback(0.15)
+            assertFalse(view.isPlaying); assertTrue(view.isFading); assertTrue(view.loadingIndicatorVisible)
+            view.playbackPaused = true
+            assertFalse(view.loadingIndicatorVisible); assertNull(view.loadingIndicatorRect)
+            view.playbackPaused = false
+            assertTrue(view.loadingIndicatorVisible)
+            view.applyStreamUpdate(update(second.retain(), 2), false)
+            assertTrue(view.isPlaying); assertFalse(view.loadingIndicatorVisible)
+            view.applyStreamUpdate(update(third.retain(), 3), false)
+            assertFalse(view.loadingIndicatorVisible)
+            view.advancePlayback(0.15); view.advancePlayback(0.15)
+            assertFalse(view.isPlaying); assertTrue(view.loadingIndicatorVisible)
+            view.applyStreamUpdate(update(third.retain(), 4, true), false)
+            assertTrue(view.isFading); assertFalse(view.loadingIndicatorVisible)
+            view.release(); assertFalse(view.loadingIndicatorVisible)
+        } } } }
     }
 
     private val context get() = instrumentation.targetContext
