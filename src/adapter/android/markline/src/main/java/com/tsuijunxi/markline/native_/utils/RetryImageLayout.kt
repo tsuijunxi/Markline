@@ -106,9 +106,19 @@ class RetryImageLayout @JvmOverloads constructor(
         retryView.setOnClickListener(listener)
     }
     override fun onAttachedToWindow() { super.onAttachedToWindow(); onResumeRequest?.invoke() }
-    override fun onDetachedFromWindow() { onCancelRequest?.invoke(); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { pauseRequest(); super.onDetachedFromWindow() }
+
+    // A temporary detach must not clear a completed drawable (or its loader ownership).
+    private fun pauseRequest() {
+        if (loadState == LoadState.Loading) onCancelRequest?.invoke()
+    }
 
     companion object {
+        internal fun pauseRequestsIn(root: View) {
+            if (root is RetryImageLayout) root.pauseRequest()
+            if (root is ViewGroup) for (index in 0 until root.childCount) pauseRequestsIn(root.getChildAt(index))
+        }
+
         internal fun cancelRequestsIn(root: View) {
             if (root is RetryImageLayout) root.onCancelRequest?.invoke()
             if (root is ViewGroup) for (index in 0 until root.childCount) cancelRequestsIn(root.getChildAt(index))

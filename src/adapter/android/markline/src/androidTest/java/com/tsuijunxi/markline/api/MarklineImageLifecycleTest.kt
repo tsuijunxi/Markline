@@ -317,6 +317,42 @@ class MarklineImageLifecycleTest {
         main { assertEquals(RetryImageLayout.LoadState.Failed, host.loadState); RetryImageLayout.cancelRequestsIn(host) }
     }
 
+    @Test fun loadedImageSurvivesHostDetachButExplicitReleaseCancelsItsLoader() {
+        val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        val owner = image(url())
+        lateinit var root: FrameLayout
+        lateinit var container: MarklineView
+        lateinit var host: RetryImageLayout
+        main {
+            root = FrameLayout(activity); container = MarklineView(activity)
+            host = owner.getAndroidView(activity) as RetryImageLayout
+            container.addView(host, FrameLayout.LayoutParams(160, 90))
+            root.addView(container, FrameLayout.LayoutParams(200, 200)); activity.setContentView(root)
+            loader.requests.last().let { it.receiver.setImageDrawable(drawable(Color.GREEN)); it.callback.onLoadSuccess() }
+        }
+        drain()
+        val request = loader.requests.last()
+        val count = loader.requests.size
+        try {
+            main {
+                val loaded = host.imageView.drawable
+                assertNotNull(loaded)
+                repeat(3) {
+                    root.removeView(container)
+                    assertEquals(RetryImageLayout.LoadState.Loaded, host.loadState)
+                    assertSame(loaded, host.imageView.drawable)
+                    assertFalse(loader.cancelled.contains(request.receiver))
+                    root.addView(container, FrameLayout.LayoutParams(200, 200))
+                }
+                assertEquals(count, loader.requests.size)
+                container.release()
+                assertTrue(loader.cancelled.contains(request.receiver))
+                assertNull(host.imageView.drawable)
+            }
+        } finally { main { activity.finish() }; drain() }
+    }
+
     @Test fun removingAnAncestorFromARealWindowCancelsAndReattachmentRestarts() {
         val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = instrumentation.startActivitySync(intent)

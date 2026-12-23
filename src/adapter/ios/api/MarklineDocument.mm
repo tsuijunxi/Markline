@@ -1,3 +1,11 @@
+//
+//  MarklineDocument.mm
+//  Markline
+//
+//  Created by tsuijunxi on 12/13/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #import "MarklineDocument.h"
 #import "MarklineParam.h"
 #import "MarklineEventAdapter.h"
@@ -7,6 +15,7 @@
 #include "BlockContainerMountSpec.h"
 
 @interface MarklineDocument ()
+@property (nonatomic, assign) NSTimeInterval ml_streamBuildStartedAt;
 @property std::shared_ptr<md::RenderDocument> document;
 @property (nonatomic, copy, readwrite, nullable) MarklineParam *param;
 @end

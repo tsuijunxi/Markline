@@ -8,6 +8,9 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.BuildConfig
+import com.tsuijunxi.markline.native_.diagnostics.SamplePaintDiagnostics
+
 import com.tsuijunxi.markline.native_.plugin.DeferredCustomView
 import com.tsuijunxi.markline.native_.runtime.MarklinePlaybackFrame
 import com.tsuijunxi.markline.native_.runtime.BlockPaintLayer
@@ -186,6 +189,8 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
         Logger.d("MarklineDocument") { "MarklineDocument build called!" }
     }
 
+    // Monotonic worker start for playback scheduling, retained with a publication.
+    internal var streamBuildStartedAtNanos = 0L
     private val customViewList = LinkedList<IView>()
     // The publication owns its views even when no factories ran for this revision.
     @Synchronized internal fun captureCustomViews() {
@@ -311,19 +316,22 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
     /** Paints the complete plan at the supplied logical origin. Use a compatible canvas on its owning thread. */
     @Synchronized internal fun paintFullPlan(g2: Graphics2D, x: Int, y: Int): Boolean {
         if (nativePtr == 0L) return false
-        return nPaintDocument(nativePtr, g2, x, y, android.os.Build.VERSION.SDK_INT, param.foregroundColor)
+        return if (BuildConfig.DEBUG) SamplePaintDiagnostics.paint(g2.getRootView(), true) { nPaintDocument(nativePtr, g2, x, y, android.os.Build.VERSION.SDK_INT, param.foregroundColor) }
+        else nPaintDocument(nativePtr, g2, x, y, android.os.Build.VERSION.SDK_INT, param.foregroundColor)
     }
 
     /** Paints the main plan, excluding commands delegated to native overflow hosts. */
     @Synchronized internal fun paintMain(g2: Graphics2D, x: Int, y: Int): Boolean {
         if (nativePtr == 0L) return false
-        return nPaintMain(nativePtr, g2, x, y, android.os.Build.VERSION.SDK_INT, param.foregroundColor)
+        return if (BuildConfig.DEBUG) SamplePaintDiagnostics.paint(g2.getRootView(), true) { nPaintMain(nativePtr, g2, x, y, android.os.Build.VERSION.SDK_INT, param.foregroundColor) }
+        else nPaintMain(nativePtr, g2, x, y, android.os.Build.VERSION.SDK_INT, param.foregroundColor)
     }
 
     /** Paints the indexed overflow plan, or its fixed line-number layer when pinned is true; false on failure. */
     @JvmOverloads @Synchronized internal fun paintBlockContainer(index: Int, g2: Graphics2D, pinned: Boolean = false, layer: BlockPaintLayer = BlockPaintLayer.Complete): Boolean {
         if (nativePtr == 0L || index < 0) return false
-        return nPaintBlockContainer(nativePtr, index, g2, android.os.Build.VERSION.SDK_INT, param.foregroundColor, pinned, layer.nativeValue)
+        return if (BuildConfig.DEBUG) SamplePaintDiagnostics.paint(g2.getRootView(), false) { nPaintBlockContainer(nativePtr, index, g2, android.os.Build.VERSION.SDK_INT, param.foregroundColor, pinned, layer.nativeValue) }
+        else nPaintBlockContainer(nativePtr, index, g2, android.os.Build.VERSION.SDK_INT, param.foregroundColor, pinned, layer.nativeValue)
     }
 
     /** Returns visible rendered text, not Markdown source; streaming may exclude the waiting suffix. */
@@ -437,6 +445,7 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
         val handle = nRetain(nativePtr)
         check(handle != 0L) { "Cannot retain an unavailable document" }
         val retained = MarklineDocument(handle, param)
+        retained.streamBuildStartedAtNanos = streamBuildStartedAtNanos
         return try {
             // Attachment wrappers already belong to this publication; retaining it
             // needs no JNI tree walk or another factory invocation.

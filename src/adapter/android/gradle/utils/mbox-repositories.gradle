@@ -1,3 +1,11 @@
+//
+//  mbox-repositories.gradle
+//  Markline
+//
+//  Created by tsuijunxi on 05/26/2023.
+//  Copyright © 2023 tsuijunxi. All rights reserved.
+//
+
 repositories {
     google()
     mavenCentral()

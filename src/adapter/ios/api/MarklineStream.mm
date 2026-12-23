@@ -12,6 +12,7 @@
 #import "MarklineEngine.h"
 #import "MarklineEngineInternal.h"
 #import "MarklineParam.h"
+#import <QuartzCore/QuartzCore.h>
 
 #include "RenderDocument.h"
 #include "RenderDocumentBuilder.h"
@@ -111,7 +112,7 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
 }
 
 - (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled {
-    return [self initWithParam:param renderObjectReuseEnabled:renderObjectReuseEnabled schedulingPolicy:MarklineStreamSchedulingPolicyAdaptive];
+    return [self initWithParam:param renderObjectReuseEnabled:renderObjectReuseEnabled schedulingPolicy:MarklineStreamSchedulingPolicyPlaybackBuffered];
 }
 
 - (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled schedulingPolicy:(MarklineStreamSchedulingPolicy)policy {
@@ -241,6 +242,7 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
             const md::diagnostics::StreamWorkCapture capture(observer ? &work : nullptr);
             NSUInteger executedBuilds = 0;
 #endif
+            const NSTimeInterval buildStartedAt = CACurrentMediaTime();
             md::StreamPreparedDocument prepared;
             md::StreamRenderResult result = _session->render(request, [&](const std::string& content, uint64_t currentRevision) {
 #if MARKLINE_STREAM_PROFILING_ENABLED
@@ -268,6 +270,7 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
             if (result.published()) {
                 MarklineDocument *document = [[MarklineDocument alloc] init];
                 document.document = result.document();
+                document.ml_streamBuildStartedAt = buildStartedAt;
                 const auto publication = result.document()->publicationSnapshot();
                 MarklineParam *param = copyParam(_baseParam, publication ? StreamValueBridge::string(publication->sourceContent) : @"");
                 param.presentationSourceEnd = result.document()->getPresentationSourceEnd();

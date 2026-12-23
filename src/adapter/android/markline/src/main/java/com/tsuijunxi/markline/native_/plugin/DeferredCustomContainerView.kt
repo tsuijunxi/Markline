@@ -1,3 +1,11 @@
+//
+//  DeferredCustomContainerView.kt
+//  Markline
+//
+//  Created by tsuijunxi on 12/13/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.plugin
 
 import android.content.Context

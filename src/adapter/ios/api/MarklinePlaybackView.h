@@ -39,7 +39,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^playbackChangeHandler)(BOOL playing, CGFloat displayHeight);
 
 /// Optional main-thread consumer feedback for a PlaybackBuffered stream. Capture the stream weakly.
-/// YES means the visible buffer has at most 0.5 seconds left; NO also covers pause/offscreen.
+/// YES means the visible buffer is approaching its measured preparation/mount safety deadline.
+/// NO also covers pause/offscreen; cold sessions use a conservative 0.5-second lead.
 /// Assigning a handler immediately reports current demand. Does not change input or reveal speed.
 @property (nonatomic, copy, nullable) void (^buildDemandHandler)(BOOL needed);
 

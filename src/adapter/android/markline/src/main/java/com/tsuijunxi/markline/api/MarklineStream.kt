@@ -88,11 +88,13 @@ data class MarklineStreamUpdate(val revision: Long, val status: MarklineStreamRe
 /**
  * Coalesces revisions on a serial worker and delivers callbacks on the main thread.
  * A published document belongs to the receiver and must be closed when no longer used.
+ * PlaybackBuffered is the default. Connect MarklinePlaybackView.buildDemandHandler to setBuildDemand.
+ * Without consumer feedback, construction remains enabled.
  * @param baseParam Content-independent configuration captured for subsequent builds.
  * @property renderObjectReuseEnabled Enables stable RenderNode cloning; other caches remain independent.
  */
 @Keep
-class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val renderObjectReuseEnabled: Boolean = true, val schedulingPolicy: MarklineStreamSchedulingPolicy = MarklineStreamSchedulingPolicy.ADAPTIVE) : Closeable {
+class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val renderObjectReuseEnabled: Boolean = true, val schedulingPolicy: MarklineStreamSchedulingPolicy = MarklineStreamSchedulingPolicy.PLAYBACK_BUFFERED) : Closeable {
     private val baseParam: MarklineParam
     private val customViewGenerator: CustomViewGeneratorManager
     private val executor = MarklineLatestOnlyExecutor("markline-stream-render")
@@ -180,6 +182,7 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
 
 
     private fun renderRevision(handle: Long, revision: Long, completion: ((MarklineStreamUpdate) -> Unit)?) {
+        val buildStartedAt = System.nanoTime()
         val values = nRender(handle, revision)
         val status = MarklineStreamRenderStatus.values().getOrElse(values.getOrElse(0) { 4L }.toInt()) { MarklineStreamRenderStatus.INVALID_REQUEST }
         val resultRevision = values.getOrElse(1) { revision }
@@ -193,6 +196,7 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
         val document = if (status == MarklineStreamRenderStatus.PUBLISHED && documentHandle != 0L && current) {
             val param = baseParam.withContent(nDocumentContent(documentHandle))
             MarklineDocument(documentHandle, param).also {
+                it.streamBuildStartedAtNanos = buildStartedAt
                 param.presentationSourceEnd = it.presentationSourceEnd()
                 it.captureCustomViews()
             }
@@ -260,7 +264,7 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
             if (current || update.status != MarklineStreamRenderStatus.PUBLISHED) completion(update)
             else {
                 update.document?.close()
-                completion(update.copy(status = MarklineStreamRenderStatus.STALE, document = null, profile = null))
+                completion(update.copy(status = MarklineStreamRenderStatus.STALE, document = null, profile = if (BuildConfig.DEBUG) update.profile else null))
             }
         }
     }

@@ -132,6 +132,7 @@ std::shared_ptr<md::MLBuildParam> JNIValueBridge::buildParam(jobject param) {
     jstring fontNameValue = fontName.get();
     buildParam->fontName = toString(env, fontNameValue);
     buildParam->enableRTL = enableRTL;
+    buildParam->enableMath = env->CallBooleanMethod(param, bindings.getEnableMath);
     buildParam->align = static_cast<md::Align>(alignValue);
     return buildParam;
 }
