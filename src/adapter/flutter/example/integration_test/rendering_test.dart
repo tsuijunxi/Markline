@@ -2,7 +2,8 @@
 //  rendering_test.dart
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 import 'package:flutter/widgets.dart';
@@ -41,6 +42,17 @@ void main() {
     'whole document and timed streaming share content; code scrolls',
     (tester) async {
       app.main();
+      await waitUntil(
+        tester,
+        () =>
+            find.byTooltip('适配检查').evaluate().isNotEmpty ||
+            find.byType(MarklineView).evaluate().isNotEmpty,
+      );
+      if (find.byTooltip('适配检查').evaluate().isNotEmpty) {
+        await tester.tap(find.byTooltip('适配检查'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
       await waitUntil(
         tester,
         () =>

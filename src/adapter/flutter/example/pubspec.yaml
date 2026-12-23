@@ -20,3 +20,5 @@ flutter:
   assets:
     - assets/fonts/Roboto-Regular.ttf
     - assets/markline-image.png
+    - assets/demo/
+    - assets/demo/fonts/

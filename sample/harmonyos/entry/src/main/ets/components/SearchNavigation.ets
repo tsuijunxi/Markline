@@ -2,7 +2,8 @@
 //  SearchNavigation.ets
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 import { MarklineDocument, DocumentImage, LinkInfo, SearchMatch } from 'markline';
@@ -10,15 +11,15 @@ import { MarklineView, MarklineSelectionScrollHost } from 'markline';
 
 // Source-integration example. The parent builds/owns the document at the actual
 // available width and supplies navigation. The parent supplies image loading and does not expose signing state.
-@Component
+@ComponentV2
 export struct SearchNavigationSample {
-  @Prop @Watch('resetNavigation') document: MarklineDocument | null = null;
-  @State private query: string = 'needle';
-  @State private active: number = 0;
-  @State private count: number = 0;
-  onLink: (info: LinkInfo) => void = (_info: LinkInfo): void => {};
-  onError: (error: Error) => void = (error: Error): void => { throw error; };
-  imageSource: (info: DocumentImage) => ResourceStr = (info: DocumentImage): ResourceStr => info.url;
+  @Param document: MarklineDocument | null = null;
+  @Local private query: string = 'needle';
+  @Local private active: number = 0;
+  @Local private count: number = 0;
+  @Event onLink: (info: LinkInfo) => void = (_info: LinkInfo): void => {};
+  @Event onError: (error: Error) => void = (error: Error): void => { throw error; };
+  @Param imageSource: (info: DocumentImage) => ResourceStr = (info: DocumentImage): ResourceStr => info.url;
   private scroller: Scroller = new Scroller();
   private viewportHeight: number = 0;
   private viewportWidth: number = 0;
@@ -31,6 +32,7 @@ export struct SearchNavigationSample {
   };
   private pendingReveal: Float64Array | null = null;
 
+  @Monitor('document')
   private resetNavigation(): void {
     this.pendingReveal = null; this.count = 0; this.active = 0;
   }

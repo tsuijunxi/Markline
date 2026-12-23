@@ -2,13 +2,20 @@
 //  RunnerTests.swift
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 import XCTest
 import UIKit
 
 final class RunnerTests: XCTestCase {
+  private func openAdapterChecks(_ app: XCUIApplication) {
+    let entry = app.buttons["适配检查"]
+    XCTAssertTrue(entry.waitForExistence(timeout: 30))
+    entry.tap()
+  }
+
   private func pixels(_ screenshot: XCUIScreenshot) -> Data {
     guard let data = screenshot.image.cgImage?.dataProvider?.data else {
       XCTFail("Screenshot has no pixel data")
@@ -17,10 +24,75 @@ final class RunnerTests: XCTestCase {
     return data as Data
   }
 
+  func testCustomViewsMountScrollAndRelayout() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication(); app.launch(); openAdapterChecks(app)
+    let attachments = app.buttons["Attachments"]
+    XCTAssertTrue(attachments.waitForExistence(timeout: 20)); attachments.tap()
+    let inline = app.buttons["markline-business-attachment-inline"]
+    XCTAssertTrue(inline.waitForExistence(timeout: 20))
+    let reference = pixels(inline.screenshot())
+    inline.tap()
+    func status(_ text: String) -> XCUIElement {
+      return app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", text)).firstMatch
+    }
+    XCTAssertTrue(status("Custom view: Inline offer").waitForExistence(timeout: 5))
+    let table = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "markline-table-block-")).firstMatch
+    XCTAssertTrue(table.waitForExistence(timeout: 10))
+    let hosted = app.buttons["markline-business-attachment-table"]
+    for _ in 0..<8 {
+      if hosted.exists && hosted.isHittable && table.frame.contains(hosted.frame) { break }
+      table.swipeLeft()
+    }
+    XCTAssertTrue(hosted.isHittable);hosted.tap()
+    XCTAssertTrue(status("Custom view: Table offer").waitForExistence(timeout: 5))
+    let scrolled = XCTAttachment(screenshot: app.screenshot());scrolled.name="custom-view-table-scrolled";scrolled.lifetime = .keepAlways;add(scrolled)
+    app.buttons["Reflow"].tap();XCTAssertTrue(status("Width 240").waitForExistence(timeout: 10))
+    XCTAssertTrue(inline.waitForExistence(timeout: 10));inline.tap()
+    XCTAssertTrue(status("Custom view: Inline offer").waitForExistence(timeout: 5))
+    app.buttons["Play"].tap()
+    XCTAssertTrue(inline.waitForExistence(timeout: 30))
+    XCTAssertEqual(pixels(inline.screenshot()),reference)
+    inline.tap();XCTAssertTrue(status("Custom view: Inline offer").waitForExistence(timeout: 5))
+    let finished = XCTAttachment(screenshot: app.screenshot());finished.name="custom-view-playback-finished";finished.lifetime = .keepAlways;add(finished)
+  }
+
+  func testHostSelectionControllerSelectsAndClears() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication(); app.launch(); openAdapterChecks(app)
+    let heading = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "Direct C++ rendering")).firstMatch
+    let table = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "Shared C++")).firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 20))
+    XCTAssertTrue(table.waitForExistence(timeout: 20))
+    let originalHeading = pixels(heading.screenshot()), originalTable = pixels(table.screenshot())
+    let select = app.buttons["markline-host-select-all"]
+    XCTAssertTrue(select.waitForExistence(timeout: 10)); select.tap()
+    let selected = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "Selected: Direct C++ rendering")).firstMatch
+    XCTAssertTrue(selected.waitForExistence(timeout: 10))
+    let copy = app.buttons["markline-selection-copy"]
+    XCTAssertTrue(copy.waitForExistence(timeout: 10))
+    XCTAssertNotEqual(pixels(heading.screenshot()), originalHeading)
+    XCTAssertNotEqual(pixels(table.screenshot()), originalTable)
+    let all = XCTAttachment(screenshot: app.screenshot()); all.name = "host-selection-all"; all.lifetime = .keepAlways; add(all)
+    app.buttons["markline-host-clear-selection"].tap()
+    let cleared = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "Selection cleared")).firstMatch
+    XCTAssertTrue(cleared.waitForExistence(timeout: 5))
+    XCTAssertFalse(copy.exists)
+    XCTAssertEqual(pixels(heading.screenshot()), originalHeading)
+    XCTAssertEqual(pixels(table.screenshot()), originalTable)
+    let restored = XCTAttachment(screenshot: app.screenshot()); restored.name = "host-selection-cleared"; restored.lifetime = .keepAlways; add(restored)
+    app.links["Flutter"].tap()
+    XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Opened https://flutter.dev")).firstMatch.waitForExistence(timeout: 5))
+  }
+
   func testLongPressSelectAllAndCopy() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launch()
+    app.launch(); openAdapterChecks(app)
     let heading = app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", "Direct C++ rendering")).firstMatch
     XCTAssertTrue(heading.waitForExistence(timeout: 20))
@@ -48,7 +120,7 @@ final class RunnerTests: XCTestCase {
   func testSearchRevealsDeepTableAndReturnsToTop() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launch()
+    app.launch(); openAdapterChecks(app)
     XCTAssertTrue(app.links["Flutter"].waitForExistence(timeout: 20))
     app.buttons["Long search"].tap()
     let ready = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "2 matches, current 2")).firstMatch
@@ -86,7 +158,7 @@ final class RunnerTests: XCTestCase {
   func testDocumentQueriesReturnNativeResults() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launch()
+    app.launch(); openAdapterChecks(app)
     let document = app.descendants(matching: .any)["markline-document"].firstMatch
     XCTAssertTrue(document.waitForExistence(timeout: 20))
     let link = app.links["Flutter"]
@@ -109,7 +181,7 @@ final class RunnerTests: XCTestCase {
   func testLinkInvokesHostCallback() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launch()
+    app.launch(); openAdapterChecks(app)
     let link = app.links["Flutter"]
     XCTAssertTrue(link.waitForExistence(timeout: 20))
     link.tap()
@@ -119,7 +191,7 @@ final class RunnerTests: XCTestCase {
   func testStreamingMatchesWholeDocumentAndCodeScrolls() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launch()
+    app.launch(); openAdapterChecks(app)
     let streaming = app.buttons["Streaming"]
     XCTAssertTrue(streaming.waitForExistence(timeout: 20))
     let code = app.descendants(matching: .any)
@@ -177,4 +249,114 @@ final class RunnerTests: XCTestCase {
     XCTAssertNotEqual(pixels(document.screenshot()), beforeScroll,
                       "Code did not move after a horizontal drag")
   }
+
+  func testBusinessCardChromeAndCrossCardSelection() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch(); openAdapterChecks(app)
+    XCTAssertTrue(app.links["Flutter"].waitForExistence(timeout: 20))
+    app.buttons["Cards"].tap()
+    let title = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Card description")).firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 20))
+    app.buttons["Details"].tap()
+    XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Card details")).firstMatch.waitForExistence(timeout: 5))
+    app.buttons["Save"].tap()
+    XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Card saved")).firstMatch.waitForExistence(timeout: 5))
+    let link = app.links["card link"]
+    XCTAssertTrue(link.waitForExistence(timeout: 5))
+    link.tap()
+    XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Opened https://example.test/card")).firstMatch.waitForExistence(timeout: 5))
+
+    let gallery = app.descendants(matching: .any)["markline-business-gallery"].firstMatch
+    XCTAssertTrue(gallery.waitForExistence(timeout: 5))
+    let galleryBefore = pixels(gallery.screenshot())
+    gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+      .press(forDuration: 0.05, thenDragTo: gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+    let deadline = Date().addingTimeInterval(5)
+    while Date() < deadline && pixels(gallery.screenshot()) == galleryBefore {
+      Thread.sleep(forTimeInterval: 0.2)
+    }
+    XCTAssertNotEqual(pixels(gallery.screenshot()), galleryBefore, "Business gallery did not move")
+    let mounted = XCTAttachment(screenshot: app.screenshot())
+    mounted.name = "business-card-after-gallery-scroll"; mounted.lifetime = .keepAlways; add(mounted)
+
+    let before = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Before card.")).firstMatch
+    let after = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "After card.")).firstMatch
+    XCTAssertTrue(before.exists && after.exists)
+    title.press(forDuration: 0.8)
+    let selectAll = app.buttons["markline-selection-all"]
+    XCTAssertTrue(selectAll.waitForExistence(timeout: 10))
+    let beforePixels = pixels(before.screenshot())
+    let afterPixels = pixels(after.screenshot())
+    selectAll.tap()
+    let copy = app.buttons["markline-selection-copy"]
+    XCTAssertTrue(copy.waitForExistence(timeout: 10))
+    XCTAssertNotEqual(pixels(before.screenshot()), beforePixels, "Selection did not reach paragraph before the card")
+    XCTAssertNotEqual(pixels(after.screenshot()), afterPixels, "Selection did not reach paragraph after the card")
+    let selected = XCTAttachment(screenshot: app.screenshot())
+    selected.name = "business-card-cross-selection"; selected.lifetime = .keepAlways; add(selected)
+    copy.tap()
+    XCTAssertFalse(selectAll.exists)
+    // Clipboard contents are checked from the host with simctl pbpaste.
+  }
+
+
+  func testHostSelectionActionClearsAndDispatchesSelectedText() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch(); openAdapterChecks(app)
+    XCTAssertTrue(app.links["Flutter"].waitForExistence(timeout: 20))
+    app.buttons["Cards"].tap()
+    let title = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Card description")).firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 20))
+    title.press(forDuration: 0.8)
+    let selectAll = app.buttons["markline-selection-all"]
+    XCTAssertTrue(selectAll.waitForExistence(timeout: 10))
+    selectAll.tap()
+    let review = app.buttons["markline-selection-action-review"]
+    XCTAssertTrue(review.waitForExistence(timeout: 10))
+    review.tap()
+    let result = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Reviewed selection: Before card.")).firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 10))
+    XCTAssertFalse(selectAll.exists)
+    XCTAssertFalse(review.exists)
+  }
+
+  func testRelayoutChangesWidthAndReturnsToOriginalPixels() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch(); openAdapterChecks(app)
+    let document = app.descendants(matching: .any)["markline-document"].firstMatch
+    XCTAssertTrue(document.waitForExistence(timeout: 20))
+    let photo = app.images["Inline photo"]
+    XCTAssertTrue(photo.waitForExistence(timeout: 20))
+    let imageDeadline = Date().addingTimeInterval(15)
+    while Date() < imageDeadline && abs(photo.frame.width / max(1, photo.frame.height) - 3) > 0.05 {
+      Thread.sleep(forTimeInterval: 0.2)
+    }
+    XCTAssertEqual(photo.frame.width / max(1, photo.frame.height), 3, accuracy: 0.05)
+    let width = document.frame.width
+    let baseline = pixels(document.screenshot())
+    app.buttons["Reflow"].tap()
+    let narrow = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Width 240")).firstMatch
+    XCTAssertTrue(narrow.waitForExistence(timeout: 15))
+    let narrowDeadline = Date().addingTimeInterval(10)
+    while Date() < narrowDeadline && abs(document.frame.width - width * 0.75) > 2 {
+      Thread.sleep(forTimeInterval: 0.2)
+    }
+    XCTAssertEqual(document.frame.width, width * 0.75, accuracy: 2)
+    let attachment = XCTAttachment(screenshot: document.screenshot())
+    attachment.name = "relayout-narrow"; attachment.lifetime = .keepAlways; add(attachment)
+    app.links["Flutter"].tap()
+    XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Opened https://flutter.dev")).firstMatch.waitForExistence(timeout: 5))
+    app.buttons["Reflow"].tap()
+    XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Width 320")).firstMatch.waitForExistence(timeout: 15))
+    let restoredDeadline = Date().addingTimeInterval(10)
+    while Date() < restoredDeadline && pixels(document.screenshot()) != baseline {
+      Thread.sleep(forTimeInterval: 0.2)
+    }
+    XCTAssertEqual(document.frame.width, width, accuracy: 2)
+    XCTAssertEqual(pixels(document.screenshot()), baseline, "Round-trip reflow changed final document pixels")
+  }
+
 }

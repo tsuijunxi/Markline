@@ -3,7 +3,8 @@
 #  android_ui_smoke.py
 #  Markline
 #
-#  Created on 12/20/2026.
+#  Created by tsuijunxi on 12/20/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
 #
 
 """Exercise the installed Flutter example on an explicitly selected emulator.
@@ -27,6 +28,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adb', default='adb')
     parser.add_argument('--serial', default='emulator-5554')
+    parser.add_argument('--package', default='com.tsuijunxi.markline_example',
+                        help='Application ID of a host using the example screen')
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--require-images', action='store_true')
     parser.add_argument('--require-links', action='store_true')
@@ -34,11 +37,29 @@ def main():
     parser.add_argument('--require-navigation', action='store_true')
     parser.add_argument('--require-playback', action='store_true')
     parser.add_argument('--require-selection', action='store_true')
+    parser.add_argument('--custom-view-only', action='store_true', help='Check inline/table business attachments, clicks and relayout')
+    parser.add_argument('--host-selection-only', action='store_true', help='Isolate public controller buttons, highlights and clearing')
     parser.add_argument('--selection-only', action='store_true', help='Isolate long press, selection pixels and copy menu')
+    parser.add_argument('--require-selection-actions', action='store_true', help='Require business selection action dispatch on Cards')
+    parser.add_argument('--container-only', action='store_true', help='Check the mixed business card example')
     parser.add_argument('--playback-only', action='store_true', help='Isolate glyph reveal without repeating search/drag checks')
     args = parser.parse_args()
+    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+', args.package):
+        parser.error('--package must be an Android application ID')
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('This smoke test requires an emulator serial, not a USB phone.')
+    if args.custom_view_only and any([args.container_only,args.host_selection_only,args.selection_only,args.playback_only,
+                                     args.require_images,args.require_links,args.require_queries,args.require_navigation,
+                                     args.require_playback,args.require_selection,args.require_selection_actions]):
+        parser.error('--custom-view-only cannot claim unrelated checks')
+    if args.host_selection_only and any([args.container_only, args.selection_only, args.playback_only,
+                                        args.require_links, args.require_queries, args.require_navigation,
+                                        args.require_playback, args.require_selection, args.require_selection_actions]):
+        parser.error('--host-selection-only cannot claim unrelated checks')
+    if args.container_only and any([args.selection_only, args.playback_only, args.require_images,
+                                    args.require_links, args.require_queries, args.require_navigation,
+                                    args.require_playback, args.require_selection]):
+        parser.error('--container-only cannot claim unrelated checks')
     if args.selection_only:
         if args.playback_only or args.require_navigation or args.require_links or args.require_queries or args.require_playback:
             parser.error('--selection-only cannot claim unrelated checks')
@@ -47,9 +68,11 @@ def main():
         if args.require_navigation or args.require_links or args.require_queries or args.require_selection:
             parser.error('--playback-only cannot claim unrelated checks')
         args.require_playback = True
+    if args.require_selection_actions and not args.container_only:
+        parser.error('--require-selection-actions requires --container-only')
     args.output.mkdir(parents=True, exist_ok=True)
     adb = [args.adb, '-s', args.serial]
-    package = 'com.tsuijunxi.markline_example'
+    package = args.package
 
     def run(*command, timeout=20):
         return subprocess.run(adb + list(command), check=True, capture_output=True,
@@ -72,7 +95,16 @@ def main():
             (args.output / 'hierarchy-diagnostic.txt').write_bytes(data)
             return []
         (args.output / 'hierarchy.xml').write_bytes(data)
-        return list(ET.fromstring(data).iter('node'))
+        nodes = list(ET.fromstring(data).iter('node'))
+        blocked = [node.get('text', '') for node in nodes
+                   if node.get('resource-id') == 'android:id/alertTitle'
+                   and any(message in node.get('text', '')
+                           for message in ("isn't responding", 'keeps stopping'))]
+        if blocked:
+            (args.output / 'blocking-android-dialog.json').write_text(
+                json.dumps({'titles': blocked, 'application_verified': False}, indent=2))
+            raise AssertionError('Android dialog blocks UI verification: ' + blocked[0])
+        return nodes
 
     def bounds(node):
         values = tuple(map(int, re.findall(r'\d+', node.attrib['bounds'])))
@@ -126,6 +158,8 @@ def main():
     while time.monotonic() < deadline:
         nodes = hierarchy()
         ready = any(n.get('content-desc') == 'The final paragraph appears after the code block.' for n in nodes)
+        if not args.container_only and not args.selection_only:
+            ready = ready and any(n.get('resource-id', '').startswith('markline-code-block-') for n in nodes)
         if args.require_images:
             photos = [n for n in nodes if n.get('resource-id', '').startswith('markline-image-')]
             inline = next((n for n in photos if n.get('content-desc') == 'Inline photo'), None)
@@ -140,9 +174,8 @@ def main():
         raise AssertionError('Example did not publish its complete document')
 
     document = next(n for n in nodes if n.get('resource-id') == 'markline-document')
-    code = next(n for n in nodes if n.get('resource-id', '').startswith('markline-code-block-'))
     streaming = next(n for n in nodes if n.get('content-desc') == 'Streaming')
-    document_rect, code_rect = bounds(document), bounds(code)
+    document_rect = bounds(document)
     print('Complete document and image layout ready', flush=True)
     baseline = capture()
     baseline.save(args.output / 'whole-document.png')
@@ -152,21 +185,161 @@ def main():
             data = sample.tobytes()
             blue = sum(1 for i in range(0, len(data), 3) if data[i] < 80 and data[i + 1] < 120 and data[i + 2] > 180)
             assert blue > 500, 'A visible image is missing its decoded PNG pixels'
+    if args.container_only:
+        def wait_card(label=None, identifier=None):
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline:
+                for node in hierarchy():
+                    if ((label is not None and node.get('content-desc') == label) or
+                            (identifier is not None and node.get('resource-id') == identifier)):
+                        rect = tuple(map(int, re.findall(r'-?\d+', node.get('bounds', ''))))
+                        if len(rect) == 4 and rect[2] > rect[0] and rect[3] > rect[1]:
+                            return node, rect
+                time.sleep(.15)
+            raise AssertionError('Missing card control: ' + str(label or identifier))
+
+        def tap_card(label=None, identifier=None):
+            _, rect = wait_card(label=label, identifier=identifier)
+            run('shell', 'input', 'tap', str((rect[0] + rect[2]) // 2), str((rect[1] + rect[3]) // 2))
+
+        print('Checking same-document business card', flush=True)
+        tap_card('Cards')
+        wait_card(label='Card description')
+        tap_card('Details'); wait_card(label='Card details')
+        tap_card('Save'); wait_card(label='Card saved')
+        tap_card('card link'); wait_card(label='Opened https://example.test/card')
+        _, gallery = wait_card(identifier='markline-business-gallery')
+        before_gallery = capture(); before_gallery.save(args.output / 'card-before-scroll.png')
+        run('shell', 'input', 'swipe', str(gallery[2] - 10), str((gallery[1]+gallery[3])//2),
+            str(gallery[0]+10), str((gallery[1]+gallery[3])//2), '350')
+        time.sleep(.3)
+        after_gallery = capture(); after_gallery.save(args.output / 'card-after-scroll.png')
+        assert pixels(before_gallery, gallery) != pixels(after_gallery, gallery), 'Business gallery did not scroll'
+        _, title = wait_card(label='Card description')
+        run('shell', 'input', 'swipe', str((title[0]+title[2])//2), str((title[1]+title[3])//2),
+            str((title[0]+title[2])//2), str((title[1]+title[3])//2), '800')
+        wait_card(identifier='markline-selection-copy')
+        _, before_rect = wait_card(label='Before card.')
+        _, after_rect = wait_card(label='After card.')
+        before_all = capture()
+        tap_card(identifier='markline-selection-all'); wait_card(identifier='markline-selection-copy')
+        selected_all = capture()
+        selected_all.save(args.output / 'card-selected-all.png')
+        assert pixels(before_all, before_rect) != pixels(selected_all, before_rect), 'Selection did not reach content before card'
+        assert pixels(before_all, after_rect) != pixels(selected_all, after_rect), 'Selection did not reach content after card'
+        tap_card('Copy')
+        assert not any(n.get('resource-id') == 'markline-selection-copy' for n in hierarchy()), 'Copy did not close selection menu'
+        if args.require_selection_actions:
+            run('shell', 'input', 'swipe', str((title[0]+title[2])//2), str((title[1]+title[3])//2),
+                str((title[0]+title[2])//2), str((title[1]+title[3])//2), '800')
+            wait_card(label='Review')
+            tap_card(identifier='markline-selection-all'); wait_card(label='Review')
+            tap_card('Review'); wait_card(label='Reviewed selection: Before card.')
+            assert not any(n.get('resource-id') == 'markline-selection-copy' for n in hierarchy()), 'Host action did not clear selection'
+        report = {'serial': args.serial, 'package': package, 'business_buttons': True, 'body_link': True,
+                  'gallery_scrolled_pixels': True, 'cross_card_selection_pixels': True,
+                  'body_long_press_select_all_copy_menu': True,
+                  'system_clipboard_payload_checked': False, 'selection_host_action': args.require_selection_actions}
+        (args.output / 'result.json').write_text(json.dumps(report, indent=2))
+        print(json.dumps(report, indent=2), flush=True)
+        return
+
+    if args.custom_view_only:
+        def custom_node(label=None,identifier=None,timeout=25):
+            deadline=time.monotonic()+timeout
+            while time.monotonic()<deadline:
+                for node in hierarchy():
+                    if ((label is not None and node.get('content-desc')==label) or
+                        (identifier is not None and node.get('resource-id')==identifier)):
+                        values=tuple(map(int,re.findall(r'-?\d+',node.get('bounds',''))))
+                        if len(values)==4 and values[2]>values[0] and values[3]>values[1]: return node
+                time.sleep(.1)
+            raise AssertionError('Missing custom view control: '+str(label or identifier))
+        print('Checking inline and hosted custom views',flush=True)
+        tap_node(custom_node(label='Attachments'));custom_node(label='Custom attachments')
+        inline=custom_node(identifier='markline-business-attachment-inline')
+        original=capture();original.save(args.output/'custom-view-inline.png')
+        chip=pixels(original,bounds(inline));tap_node(inline);custom_node(label='Custom view: Inline offer')
+        nodes=hierarchy();table=next(n for n in nodes if n.get('resource-id','').startswith('markline-table-block-'))
+        rect=bounds(table);before=capture()
+        found=None
+        for attempt in range(8):
+            nodes=hierarchy()
+            for candidate in nodes:
+                if candidate.get('resource-id')!='markline-business-attachment-table': continue
+                candidate_rect=tuple(map(int,re.findall(r'-?\d+',candidate.get('bounds',''))))
+                if (len(candidate_rect)==4 and candidate_rect[0]>=rect[0] and candidate_rect[2]<=rect[2]
+                    and candidate_rect[2]-candidate_rect[0]>=bounds(inline)[2]-bounds(inline)[0]-1):
+                    found=candidate;break
+            if found is not None: break
+            y=(rect[1]+3*rect[3])//4
+            run('shell','input','swipe',str(rect[2]-20),str(y),str(rect[0]+20),str(y),'350')
+        assert found is not None,'Hosted attachment did not enter the table viewport'
+        shifted=capture();shifted.save(args.output/'custom-view-table-scrolled.png')
+        assert pixels(shifted,rect)!=pixels(before,rect),'Hosted table did not scroll'
+        tap_node(found);custom_node(label='Custom view: Table offer')
+        tap_node(custom_node(label='Reflow'));custom_node(label='Width 240')
+        tap_node(custom_node(identifier='markline-business-attachment-inline'));custom_node(label='Custom view: Inline offer')
+        # A new playback publication resets width and hosted offsets; wait until
+        # its semantics become interactive rather than assuming a frame rate.
+        tap_node(custom_node(label='Play'))
+        final_inline=custom_node(identifier='markline-business-attachment-inline',timeout=30)
+        final=capture();final.save(args.output/'custom-view-playback-finished.png')
+        assert pixels(final,bounds(final_inline))==chip,'Playback did not restore the complete attachment pixels'
+        tap_node(final_inline);custom_node(label='Custom view: Inline offer')
+        report={'serial':args.serial,'package':package,'inline_host_callback':True,
+                'hosted_scroll_and_callback':True,'relayout_retains_attachment':True,
+                'playback_restores_attachment_pixels_and_interaction':True}
+        (args.output/'result.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2),flush=True);return
+
+    if args.host_selection_only:
+        print('Checking public selection-controller buttons and native highlights', flush=True)
+        heading = next(n for n in nodes if n.get('content-desc') == 'Direct C++ rendering')
+        table = next(n for n in nodes if n.get('content-desc') == 'Shared C++')
+        tap_node(next(n for n in nodes if n.get('resource-id') == 'markline-host-select-all'))
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            nodes = hierarchy()
+            if any(n.get('content-desc') == 'Selected: Direct C++ rendering' for n in nodes): break
+            time.sleep(.1)
+        else: raise AssertionError('Host did not receive native selected text')
+        assert any(n.get('resource-id') == 'markline-selection-copy' for n in nodes), 'Programmatic selection did not show the menu'
+        selected = capture(); selected.save(args.output/'host-selection-all.png')
+        assert pixels(selected,bounds(heading)) != pixels(baseline,bounds(heading)), 'Programmatic selection did not highlight the heading'
+        assert pixels(selected,bounds(table)) != pixels(baseline,bounds(table)), 'Programmatic selection missed hosted table text'
+        tap_node(next(n for n in nodes if n.get('resource-id') == 'markline-host-clear-selection'))
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            nodes = hierarchy()
+            if any(n.get('content-desc') == 'Selection cleared' for n in nodes): break
+            time.sleep(.1)
+        else: raise AssertionError('Host clear command did not complete')
+        assert not any(n.get('resource-id') == 'markline-selection-copy' for n in nodes), 'Clear left the menu open'
+        cleared = capture(); cleared.save(args.output/'host-selection-cleared.png')
+        assert pixels(cleared,bounds(heading)) == pixels(baseline,bounds(heading)), 'Clear did not restore heading pixels'
+        assert pixels(cleared,bounds(table)) == pixels(baseline,bounds(table)), 'Clear did not restore hosted table pixels'
+        report = {'serial':args.serial,'package':package,'host_selected_text':True,
+                  'programmatic_heading_and_hosted_highlights':True,'clear_restores_pixels_and_menu':True,
+                  'decoded_inline_and_table_images':args.require_images,'system_clipboard_checked':False}
+        (args.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
+        print(json.dumps(report,indent=2),flush=True);return
+
     if args.selection_only:
         selection_check()
-        report = {'serial': args.serial, 'whole_document_visible': True,
+        report = {'serial': args.serial, 'package': package, 'whole_document_visible': True,
                   'decoded_inline_and_table_images': args.require_images,
                   'long_press_select_all_copy_menu': True,
                   'word_and_hosted_selection_pixels_changed': True,
                   'os_clipboard_payload_checked': False}
         (args.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
         print(json.dumps(report,indent=2)); return
+    code = next(n for n in nodes if n.get('resource-id', '').startswith('markline-code-block-'))
+    code_rect = bounds(code)
     expected = pixels(baseline, document_rect)
-    button = bounds(streaming)
-    run('shell', 'input', 'tap', str((button[0] + button[2]) // 2), str((button[1] + button[3]) // 2))
-
     changed = False
     if not args.playback_only:
+        button = bounds(streaming)
+        run('shell', 'input', 'tap', str((button[0] + button[2]) // 2), str((button[1] + button[3]) // 2))
         print('Checking intermediate and final streaming frames', flush=True)
         started = time.monotonic()
         changed = False
@@ -261,6 +434,9 @@ def main():
                 rect = bounds(node)
                 assert (viewport[0] <= rect[0] < rect[2] <= viewport[2] and
                         viewport[1] <= rect[1] < rect[3] <= viewport[3]), (label, rect, viewport)
+                (args.output / (frame_name + '-hierarchy.xml')).write_bytes((args.output / 'hierarchy.xml').read_bytes())
+                (args.output / (frame_name + '-hit.json')).write_text(json.dumps({'label': label, 'bounds': rect, 'viewport': viewport}))
+                print('Navigation hit ' + label + ': ' + str(rect), flush=True)
                 capture().save(args.output / (frame_name + '.png'))
                 tap(node)
                 wait_label('Opened https://example.test/' + address)
@@ -325,7 +501,7 @@ def main():
     if args.require_selection:
         selection_check()
 
-    report = {'serial': args.serial, 'whole_document_visible': True,
+    report = {'serial': args.serial, 'package': package, 'whole_document_visible': True,
               'intermediate_frame_changed': changed, 'final_document_pixels_equal': not args.playback_only,
               'code_image_changed': not args.playback_only, 'line_number_pixels_unchanged': not args.playback_only,
               'decoded_inline_and_table_images': args.require_images,

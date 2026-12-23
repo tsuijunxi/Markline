@@ -2,7 +2,8 @@
 //  SampleContent.ets
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 export const SAMPLE_SOURCE: string = '# Direct C++ rendering\n\n' +
@@ -22,3 +23,19 @@ export function longSearchSource(): string {
     '| Left | Right |\n|---|---|\n| ' + 'long_column_'.repeat(18) +
     ' | [deep needle](https://example.test/deep) |';
 }
+
+
+// Business-owned card markup. The engine receives the extracted slot explicitly.
+export const BUSINESS_CARD_SOURCE: string = 'Before card.\n\n' +
+  '<business-card id="trip">\n<gallery>Business images</gallery>\n<markdown>\n' +
+  '## Card description\n\nThis **Markdown body** shares selection with outside paragraphs.\n' +
+  'Open the [card link](https://example.test/card).\n</markdown>\n' +
+  '<actions>Details and Save</actions>\n</business-card>\n\nAfter card.';
+
+export const CUSTOM_VIEW_SOURCE: string = '# Custom attachments\n\n' +
+  'Inline <badge id="offer" title="Inline offer" alt="Offer"/> after.\n\n' +
+  'This sample keeps ordinary Markdown text in the same document while the host supplies the pink controls. ' +
+  'Layout and baseline measurements come from C++, and each control remains independently interactive.\n\n' +
+  '| Item | Details | Action |\n|---|---|---|\n' +
+  '| Product | ' + 'long_column_'.repeat(18) + ' | <badge id="offer" title="Table offer" alt="Offer"/> |\n\n' +
+  'End of attachment demo.';

@@ -12,6 +12,18 @@
             "useNormalizedOHMUrl": true
           }
         }
+      },
+      {
+        "name": "harmonyos",
+        "compatibleSdkVersion": "6.0.1(21)",
+        "compileSdkVersion": "6.0.1(21)",
+        "targetSdkVersion": "6.0.1(21)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "useNormalizedOHMUrl": true
+          }
+        }
       }
     ],
     "buildModeSet": [
@@ -31,7 +43,8 @@
         {
           "name": "default",
           "applyToProducts": [
-            "default"
+            "default",
+            "harmonyos"
           ]
         }
       ]
@@ -43,7 +56,8 @@
         {
           "name": "default",
           "applyToProducts": [
-            "default"
+            "default",
+            "harmonyos"
           ]
         }
       ]
