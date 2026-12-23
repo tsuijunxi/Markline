@@ -26,6 +26,28 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class MarklineStreamTest {
+    @Test fun playbackPreparationOptionPreservesFinalContent() {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        MarklineEngine.init(application)
+        for (enabled in listOf(false, true)) {
+            val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
+            val stream = MarklineStream(param, preparesPlayback = enabled)
+            try {
+                assertEquals(enabled, stream.preparesPlayback)
+                val done = CountDownLatch(1)
+                var update: MarklineStreamUpdate? = null
+                stream.replaceContent("正文 **Bold** 🇨🇳") { update = it; done.countDown() }
+                assertTrue(done.await(10, TimeUnit.SECONDS))
+                assertTrue(requireNotNull(update).published)
+                requireNotNull(update?.document).use { document ->
+                    val frame = document.playbackFrame(Double.POSITIVE_INFINITY)
+                    assertTrue(frame.complete)
+                    assertTrue(frame.text.contains("正文"))
+                }
+            } finally { stream.close() }
+        }
+    }
+
     @Test
     fun unchangedPresentationRetainsOnlyItsPublishedCustomViews() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application

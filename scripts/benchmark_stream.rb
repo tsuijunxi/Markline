@@ -23,6 +23,8 @@ OptionParser.new do |parser|
   parser.on("--derived-data PATH", "Reusable build directory") { |value| options[:derived_data] = File.expand_path(value) }
   parser.on("--output PATH", "JSON report and adjacent .log") { |value| options[:output] = File.expand_path(value) }
   parser.on("--skip-build", "Use an existing build-for-testing result") { options[:skip_build] = true }
+  parser.on("--pending-tail", "Benchmark repeated changes to an invisible pending image syntax") { options[:playback] = true; options[:pending_tail] = true }
+  parser.on("--playback", "Measure 200 real-layout inputs, background build and first playback CPU") { options[:playback] = true }
   parser.on("--stages", "Profile tail, block, finish, block containers and highlighted wrapped-code builds") { options[:stages] = true }
 end.parse!
 
@@ -62,6 +64,7 @@ File.open(log_path, "w") do |log|
       if value["TestBundlePath"]&.include?("Markline_Tests.xctest")
         value["EnvironmentVariables"] ||= {}
         value["EnvironmentVariables"]["MARKLINE_RUN_BENCHMARKS"] = "1"
+        value["EnvironmentVariables"]["MARKLINE_PLAYBACK_PENDING_ONLY"] = options[:pending_tail] ? "1" : "0"
         targets += 1
       end
       value
@@ -77,12 +80,40 @@ File.open(log_path, "w") do |log|
     test_path = File.join(directory, "benchmark.xctestrun")
     File.write(json_path, JSON.generate(configuration))
     capture!("plutil", "-convert", "xml1", "-o", test_path, json_path)
-    puts options[:stages] ? "Sampling five build-stage scenarios, RenderNode reuse off/on, ten warm samples each" : "Sampling five workloads, RenderNode reuse off/on, ten warm samples each"
-    method = options[:stages] ? "testBuildStageCostsForTailBlockAndFinish" : "testStreamPerformanceBaseline"
+    puts options[:playback] ? "Sampling 200 Gallery inputs plus finish; one warmup and four measured rounds" : options[:stages] ? "Sampling five build-stage scenarios, RenderNode reuse off/on, ten warm samples each" : "Sampling five workloads, RenderNode reuse off/on, ten warm samples each"
+    method = options[:playback] ? "testPlaybackPreparationCostAndGeometry" : options[:stages] ? "testBuildStageCostsForTailBlockAndFinish" : "testStreamPerformanceBaseline"
     command = ["xcodebuild", "test-without-building", "-xctestrun", test_path, "-destination", options[:destination],
       "-parallel-testing-enabled", "NO", "-only-testing:Markline_Tests/MarklineStreamBenchmarkXCTest/#{method}"]
     abort "Benchmark test failed; see #{log_path}" unless system(environment, *command, out: log, err: log)
   end
+end
+
+if options[:playback]
+  samples = File.readlines(log_path).map do |line|
+    payload = line[/MARKLINE_PLAYBACK_COST (\{.*\})/, 1]
+    JSON.parse(payload) if payload
+  end.compact
+  abort "Expected one warmup plus four measured rounds; see #{log_path}" unless samples.size == 5
+  rows = samples.reject { |row| row.fetch("warmup") }
+  abort "Geometry changed across rounds" unless samples.map { |row| row.fetch("signature") }.uniq.size == 1
+  keys = rows.first.keys.select { |key| key.end_with?("Ms", "MiB") }
+  metrics = keys.to_h do |key|
+    values = rows.map { |row| row.fetch(key) }.sort
+    [key, { median: (values[1] + values[2]) / 2.0, min: values.first, max: values.last }]
+  end
+  stages = rows.first.fetch("stages", {}).keys.to_h do |key|
+    values = rows.map { |row| row.fetch("stages").fetch(key).fetch("cpuMs") }.sort
+    [key, { median: (values[1] + values[2]) / 2.0, min: values.first, max: values.last }]
+  end
+  report = { schema: "markline.playback-preparation.v3", stages: stages, pending_tail: !!options[:pending_tail], configuration: "Debug", destination: options[:destination],
+    recorded_at: Time.now.utc.iso8601, scope: "iOS simulator, real system-font layout, 200 gallery inputs plus finish. Thread CPU time; no pacing delay, UI binding or drawing. Separate collectUnits timing is excluded from constructionPlusFirstPlaybackCpuMs. First round warms caches. Memory is sampled before commit while old/new publications coexist; sampled peak, not continuous peak.",
+    source_utf16: rows.first.fetch("sourceUTF16"), documents: rows.first.fetch("documents"),
+    geometry_signature: rows.first.fetch("signature"), metrics: metrics, samples: samples }
+  File.write(options[:output], JSON.pretty_generate(report) + "\n")
+  metrics.each { |key, value| puts format("%-40s %9.3f %s (median)", key, value[:median], key.end_with?("MiB") ? "MiB" : "ms") }
+  stages.each { |key, value| puts format("stage %-34s %9.3f ms CPU (median)", key, value[:median]) }
+  puts "Report: #{options[:output]}"
+  exit
 end
 
 if options[:stages]

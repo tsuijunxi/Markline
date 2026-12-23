@@ -67,6 +67,11 @@
 #include "StreamDocumentBuildContext.h"
 #include "StreamPresentation.h"
 #include "TextGeometry.h"
+#include "DiagnosticTrace.h"
+#include <cstring>
+#include <time.h>
+#include <mach/mach.h>
+#include <malloc/malloc.h>
 #include "StreamDocumentSnapshot.h"
 #include "StreamMarkdownDocument.h"
 #include "StreamRenderSession.h"
@@ -12263,6 +12268,144 @@ ML_LONG_PROFILE(ManyBlocks, 11)
 @end
 
 @implementation MarklineStreamBenchmarkXCTest
+// Opt-in real-layout benchmark: 200 gallery inputs, background construction,
+// main-thread first playback query. Geometry checks are outside the timed spans.
+- (void)testPlaybackPreparationCostAndGeometry {
+    XCTSkipUnless([NSProcessInfo.processInfo.environment[@"MARKLINE_RUN_BENCHMARKS"] isEqualToString:@"1"], @"Run the playback benchmark explicitly.");
+    XCTAssertTrue(NSThread.isMainThread);
+    NSString *path = [NSBundle.mainBundle pathForResource:@"markline_production_gallery" ofType:@"plist"];
+    NSArray<NSString *> *samples = [NSArray arrayWithContentsOfFile:path];
+    XCTAssertGreaterThan(samples.count, 20u);
+    NSString *source = [samples componentsJoinedByString:@"\n\n"];
+    const auto cpu = [] { struct timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec * 1000.0 + t.tv_nsec / 1e6; };
+    const bool pendingOnly = [NSProcessInfo.processInfo.environment[@"MARKLINE_PLAYBACK_PENDING_ONLY"] isEqualToString:@"1"];
+    NSString *input = pendingOnly ? [@"" stringByPaddingToLength:200 withString:@"x" startingAtIndex:0] : source;
+    const auto footprint = [] { task_vm_info_data_t info{}; mach_msg_type_number_t count = TASK_VM_INFO_COUNT; return task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS ? uint64_t(info.phys_footprint) : uint64_t(0); };
+    const auto heap = [] { malloc_statistics_t stats{}; malloc_zone_statistics(nullptr, &stats); return uint64_t(stats.size_in_use); };
+    const auto mix = [](uint64_t& value, uint64_t part) { value ^= part + 0x9e3779b97f4a7c15ull + (value << 6) + (value >> 2); };
+    const auto bits = [](double value) { uint64_t result; std::memcpy(&result, &value, sizeof(result)); return result; };
+    id<ImageDownloaderDelegate> previous = MarklineParam.imageDownloaderDelegate;
+    [MarklineEngine registerImageDownloader:[MarklineDeferredImageDownloader new]];
+    NSMutableArray<NSString *> *reference = [NSMutableArray array];
+    dispatch_queue_t queue = dispatch_queue_create("com.markline.playback-benchmark", DISPATCH_QUEUE_SERIAL);
+    @try {
+        for (NSUInteger round = 0; round < 5; ++round) {
+            @autoreleasepool {
+                MarklineParam *param = [MarklineParam new];
+                param.maxWidth = 360; param.fontSize = 16; param.fontName = @"System"; param.lineSpace = 0.35;
+                auto builder = [MarklineEngine buildDocumentBuilderWithParam:param];
+                auto runtime = [MarklineEngine paragraphLayoutRuntimeWithParam:param];
+                md::StreamDocumentBuildContext context(builder, runtime, {}, {}, true, true);
+                md::StreamRenderSession session;
+                auto *contextPtr = &context; auto *sessionPtr = &session;
+                if (pendingOnly) {
+                    const auto seed = session.replace(std::string(source.UTF8String) + "\n\n![pending(");
+                    dispatch_sync(queue, ^{
+                        md::StreamPreparedDocument prepared;
+                        auto result = sessionPtr->render(seed, [&](const std::string& content, uint64_t revision) {
+                            prepared = contextPtr->prepare(content, revision, *sessionPtr);
+                            return prepared.document;
+                        });
+                        XCTAssertTrue(result.published());
+                        if (result.published()) contextPtr->commit(prepared);
+                    });
+                }
+                const uint64_t footprintStart = footprint(), heapStart = heap();
+                __block uint64_t peakFootprint = footprintStart, peakHeap = heapStart;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+                md::diagnostics::StreamWorkMetrics stageMetrics;
+                auto *metricsPtr = &stageMetrics;
+#endif
+                double prepareMs = 0, coldMs = 0, warmMs = 0, collectMs = 0, maxColdMs = 0;
+                NSUInteger offset = 0, documents = 0;
+                uint64_t checksum = 0;
+                for (NSUInteger chunk = 1; chunk <= 201; ++chunk) {
+                    @autoreleasepool {
+                        md::StreamRenderRequest request;
+                        if (chunk == 201) request = session.finish();
+                        else {
+                            NSUInteger end = input.length * chunk / 200;
+                            if (end > 0 && end < input.length) end = NSMaxRange([input rangeOfComposedCharacterSequenceAtIndex:end - 1]);
+                            end = MAX(offset, end);
+                            NSString *part = [input substringWithRange:NSMakeRange(offset, end - offset)];
+                            request = session.append(part.UTF8String ? part.UTF8String : "");
+                            offset = end;
+                        }
+                        __block std::shared_ptr<md::RenderDocument> document;
+                        __block double prepareCpu = 0;
+                        dispatch_sync(queue, ^{
+#if MARKLINE_STREAM_PROFILING_ENABLED
+                            const md::diagnostics::StreamWorkCapture capture(metricsPtr);
+#endif
+                            const double start = cpu();
+                            md::StreamPreparedDocument prepared;
+                            auto result = sessionPtr->render(request, [&](const std::string& content, uint64_t revision) {
+                                prepared = contextPtr->prepare(content, revision, *sessionPtr);
+                                return prepared.document;
+                            });
+                            prepareCpu = cpu() - start;
+                            // Sample while the previous publication and new document coexist.
+                            // Allocator/OS sampling is outside the CPU-timed spans.
+                            peakFootprint = std::max(peakFootprint, footprint());
+                            peakHeap = std::max(peakHeap, heap());
+                            const double commitStart = cpu();
+                            if (result.published()) { contextPtr->commit(prepared); document = result.document(); }
+                            prepareCpu += cpu() - commitStart;
+                        });
+                        prepareMs += prepareCpu;
+                        XCTAssertTrue(document != nullptr, @"chunk %lu", (unsigned long)chunk);
+                        if (!document) continue;
+                        ++documents;
+                        const auto snapshot = document->getRenderTree()->renderSnapshot();
+                        double start = cpu();
+                        auto units = md::textgeometry::collectUnits(*snapshot);
+                        collectMs += cpu() - start;
+                        start = cpu();
+                        auto frame = document->playbackFrame(0, -1, false);
+                        const double cold = cpu() - start;
+                        coldMs += cold; maxColdMs = std::max(maxColdMs, cold);
+                        start = cpu();
+                        auto cached = document->playbackFrame(0, -1, false);
+                        warmMs += cpu() - start;
+                        XCTAssertEqual(frame.total, cached.total);
+                        for (const auto& unit : units) {
+                            mix(checksum, unit.sourceRange.start); mix(checksum, unit.sourceRange.end);
+                            mix(checksum, std::hash<std::string>{}(unit.text));
+                            mix(checksum, std::hash<std::string>{}(unit.blockContainerId));
+                            mix(checksum, bits(unit.rect.x)); mix(checksum, bits(unit.rect.y));
+                            mix(checksum, bits(unit.rect.width)); mix(checksum, bits(unit.rect.height));
+                            mix(checksum, unit.decodedTextOffset); mix(checksum, static_cast<int>(unit.direction));
+                        }
+                        for (double fraction : {0.0, 0.01, 0.25, 0.5, 0.9, 1.0}) {
+                            auto sample = document->playbackFrame(frame.total * fraction);
+                            mix(checksum, bits(sample.total)); mix(checksum, sample.sourceEnd);
+                            mix(checksum, bits(sample.contentHeight)); mix(checksum, std::hash<std::string>{}(sample.text));
+                            for (const auto& clip : sample.clips) {
+                                mix(checksum, bits(clip.x)); mix(checksum, bits(clip.y));
+                                mix(checksum, bits(clip.width)); mix(checksum, bits(clip.height));
+                            }
+                        }
+                    }
+                }
+                NSString *signature = [NSString stringWithUTF8String:std::to_string(checksum).c_str()];
+                if (round == 0) [reference addObject:signature];
+                else XCTAssertEqualObjects(signature, reference.firstObject);
+                NSMutableDictionary *details = [NSMutableDictionary dictionary];
+#if MARKLINE_STREAM_PROFILING_ENABLED
+                NSArray<NSString *> *stageNames = @[@"parse", @"layout", @"publish", @"playbackCollect", @"playbackRows", @"playbackAssign", @"playbackGraphemes", @"playbackEmit"];
+                for (NSUInteger i = 0; i < stageNames.count; ++i) {
+                    const auto& stage = stageMetrics.stages[i];
+                    details[stageNames[i]] = @{@"count":@(stage.count), @"cpuMs":@(stage.cpuNanoseconds / 1e6), @"wallMs":@(stage.nanoseconds / 1e6)};
+                }
+#endif
+                NSDictionary *row = @{@"round":@(round), @"pendingOnly":@(pendingOnly), @"sampledFootprintPeakDeltaMiB":@((peakFootprint - footprintStart) / 1048576.0), @"sampledHeapPeakDeltaMiB":@((peakHeap - heapStart) / 1048576.0), @"warmup":@(round == 0), @"sourceUTF16":@(source.length), @"documents":@(documents), @"prepareCpuMs":@(prepareMs), @"firstPlaybackCpuMs":@(coldMs), @"cachedPlaybackCpuMs":@(warmMs), @"maxFirstPlaybackCpuMs":@(maxColdMs), @"collectCpuMs":@(collectMs), @"constructionPlusFirstPlaybackCpuMs":@(prepareMs + coldMs), @"signature":signature, @"stages":details};
+                NSData *data = [NSJSONSerialization dataWithJSONObject:row options:0 error:nil];
+                NSLog(@"MARKLINE_PLAYBACK_COST %@", [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]);
+            }
+        }
+    } @finally { [MarklineEngine registerImageDownloader:previous]; }
+}
+
 // Measures the large-message demo with fresh builders; UIKit painting excludes image downloads.
 - (void)testLargeMessageParseLayoutAndFirstViewportPaintBenchmark {
     NSString *path = [NSBundle.mainBundle pathForResource:@"markline_production_gallery" ofType:@"plist"];
@@ -14835,6 +14978,190 @@ static NSString *MLSearchDemoTestSource(void) {
 @interface MarklinePlaybackXCTest : XCTestCase
 @end
 @implementation MarklinePlaybackXCTest
+- (void)testPlaybackAssignmentHandlesNonMonotonicSourceAndVisualRows {
+    md::LeafRenderNode root({}, md::RenderNodeKind::Document);
+    root.setRect({0, 0, 320, 60});
+    const double tops[] = {40, 0, 20, 20};
+    for (int index = 0; index < 4; ++index) {
+        auto child = std::make_unique<md::LeafRenderNode>(md::IntrinsicSize{}, md::RenderNodeKind::Text);
+        child->setRect({index == 3 ? 10.0 : 0.0, tops[index], 10, 16});
+        md::FrameRenderItem item;
+        item.type = md::FrameTypeText;
+        item.sourceRange = {index, index + 1};
+        item.editTextData().text = std::string(1, char('A' + index));
+        item.rect = {0, 0, 10, 16};
+        item.baseline = 12;
+        child->setLocalRenderItems({item});
+        root.appendChild(std::move(child));
+    }
+    const auto snapshot = md::RenderSnapshot::build(root);
+    const auto plan = md::PlaybackPlan::build(*snapshot);
+    const char *prefixes[] = {"", "B", "B\nC", "B\nCD", "B\nCD\nA"};
+    for (int progress = 0; progress <= 4; ++progress) {
+        const auto frame = plan.frame(progress);
+        XCTAssertEqual(frame.total, 4.0);
+        XCTAssertTrue(frame.text == prefixes[progress]);
+    }
+    XCTAssertEqual(plan.advance(0, 3), 3.0);
+    md::LeafRenderNode empty({}, md::RenderNodeKind::Document);
+    empty.setRect({0, 0, 320, 0});
+    const auto blank = md::PlaybackPlan::build(*md::RenderSnapshot::build(empty));
+    XCTAssertTrue(blank.frame(0).complete);
+    XCTAssertEqual(blank.advance(0, 10), 0.0);
+}
+
+- (void)testPendingSourceRetainsPlaybackAfterOriginalDocumentIsReleased {
+    std::shared_ptr<md::RenderDocument> original;
+    {
+        MarklineParam *param = [MarklineParam new];
+        param.maxWidth = 320; param.fontSize = 16; param.fontName = @"System";
+        auto builder = [MarklineEngine buildDocumentBuilderWithParam:param];
+        auto runtime = [MarklineEngine paragraphLayoutRuntimeWithParam:param];
+        md::StreamDocumentBuildContext context(builder, runtime, {}, {}, true, true);
+        md::StreamRenderSession session;
+        const auto request = session.replace(u8"Visible 正文 🇨🇳\n\n![pending(");
+        md::StreamPreparedDocument prepared;
+        auto result = session.render(request, [&](const std::string& content, uint64_t revision) {
+            prepared = context.prepare(content, revision, session);
+            return prepared.document;
+        });
+        XCTAssertTrue(result.published());
+        if (!result.published()) return;
+        original = result.document();
+    }
+    const auto before = original->playbackFrame(INFINITY);
+    const auto snapshot = original->getRenderTree()->renderSnapshot();
+    const auto end = original->getPresentationSourceEnd();
+    auto pending = original->withPendingSource(original->getSourceContent() + "more", end);
+    XCTAssertTrue(pending != nullptr);
+    if (!pending) return;
+    XCTAssertTrue(pending->getRenderTree()->renderSnapshot() == snapshot);
+    std::weak_ptr<md::RenderDocument> owner = original;
+    original.reset();
+    XCTAssertTrue(owner.expired());
+    const auto after = pending->playbackFrame(INFINITY);
+    XCTAssertEqual(before.total, after.total);
+    XCTAssertEqual(before.sourceEnd, after.sourceEnd);
+    XCTAssertEqual(before.contentHeight, after.contentHeight);
+    XCTAssertTrue(before.text == after.text);
+    XCTAssertEqual(before.clips.size(), after.clips.size());
+    XCTAssertEqual(pending->advancePlaybackProgress(0, after.total), after.total);
+    XCTAssertFalse(pending->withPendingSource("changed prefix" + pending->getSourceContent(), end) != nullptr);
+}
+
+- (void)testStreamPreparesPlaybackForNewAndPendingSourceDocuments {
+    for (bool enabled : {false, true}) {
+
+    MarklineParam *param = [MarklineParam new];
+    param.maxWidth = 320; param.fontSize = 16; param.fontName = @"System";
+    auto builder = [MarklineEngine buildDocumentBuilderWithParam:param];
+    auto runtime = [MarklineEngine paragraphLayoutRuntimeWithParam:param];
+    md::StreamDocumentBuildContext context(builder, runtime, {}, {}, true, enabled);
+    md::StreamRenderSession session;
+    for (const auto& chunk : {std::string(u8"正文 Alpha 🇨🇳"), std::string("\n\n![pending")}) {
+        const auto request = session.append(chunk);
+        md::StreamPreparedDocument prepared;
+        auto result = session.render(request, [&](const std::string& content, uint64_t revision) {
+            prepared = context.prepare(content, revision, session);
+            return prepared.document;
+        });
+        XCTAssertTrue(result.published());
+        if (!result.published()) return;
+#if defined(DEBUG) && DEBUG
+        if (enabled) XCTAssertGreaterThan(prepared.profile.playbackPreparationNanoseconds, uint64_t(0));
+        else XCTAssertEqual(prepared.profile.playbackPreparationNanoseconds, uint64_t(0));
+#endif
+        context.commit(prepared);
+        const auto ready = result.document()->playbackFrame(INFINITY, -1, false);
+        XCTAssertTrue(ready.complete);
+        XCTAssertGreaterThan(ready.total, 0.0);
+        const auto content = result.document()->playbackFrame(INFINITY);
+        XCTAssertNotEqual(content.text.find(u8"正文"), std::string::npos);
+    }
+    }
+}
+
+- (void)testIncrementalPlaybackMatchesFullBuildAcrossStableBlocksAndInvalidation {
+    MarklineParam *param = [MarklineParam new];
+    param.maxWidth = 320; param.fontSize = 16; param.fontName = @"System";
+    auto builder = [MarklineEngine buildDocumentBuilderWithParam:param];
+    auto runtime = [MarklineEngine paragraphLayoutRuntimeWithParam:param];
+    md::StreamDocumentBuildContext context(builder, runtime, {}, {}, true, true);
+    md::StreamRenderSession session;
+    const std::vector<std::string> sources = {
+        u8"Stable **正文** é 🇨🇳\n\nTail",
+        u8"Stable **正文** é 🇨🇳\n\nTail grows\n\n```text\ne",
+        u8"Stable **正文** é 🇨🇳\n\nTail grows\n\n```text\néX\n👨‍👩‍👧‍👦 end\n```\n\n| A | B |\n|---|---|\n| first | last |\n",
+        u8"Stable **正文** é 🇨🇳\n\nTail grows\n\n```text\néX\n👨‍👩‍👧‍👦 end\n```\n\n| A | B |\n|---|---|\n| first | last |\n\nNext e",
+        u8"Stable **正文** é 🇨🇳\n\nTail grows\n\n```text\néX\n👨‍👩‍👧‍👦 end\n```\n\n| A | B |\n|---|---|\n| first | last |\n\nNext é done",
+        "Replacement\n\nNew tail"
+    };
+    std::weak_ptr<md::RenderDocument> previous;
+    for (size_t step = 0; step < sources.size(); ++step) {
+        if (step == 4) builder->buildParam()->maxWidth = 210;
+        const auto request = step == 0 || step == sources.size() - 1 ? session.replace(sources[step]) : session.append(sources[step].substr(sources[step - 1].size()));
+        md::StreamPreparedDocument prepared;
+        auto result = session.render(request, [&](const std::string& content, uint64_t revision) {
+            prepared = context.prepare(content, revision, session);
+            return prepared.document;
+        });
+        XCTAssertTrue(result.published());
+        if (!result.published()) return;
+        const auto document = result.document();
+        const auto snapshot = document->getRenderTree()->renderSnapshot();
+        const auto full = md::PlaybackPlan::build(*snapshot);
+        const auto end = full.frame(INFINITY);
+        const auto compareRects = [&](const std::vector<md::FrameRect>& a, const std::vector<md::FrameRect>& b) {
+            XCTAssertEqual(a.size(), b.size());
+            for (size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+                XCTAssertEqual(a[i].x, b[i].x); XCTAssertEqual(a[i].y, b[i].y);
+                XCTAssertEqual(a[i].width, b[i].width); XCTAssertEqual(a[i].height, b[i].height);
+            }
+        };
+        for (double progress = 0; progress <= end.total + 1; progress += 0.5) {
+            for (int resume : {-1, end.sourceEnd / 2}) {
+                const auto actual = document->playbackFrame(progress, resume);
+                const auto expected = full.frame(progress, resume);
+                XCTAssertEqual(actual.total, expected.total);
+                XCTAssertEqual(actual.progress, expected.progress);
+                XCTAssertEqual(actual.nextProgress, expected.nextProgress);
+                XCTAssertEqual(actual.complete, expected.complete);
+                XCTAssertEqual(actual.sourceEnd, expected.sourceEnd);
+                XCTAssertEqual(actual.contentHeight, expected.contentHeight);
+                XCTAssertEqual(actual.rowTop, expected.rowTop);
+                XCTAssertTrue(actual.text == expected.text);
+                XCTAssertTrue(actual.activeBlockContainerId == expected.activeBlockContainerId);
+                compareRects(actual.clips, expected.clips); compareRects(actual.chromeClips, expected.chromeClips);
+            }
+            XCTAssertEqual(document->advancePlaybackProgress(progress, 1.5), full.advance(progress, 1.5));
+        }
+        XCTAssertTrue(context.commit(prepared));
+        XCTAssertTrue(previous.expired(), @"Shared playback rows must not retain the old document");
+        previous = document;
+    }
+}
+
+- (void)testNativeStreamPlaybackPreparationOptionPreservesContent {
+    for (NSNumber *enabled in @[@NO, @YES]) {
+        MarklineParam *param = [MarklineParam new];
+        param.maxWidth = 320; param.fontSize = 16;
+        MarklineStream *stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES schedulingPolicy:MarklineStreamSchedulingPolicyAdaptive preparesPlayback:enabled.boolValue];
+        XCTAssertEqual(stream.preparesPlayback, enabled.boolValue);
+        XCTestExpectation *done = [self expectationWithDescription:@"stream prepared"];
+        [stream replaceContent:@"正文 **Bold** 🇨🇳" completion:^(MarklineStreamUpdate *update) {
+            XCTAssertTrue(update.isPublished);
+            if (update.document) {
+                const auto frame = update.document.document->playbackFrame(INFINITY);
+                XCTAssertTrue(frame.complete);
+                XCTAssertNotEqual(frame.text.find(u8"正文"), std::string::npos);
+            }
+            [done fulfill];
+        }];
+        [self waitForExpectations:@[done] timeout:10];
+        [stream cancel];
+    }
+}
+
 - (void)testSampleMenuContainsOnlyTheRetainedDemos {
     MLViewController *controller = [MLViewController new];
     [controller loadViewIfNeeded];
