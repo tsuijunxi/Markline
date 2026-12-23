@@ -48,3 +48,52 @@
 - Android：`MarklineChatDemoTest`，包含同一发布版本内的逐字播放、滚出屏幕后暂停与恢复、接收完成后的停止、自动连问等待展示，以及停止与普通构建对照、主题切换、重试、快速连发和重置检查。
 
 自动生命周期用例采用文字/代码预设，避免依赖远程图片服务。图片加载器另有集成测试；在聊天页面手动验证加载失败、重试和滚出屏幕后的重新挂载。
+
+## Optional streaming presentation effects
+
+Both effects are off by default and belong to `MarklinePlaybackView`. They do not
+append characters to Markdown or change published document geometry. The playback
+container may temporarily grow to show a trailing dot on a wrapped line.
+
+The dot means waiting: it appears only after available laid-out content has been
+revealed, with no pending publication and no accepted final input. It disappears
+as soon as more content becomes playable, while paused, or when final input is
+accepted. Text still fading in does not count as buffered content. It is not a
+cursor that follows ordinary progressive reveal.
+
+```objc
+playback.playbackEnabled = YES;
+playback.loadingIndicatorEnabled = YES;
+playback.textFadeEnabled = YES;
+playback.textFadeDuration = 0.3; // seconds, positive and finite
+playback.delegate = self;     // weak, main-thread callbacks
+```
+
+Implement `playbackViewDidChangePresentation:` to read `displayHeight`,
+`loadingIndicatorVisible`, `playing`, and `fading`, then update the message row
+and business-controlled following scroll. `playbackViewDidComplete:` fires once
+per accepted final revision, after all staged text and fades finish.
+
+```kotlin
+playback.playbackEnabled = true
+playback.loadingIndicatorEnabled = true
+playback.textFadeEnabled = true
+playback.textFadeDuration = 0.3
+playback.listener = object : MarklinePlaybackView.Listener {
+    override fun onPresentationChanged(view: MarklinePlaybackView) {
+        // The message list decides how to resize and whether to follow the tail.
+    }
+    override fun onPlaybackComplete(view: MarklinePlaybackView) {
+        // Update conversation state; release/recycle after this callback returns.
+    }
+}
+```
+
+`isPlaying` describes unrevealed content; `isFading` describes revealed text still
+transitioning to full opacity. `isPlaybackComplete` includes both. Newly revealed
+clusters overlap in time without resetting older fades. Emoji/ligatures retain
+the existing shaping boundaries. Images and independent custom Markdown regions
+keep their existing appearance. Code/table glyphs can fade while chrome stays
+opaque. `showAll()` cancels fades immediately. Pause, detachment and backgrounding
+stop the animation clock; reduced-motion/system-disabled animations show text
+immediately. Clear the listener/delegate when a message is recycled.

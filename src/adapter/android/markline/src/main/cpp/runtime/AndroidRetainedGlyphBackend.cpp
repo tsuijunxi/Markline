@@ -50,9 +50,12 @@ AndroidRetainedGlyphPaintResult AndroidRetainedGlyphBackend::paint(const GlyphRu
     const GlyphRunPaintContract& contract = *paintRequest.run;
     drawRequest.fontSize = contract.textPaint.fontSize;
     drawRequest.fontStyle = contract.textPaint.fontStyle;
-    drawRequest.glyphIds.reserve(contract.glyphs.size());
-    drawRequest.positions.reserve(contract.glyphs.size() * 2);
-    for (const GlyphPaintSpan& glyph : contract.glyphs) {
+    const size_t glyphEnd = std::min(paintRequest.glyphEnd, contract.glyphs.size());
+    const size_t glyphCount = glyphEnd - std::min(paintRequest.glyphBegin, glyphEnd);
+    drawRequest.glyphIds.reserve(glyphCount);
+    drawRequest.positions.reserve(glyphCount * 2);
+    for (size_t index = std::min(paintRequest.glyphBegin, glyphEnd); index < glyphEnd; ++index) {
+        const GlyphPaintSpan& glyph = contract.glyphs[index];
         drawRequest.glyphIds.push_back(glyph.glyphId);
         drawRequest.positions.push_back(static_cast<float>(paintRequest.originX + glyph.x));
         drawRequest.positions.push_back(static_cast<float>(paintRequest.originY + glyph.y));

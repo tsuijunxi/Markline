@@ -9,11 +9,14 @@
 package com.tsuijunxi.markline.api
 
 import com.tsuijunxi.markline.native_.runtime.MarklinePlaybackFrame
+import com.tsuijunxi.markline.native_.runtime.PlaybackTextFade
 
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Path
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Rect
 import android.os.Build
 import android.os.Looper
@@ -34,6 +37,46 @@ import kotlin.math.min
 /** Optional main-thread playback of published documents, without additional parsing or layout. */
 @Keep
 class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : FrameLayout(context, attrs) {
+    /** Main-thread presentation notifications. Scrolling and message state belong to the host. */
+    interface Listener {
+        fun onPresentationChanged(view: MarklinePlaybackView) {}
+        fun onPlaybackComplete(view: MarklinePlaybackView) {}
+    }
+    var listener: Listener? = null
+    /** Optional trailing dot only while available content is exhausted and input is unfinished. */
+    var loadingIndicatorEnabled = false
+        set(value) { requireMainThread(); if (field != value) { field = value; updatePresentation() } }
+    /** null inherits the bound document foreground. */
+    var loadingIndicatorColor: Int? = null
+        set(value) { requireMainThread(); field = value; updateLoadingIndicator() }
+    val loadingIndicatorVisible: Boolean get() = loadingIndicatorEnabled && playbackEnabled && !playbackPaused &&
+        current != null && !sourceFinished && !isPlaying && pending == null
+    /** Logical container coordinates, null if the dot is clipped by a native block. */
+    val loadingIndicatorRect: RectF? get() {
+        if (!loadingIndicatorVisible) return null
+        val caret = frame.trailingCaret
+        val diameter = 6f
+        val lineHeight = max(diameter, if (frame.hasTrailingCaret && caret.size >= 5) caret[3].toFloat() else 14f)
+        val rtl = caret.size >= 5 && caret[4] != 0.0
+        val availableWidth = if (width > 0) width / screenDensity else (current?.param?.logicalMaxWidth() ?: 0.0).toFloat()
+        var x = if (frame.hasTrailingCaret && caret.size >= 5) caret[0].toFloat() else 0f
+        var y = if (frame.hasTrailingCaret && caret.size >= 5) caret[1].toFloat() else 0f
+        x += if (rtl) -10f else 4f
+        if (frame.trailingBlockContainerId.isEmpty() && (x < 0 || x + diameter > availableWidth)) {
+            x = if (rtl) max(0f, availableWidth - diameter) else 0f
+            y += lineHeight
+        }
+        val rect = RectF(x, y + (lineHeight - diameter) / 2, x + diameter, y + (lineHeight + diameter) / 2)
+        return if (frame.trailingBlockContainerId.isEmpty()) rect else contentView.playbackOverlayRect(rect, frame.trailingBlockContainerId)
+    }
+    private val loadingPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val loadingView = object : View(context) {
+        override fun onDraw(canvas: Canvas) { canvas.drawCircle(width / 2f, height / 2f, min(width, height) / 2f, loadingPaint) }
+    }.apply { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; isClickable = false }
+    private var loadingAnimator: ValueAnimator? = null
+    private var notifiedLoading = false
+    private var notifiedLoadingRect: RectF? = null
+
     /** Inner main-thread document host. Bind documents through this container to keep playback state consistent. */
     val contentView = MarklineView(context)
     private val choreographer = Choreographer.getInstance()
@@ -41,6 +84,19 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     private var currentOwned = false
     private var pending: MarklineStreamUpdate? = null
     private var frame = MarklinePlaybackFrame()
+    private val textFade = PlaybackTextFade()
+    private var notifiedFading = false
+    /** Optional glyph-only fade; images and custom regions keep their existing appearance. */
+    var textFadeEnabled = false
+        set(value) {
+            requireMainThread(); if (field == value) return
+            field = value
+            if (!value) textFade.reset(frame.sourceEnd)
+            updatePresentation()
+        }
+    var textFadeDuration = 0.3
+        set(value) { requireMainThread(); if (value.isFinite() && value > 0) { field = value; updatePresentation() } }
+    val isFading: Boolean get() = textFadeEnabled && textFade.active
     private var lastRevision = 0L
     private var sourceFinished = false
     private var scheduled = false
@@ -78,16 +134,17 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         }
     /** Pauses the reveal clock only; input and document construction may continue. */
     var playbackPaused = false
-        set(value) { requireMainThread(); field = value; updateClock() }
+        set(value) { requireMainThread(); field = value; updatePresentation() }
     /** Weighted units per second, default 60. Text/grapheme clusters cost 1, attachments 4; hidden block units do not consume time. */
     var playbackRate = 60.0
         set(value) { requireMainThread(); field = if (value.isFinite() && value > 0) min(value, 10000.0) else 60.0; updateBuildDemand() }
     /** True while current content is not fully revealed, including while paused. */
     val isPlaying: Boolean get() = current != null && !frame.complete
-    /** True after the accepted final revision and any pending document are fully revealed. */
-    val isPlaybackComplete: Boolean get() = sourceFinished && !isPlaying && pending == null
+    /** True after the accepted final revision, pending document and text fades have completed. */
+    val isPlaybackComplete: Boolean get() = sourceFinished && !isPlaying && pending == null && !isFading
     /** Revealed height in logical document units (dp), not physical View pixels. */
-    val displayHeight: Float get() = if (playbackEnabled && !frame.complete) max(frame.height, minimumPlaybackHeight) else (current?.getHeight() ?: 0).toFloat()
+    private val bodyDisplayHeight: Float get() = if (playbackEnabled && !frame.complete) max(frame.height, minimumPlaybackHeight) else (current?.getHeight() ?: 0).toFloat()
+    val displayHeight: Float get() = max(bodyDisplayHeight, loadingIndicatorRect?.bottom ?: 0f)
     /** Main-thread callback with playing state and current revealed height in logical units. */
     var playbackChangeHandler: ((Boolean, Float) -> Unit)? = null
     /** Optional PLAYBACK_BUFFERED feedback, emitted on changes and immediately on assignment.
@@ -108,12 +165,14 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         lastBuildDemand = needed
         handler(needed)
     }
-    /** Main-thread callback once the accepted final revision has been fully revealed. */
+    /** Main-thread callback once the accepted final revision is revealed and its text fades have settled. */
     var playbackCompletionHandler: (() -> Unit)? = null
 
     init {
         clipChildren = true
         addView(contentView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(loadingView, LayoutParams(0, 0))
+        contentView.playbackGeometryDidChangeHandler = { updatePresentation() }
         contentView.documentBoundHandler = { rebuilt ->
             val previous = current
             if (previous != null && previous !== rebuilt) {
@@ -173,6 +232,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     }
 
     private fun installDocument(document: MarklineDocument, source: Int = -1) {
+        if (source < 0) textFade.reset()
         // Resume by source position instead of replaying rows from a newer publication.
         // Preserve completed-prefix spacing until the next revealed row reaches it.
         minimumPlaybackHeight = if (source >= 0 && current != null) min(displayHeight, document.getHeight().toFloat()) else 0f
@@ -184,6 +244,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         contentView.mountDocument(document)
         if (previous !== document && previousOwned) previous?.close()
         frame = document.playbackFrame(if (playbackEnabled) 0.0 else Double.POSITIVE_INFINITY, source, false)
+        if (source == Int.MAX_VALUE) textFade.reset(frame.sourceEnd)
         updatePresentation()
     }
 
@@ -194,9 +255,11 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
 
     internal fun advancePlayback(elapsed: Double) {
         requireMainThread()
-        if (!playbackEnabled || playbackPaused || !isPlaying || !elapsed.isFinite() || elapsed <= 0) { updateClock(); return }
+        if (!playbackEnabled || playbackPaused || (!isPlaying && !isFading) || !elapsed.isFinite() || elapsed <= 0) { updateClock(); return }
+        textFade.advance(elapsed)
+        if (!isPlaying) { updatePresentation(); return }
         val progress = current?.advancePlaybackProgress(frame.progress, min(elapsed, 0.15) * playbackRate, contentView.playbackScrollOverrides()) ?: 0.0
-        if (progress < frame.nextProgress) { frame.progress = progress; updateClock(); return }
+        if (progress < frame.nextProgress) { frame.progress = progress; if (isFading) updatePresentation() else updateClock(); return }
         frame = current?.playbackFrame(progress, includeText = false) ?: MarklinePlaybackFrame()
         val next = pending?.document
         if (frame.complete && next != null) {
@@ -212,25 +275,36 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         stopClock()
         pending?.document?.let { pending = null; installDocument(it, Int.MAX_VALUE); return }
         frame = current?.playbackFrame(Double.POSITIVE_INFINITY, includeText = false) ?: MarklinePlaybackFrame()
+        textFade.reset(frame.sourceEnd)
         updatePresentation()
     }
 
     override fun getContentDescription(): CharSequence? =
-        if (playbackEnabled && isPlaying) current?.playbackFrame(frame.progress)?.text else null
+        if (playbackEnabled && (isPlaying || isFading)) current?.playbackFrame(frame.progress)?.text else null
 
     private fun updatePresentation() {
-        val revealing = playbackEnabled && isPlaying
+        val fade = textFadeEnabled && playbackEnabled && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
+        current?.let { document ->
+            val visual = document.playbackFrame(frame.progress, includeText = false, visualSourceStart = if (fade) textFade.querySource else Int.MAX_VALUE)
+            textFade.observe(visual, fade, textFadeDuration)
+        }
+        val revealing = playbackEnabled && (isPlaying || isFading)
         contentView.isEnabled = !revealing
         contentView.importantForAccessibility = if (revealing) IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else IMPORTANT_FOR_ACCESSIBILITY_AUTO
         importantForAccessibility = if (revealing) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
         if (revealing) sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         contentView.applyPlaybackFrame(if (revealing) frame else null)
+        contentView.applyPlaybackTextFade(textFade)
         revealPath.reset()
         val clips = frame.chromeClips.takeIf { it.isNotEmpty() } ?: frame.clips
         for (i in clips.indices step 4) revealPath.addRect((clips[i] * screenDensity).toFloat(), (clips[i + 1] * screenDensity).toFloat(),
             ((clips[i] + clips[i + 2]) * screenDensity).toFloat(), ((clips[i + 1] + clips[i + 3]) * screenDensity).toFloat(), Path.Direction.CW)
+        updateLoadingIndicator()
+        val loadingRect = loadingIndicatorRect
+        val loadingChanged = notifiedLoading != loadingIndicatorVisible || notifiedLoadingRect != loadingRect
+        notifiedLoading = loadingIndicatorVisible; notifiedLoadingRect = loadingRect?.let { RectF(it) }
         val heightChanged = notifiedHeight.isNaN() || abs(notifiedHeight - displayHeight) > 0.01f
-        val stateChanged = notifiedPlaying != isPlaying
+        val stateChanged = notifiedPlaying != isPlaying || notifiedFading != isFading
         contentView.invalidatePlaybackRegion(min(paintedRowTop, frame.rowTop), displayHeight)
         paintedRowTop = frame.rowTop
         if (heightChanged) requestLayout()
@@ -238,12 +312,37 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         updateClock()
         if (heightChanged || stateChanged) {
             notifiedHeight = displayHeight
-            notifiedPlaying = isPlaying
+            notifiedPlaying = isPlaying; notifiedFading = isFading
             playbackChangeHandler?.invoke(isPlaying, displayHeight)
         }
+        if (heightChanged || stateChanged || loadingChanged) listener?.onPresentationChanged(this)
         if (isPlaybackComplete && !completionNotified) {
             completionNotified = true
             playbackCompletionHandler?.invoke()
+            listener?.onPlaybackComplete(this)
+        }
+    }
+
+    private fun updateLoadingIndicator() {
+        if (!ready) return
+        val rect = loadingIndicatorRect
+        val visible = Rect()
+        val active = rect != null && isAttachedToWindow && isShown && windowVisibility == VISIBLE && (height == 0 || getGlobalVisibleRect(visible))
+        loadingView.visibility = if (active) VISIBLE else INVISIBLE
+        if (rect != null) {
+            loadingView.layout((rect.left * screenDensity).toInt(), (rect.top * screenDensity).toInt(),
+                ceil(rect.right * screenDensity).toInt(), ceil(rect.bottom * screenDensity).toInt())
+            loadingPaint.color = loadingIndicatorColor ?: current?.param?.foregroundColor ?: android.graphics.Color.BLACK
+            loadingView.invalidate()
+        }
+        val animate = active && !playbackPaused && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
+        if (!animate) { loadingAnimator?.cancel(); loadingAnimator = null; loadingView.alpha = 1f }
+        else if (loadingAnimator == null) {
+            loadingAnimator = ValueAnimator.ofFloat(1f, 0.3f).apply {
+                duration = 400; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE
+                addUpdateListener { loadingView.alpha = it.animatedValue as Float }
+                start()
+            }
         }
     }
 
@@ -251,11 +350,12 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
 
     private fun updateClock() {
         if (!ready) return
+        updateLoadingIndicator()
         updateBuildDemand()
-        if (isPlaying && Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) { showAll(); return }
+        if ((isPlaying || isFading) && Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) { showAll(); return }
         val visible = Rect()
         val inViewport = height == 0 || getGlobalVisibleRect(visible)
-        if (!playbackEnabled || !isPlaying || playbackPaused || !isAttachedToWindow || !isShown || windowVisibility != VISIBLE || !inViewport) { stopClock(); return }
+        if (!playbackEnabled || (!isPlaying && !isFading) || playbackPaused || !isAttachedToWindow || !isShown || windowVisibility != VISIBLE || !inViewport) { stopClock(); return }
         if (scheduled) return
         scheduled = true
         choreographer.postFrameCallback(tick)
@@ -267,11 +367,15 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         if (playbackEnabled && isPlaying) canvas.clipPath(revealPath)
         super.dispatchDraw(canvas)
         canvas.restoreToCount(saved)
+        if (loadingView.visibility == VISIBLE) super.drawChild(canvas, loadingView, drawingTime)
     }
 
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = (playbackEnabled && isPlaying) || super.onInterceptTouchEvent(event)
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean =
+        if (child === loadingView) true else super.drawChild(canvas, child, drawingTime)
 
-    override fun onTouchEvent(event: MotionEvent): Boolean = (playbackEnabled && isPlaying) || super.onTouchEvent(event)
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = (playbackEnabled && (isPlaying || isFading)) || super.onInterceptTouchEvent(event)
+
+    override fun onTouchEvent(event: MotionEvent): Boolean = (playbackEnabled && (isPlaying || isFading)) || super.onTouchEvent(event)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -287,7 +391,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); viewTreeObserver.addOnScrollChangedListener(scrollListener); updateClock() }
 
-    override fun onDetachedFromWindow() { stopClock(); if (viewTreeObserver.isAlive) viewTreeObserver.removeOnScrollChangedListener(scrollListener); super.onDetachedFromWindow(); reportBuildDemand(!playbackEnabled) }
+    override fun onDetachedFromWindow() { loadingAnimator?.cancel(); loadingAnimator = null; stopClock(); if (viewTreeObserver.isAlive) viewTreeObserver.removeOnScrollChangedListener(scrollListener); super.onDetachedFromWindow(); reportBuildDemand(!playbackEnabled) }
 
     override fun onWindowVisibilityChanged(visibility: Int) { super.onWindowVisibilityChanged(visibility); if (ready) updateClock() }
 
@@ -296,6 +400,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     /** Stops playback and closes every adopted or accepted stream document. */
     fun release() {
         requireMainThread()
+        loadingAnimator?.cancel(); loadingAnimator = null
         stopClock()
         discardPending()
         contentView.release()
@@ -304,6 +409,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         minimumPlaybackHeight = 0f
         currentOwned = false
         frame = MarklinePlaybackFrame()
+        textFade.reset()
         sourceFinished = false
         lastRevision = 0
         updatePresentation()

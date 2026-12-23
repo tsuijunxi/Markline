@@ -225,7 +225,8 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
             }
             sourceEnd = std::max(0, band.sourceEnd);
             cost = band.cost;
-            row->units.push_back({{0, band.rect.y, plan.paintWidth_, band.rect.height}, cost, sourceEnd, row->text.size(), sourceStart});
+            row->units.push_back({{0, band.rect.y, plan.paintWidth_, band.rect.height}, cost, sourceEnd,
+                row->text.size(), sourceStart, false, false, !band.atomic && band.unitIndices.empty()});
         } else {
             row->units.reserve(band.unitIndices.size());
             for (size_t index : band.unitIndices) {
@@ -233,7 +234,8 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
                 row->text += unit.text;
                 sourceEnd = std::max(sourceEnd, unit.sourceRange.end);
                 cost += unit.attachment ? 4.0 : 1.0;
-                row->units.push_back({unit.rect, cost, sourceEnd, row->text.size(), unit.sourceRange.start});
+                row->units.push_back({unit.rect, cost, sourceEnd, row->text.size(), unit.sourceRange.start,
+                    unit.direction == TextDirection::RightToLeft, unit.attachment || bool(unit.markdownRegion)});
             }
         }
         totalCost += cost;
@@ -278,7 +280,7 @@ double PlaybackPlan::advance(double progress, double budget, const std::vector<P
     return cursor;
 }
 
-PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includeText) const {
+PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includeText, int visualSourceStart) const {
     PlaybackFrame result;
     result.total = rows_.empty() ? 0.0 : rows_.back().end;
     if (!std::isfinite(progress)) progress = progress > 0 ? result.total : 0.0;
@@ -315,6 +317,33 @@ PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includ
     if (!lastRow && nextRow != rows_.begin()) {
         lastRow = &*(nextRow - 1);
         shown = lastRow->data->units.size();
+    }
+    if (lastRow) {
+        const auto& data = *lastRow->data;
+        const auto& last = data.units[shown - 1];
+        result.hasTrailingCaret = true;
+        result.trailingRightToLeft = last.rightToLeft;
+        result.trailingCaret = {last.blankLine ? 0.0 : (last.rightToLeft ? last.rect.x : last.rect.x + last.rect.width),
+            data.top, 0.0, data.bottom - data.top};
+        result.trailingBlockContainerId = data.container;
+    }
+    if (lastRow && visualSourceStart != std::numeric_limits<int>::max()) {
+        // Search the shared row index first; stable prefixes need no copying or scan.
+        const auto begin = std::upper_bound(rows_.begin(), rows_.end(), visualSourceStart,
+            [](int source, const RowEntry& row) { return source < row.sourceEnd; });
+        for (auto row = begin; row != rows_.end() && &*row <= lastRow; ++row) {
+            const auto& data = *row->data;
+            if (data.wholeRow) continue;
+            const double base = row->end - data.units.back().end;
+            const auto end = &*row == lastRow ? data.units.begin() + shown : data.units.end();
+            const auto first = std::upper_bound(data.units.begin(), end, visualSourceStart,
+                [](int source, const Unit& unit) { return source < unit.sourceEnd; });
+            for (auto unit = first; unit != end; ++unit) {
+                if (unit->attachment) continue;
+                result.visualUnits.push_back({unit->rect, unit->sourceStart, unit->sourceEnd, base + unit->end,
+                    unit->rightToLeft, unit->attachment, data.container});
+            }
+        }
     }
     if (includeText) {
         // Match the original prefix format, including empty rows: a separator

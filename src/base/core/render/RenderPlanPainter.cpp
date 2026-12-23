@@ -102,6 +102,8 @@ RenderPlanTextPaint RenderPlanPainter::resolveTextPaint( const FrameRenderComman
 GlyphRunPaintRequest RenderPlanPainter::resolveGlyphPaint(const FrameRenderPayload& payload) const {
     GlyphRunPaintRequest request;
     request.run = payload.retainedGlyphRun;
+    request.participatesInTextFade = !payload.independentSourceRegion && payload.semantic != RenderSemantic::CodeLineNumber &&
+        payload.semantic != RenderSemantic::ListMarker;
     request.stableFontId = payload.textData().stableFontId;
     request.fontGeneration = payload.textData().fontGeneration;
     request.providerRolloverGeneration = payload.textData().providerRolloverGeneration;

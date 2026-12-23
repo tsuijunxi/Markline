@@ -224,7 +224,18 @@ GlyphPaintResult Graphics2D_iOS::drawGlyphRun(const GlyphRunPaintRequest& reques
         CGAffineTransform textMatrix = CGAffineTransformTranslate(CGAffineTransformIdentity, 0.0, baseline * 2.0);
         textMatrix = CGAffineTransformScale(textMatrix, 1.0, -1.0);
         CGContextSetTextMatrix(_context, textMatrix);
-        CTFontDrawGlyphs(resolved.font, glyphs.data(), positions.data(), glyphs.size(), _context);
+        if (textOpacity_.empty() || !request.participatesInTextFade) {
+            CTFontDrawGlyphs(resolved.font, glyphs.data(), positions.data(), glyphs.size(), _context);
+        } else {
+            for (size_t begin = 0; begin < glyphs.size();) {
+                const double alpha = glyphOpacity(textOpacity_, contract.glyphs[begin].sourceRange);
+                size_t end = begin + 1;
+                while (end < glyphs.size() && glyphOpacity(textOpacity_, contract.glyphs[end].sourceRange) == alpha) ++end;
+                CGContextSetAlpha(_context, alpha);
+                if (alpha > 0) CTFontDrawGlyphs(resolved.font, glyphs.data() + begin, positions.data() + begin, end - begin, _context);
+                begin = end;
+            }
+        }
         CGContextRestoreGState(_context);
         CGContextSetTextMatrix(_context, previousTextMatrix);
     }

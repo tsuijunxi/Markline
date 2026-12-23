@@ -477,9 +477,19 @@ double RenderDocument::advancePlaybackProgress(double progress, double budget, c
     return plan ? plan->advance(progress, budget, overrides) : 0.0;
 }
 
-PlaybackFrame RenderDocument::playbackFrame(double progress, int resumeSource, bool includeText) const {
-    const auto plan = playbackPlanFor(publicationSnapshot());
-    return plan ? plan->frame(progress, resumeSource, includeText) : PlaybackFrame{};
+PlaybackFrame RenderDocument::playbackFrame(double progress, int resumeSource, bool includeText, int visualSourceStart) const {
+    const auto publication = publicationSnapshot();
+    const auto plan = playbackPlanFor(publication);
+    auto frame = plan ? plan->frame(progress, resumeSource, includeText, visualSourceStart) : PlaybackFrame{};
+    // Explicit terminal line breaks have no glyph. Use published visible text,
+    // never the held-back Markdown suffix, to anchor the insertion line.
+    if (frame.complete && frame.hasTrailingCaret && frame.trailingBlockContainerId.empty() &&
+        !publication->rawContent.empty() && publication->rawContent.back() == '\n') {
+        frame.trailingCaret.x = frame.trailingRightToLeft ? publication->tree->renderSnapshot()->layoutWidth() : 0.0;
+        frame.trailingCaret.y = std::max(frame.trailingCaret.y + frame.trailingCaret.height,
+            frame.contentHeight - frame.trailingCaret.height);
+    }
+    return frame;
 }
 
 AccessibilitySnapshot RenderDocument::getAccessibilitySnapshot() const {

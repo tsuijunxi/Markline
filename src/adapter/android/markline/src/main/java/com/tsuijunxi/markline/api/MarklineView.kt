@@ -111,6 +111,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private var relayoutHandler: MarklineRelayoutHandler? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingAppearance: MarklineParam? = null
+    internal var playbackGeometryDidChangeHandler: (() -> Unit)? = null
     private val blockContainers = linkedMapOf<String, BlockContainerView>()
     private val blockContainerOffsets = mutableMapOf<String, Int>()
     private val nativeAccessibilityFlags = WeakHashMap<View, Int>()
@@ -259,6 +260,14 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         return offsets?.let { if (count == it.size) it else it.copyOf(count) }
     }
 
+    internal fun applyPlaybackTextFade(fade: com.tsuijunxi.markline.native_.runtime.PlaybackTextFade) {
+        val ranges = fade.opacity()
+        val had = g2.playbackTextOpacity != null
+        g2.playbackTextOpacity = ranges
+        if (had || ranges != null) { g2.invalidateTextRender(null); invalidate() }
+        blockContainers.forEach { (identifier, host) -> host.applyTextOpacity(fade.opacity(identifier)) }
+    }
+
     internal fun applyPlaybackFrame(frame: com.tsuijunxi.markline.native_.runtime.MarklinePlaybackFrame?) {
         blockContainers.values.forEach { it.applyPlaybackFrame(frame) }
     }
@@ -362,6 +371,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
             }
             val host = blockContainers[spec.identifier]?.also { it.bind(document, spec) } ?: BlockContainerView(context, document, spec, { x, y -> performTapAtDocumentPoint(x, y) }, {
                 selectionOverlay.refreshProjection()
+                playbackGeometryDidChangeHandler?.invoke()
                 invalidate()
                 accessibilityHelper.refresh()
             }, { identifier -> copyCodeBlock(identifier) })
@@ -976,6 +986,15 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         val localX = (x - host.x).coerceIn(host.spec.pinnedLeadingWidth * screenDensity, host.width.toFloat())
         val localY = (y - host.y).coerceIn(host.spec.headerHeight * screenDensity, host.height.toFloat())
         return PointF(host.spec.x + (host.scrollView.scrollX + localX) / screenDensity, host.spec.y + (host.scrollView.scrollY + localY) / screenDensity)
+    }
+
+    internal fun playbackOverlayRect(rect: RectF, identifier: String): RectF? {
+        val host = blockContainers[identifier] ?: return null
+        val projected = RectF(rect)
+        projected.offset(-host.scrollView.scrollX / screenDensity, -host.scrollView.scrollY / screenDensity)
+        val viewport = RectF(host.x / screenDensity + host.spec.pinnedLeadingWidth, host.y / screenDensity + host.spec.headerHeight,
+            (host.x + host.width) / screenDensity, (host.y + host.height) / screenDensity)
+        return projected.takeIf { viewport.contains(it) }
     }
 
     private fun projectSelectionRect(rect: MarklineSelectionRect, caret: Boolean): RectF? {

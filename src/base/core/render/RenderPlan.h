@@ -77,6 +77,7 @@ struct FrameRenderPayload : FrameTextPaintStorage {
     bool hasBackgroundColor = false;
     bool clippedByViewport = false;
     bool hasTablePaintPayload = false;
+    bool independentSourceRegion = false;
 
     bool hasTextPayload() const;
     bool hasResourcePayload() const;

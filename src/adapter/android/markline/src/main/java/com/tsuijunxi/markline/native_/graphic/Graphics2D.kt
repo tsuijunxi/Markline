@@ -55,6 +55,8 @@ class Graphics2D @JvmOverloads constructor(
     canvas: Canvas? = null,
     private val textTransactionBackend: AndroidTextRenderTransactionBackend = AndroidDefaultTextRenderTransactionBackend
 ) {
+    // Packed sourceStart/sourceEnd/alpha triples. Null keeps normal drawing allocation-free.
+    @JvmField var playbackTextOpacity: DoubleArray? = null
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private var canvas: WeakReference<Canvas>? = null
     private var renderNodeTransaction: AndroidTextRenderNodeTransaction? = null

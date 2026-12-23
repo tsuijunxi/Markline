@@ -40,6 +40,7 @@ struct JNIGraphicsBindings final {
     jclass type = nullptr;
     jmethodID record = nullptr;
     jmethodID setColor = nullptr;
+    jfieldID playbackTextOpacity = nullptr;
     jmethodID drawStyledText = nullptr;
     jmethodID drawGlyphPathCommands = nullptr;
     jmethodID drawRetainedGlyphs = nullptr;

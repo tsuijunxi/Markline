@@ -17,6 +17,7 @@
 #include "TextShaper.h"
 #include "RenderTypes.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -78,6 +79,24 @@ struct GlyphRunPaintContract {
 
 // Fully resolved input for a platform glyph sink. RenderPlanPainter creates
 // this request so platform adapters never need to inspect render commands.
+// Presentation-only alpha. Source coordinates bind animation across publications.
+struct GlyphOpacityRange {
+    SourceRange source;
+    double alpha = 1.0;
+};
+
+inline double glyphOpacity(const std::vector<GlyphOpacityRange>& ranges, SourceRange source) {
+    if (!source.isValid()) return 1.0;
+    double alpha = 1.0;
+    // Playback emits disjoint ranges in source order. Skip the stable prefix
+    // logarithmically, including when a caller selects a high reveal rate.
+    auto range = std::upper_bound(ranges.begin(), ranges.end(), source.start,
+        [](int start, const GlyphOpacityRange& value) { return start < value.source.end; });
+    for (; range != ranges.end() && range->source.start < source.end; ++range)
+        alpha = std::min(alpha, range->alpha);
+    return std::max(0.0, std::min(1.0, alpha));
+}
+
 struct GlyphRunPaintRequest {
     std::shared_ptr<const GlyphRunPaintContract> run;
     std::string stableFontId;
@@ -87,6 +106,10 @@ struct GlyphRunPaintRequest {
     bool containsColorGlyphs = false;
     double originX = 0.0;
     double originY = 0.0;
+    // Half-open glyph batch; the immutable run and its source geometry stay shared.
+    bool participatesInTextFade = true;
+    size_t glyphBegin = 0;
+    size_t glyphEnd = std::numeric_limits<size_t>::max();
 
     bool valid() const;
 };

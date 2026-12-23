@@ -9,10 +9,33 @@
 #import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
-@class MarklineView, MarklineDocument, MarklineStreamUpdate;
+@class MarklineView, MarklineDocument, MarklineStreamUpdate, MarklinePlaybackView;
+
+/// All callbacks run on the main thread. The host owns scrolling and message-row sizing.
+@protocol MarklinePlaybackViewDelegate <NSObject>
+@optional
+- (void)playbackViewDidChangePresentation:(MarklinePlaybackView *)view;
+- (void)playbackViewDidComplete:(MarklinePlaybackView *)view;
+@end
 
 /// Optional presentation layer. Main-thread API; ordinary MarklineView behavior is unchanged.
 @interface MarklinePlaybackView : UIView
+
+@property (nonatomic, weak, nullable) id<MarklinePlaybackViewDelegate> delegate;
+
+/// Optional trailing dot while playback has exhausted available content and awaits more input.
+/// Hidden during reveal, pause and after final input; defaults to NO. Never becomes document content.
+@property (nonatomic) BOOL loadingIndicatorEnabled;
+/// Glyph-only fade; defaults to NO. Images/custom regions keep their existing appearance.
+@property (nonatomic) BOOL textFadeEnabled;
+/// Positive finite seconds, default 0.3.
+@property (nonatomic) NSTimeInterval textFadeDuration;
+@property (nonatomic, readonly, getter=isFading) BOOL fading;
+@property (nonatomic, readonly) BOOL loadingIndicatorVisible;
+/// Container coordinates; CGRectNull while no indicator can be shown.
+@property (nonatomic, readonly) CGRect loadingIndicatorRect;
+/// nil inherits the bound document foreground color.
+@property (nonatomic, strong, nullable) UIColor *loadingIndicatorColor;
 
 /// Mounted document view, or nil before binding and after releaseContent. Bind through this container.
 @property (nonatomic, strong, readonly, nullable) MarklineView *contentView;
@@ -29,7 +52,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// YES while the current document is not fully revealed, including while playback is paused.
 @property (nonatomic, readonly, getter=isPlaying) BOOL playing;
 
-/// YES after the accepted final revision and all staged content have been fully revealed.
+/// YES after the accepted final revision, all staged content and text fades have completed.
 @property (nonatomic, readonly, getter=isPlaybackComplete) BOOL playbackComplete;
 
 /// Currently revealed height in logical points, for sizing the host's message row.
@@ -43,7 +66,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Assigning a handler immediately reports current demand. Does not change input or reveal speed.
 @property (nonatomic, copy, nullable) void (^buildDemandHandler)(BOOL needed);
 
-/// Once per accepted final revision after its latest document has been fully revealed.
+/// Once per accepted final revision after its latest document is revealed and its text fades have settled.
 @property (nonatomic, copy, nullable) void (^playbackCompletionHandler)(void);
 
 /// Installs a document and restarts presentation; existing stream staging is discarded.

@@ -12,6 +12,7 @@
 
 #ifdef __cplusplus
 #include "RenderPlan.h"
+#include "GlyphRunPaint.h"
 #include <memory>
 
 @interface BlockContainerRenderView : UIView
@@ -26,6 +27,8 @@
 - (void)setPlaybackBackground:(std::shared_ptr<const md::RenderPlan>)background
                   foreground:(std::shared_ptr<const md::RenderPlan>)foreground
                        clips:(const std::vector<md::FrameRect>&)clips origin:(CGPoint)origin;
+
+- (void)setTextOpacity:(const std::vector<md::GlyphOpacityRange>&)ranges;
 
 - (void)setRenderPlan:(std::shared_ptr<const md::RenderPlan>)renderPlan;
 
