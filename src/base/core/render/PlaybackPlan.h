@@ -10,6 +10,7 @@
 
 #include "RenderTypes.h"
 
+#include <memory>
 #include <string>
 #include <limits>
 #include <unordered_map>
@@ -48,7 +49,9 @@ struct PlaybackFrame {
 // Immutable geometry index; the host owns the clock and displayed documents.
 class PlaybackPlan final {
 public:
-    static PlaybackPlan build(const RenderSnapshot& layout);
+    // Optional prefix sharing is for the stream builder after source, layout
+    // environment and playback geometry inputs have been verified unchanged.
+    static PlaybackPlan build(const RenderSnapshot& layout, const PlaybackPlan* previous = nullptr, double reusableBottom = 0.0, int reusableSourceEnd = 0);
     // Geometry-only queries skip the visible-prefix string allocation.
     PlaybackFrame frame(double progress, int resumeSource = -1, bool includeText = true) const;
     // Spends budget only on visible units; hidden ready units advance for free.
@@ -57,20 +60,29 @@ public:
 private:
     struct Unit {
         FrameRect rect;
-        double rowTop = 0.0;
-        double rowBottom = 0.0;
         double end = 0.0;
         int sourceEnd = 0;
         size_t textEnd = 0;
-        size_t rowStart = 0;
-        bool wholeRow = false;
         int sourceStart = -1;
     };
-    std::vector<Unit> units_;
-    std::unordered_map<size_t, std::vector<FrameRect>> rowDecorations_;
-    std::unordered_map<size_t, std::string> rowContainers_;
+    // Owns one row, never a prior document/plan. Coordinates stay absolute;
+    // reuse requires the stable block's position and environment to match.
+    struct RowData {
+        std::vector<Unit> units;
+        std::vector<FrameRect> decorations;
+        std::string container;
+        std::string text;
+        double top = 0.0;
+        double bottom = 0.0;
+        bool wholeRow = false;
+    };
+    struct RowEntry {
+        std::shared_ptr<const RowData> data;
+        double end = 0.0;
+        int sourceEnd = 0;
+    };
+    std::vector<RowEntry> rows_;
     std::unordered_map<std::string, PlaybackViewport> blockViewports_;
-    std::string text_;
     double width_ = 0.0;
     double paintWidth_ = 0.0;
     double height_ = 0.0;

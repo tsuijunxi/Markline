@@ -86,6 +86,12 @@ struct HitTestResult {
     EventPath path;
 };
 
+// Structural facts shared by selection and playback. Indexed with fragments().
+struct FragmentTextScope {
+    int tableCellId = -1;
+    bool selectableContainer = false;
+};
+
 class RenderSnapshot final {
 public:
     struct BuildProfile final {
@@ -99,6 +105,7 @@ public:
     static std::shared_ptr<const RenderSnapshot> build(const RenderNode& root, BuildProfile* profile = nullptr);
 
     const std::vector<FrameRenderItem>& fragments() const { return fragments_; }
+    const std::vector<FragmentTextScope>& fragmentTextScopes() const { return fragmentTextScopes_; }
     const std::vector<BlockContainerPlacement>& blockContainerPlacements() const { return blockContainerPlacements_; }
     const std::vector<InteractionRegion>& interactionRegions() const { return interactionRegions_; }
     const std::vector<LayoutNodeRecord>& nodes() const { return nodes_; }
@@ -128,6 +135,8 @@ private:
     const FrameRenderItem* fragmentAt(double x, double y) const;
 
     std::vector<FrameRenderItem> fragments_;
+    std::vector<FragmentTextScope> fragmentTextScopes_;
+    void buildTextScopes();
     std::vector<BlockContainerPlacement> blockContainerPlacements_;
     std::vector<InteractionRegion> interactionRegions_;
     std::vector<LayoutNodeRecord> nodes_;

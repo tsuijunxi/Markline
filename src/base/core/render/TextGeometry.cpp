@@ -15,8 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <unordered_map>
-#include <unordered_set>
+#include <numeric>
 
 namespace md {
 namespace textgeometry {
@@ -197,39 +196,14 @@ void appendFragmentUnits(const FrameRenderItem& item, int structuralBoundaryId, 
     }
 }
 
-int structuralBoundaryId(const FrameRenderItem& item, const std::unordered_map<int, const FrameRenderItem*>& itemsById) {
-    const FrameRenderItem* current = &item;
-    while (current) {
-        if (current->type == FrameTypeTableCell) return current->id;
-        const auto parent = itemsById.find(current->parentId);
-        current = parent == itemsById.end() ? nullptr : parent->second;
-    }
-    return -1;
-}
-
-std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double maximumBottom, bool includeImages) {
+std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double maximumBottom, bool includeImages, double minimumTop) {
     std::vector<TextGeometryUnit> units;
-    std::unordered_map<int, const FrameRenderItem*> itemsById;
-    itemsById.reserve(layout.fragments().size());
     std::vector<const FrameRenderItem*> candidates;
     candidates.reserve(layout.fragments().size());
     for (const FrameRenderItem& item : layout.fragments()) {
-        if (item.id >= 0) itemsById[item.id] = &item;
         const bool image = includeImages && item.type == FrameTypeCustomView && !item.imageResourceId.empty() &&
             item.sourceRange.isValid() && item.rect.width > 0 && item.rect.height > 0;
-        if ((isSelectable(item) || image) && item.rect.y + item.rect.height <= maximumBottom + 0.01) candidates.push_back(&item);
-    }
-
-    std::unordered_set<int> selectableContainerIds;
-    for (const FrameRenderItem& item : layout.fragments()) {
-        if (!isSelectable(item)) continue;
-        int ancestorId = item.parentId;
-        while (ancestorId >= 0) {
-            const auto ancestor = itemsById.find(ancestorId);
-            if (ancestor == itemsById.end()) break;
-            if (isSelectable(*ancestor->second)) selectableContainerIds.insert(ancestorId);
-            ancestorId = ancestor->second->parentId;
-        }
+        if ((isSelectable(item) || image) && item.rect.y >= minimumTop && item.rect.y + item.rect.height <= maximumBottom + 0.01) candidates.push_back(&item);
     }
 
     size_t unitCapacity = 0;
@@ -249,18 +223,24 @@ std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double 
             unit.baseline = item->baseline;
             unit.lineIndex = item->lineIndex;
             unit.paintOrder = item->paintOrder;
-            unit.structuralBoundaryId = structuralBoundaryId(*item, itemsById);
+            unit.structuralBoundaryId = layout.fragmentTextScopes()[static_cast<size_t>(item - layout.fragments().data())].tableCellId;
             unit.nodeId = item->nodeId;
             unit.attachment = true;
             units.push_back(std::move(unit));
             continue;
         }
-        if (!item || selectableContainerIds.count(item->id) > 0 || representedByMoreSpecificItem(*item, candidates)) continue;
+        if (!item || layout.fragmentTextScopes()[static_cast<size_t>(item - layout.fragments().data())].selectableContainer || representedByMoreSpecificItem(*item, candidates)) continue;
         const size_t firstUnit = units.size();
-        appendFragmentUnits(*item, structuralBoundaryId(*item, itemsById), units);
+        appendFragmentUnits(*item, layout.fragmentTextScopes()[static_cast<size_t>(item - layout.fragments().data())].tableCellId, units);
         for (size_t index = firstUnit; index < units.size(); ++index) units[index].markdownRegion = item->markdownRegion;
     }
-    std::stable_sort(units.begin(), units.end(), [](const TextGeometryUnit& left, const TextGeometryUnit& right) {
+    // Keep sorting stable and use the exact same comparison, but move compact
+    // indices during merge/insertion rather than strings and shared owners.
+    std::vector<size_t> order(units.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&units](size_t a, size_t b) {
+        const auto& left = units[a];
+        const auto& right = units[b];
         const auto leftOwner = left.markdownRegion ? left.markdownRegion->ownerRange.start : left.sourceRange.start;
         const auto rightOwner = right.markdownRegion ? right.markdownRegion->ownerRange.start : right.sourceRange.start;
         if (leftOwner != rightOwner) return leftOwner < rightOwner;
@@ -274,6 +254,21 @@ std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double 
         if (std::abs(leftArea - rightArea) > 0.5) return leftArea < rightArea;
         return left.paintOrder > right.paintOrder;
     });
+    // Apply each permutation cycle once. This needs one temporary unit instead
+    // of a second full geometry vector, and leaves already ordered units alone.
+    for (size_t first = 0; first < order.size(); ++first) {
+        if (order[first] == first) continue;
+        auto value = std::move(units[first]);
+        size_t current = first;
+        while (order[current] != first) {
+            const size_t next = order[current];
+            units[current] = std::move(units[next]);
+            order[current] = current;
+            current = next;
+        }
+        units[current] = std::move(value);
+        order[current] = current;
+    }
     units.erase(std::unique(units.begin(), units.end(), [](const TextGeometryUnit& left, const TextGeometryUnit& right) {
         return left.markdownRegion == right.markdownRegion && left.sourceRange.start == right.sourceRange.start && left.sourceRange.end == right.sourceRange.end &&
             left.blockContainerId == right.blockContainerId &&

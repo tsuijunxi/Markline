@@ -10,6 +10,7 @@
 #include "DiagnosticTimer.h"
 
 #include "GlyphRunPaint.h"
+#include "TextGeometry.h"
 #include "ParagraphFragmentBuilder.h"
 #include "ParagraphRenderNode.h"
 #include "RenderNode.h"
@@ -331,6 +332,7 @@ std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& ro
     if (snapshot->fragments_.capacity() > snapshot->fragments_.size() + snapshot->fragments_.size() / 4) {
         snapshot->fragments_.shrink_to_fit();
     }
+    snapshot->buildTextScopes();
     snapshot->blockContainerPlacements_ = std::move(projection.blockContainerPlacements);
     snapshot->headings_ = std::move(projection.headings);
     const DiagnosticTimer headingTimer;
@@ -441,6 +443,34 @@ EventPath RenderSnapshot::eventPath(int nodeId) const {
     }
     std::reverse(path.begin(), path.end());
     return EventPath(std::move(path));
+}
+
+void RenderSnapshot::buildTextScopes() {
+    fragmentTextScopes_.resize(fragments_.size());
+    int largestId = -1;
+    for (const auto& item : fragments_) largestId = std::max(largestId, item.id);
+    // Projection assigns monotonic IDs; coalescing can leave gaps. This lookup
+    // is temporary and does not keep pointers into a mutable projection.
+    std::vector<size_t> byId(static_cast<size_t>(largestId + 1), fragments_.size());
+    for (size_t i = 0; i < fragments_.size(); ++i)
+        if (fragments_[i].id >= 0) byId[fragments_[i].id] = i;
+    for (size_t i = 0; i < fragments_.size(); ++i) {
+        const auto& item = fragments_[i];
+        auto& scope = fragmentTextScopes_[i];
+        if (item.type == FrameTypeTableCell) scope.tableCellId = item.id;
+        else if (item.parentId >= 0 && static_cast<size_t>(item.parentId) < byId.size()) {
+            const size_t parent = byId[item.parentId];
+            if (parent < i) scope.tableCellId = fragmentTextScopes_[parent].tableCellId;
+        }
+        if (!textgeometry::isSelectable(item)) continue;
+        int ancestor = item.parentId;
+        while (ancestor >= 0 && static_cast<size_t>(ancestor) < byId.size()) {
+            const size_t parent = byId[ancestor];
+            if (parent >= fragments_.size()) break;
+            if (textgeometry::isSelectable(fragments_[parent])) fragmentTextScopes_[parent].selectableContainer = true;
+            ancestor = fragments_[parent].parentId;
+        }
+    }
 }
 
 void RenderSnapshot::buildInteractionIndex() {

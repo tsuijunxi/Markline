@@ -9,16 +9,32 @@
 #include "DiagnosticTrace.h"
 
 #if MARKLINE_STREAM_PROFILING_ENABLED
+#include <time.h>
 namespace md { namespace diagnostics {
-namespace { thread_local StreamWorkMetrics* activeStreamWork = nullptr; }
+namespace {
+thread_local StreamWorkMetrics* activeStreamWork = nullptr;
+uint64_t threadCpuNanoseconds() {
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+    struct timespec value{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &value) == 0)
+        return static_cast<uint64_t>(value.tv_sec) * 1000000000ull + value.tv_nsec;
+#endif
+    return 0;
+}
+}
 StreamWorkCapture::StreamWorkCapture(StreamWorkMetrics* metrics) : previous_(activeStreamWork) { activeStreamWork = metrics; }
 StreamWorkCapture::~StreamWorkCapture() { activeStreamWork = previous_; }
 StreamWorkScope::StreamWorkScope(StreamWorkStage stage)
     : sample_(activeStreamWork ? &activeStreamWork->stages[static_cast<unsigned>(stage)] : nullptr) {
-    if (sample_) { ++sample_->count; start_ = std::chrono::steady_clock::now(); }
+    if (sample_) { ++sample_->count; start_ = std::chrono::steady_clock::now(); startCpu_ = threadCpuNanoseconds(); }
 }
-StreamWorkScope::~StreamWorkScope() {
-    if (sample_) sample_->nanoseconds += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start_).count());
+StreamWorkScope::~StreamWorkScope() { finish(); }
+void StreamWorkScope::finish() {
+    if (!sample_) return;
+    const uint64_t cpu = threadCpuNanoseconds();
+    if (startCpu_ && cpu >= startCpu_) sample_->cpuNanoseconds += cpu - startCpu_;
+    sample_->nanoseconds += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start_).count());
+    sample_ = nullptr;
 }
 } }
 #endif

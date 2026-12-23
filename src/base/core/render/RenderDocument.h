@@ -32,6 +32,7 @@ namespace md {
 
 /// A replaceable publication plus interaction state. Capture one snapshot for cross-field consistency.
 class RenderDocument final {
+    friend class StreamDocumentBuildContext;
 public:
     struct PublishedRenderDocument {
     private:
@@ -67,8 +68,8 @@ private:
     mutable std::weak_ptr<const PublishedRenderDocument> accessibilityPublication_;
     mutable AccessibilitySnapshot accessibilitySnapshot_;
     mutable std::mutex playbackMutex_;
-    mutable std::weak_ptr<const PublishedRenderDocument> playbackPublication_;
-    mutable PlaybackPlan playbackPlan_;
+    mutable std::weak_ptr<const RenderSnapshot> playbackSnapshot_;
+    mutable std::shared_ptr<const PlaybackPlan> playbackPlan_;
     // Only the active block needs split paint layers; do not cache a second
     // command tree for every code block/table in a long document.
     mutable std::weak_ptr<const PublishedRenderDocument> playbackLayerPublication_;
@@ -77,6 +78,8 @@ private:
     mutable std::mutex selectionGeometryMutex_;
     mutable std::weak_ptr<const PublishedRenderDocument> selectionPublication_;
     mutable std::shared_ptr<const SelectionResolver> selectionResolver_;
+    void preparePlaybackFrom(const RenderDocument& previous, size_t stableBlocks);
+    std::shared_ptr<const PlaybackPlan> playbackPlanFor(const std::shared_ptr<const PublishedRenderDocument>& publication) const;
     std::shared_ptr<const SelectionResolver> selectionResolverFor(const std::shared_ptr<const PublishedRenderDocument>& publication) const;
     bool publishRenderDocument(const std::shared_ptr<const RenderPlan>& plan, const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics, std::string* rejectionReason);
     std::shared_ptr<const std::string> pendingRawContent_;

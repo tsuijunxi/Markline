@@ -46,7 +46,7 @@ bool contiguousDecodedText(const TextGeometryUnit* previous, const TextGeometryU
 bool isSelectable(const FrameRenderItem& item);
 double rectArea(const FrameRect& rect);
 std::vector<std::pair<size_t, size_t>> graphemeRanges(const std::string& text);
-std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double maximumBottom = std::numeric_limits<double>::infinity(), bool includeImages = false);
+std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double maximumBottom = std::numeric_limits<double>::infinity(), bool includeImages = false, double minimumTop = -std::numeric_limits<double>::infinity());
 
 } // namespace textgeometry
 } // namespace md

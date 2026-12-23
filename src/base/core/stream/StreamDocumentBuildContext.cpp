@@ -40,8 +40,25 @@ size_t blocksBefore(const StreamDocumentSnapshot& snapshot, int sourceEnd) {
 
 } // namespace
 
-StreamDocumentBuildContext::StreamDocumentBuildContext(std::shared_ptr<RenderDocumentBuilder> builder, std::shared_ptr<ParagraphLayoutRuntime> runtime, RuntimeFactory runtimeFactory, ParseErrorHandler parseErrorHandler, bool renderObjectReuseEnabled)
-    : builder_(std::move(builder)), runtime_(std::move(runtime)), runtimeFactory_(std::move(runtimeFactory)), parseErrorHandler_(std::move(parseErrorHandler)), renderObjectReuseEnabled_(renderObjectReuseEnabled) {}
+// The UI must consume a ready index rather than perform a full first-use build.
+// Skip work already invalidated by newer input; the session still arbitrates
+// publication after preparation, including revisions arriving during this call.
+void StreamDocumentBuildContext::preparePlaybackIndex(StreamPreparedDocument& prepared, const StreamRenderSession& session, size_t stableBlocks) {
+    if (!prepared.document || !session.canPublishRevision(prepared.revision)) return;
+#if defined(DEBUG) && DEBUG
+    const auto start = std::chrono::steady_clock::now();
+#endif
+    if (stableBlocks && publishedDocument_ && publishedParserGeneration_ == builder_->parserGeneration() &&
+        publishedResourceGeneration_ == prepared.resourceGeneration && builder_->canReusePresentation(*publishedDocument_) &&
+        runtime_->fontGenerationIsCurrent()) prepared.document->preparePlaybackFrom(*publishedDocument_, stableBlocks);
+    prepared.document->playbackFrame(0, -1, false);
+#if defined(DEBUG) && DEBUG
+    prepared.profile.playbackPreparationNanoseconds += elapsedNanoseconds(start);
+#endif
+}
+
+StreamDocumentBuildContext::StreamDocumentBuildContext(std::shared_ptr<RenderDocumentBuilder> builder, std::shared_ptr<ParagraphLayoutRuntime> runtime, RuntimeFactory runtimeFactory, ParseErrorHandler parseErrorHandler, bool renderObjectReuseEnabled, bool preparesPlayback)
+    : builder_(std::move(builder)), runtime_(std::move(runtime)), runtimeFactory_(std::move(runtimeFactory)), parseErrorHandler_(std::move(parseErrorHandler)), renderObjectReuseEnabled_(renderObjectReuseEnabled), preparesPlayback_(preparesPlayback) {}
 
 StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& content, uint64_t revision, const StreamRenderSession& session) {
     const BuildAccessGuard access(activeOperation_, "StreamDocumentBuildContext");
@@ -81,6 +98,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
             if (publishedDocument_ && publishedParserGeneration_ == builder_->parserGeneration() && publishedResourceGeneration_ == ResourceSizeRegistry::shared().generation() && builder_->canReusePresentation(*publishedDocument_) && runtime_->fontGenerationIsCurrent()) {
                 prepared.document = publishedDocument_->withPendingSource(content, prepared.presentation.sourceEnd);
                 if (prepared.document) {
+                    if (preparesPlayback_) preparePlaybackIndex(prepared, session);
                     prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
                     prepared.profile.prepareNanoseconds = prepared.profile.totalNanoseconds;
                     return prepared;
@@ -132,6 +150,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     prepared.profile.publicationNanoseconds = build.publicationNanoseconds;
     prepared.profile.metrics = build.metrics;
 #endif
+    if (preparesPlayback_) preparePlaybackIndex(prepared, session, reusableBlockCount);
     prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
     prepared.profile.prepareNanoseconds = prepared.profile.totalNanoseconds;
 #if defined(DEBUG) && DEBUG

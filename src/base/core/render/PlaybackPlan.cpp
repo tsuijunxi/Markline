@@ -10,6 +10,7 @@
 
 #include "RenderSnapshot.h"
 #include "TextGeometry.h"
+#include "DiagnosticTrace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -26,25 +27,26 @@ namespace {
 // A fallback font can put an accent in another shaped run, sometimes with a
 // nonzero advance. Keep that Unicode grapheme atomic without changing layout
 // or splitting a larger shaping cluster. Table cells remain separate scopes.
-void joinGraphemes(std::vector<TextGeometryUnit>& units) {
-    std::vector<TextGeometryUnit> joined;
-    joined.reserve(units.size());
-    for (size_t begin = 0; begin < units.size();) {
+void joinGraphemes(std::vector<size_t>& indices, std::vector<TextGeometryUnit>& units) {
+    // Compact indices in place. Each unit belongs to one row, so joining a
+    // grapheme can update its first unit without relocating any geometry.
+    size_t kept = 0;
+    for (size_t begin = 0; begin < indices.size();) {
         size_t end = begin + 1;
-        while (end < units.size() && !units[begin].attachment && !units[end].attachment &&
-               units[end].structuralBoundaryId == units[begin].structuralBoundaryId &&
-               units[end].markdownRegion == units[begin].markdownRegion) ++end;
+        while (end < indices.size() && !units[indices[begin]].attachment && !units[indices[end]].attachment &&
+               units[indices[end]].structuralBoundaryId == units[indices[begin]].structuralBoundaryId &&
+               units[indices[end]].markdownRegion == units[indices[begin]].markdownRegion) ++end;
         std::string text;
-        for (size_t i = begin; i < end; ++i) text += units[i].text;
+        for (size_t i = begin; i < end; ++i) text += units[indices[i]].text;
         const auto graphemes = textgeometry::graphemeRanges(text);
         size_t offset = 0, boundary = 0;
         bool separate = true;
         for (size_t i = begin; i < end; ++i) {
-            auto& unit = units[i];
+            auto& unit = units[indices[i]];
             offset += unit.text.size();
-            if (separate) joined.push_back(std::move(unit));
+            if (separate) indices[kept++] = indices[i];
             else {
-                auto& previous = joined.back();
+                auto& previous = units[indices[kept - 1]];
                 const double right = std::max(previous.rect.x + previous.rect.width, unit.rect.x + unit.rect.width);
                 const double bottom = std::max(previous.rect.y + previous.rect.height, unit.rect.y + unit.rect.height);
                 previous.rect.x = std::min(previous.rect.x, unit.rect.x);
@@ -59,12 +61,12 @@ void joinGraphemes(std::vector<TextGeometryUnit>& units) {
         }
         begin = end;
     }
-    units = std::move(joined);
+    indices.resize(kept);
 }
 
 } // namespace
 
-PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
+PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPlan* previous, double reusableBottom, int reusableSourceEnd) {
     PlaybackPlan plan;
     plan.width_ = layout.layoutWidth();
     plan.height_ = layout.layoutHeight();
@@ -82,8 +84,26 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
             block.viewport.x + offset + std::max(0.0, std::min(block.pinnedLeadingWidth, width)),
             block.viewport.x + offset + width};
     }
-    auto textUnits = collectUnits(layout);
-    for (const auto& item : layout.fragments()) if (item.type == FrameTypeCustomView && !item.isContainerChrome) {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    diagnostics::StreamWorkScope collectWork(diagnostics::StreamWorkStage::PlaybackCollect);
+#endif
+    double minimumTop = -std::numeric_limits<double>::infinity();
+    if (previous && previous->width_ == plan.width_ && reusableBottom > 0 && reusableSourceEnd > 0) {
+        bool valid = true;
+        for (const auto& row : previous->rows_) {
+            if (row.data->top >= reusableBottom) break;
+            if (row.data->bottom > reusableBottom || row.sourceEnd > reusableSourceEnd) { valid = false; break; }
+            plan.rows_.push_back(row);
+        }
+        if (!valid) plan.rows_.clear();
+        if (!plan.rows_.empty()) minimumTop = reusableBottom;
+    }
+    auto textUnits = collectUnits(layout, std::numeric_limits<double>::infinity(), false, minimumTop);
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    collectWork.finish();
+    diagnostics::StreamWorkScope rowsWork(diagnostics::StreamWorkStage::PlaybackRows);
+#endif
+    for (const auto& item : layout.fragments()) if (item.type == FrameTypeCustomView && !item.isContainerChrome && item.rect.y >= minimumTop) {
         TextGeometryUnit unit;
         unit.rect = item.rect;
         unit.attachment = true;
@@ -91,9 +111,10 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
         unit.text = item.accessibilityLabel;
         textUnits.push_back(std::move(unit));
     }
-    struct Row { FrameRect rect; bool atomic = false; std::vector<TextGeometryUnit> text; int sourceEnd = 0; double cost = 1.0; std::vector<FrameRect> decorations; std::string blockContainerId; };
+    struct Row { FrameRect rect; bool atomic = false; std::vector<size_t> unitIndices; int sourceEnd = 0; double cost = 1.0; std::vector<FrameRect> decorations; std::string blockContainerId; };
     std::vector<Row> rows;
     for (const auto& item : layout.fragments()) {
+        if (item.rect.y < minimumTop) continue;
         // Line numbers reveal with their code row but must not anchor progress to the whole block.
         if (item.semantic == RenderSemantic::CodeLineNumber || item.isContainerChrome) continue;
         const bool tableCell = item.type == FrameTypeTableCell;
@@ -105,7 +126,9 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
         // Empty code rows take one step; attachments/rules remain atomic.
         rows.push_back({item.rect, (attachment && item.blockContainerId.empty()) || rule, {}, std::max(0, item.markdownRegion ? item.markdownRegion->ownerRange.end : item.sourceRange.end), attachment || rule ? 4.0 : 1.0, {}, item.blockContainerId});
     }
-    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.rect.y < b.rect.y; });
+    const auto rowOrder = [](const Row& a, const Row& b) { return a.rect.y < b.rect.y; };
+    if (!std::is_sorted(rows.begin(), rows.end(), rowOrder))
+        std::stable_sort(rows.begin(), rows.end(), rowOrder);
     std::vector<Row> bands;
     for (auto& row : rows) {
         if (!bands.empty() && row.rect.y < bands.back().rect.y + bands.back().rect.height - 0.01) {
@@ -117,9 +140,38 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
             band.sourceEnd = std::max(band.sourceEnd, row.sourceEnd);
         } else bands.push_back(std::move(row));
     }
-    for (auto& unit : textUnits) {
-        auto next = std::upper_bound(bands.begin(), bands.end(), unit.rect.y + 0.01, [](double y, const Row& row) { return y < row.rect.y; });
-        if (next != bands.begin()) (--next)->text.push_back(std::move(unit));
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    rowsWork.finish();
+    diagnostics::StreamWorkScope assignWork(diagnostics::StreamWorkStage::PlaybackAssign);
+#endif
+    {
+        // Keep geometry in one table; rows only store indices into that table.
+        // All attachment insertion is complete before these indices are created.
+        std::vector<size_t> destinations;
+        destinations.reserve(textUnits.size());
+        std::vector<size_t> counts(bands.size(), 0);
+        size_t hint = bands.size();
+        for (const auto& unit : textUnits) {
+            const double y = unit.rect.y + 0.01;
+            size_t index = hint;
+            // Reuse only a verified upper_bound interval. Embedded regions and
+            // non-monotonic source/visual order fall back to the original search.
+            const bool sameBand = hint < bands.size() && bands[hint].rect.y <= y &&
+                (hint + 1 == bands.size() || y < bands[hint + 1].rect.y);
+            if (!sameBand) {
+                const auto next = std::upper_bound(bands.begin(), bands.end(), y,
+                    [](double value, const Row& row) { return value < row.rect.y; });
+                index = next == bands.begin() ? bands.size() : static_cast<size_t>(next - bands.begin() - 1);
+            }
+            hint = index;
+            destinations.push_back(index);
+            if (index < bands.size()) ++counts[index];
+        }
+        for (size_t index = 0; index < bands.size(); ++index) bands[index].unitIndices.reserve(counts[index]);
+        for (size_t index = 0; index < textUnits.size(); ++index) {
+            const size_t destination = destinations[index];
+            if (destination < bands.size()) bands[destination].unitIndices.push_back(index);
+        }
     }
     for (const auto& item : layout.fragments()) {
         if (item.semantic != RenderSemantic::ListMarker && item.semantic != RenderSemantic::QuoteRule && item.semantic != RenderSemantic::CodeLineNumber) continue;
@@ -131,121 +183,173 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout) {
             if (bottom > top) band->decorations.push_back({item.rect.x, top, item.rect.width, bottom - top});
         }
     }
-    double cost = 0.0;
-    int sourceEnd = 0;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    assignWork.finish();
+#endif
+    double totalCost = plan.rows_.empty() ? 0.0 : plan.rows_.back().end;
+    int totalSourceEnd = plan.rows_.empty() ? 0 : plan.rows_.back().sourceEnd;
+    const auto textOrder = [&textUnits](size_t left, size_t right) {
+        const auto& a = textUnits[left];
+        const auto& b = textUnits[right];
+        if (a.sourceRange.start != b.sourceRange.start) return a.sourceRange.start < b.sourceRange.start;
+        return a.decodedTextOffset < b.decodedTextOffset;
+    };
     for (auto& band : bands) {
-        std::stable_sort(band.text.begin(), band.text.end(), [](const TextGeometryUnit& a, const TextGeometryUnit& b) {
-            if (a.sourceRange.start != b.sourceRange.start) return a.sourceRange.start < b.sourceRange.start;
-            return a.decodedTextOffset < b.decodedTextOffset;
-        });
-        if (!band.blockContainerId.empty()) joinGraphemes(band.text);
-        if (!plan.text_.empty()) plan.text_ += '\n';
-        const size_t rowStart = plan.units_.size();
-        if (!band.blockContainerId.empty()) plan.rowContainers_[rowStart] = std::move(band.blockContainerId);
-        if (!band.decorations.empty()) plan.rowDecorations_[rowStart] = std::move(band.decorations);
-        if (band.atomic || band.text.empty()) {
+        // collectUnits already supplies source order in the common case. Preserve
+        // stable ordering for mixed/embedded regions that still need a sort.
+        if (!std::is_sorted(band.unitIndices.begin(), band.unitIndices.end(), textOrder))
+            std::stable_sort(band.unitIndices.begin(), band.unitIndices.end(), textOrder);
+        {
+#if MARKLINE_STREAM_PROFILING_ENABLED
+            const diagnostics::StreamWorkScope graphemeWork(diagnostics::StreamWorkStage::PlaybackGraphemes);
+#endif
+            if (!band.blockContainerId.empty()) joinGraphemes(band.unitIndices, textUnits);
+        }
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        const diagnostics::StreamWorkScope emitWork(diagnostics::StreamWorkStage::PlaybackEmit);
+#endif
+        auto row = std::make_shared<RowData>();
+        row->top = band.rect.y;
+        row->bottom = band.rect.y + band.rect.height;
+        row->container = std::move(band.blockContainerId);
+        row->decorations = std::move(band.decorations);
+        row->wholeRow = band.atomic || band.unitIndices.empty();
+        double cost = 0.0;
+        int sourceEnd = 0;
+        if (row->wholeRow) {
             int sourceStart = std::max(0, band.sourceEnd);
-            for (const auto& unit : band.text) {
-                plan.text_ += unit.text;
+            for (size_t index : band.unitIndices) {
+                const auto& unit = textUnits[index];
+                row->text += unit.text;
                 if (unit.sourceRange.isValid()) sourceStart = std::min(sourceStart, unit.sourceRange.start);
             }
-            sourceEnd = std::max(sourceEnd, band.sourceEnd);
-            cost += band.cost;
-            plan.units_.push_back({{0, band.rect.y, plan.paintWidth_, band.rect.height}, band.rect.y, band.rect.y + band.rect.height, cost, sourceEnd, plan.text_.size(), rowStart, true, sourceStart});
+            sourceEnd = std::max(0, band.sourceEnd);
+            cost = band.cost;
+            row->units.push_back({{0, band.rect.y, plan.paintWidth_, band.rect.height}, cost, sourceEnd, row->text.size(), sourceStart});
         } else {
-            for (const auto& unit : band.text) {
-                plan.text_ += unit.text;
+            row->units.reserve(band.unitIndices.size());
+            for (size_t index : band.unitIndices) {
+                const auto& unit = textUnits[index];
+                row->text += unit.text;
                 sourceEnd = std::max(sourceEnd, unit.sourceRange.end);
                 cost += unit.attachment ? 4.0 : 1.0;
-                plan.units_.push_back({unit.rect, band.rect.y, band.rect.y + band.rect.height, cost, sourceEnd, plan.text_.size(), rowStart, false, unit.sourceRange.start});
+                row->units.push_back({unit.rect, cost, sourceEnd, row->text.size(), unit.sourceRange.start});
             }
         }
+        totalCost += cost;
+        totalSourceEnd = std::max(totalSourceEnd, sourceEnd);
+        plan.rows_.push_back({std::move(row), totalCost, totalSourceEnd});
     }
     return plan;
 }
 
 double PlaybackPlan::advance(double progress, double budget, const std::vector<PlaybackViewport>& overrides) const {
-    const double total = units_.empty() ? 0.0 : units_.back().end;
+    const double total = rows_.empty() ? 0.0 : rows_.back().end;
     if (!std::isfinite(progress)) progress = progress > 0 ? total : 0.0;
     double cursor = std::max(0.0, std::min(progress, total));
     if (!std::isfinite(budget) || budget < 0) return cursor;
-    auto next = std::upper_bound(units_.begin(), units_.end(), cursor,
-        [](double value, const Unit& unit) { return value < unit.end; });
-    size_t row = std::numeric_limits<size_t>::max();
-    const PlaybackViewport* viewport = nullptr;
-    for (; next != units_.end(); ++next) {
-        if (row != next->rowStart) {
-            row = next->rowStart;
-            viewport = nullptr;
-            const auto container = rowContainers_.find(row);
-            if (container != rowContainers_.end()) {
-                const auto fallback = blockViewports_.find(container->second);
-                if (fallback != blockViewports_.end()) {
-                    viewport = &fallback->second;
-                    for (const auto& override : overrides) {
-                        if (override.blockContainerId == container->second && std::isfinite(override.left) &&
-                            std::isfinite(override.right) && override.right >= override.left) {
-                            viewport = &override;
-                            break;
-                        }
-                    }
-                }
+    auto row = std::upper_bound(rows_.begin(), rows_.end(), cursor,
+        [](double value, const RowEntry& entry) { return value < entry.end; });
+    for (; row != rows_.end(); ++row) {
+        const auto& data = *row->data;
+        const double base = row->end - data.units.back().end;
+        const PlaybackViewport* viewport = nullptr;
+        const auto fallback = blockViewports_.find(data.container);
+        if (fallback != blockViewports_.end()) {
+            viewport = &fallback->second;
+            for (const auto& override : overrides) {
+                if (override.blockContainerId == data.container && std::isfinite(override.left) &&
+                    std::isfinite(override.right) && override.right >= override.left) { viewport = &override; break; }
             }
         }
-        const bool hidden = viewport && !next->wholeRow &&
-            (next->rect.x + next->rect.width <= viewport->left || next->rect.x >= viewport->right);
-        if (!hidden) {
-            const double cost = next->end - cursor;
-            if (budget < cost) return cursor + budget;
-            budget -= cost;
+        auto next = std::upper_bound(data.units.begin(), data.units.end(), cursor - base,
+            [](double value, const Unit& unit) { return value < unit.end; });
+        for (; next != data.units.end(); ++next) {
+            const bool hidden = viewport && !data.wholeRow &&
+                (next->rect.x + next->rect.width <= viewport->left || next->rect.x >= viewport->right);
+            if (!hidden) {
+                const double cost = base + next->end - cursor;
+                if (budget < cost) return cursor + budget;
+                budget -= cost;
+            }
+            cursor = base + next->end;
         }
-        cursor = next->end;
-        // Continue through hidden units even after spending the last visible
-        // unit's budget. No extra tick is required to cross an invisible tail.
     }
     return cursor;
 }
 
 PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includeText) const {
     PlaybackFrame result;
-    result.total = units_.empty() ? 0.0 : units_.back().end;
+    result.total = rows_.empty() ? 0.0 : rows_.back().end;
     if (!std::isfinite(progress)) progress = progress > 0 ? result.total : 0.0;
     result.progress = std::max(0.0, std::min(progress, result.total));
     if (resumeSource >= 0) {
-        auto next = std::upper_bound(units_.begin(), units_.end(), resumeSource, [](int offset, const Unit& unit) { return offset < unit.sourceEnd; });
-        // A visible cluster may acquire a combining mark/ligature on append.
-        // Keep that intersecting cluster visible, without exposing the rest of its row.
-        if (next != units_.end() && next->sourceStart >= 0 && next->sourceStart < resumeSource) ++next;
-        if (next != units_.begin()) result.progress = std::max(result.progress, (next - 1)->end);
+        const auto row = std::upper_bound(rows_.begin(), rows_.end(), resumeSource,
+            [](int offset, const RowEntry& entry) { return offset < entry.sourceEnd; });
+        double resumed = row == rows_.begin() ? 0.0 : (row - 1)->end;
+        if (row != rows_.end()) {
+            const auto& data = *row->data;
+            const double base = row->end - data.units.back().end;
+            auto next = std::upper_bound(data.units.begin(), data.units.end(), resumeSource,
+                [](int offset, const Unit& unit) { return offset < unit.sourceEnd; });
+            // Keep an intersecting cluster visible when append extends it.
+            if (next != data.units.end() && next->sourceStart >= 0 && next->sourceStart < resumeSource) ++next;
+            if (next != data.units.begin()) resumed = base + (next - 1)->end;
+        }
+        result.progress = std::max(result.progress, resumed);
     }
     result.complete = result.progress >= result.total;
+    auto nextRow = std::upper_bound(rows_.begin(), rows_.end(), result.progress,
+        [](double value, const RowEntry& entry) { return value < entry.end; });
+    const RowEntry* lastRow = nullptr;
+    size_t shown = 0;
+    if (nextRow != rows_.end()) {
+        const auto& data = *nextRow->data;
+        const double base = nextRow->end - data.units.back().end;
+        const auto next = std::upper_bound(data.units.begin(), data.units.end(), result.progress - base,
+            [](double value, const Unit& unit) { return value < unit.end; });
+        result.nextProgress = base + (next == data.units.end() ? data.units.back().end : next->end);
+        shown = static_cast<size_t>(next - data.units.begin());
+        if (shown) lastRow = &*nextRow;
+    }
+    if (!lastRow && nextRow != rows_.begin()) {
+        lastRow = &*(nextRow - 1);
+        shown = lastRow->data->units.size();
+    }
+    if (includeText) {
+        // Match the original prefix format, including empty rows: a separator
+        // is appended only after some text has already been emitted.
+        for (const auto& row : rows_) {
+            if (!result.complete && &row != lastRow && row.end > result.progress) break;
+            if (!result.text.empty()) result.text += '\n';
+            const size_t length = !result.complete && &row == lastRow ? row.data->units[shown - 1].textEnd : row.data->text.size();
+            result.text.append(row.data->text, 0, length);
+            if (!result.complete && &row == lastRow) break;
+        }
+    }
     if (result.complete) {
         result.contentHeight = height_;
-        if (includeText) result.text = text_;
-        result.sourceEnd = units_.empty() ? 0 : units_.back().sourceEnd;
+        result.sourceEnd = rows_.empty() ? 0 : rows_.back().sourceEnd;
         result.clips.push_back({0, 0, width_, height_});
         return result;
     }
-    const auto next = std::upper_bound(units_.begin(), units_.end(), result.progress, [](double value, const Unit& unit) { return value < unit.end; });
-    result.nextProgress = next == units_.end() ? result.total : next->end;
-    if (next == units_.begin()) return result;
-    const auto& last = *(next - 1);
-    result.sourceEnd = last.sourceEnd;
-    result.rowTop = last.rowTop;
-    if (includeText) result.text = text_.substr(0, last.textEnd);
-    result.contentHeight = last.rowBottom;
-    const auto container = rowContainers_.find(last.rowStart);
-    if (container != rowContainers_.end()) {
-        result.activeBlockContainerId = container->second;
+    if (!lastRow) return result;
+    const auto& data = *lastRow->data;
+    const auto& last = data.units[shown - 1];
+    const size_t index = static_cast<size_t>(lastRow - rows_.data());
+    result.sourceEnd = std::max(index ? rows_[index - 1].sourceEnd : 0, last.sourceEnd);
+    result.rowTop = data.top;
+    result.contentHeight = data.bottom;
+    if (!data.container.empty()) {
+        result.activeBlockContainerId = data.container;
         result.chromeClips.push_back({0, 0, width_, result.contentHeight});
     }
-    if (next == units_.end() || next->rowStart != last.rowStart || last.wholeRow) {
+    if (shown == data.units.size() || data.wholeRow) {
         result.clips.push_back({0, 0, paintWidth_, result.contentHeight});
     } else {
-        if (last.rowTop > 0) result.clips.push_back({0, 0, paintWidth_, last.rowTop});
-        const auto decorations = rowDecorations_.find(last.rowStart);
-        if (decorations != rowDecorations_.end()) result.clips.insert(result.clips.end(), decorations->second.begin(), decorations->second.end());
-        for (size_t i = last.rowStart; i < static_cast<size_t>(next - units_.begin()); ++i) result.clips.push_back(units_[i].rect);
+        if (data.top > 0) result.clips.push_back({0, 0, paintWidth_, data.top});
+        result.clips.insert(result.clips.end(), data.decorations.begin(), data.decorations.end());
+        for (size_t i = 0; i < shown; ++i) result.clips.push_back(data.units[i].rect);
     }
     return result;
 }

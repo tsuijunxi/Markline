@@ -14,6 +14,8 @@
 #include "BlockContainerMountSpec.h"
 
 #include "DiagnosticTimer.h"
+#include "GlyphRunPaint.h"
+#include "TextGeometry.h"
 
 #include <algorithm>
 #include <utility>
@@ -21,6 +23,52 @@
 namespace md {
 
 namespace {
+bool samePlaybackRect(const FrameRect& a, const FrameRect& b) {
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+bool samePlaybackRun(const std::shared_ptr<const GlyphRunPaintContract>& a, const std::shared_ptr<const GlyphRunPaintContract>& b) {
+    if (a == b) return true;
+    if (!a || !b || a->direction != b->direction || a->textPaint.text != b->textPaint.text ||
+        a->glyphs.size() != b->glyphs.size() || a->clusters.size() != b->clusters.size()) return false;
+    for (size_t i = 0; i < a->glyphs.size(); ++i) {
+        const auto& x = a->glyphs[i]; const auto& y = b->glyphs[i];
+        if (x.x != y.x || x.xAdvance != y.xAdvance) return false;
+    }
+    for (size_t i = 0; i < a->clusters.size(); ++i) {
+        const auto& x = a->clusters[i]; const auto& y = b->clusters[i];
+        if (x.utf8Start != y.utf8Start || x.utf8End != y.utf8End || x.glyphStart != y.glyphStart || x.glyphEnd != y.glyphEnd ||
+            x.sourceRange.start != y.sourceRange.start || x.sourceRange.end != y.sourceRange.end) return false;
+    }
+    return true;
+}
+
+// Source stability alone cannot validate custom measurement or a reprojected
+// table. Compare the inputs actually consumed by playback, without allocating
+// text units. Parent/id checks preserve structural boundaries and dedup scopes.
+bool samePlaybackPrefix(const RenderSnapshot& a, const RenderSnapshot& b, double bottom) {
+    const auto relevant = [bottom](const FrameRenderItem& item) {
+        return item.rect.y < bottom && (textgeometry::isSelectable(item) || item.type == FrameTypeTableCell ||
+            (item.type == FrameTypeCustomView && !item.isContainerChrome) ||
+            item.semantic == RenderSemantic::HorizontalRule || item.semantic == RenderSemantic::CodeBlock ||
+            item.semantic == RenderSemantic::ListMarker || item.semantic == RenderSemantic::QuoteRule || item.semantic == RenderSemantic::CodeLineNumber);
+    };
+    auto left = a.fragments().begin(), right = b.fragments().begin();
+    for (;;) {
+        while (left != a.fragments().end() && !relevant(*left)) ++left;
+        while (right != b.fragments().end() && !relevant(*right)) ++right;
+        if (left == a.fragments().end() || right == b.fragments().end())
+            return left == a.fragments().end() && right == b.fragments().end();
+        const auto& x = *left++; const auto& y = *right++;
+        if (x.rect.y + x.rect.height > bottom || y.rect.y + y.rect.height > bottom || !samePlaybackRect(x.rect, y.rect) ||
+            x.id != y.id || x.parentId != y.parentId || x.type != y.type || x.semantic != y.semantic ||
+            x.isContainerChrome != y.isContainerChrome || x.sourceRange.start != y.sourceRange.start || x.sourceRange.end != y.sourceRange.end ||
+            x.markdownRegion != y.markdownRegion || x.blockContainerId != y.blockContainerId || x.accessibilityLabel != y.accessibilityLabel ||
+            x.textData().text != y.textData().text || x.decodedTextOffset != y.decodedTextOffset || x.baseline != y.baseline ||
+            x.lineIndex != y.lineIndex || x.paintOrder != y.paintOrder || !samePlaybackRun(x.retainedGlyphRun, y.retainedGlyphRun)) return false;
+    }
+}
+
 std::shared_ptr<const std::string> emptyDocumentText() {
     static const auto empty = std::make_shared<const std::string>();
     return empty;
@@ -92,6 +140,16 @@ std::shared_ptr<RenderDocument> RenderDocument::withPendingSource(const std::str
     document->pendingRawContent_ = document->publishedDocument->rawStorage_;
     document->pendingSourceContent_ = document->publishedDocument->sourceStorage_;
     document->pendingPresentationSourceEnd_ = presentationSourceEnd;
+    // Only source hidden behind the same presentation boundary changed. The
+    // snapshot (including source mapping and viewports) is exactly identical.
+    // Share immutable playback storage; never retain the previous document.
+    if (publication->tree) {
+        std::lock_guard<std::mutex> lock(playbackMutex_);
+        if (playbackPlan_ && playbackSnapshot_.lock() == publication->tree->renderSnapshot()) {
+            document->playbackSnapshot_ = playbackSnapshot_;
+            document->playbackPlan_ = playbackPlan_;
+        }
+    }
     return document;
 }
 
@@ -367,26 +425,61 @@ TextSummary RenderDocument::summarize(size_t lineLimit) const {
     return publication && publication->tree ? SelectionResolver::summarize(*publication->tree->renderSnapshot(), publication->sourceContent, lineLimit) : TextSummary();
 }
 
-double RenderDocument::advancePlaybackProgress(double progress, double budget, const std::vector<PlaybackViewport>& overrides) const {
+// Called only by the serialized stream builder after it has verified parser,
+// resources, layout inputs and unchanged source/AST prefix blocks.
+void RenderDocument::preparePlaybackFrom(const RenderDocument& previous, size_t stableBlocks) {
     const auto publication = publicationSnapshot();
-    if (!publication || !publication->tree) return 0.0;
-    std::lock_guard<std::mutex> lock(playbackMutex_);
-    if (playbackPublication_.lock() != publication) {
-        playbackPlan_ = PlaybackPlan::build(*publication->tree->renderSnapshot());
-        playbackPublication_ = publication;
+    const auto old = previous.publicationSnapshot();
+    if (!publication || !old || !publication->tree || !old->tree) return;
+    const auto root = publication->tree->layoutRoot();
+    const auto oldRoot = old->tree->layoutRoot();
+    if (!root || !oldRoot || !stableBlocks || stableBlocks > root->children().size() || stableBlocks > oldRoot->children().size()) return;
+    double bottom = 0.0;
+    int sourceEnd = 0;
+    for (size_t i = 0; i < stableBlocks; ++i) {
+        const auto* node = root->children()[i];
+        const auto* prior = oldRoot->children()[i];
+        if (!samePlaybackRect(node->rect(), prior->rect()) || node->sourceRange().start != prior->sourceRange().start ||
+            node->sourceRange().end != prior->sourceRange().end || !node->sourceRange().isValid()) return;
+        bottom = std::max(bottom, node->rect().y + node->rect().height);
+        sourceEnd = std::max(sourceEnd, node->sourceRange().end);
     }
-    return playbackPlan_.advance(progress, budget, overrides);
+    // Do not cut through an overlapping row or a block whose tail may reflow.
+    for (size_t i = stableBlocks; i < root->children().size(); ++i) if (root->children()[i]->rect().y < bottom) return;
+    for (size_t i = stableBlocks; i < oldRoot->children().size(); ++i) if (oldRoot->children()[i]->rect().y < bottom) return;
+    const auto snapshot = publication->tree->renderSnapshot();
+    if (!snapshot || !samePlaybackPrefix(*old->tree->renderSnapshot(), *snapshot, bottom)) return;
+    std::shared_ptr<const PlaybackPlan> baseline;
+    {
+        std::lock_guard<std::mutex> lock(previous.playbackMutex_);
+        if (previous.playbackSnapshot_.lock() == old->tree->renderSnapshot()) baseline = previous.playbackPlan_;
+    }
+    if (!baseline) return;
+    auto prepared = std::make_shared<const PlaybackPlan>(PlaybackPlan::build(*snapshot, baseline.get(), bottom, sourceEnd));
+    std::lock_guard<std::mutex> lock(playbackMutex_);
+    playbackPlan_ = std::move(prepared);
+    playbackSnapshot_ = snapshot;
+}
+
+std::shared_ptr<const PlaybackPlan> RenderDocument::playbackPlanFor(const std::shared_ptr<const PublishedRenderDocument>& publication) const {
+    const auto snapshot = publication && publication->tree ? publication->tree->renderSnapshot() : nullptr;
+    if (!snapshot) return {};
+    std::lock_guard<std::mutex> lock(playbackMutex_);
+    if (!playbackPlan_ || playbackSnapshot_.lock() != snapshot) {
+        playbackPlan_ = std::make_shared<const PlaybackPlan>(PlaybackPlan::build(*snapshot));
+        playbackSnapshot_ = snapshot;
+    }
+    return playbackPlan_;
+}
+
+double RenderDocument::advancePlaybackProgress(double progress, double budget, const std::vector<PlaybackViewport>& overrides) const {
+    const auto plan = playbackPlanFor(publicationSnapshot());
+    return plan ? plan->advance(progress, budget, overrides) : 0.0;
 }
 
 PlaybackFrame RenderDocument::playbackFrame(double progress, int resumeSource, bool includeText) const {
-    const auto publication = publicationSnapshot();
-    if (!publication || !publication->tree) return {};
-    std::lock_guard<std::mutex> lock(playbackMutex_);
-    if (playbackPublication_.lock() != publication) {
-        playbackPlan_ = PlaybackPlan::build(*publication->tree->renderSnapshot());
-        playbackPublication_ = publication;
-    }
-    return playbackPlan_.frame(progress, resumeSource, includeText);
+    const auto plan = playbackPlanFor(publicationSnapshot());
+    return plan ? plan->frame(progress, resumeSource, includeText) : PlaybackFrame{};
 }
 
 AccessibilitySnapshot RenderDocument::getAccessibilitySnapshot() const {

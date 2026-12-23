@@ -49,9 +49,9 @@ inline void renderPlanRejected(const std::string&) {}
 // Per-worker capture, enabled only by the private sample observer. Counts actual
 // executions, including work whose update becomes stale before main-thread delivery.
 #if MARKLINE_STREAM_PROFILING_ENABLED
-enum class StreamWorkStage { Parse, Layout, Publish };
-struct StreamWorkSample { uint64_t count = 0; uint64_t nanoseconds = 0; };
-struct StreamWorkMetrics { StreamWorkSample stages[3]; };
+enum class StreamWorkStage { Parse, Layout, Publish, PlaybackCollect, PlaybackRows, PlaybackAssign, PlaybackGraphemes, PlaybackEmit, Count };
+struct StreamWorkSample { uint64_t count = 0; uint64_t nanoseconds = 0; uint64_t cpuNanoseconds = 0; };
+struct StreamWorkMetrics { StreamWorkSample stages[static_cast<unsigned>(StreamWorkStage::Count)]; };
 class StreamWorkCapture final {
 public:
     explicit StreamWorkCapture(StreamWorkMetrics* metrics);
@@ -65,11 +65,13 @@ class StreamWorkScope final {
 public:
     explicit StreamWorkScope(StreamWorkStage stage);
     ~StreamWorkScope();
+    void finish();
     StreamWorkScope(const StreamWorkScope&) = delete;
     StreamWorkScope& operator=(const StreamWorkScope&) = delete;
 private:
     StreamWorkSample* sample_;
     std::chrono::steady_clock::time_point start_;
+    uint64_t startCpu_ = 0;
 };
 #endif
 

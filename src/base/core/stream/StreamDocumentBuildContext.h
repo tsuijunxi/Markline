@@ -44,6 +44,7 @@ struct StreamBuildProfile final {
     uint64_t interactionIndexNanoseconds = 0;
     uint64_t publicationNanoseconds = 0;
     uint64_t layoutNanoseconds = 0;
+    uint64_t playbackPreparationNanoseconds = 0;
 #endif
     uint64_t prepareNanoseconds = 0;
     uint64_t baselineCommitNanoseconds = 0;
@@ -72,8 +73,10 @@ public:
     using RuntimeFactory = std::function<std::shared_ptr<ParagraphLayoutRuntime>()>;
     using ParseErrorHandler = std::function<void(const std::string&, const std::string&)>;
 
-    StreamDocumentBuildContext(std::shared_ptr<RenderDocumentBuilder> builder, std::shared_ptr<ParagraphLayoutRuntime> runtime, RuntimeFactory runtimeFactory = RuntimeFactory(), ParseErrorHandler parseErrorHandler = ParseErrorHandler(), bool renderObjectReuseEnabled = true);
+    StreamDocumentBuildContext(std::shared_ptr<RenderDocumentBuilder> builder, std::shared_ptr<ParagraphLayoutRuntime> runtime, RuntimeFactory runtimeFactory = RuntimeFactory(), ParseErrorHandler parseErrorHandler = ParseErrorHandler(), bool renderObjectReuseEnabled = true, bool preparesPlayback = false);
 
+    // Playback consumers can opt into index preparation on the build worker.
+    // Ordinary streams do not pay for an unused playback index.
     StreamPreparedDocument prepare(const std::string& content, uint64_t revision, const StreamRenderSession& session);
     // A failed reuse-baseline commit must not invalidate an already published document.
     bool commit(StreamPreparedDocument& prepared);
@@ -85,6 +88,7 @@ private:
     RuntimeFactory runtimeFactory_;
     ParseErrorHandler parseErrorHandler_;
     const bool renderObjectReuseEnabled_;
+    const bool preparesPlayback_;
     StreamMarkdownDocument document_;
     std::shared_ptr<const RenderNode> publishedRenderRoot_;
     std::shared_ptr<RenderDocument> publishedDocument_;
@@ -92,6 +96,7 @@ private:
     uint64_t publishedParserGeneration_ = 0;
     int publishedPresentationEnd_ = -1;
 
+    void preparePlaybackIndex(StreamPreparedDocument& prepared, const StreamRenderSession& session, size_t stableBlocks = 0);
     void resetBaseline();
 };
 
