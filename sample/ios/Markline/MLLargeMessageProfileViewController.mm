@@ -1,3 +1,11 @@
+//
+//  MLLargeMessageProfileViewController.mm
+//  Markline
+//
+//  Created by tsuijunxi on 12/15/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #import "MLLargeMessageProfileViewController.h"
 #import <Markline/Markline.h>
 #import "MarklineStreamProfileInternal.h"
@@ -84,6 +92,12 @@ static double MLStreamArgument(NSString *flag, double fallback) {
 @property (nonatomic) uint64_t finalRevision;
 @property (nonatomic) CFTimeInterval startTime;
 @property (nonatomic) CFTimeInterval inputStartTime;
+@property (nonatomic) CFTimeInterval lastInputTime;
+@property (nonatomic) NSTimeInterval inputInterval;
+@property (nonatomic) NSTimeInterval inputDuration;
+@property (nonatomic) BOOL finishSubmitted;
+@property (nonatomic) double calibratedVisibleUnits;
+@property (nonatomic) double unitsAtStart;
 @property (nonatomic) CFTimeInterval finalCallbackTime;
 @property (nonatomic) CFTimeInterval lastPaintEnd;
 @property (nonatomic) CFTimeInterval lastSampleTime;
@@ -111,7 +125,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     NSURL *url = [NSBundle.mainBundle URLForResource:@"markline_large_message_profile" withExtension:@"md"];
     NSError *error = nil;
     self.source = url ? [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:&error] : nil;
-    if (self.source.length) self.stats.text = @"准备就绪：点击右上角“开始”。输入约 12 秒，上屏播放约 38 秒。\n过程和完成后均保留正文，统计日志自动保存。";
+    if (self.source.length) self.stats.text = @"准备就绪：点击右上角“开始”。输入约 36 秒，上屏播放约 38 秒。\n过程和完成后均保留正文，统计日志自动保存。";
     if (!self.source.length) self.stats.text = [NSString stringWithFormat:@"无法读取输入：%@", error ?: @"资源缺失"];
 }
 - (void)viewDidLayoutSubviews {
@@ -120,9 +134,9 @@ static double MLStreamArgument(NSString *flag, double fallback) {
 }
 - (void)layoutProfilePanels {
     UIEdgeInsets safe = self.view.safeAreaInsets;
-    CGFloat width = self.view.bounds.size.width - 32;
+    CGFloat width = MIN(360, self.view.bounds.size.width - 32);
     self.stats.frame = CGRectMake(16, safe.top + 4, width, 190);
-    self.scroll.frame = CGRectMake(16, safe.top + 198, width, MAX(1, self.view.bounds.size.height - safe.top - safe.bottom - 198));
+    self.scroll.frame = CGRectMake(16, safe.top + 198, width, MIN(400, MAX(1, self.view.bounds.size.height - safe.top - safe.bottom - 198)));
     // Freeze the build width for this run. A rotation must not silently rebuild
     // through an uninstrumented view path; restart explicitly at the new width.
 }
@@ -161,7 +175,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         self.stats.text = @"等待有效视口尺寸，请在页面显示后点击开始。";
         return;
     }
-    self.buildWidth = width;
+    self.buildWidth = MIN(360, width);
     [self stopMemorySampling];
     [self.inputTimer invalidate]; [self.clock invalidate]; [self.stream cancel];
 #if MARKLINE_STREAM_PROFILING_ENABLED
@@ -176,7 +190,8 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     self.settledMemory = nil; self.releasedMemory = nil;
     self.cursor = 0; self.pendingCallbacks = 0; self.finalRevision = 0;
     self.playbackCompleteTime = 0; self.playbackTotalUnits = 0; self.installedRevision = 0;
-    self.inputStartTime = 0; self.finalCallbackTime = 0; self.lastPaintEnd = 0; self.lastSampleTime = 0;
+    self.unitsAtStart = self.calibratedVisibleUnits;
+    self.inputStartTime = 0; self.lastInputTime = 0; self.finishSubmitted = NO; self.finalCallbackTime = 0; self.lastPaintEnd = 0; self.lastSampleTime = 0;
     self.followBottom = YES; self.runID = NSUUID.UUID.UUIDString;
     NSMutableArray *chunks = [NSMutableArray array];
     NSUInteger chunkSize = (NSUInteger)MIN(4096, MAX(1, MLStreamArgument(@"--stream-profile-chunk", 64)));
@@ -187,6 +202,14 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     }];
     if (chunk.length) [chunks addObject:[chunk copy]];
     self.chunks = chunks;
+    double targetSeconds = MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 38));
+    self.inputDuration = chunks.count > 1 ? MAX(0, MLStreamArgument(@"--stream-profile-input-seconds", targetSeconds * 0.95)) : 0;
+    self.inputInterval = chunks.count > 1 ? self.inputDuration / (chunks.count - 1) : 0;
+    // Retain the explicit interval override for existing targeted experiments.
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--stream-profile-interval-ms"]) {
+        self.inputInterval = MAX(0.001, MLStreamArgument(@"--stream-profile-interval-ms", 60) / 1000);
+        self.inputDuration = self.inputInterval * MAX(0, (NSInteger)chunks.count - 1);
+    }
     self.scroll.contentSize = CGSizeZero; self.scroll.contentOffset = CGPointZero;
     // Input loading/chunk construction precedes this baseline; session creation,
     // parsing, layout, publication and real onscreen drawing follow it.
@@ -197,7 +220,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     param.content = @""; param.maxWidth = self.buildWidth; param.fontSize = 14;
     // Fixed colors keep per-run comparisons independent of the device theme.
     param.foregroundColor = UIColor.blackColor; param.backgroundColor = UIColor.whiteColor;
-    self.stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES schedulingPolicy:(MarklineStreamSchedulingPolicy)(NSInteger)MIN(2, MAX(0, MLStreamArgument(@"--stream-profile-scheduling", 0)))];
+    self.stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES schedulingPolicy:(MarklineStreamSchedulingPolicy)(NSInteger)MIN(2, MAX(0, MLStreamArgument(@"--stream-profile-scheduling", 2)))];
     __weak __typeof__(self) weakSelf = self;
 #if MARKLINE_STREAM_PROFILING_ENABLED
     NSUInteger token = self.runToken;
@@ -215,16 +238,16 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     target.tick = ^{ [weakSelf sampleAndSettle]; };
     self.clock = [CADisplayLink displayLinkWithTarget:target selector:@selector(fire:)];
     [self.clock addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    NSTimeInterval interval = MIN(1, MAX(0.001, MLStreamArgument(@"--stream-profile-interval-ms", 60) / 1000));
-    self.inputTimer = [NSTimer timerWithTimeInterval:interval repeats:YES block:^(NSTimer *timer) { [weakSelf sendNext]; }];
+    self.inputTimer = [NSTimer timerWithTimeInterval:0.001 repeats:NO block:^(NSTimer *timer) { [weakSelf sendNext]; }];
     [NSRunLoop.mainRunLoop addTimer:self.inputTimer forMode:NSRunLoopCommonModes];
     self.navigationItem.rightBarButtonItems.firstObject.title = @"重跑";
-    NSLog(@"[MarklineLargeMessage] begin run=%@ buildWidth=%.2f viewport=%@ chunks=%lu intervalMs=%.2f", self.runID, self.buildWidth, NSStringFromCGRect(self.scroll.bounds), (unsigned long)self.chunks.count, interval * 1000);
-    [self record:@"begin" revision:0 fields:@{@"buildWidth":@(self.buildWidth), @"viewportWidth":@(self.scroll.bounds.size.width)}];
+    NSLog(@"[MarklineLargeMessage] begin run=%@ buildWidth=%.2f chunks=%lu inputSpanMs=%.2f intervalMs=%.2f", self.runID, self.buildWidth, (unsigned long)self.chunks.count, self.inputDuration * 1000, self.inputInterval * 1000);
+    [self record:@"begin" revision:0 fields:@{@"buildWidth":@(self.buildWidth), @"plannedInputSpanMs":@(self.inputDuration * 1000), @"intervalMs":@(self.inputInterval * 1000)}];
     [self refreshStats];
 }
 - (void)sendNext {
-    if (!self.running) return;
+    if (!self.running || self.finishSubmitted) return;
+    [self.inputTimer invalidate]; self.inputTimer = nil;
     if (!self.inputStartTime) self.inputStartTime = CACurrentMediaTime();
     MarklineStream *stream = self.stream;
     NSUInteger token = self.runToken;
@@ -236,12 +259,16 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     };
     uint64_t revision;
     if (self.cursor < self.chunks.count) {
+        const double planned = self.cursor * self.inputInterval;
+        const double lateness = MAX(0, CACurrentMediaTime() - self.inputStartTime - planned) * 1000;
+        self.totals[@"maxInputLatenessMs"] = @(MAX([self.totals[@"maxInputLatenessMs"] doubleValue], lateness));
         NSString *chunk = self.chunks[self.cursor++];
+        self.lastInputTime = CACurrentMediaTime();
         [self add:@"inputCallbacks" value:1];
         revision = [stream appendChunk:chunk completion:completion];
-        [self record:@"input" revision:revision fields:@{@"utf16Units":@(chunk.length)}];
+        [self record:@"input" revision:revision fields:@{@"utf16Units":@(chunk.length), @"index":@(self.cursor - 1), @"scheduledInputMs":@(planned * 1000), @"latenessMs":@(lateness)}];
     } else {
-        [self.inputTimer invalidate]; self.inputTimer = nil;
+        self.finishSubmitted = YES;
         revision = [stream finishWithCompletion:completion];
         self.finalRevision = revision;
         [self add:@"finishRequests" value:1];
@@ -250,6 +277,14 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     [self add:@"submittedRequests" value:1];
     ++self.pendingCallbacks; // Rejected requests also deliver an async completion.
     if (!revision) [self add:@"rejectedRequests" value:1];
+    if (!self.finishSubmitted) {
+        if (self.cursor == self.chunks.count) [self sendNext];
+        else {
+            NSTimeInterval delay = MAX(0.001, self.inputStartTime + self.cursor * self.inputInterval - CACurrentMediaTime());
+            self.inputTimer = [NSTimer timerWithTimeInterval:delay repeats:NO block:^(NSTimer *timer) { [weakSelf sendNext]; }];
+            [NSRunLoop.mainRunLoop addTimer:self.inputTimer forMode:NSRunLoopCommonModes];
+        }
+    }
 }
 - (void)consume:(MarklineStreamUpdate *)update {
     if (self.pendingCallbacks) --self.pendingCallbacks;
@@ -262,7 +297,11 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         if (!self.playback) {
             self.playback = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, self.buildWidth, 1)];
             self.playback.playbackEnabled = YES;
-            self.playback.playbackRate = MAX(1, self.source.length / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 38)));
+            self.playback.playbackRate = MAX(1, (self.unitsAtStart > 0 ? self.unitsAtStart : self.source.length) / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 38)));
+#if MARKLINE_STREAM_PROFILING_ENABLED
+            const double fixedLead = MLStreamArgument(@"--stream-profile-fixed-lead-seconds", -1);
+            if (fixedLead >= 0) [self.playback setValue:@(fixedLead) forKey:@"ml_refillLeadSecondsOverride"];
+#endif
             __weak __typeof__(self) weakSelf = self;
 #if MARKLINE_STREAM_PROFILING_ENABLED
             [self.playback ml_setLifecycleObserver:^(MLPlaybackDiagnosticEvent event, uint64_t revision) {
@@ -287,7 +326,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
                 [self record:@"playbackComplete" revision:self.finalRevision fields:@{}];
                 [self layoutPlayback];
             };
-            if (MLStreamArgument(@"--stream-profile-scheduling", 0) == 2) {
+            if (MLStreamArgument(@"--stream-profile-scheduling", 2) == 2) {
                 __weak MarklineStream *weakStream = self.stream;
                 self.playback.buildDemandHandler = ^(BOOL needed) {
                     [weakStream setBuildDemand:needed];
@@ -299,7 +338,18 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         if (update.isFinal) {
             const auto core = update.document.document;
             self.playbackTotalUnits = core ? core->playbackFrame(0, -1, false).total : 0;
-            self.playback.playbackRate = MAX(1, self.playbackTotalUnits / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 38)));
+            if (self.calibratedVisibleUnits <= 0 && core) {
+                const auto calibrationStart = CACurrentMediaTime();
+                double low = 0, high = self.playbackTotalUnits;
+                for (int step = 0; step < 26; ++step) {
+                    const double middle = (low + high) * 0.5;
+                    if (core->advancePlaybackProgress(0, middle) >= self.playbackTotalUnits) high = middle;
+                    else low = middle;
+                }
+                self.calibratedVisibleUnits = high;
+                [self add:@"calibrationMs" value:(CACurrentMediaTime() - calibrationStart) * 1000];
+            }
+            self.playback.playbackRate = MAX(1, (self.unitsAtStart > 0 ? self.unitsAtStart : self.calibratedVisibleUnits) / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 38)));
         }
         adopted = [self.playback applyStreamUpdate:update replacingContent:NO];
         if (!self.body && self.playback.contentView) {
@@ -396,7 +446,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     NSDictionary *current = self.settledMemory ?: self.memorySamples.lastObject[@"sample"] ?: self.baseline;
     NSString *build = self.totals[@"buildCount"] ? [NSString stringWithFormat:@"%.0f 次 / %.2f ms", [self.totals[@"buildCount"] doubleValue], [self.totals[@"buildMs"] doubleValue]] : @"未采集";
     self.stats.text = [NSString stringWithFormat:
-        @"%@ · chunk %lu/%lu\n输入回调 %.0f · 更新回调 %.0f · 采纳 %.0f\n解析 %@\n排版 %@\n发布尝试 %@\n可见 CPU 绘制 %@\n构建 %@ · 挂载 %.2f ms\n输入完成 %@ · 播放完成 %@\n进程内存 Δ %.2f MiB · 采样峰值 Δ %.2f MiB\n释放后 Δ %@ · GPU/实际上屏未测量",
+        @"%@ · chunk %lu/%lu\n输入回调 %.0f · 更新回调 %.0f · 采纳 %.0f\n解析 %@\n排版 %@\n发布尝试 %@\n可见 CPU 绘制 %@\n构建（解析+排版+发布等）%@ · 挂载 %.2f ms\n输入完成 %@ · 播放完成 %@\n进程内存 Δ %.2f MiB · 采样峰值 Δ %.2f MiB\n释放后 Δ %@ · GPU/实际上屏未测量",
         self.running ? @"运行中" : @"已结束", (unsigned long)self.cursor, (unsigned long)self.chunks.count,
         [self.totals[@"inputCallbacks"] doubleValue], [self.totals[@"updateCallbacks"] doubleValue], [self.totals[@"adoptedUpdates"] doubleValue],
         [self work:@"parse"], [self work:@"layout"], [self work:@"publish"], [self work:@"render"],
@@ -407,7 +457,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         self.releasedMemory ? [NSString stringWithFormat:@"%.2f MiB", ([self.releasedMemory[@"bytes"] doubleValue] - base) / 1048576.0] : @"点击释放"];
 }
 - (void)saveReport:(NSString *)status {
-    NSMutableDictionary *report = [@{@"schemaVersion":@3, @"runID":self.runID ?: @"", @"status":status,
+    NSMutableDictionary *report = [@{@"schemaVersion":@4, @"runID":self.runID ?: @"", @"status":status,
         @"detailedStageMetricsAvailable":@(MARKLINE_STREAM_PROFILING_ENABLED),
         @"runOrdinal":@(self.runOrdinal), @"applicationActiveAtFinish":@(UIApplication.sharedApplication.applicationState == UIApplicationStateActive),
         @"interruptedByBackground":@(self.wasBackgrounded),
@@ -418,7 +468,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         @"physical-device",
 #endif
         @"buildConfiguration":NSBundle.mainBundle.infoDictionary[@"MLBuildConfiguration"] ?: @"unknown",
-        @"schedulingPolicy":@(MLStreamArgument(@"--stream-profile-scheduling", 0)),
+        @"schedulingPolicy":@(MLStreamArgument(@"--stream-profile-scheduling", 2)),
         @"measurementSchema":@"actual-md4c-and-playback-lifecycle-v1",
         @"sourceSHA256":MLStreamDigest(self.source ?: @""), @"utf8Bytes":@([self.source lengthOfBytesUsingEncoding:NSUTF8StringEncoding]),
         @"totals":self.totals ?: @{}, @"events":self.events ?: @[], @"memorySamples":self.memorySamples ?: @[],
@@ -430,7 +480,9 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         @"peakDeltaBytes":@((int64_t)self.peakMemory - [self.baseline[@"bytes"] longLongValue]),
         @"sampledPeakBytes":@(self.peakMemory), @"inputChunks":@(self.chunks.count), @"pendingCallbacks":@(self.pendingCallbacks),
         @"buildWidth":@(self.buildWidth), @"documentWidth":@(self.body.bounds.size.width), @"documentHeight":@(self.body.bounds.size.height),
-        @"width":@(self.scroll.bounds.size.width), @"intervalMs":@(MLStreamArgument(@"--stream-profile-interval-ms",60)),
+        @"width":@(self.scroll.bounds.size.width), @"viewportHeight":@(self.scroll.bounds.size.height), @"intervalMs":@(self.inputInterval * 1000),
+        @"inputPacing":@"uniform-absolute-deadlines", @"plannedInputSpanMs":@(self.inputDuration * 1000),
+        @"actualInputSpanMs":@((self.lastInputTime - self.inputStartTime) * 1000),
         @"osVersion":UIDevice.currentDevice.systemVersion,
         @"configuration":
 #if DEBUG
@@ -439,6 +491,8 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         @"Release",
 #endif
         @"displayHeight":@(self.playback.displayHeight), @"reduceMotionEnabled":@(UIAccessibilityIsReduceMotionEnabled()),
+        @"calibratedPlayback":@(self.unitsAtStart > 0), @"visiblePlaybackUnits":@(self.calibratedVisibleUnits),
+        @"refillPolicy":MLStreamArgument(@"--stream-profile-fixed-lead-seconds", -1) >= 0 ? @"fixed-lead" : @"latency-deadline",
         @"presentationMode":@"weighted-playback", @"playbackTargetSeconds":@(MLStreamArgument(@"--stream-profile-playback-seconds",38)),
         @"playbackRate":@(self.playback.playbackRate), @"playbackTotalUnits":@(self.playbackTotalUnits),
         @"playbackCompleteWallMs":self.playbackCompleteTime ? @((self.playbackCompleteTime - self.inputStartTime) * 1000) : NSNull.null,
@@ -448,7 +502,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
         @"contracts":@{
             @"counts":@"Input callbacks submit chunks; update callbacks include stale/rejected/finish. Actual parse/layout/publication attempts are counted on the worker, including discarded work. Full-document layout count is not paragraph count. Paint event revision is the host-bound stream revision at observation, not a native layer generation.",
             @"stages":@"Parser invocation; layout includes measure, placement and fragment/index projection; publication includes render-plan preparation and commit. Build total also includes setup, tree creation and baseline commit. Render counts cover native RenderPlan paint passes in the host and its code/table descendants; hostDraw is separately measured and overlaps main paint. Per-stage durations are cumulative wall durations, not additive to end-to-end latency.",
-            @"total":@"Input completion, last observed CPU plan paint, and playback completion are separate clocks. Playback also reveals masks through compositing without a new CPU paint for every character. Input pacing is 60ms by default; playback targets about 38s using weighted units. GPU/presentation are not measured.",
+            @"total":@"Input completion, last observed CPU plan paint, and playback completion are separate clocks. Playback also reveals masks through compositing without a new CPU paint for every character. Input uses absolute deadlines over 95% of the 38s playback target by default; lateness is recorded rather than hidden. Playback uses weighted units. GPU/presentation are not measured.",
             @"memory":@"TASK_VM_INFO.phys_footprint process-wide; baseline after fixture/chunk loading, before session creation. 10ms independent background sampling tracks the peak; 250ms main-thread samples form the sparse curve; either can miss shorter peaks; includes measurement buffers, platform caches and backing stores; not exclusive C++ bytes. Later runs reuse process caches; compare runOrdinal and baseline rather than treating reruns as cold starts.",
             @"logging":@"Events buffered in sample; JSON and one summary log after observation. No raw source logged. Full detail only Debug or uniformly opt-in MARKLINE_ENABLE_STREAM_PROFILING=1."}} mutableCopy];
     NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;

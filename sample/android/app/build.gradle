@@ -1,3 +1,11 @@
+//
+//  build.gradle
+//  Markline
+//
+//  Created by tsuijunxi on 11/10/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 apply plugin: 'kotlin-kapt'
@@ -33,8 +41,15 @@ android {
         }
     }
 
+    // Explicit opt-in benchmark host; absent from ordinary Debug/Release APKs.
+    if (project.hasProperty('marklineBenchmark')) {
+        sourceSets.release.java.srcDir rootProject.file('src/benchmark/java')
+        sourceSets.release.manifest.srcFile rootProject.file('src/benchmark/AndroidManifest.xml')
+    }
+
     buildTypes {
         release {
+            if (project.hasProperty('marklineBenchmark')) signingConfig signingConfigs.debug
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('proguard-rules.pro')

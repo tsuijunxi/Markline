@@ -188,7 +188,9 @@ class MarklineStreamActivity : ComponentActivity() {
             currentDocument?.close()
         }
         currentDocument = document
+        val sourceStream = stream
         marklineView = MarklinePlaybackView(this).apply {
+            buildDemandHandler = { sourceStream.setBuildDemand(it) }
             adoptDocument(document.retain())
             playbackEnabled = playbackSwitch.isChecked
             showAll()

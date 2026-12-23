@@ -1,3 +1,11 @@
+//
+//  copy_asset.gradle
+//  Markline
+//
+//  Created by tsuijunxi on 11/08/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 def generatedAssetsDir = file("$buildDir/generated/sampleAssets")
 
 task copySampleAssets(type: Sync) {
@@ -7,7 +15,9 @@ task copySampleAssets(type: Sync) {
         into 'plists'
     }
     from(rootProject.file('../resource/markline_streaming.md'))
+    from(rootProject.file('../resource/markline_large_message_profile.md'))
     from(rootProject.file('../resource/markline_chat.json'))
+    if (project.hasProperty('marklineBenchmark')) from(rootProject.file('../resource/markline_text_benchmark_fixtures.json'))
 }
 
 android.sourceSets.main.assets.srcDir generatedAssetsDir

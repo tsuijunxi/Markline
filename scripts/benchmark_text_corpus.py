@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+#
+#  benchmark_text_corpus.py
+#  Markline
+#
+#  Created by tsuijunxi on 12/09/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
+#
+
 import argparse,json,subprocess,time,statistics
 from pathlib import Path
 parser=argparse.ArgumentParser(description="Run nonrepeating prose batches in the real Release demo; GPU completion is unmeasured.")

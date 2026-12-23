@@ -1,3 +1,11 @@
+//
+//  MarklineLongStreamLoopTest.kt
+//  Markline
+//
+//  Created by tsuijunxi on 11/12/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline
 
 import android.animation.ValueAnimator
@@ -81,6 +89,8 @@ class MarklineLongStreamLoopTest {
         check(cases.length() == 20) { "Expected 20 cases, found ${cases.length()}" }
         val ids = (0 until cases.length()).map { cases.getJSONObject(it).getString("id") }
         check(ids.distinct().size == ids.size && ids.all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*")) }) { "Unsafe or duplicate case IDs" }
+        val selectedIds = arguments.getString("caseIds")?.split(',')?.map { it.trim() }?.toSet()
+        require(selectedIds == null || (selectedIds.isNotEmpty() && ids.containsAll(selectedIds))) { "caseIds must name existing corpus cases" }
         val root = outputRoot()
         val errors = mutableListOf<String>()
         val summary = JSONArray()
@@ -95,6 +105,7 @@ class MarklineLongStreamLoopTest {
                 directory(roundRoot)
                 for (index in 0 until cases.length()) {
                     val fixture = cases.getJSONObject(index)
+                    if (selectedIds != null && fixture.getString("id") !in selectedIds) continue
                     val caseErrors = CopyOnWriteArrayList<String>()
                     val result = runCase(activity, fixture, round + 1, chunkSize, File(roundRoot, fixture.getString("id")), caseErrors)
                     roundCases.put(result)
@@ -107,7 +118,7 @@ class MarklineLongStreamLoopTest {
             }
         } finally {
             onMain { activity.finish() }
-            writeJson(File(root, "results.json"), JSONObject().put("rounds", rounds).put("chunkSizes", JSONArray(sizes)).put("elapsedMs", SystemClock.elapsedRealtime() - started).put("results", summary).put("errors", JSONArray(errors)))
+            writeJson(File(root, "results.json"), JSONObject().put("rounds", rounds).put("caseIds", selectedIds?.let { JSONArray(it.toList()) } ?: JSONObject.NULL).put("chunkSizes", JSONArray(sizes)).put("elapsedMs", SystemClock.elapsedRealtime() - started).put("results", summary).put("errors", JSONArray(errors)))
         }
         assertTrue("Streaming corpus failed; artifacts=$root\n${errors.joinToString("\n")}", errors.isEmpty())
     }
@@ -358,6 +369,7 @@ class MarklineLongStreamLoopTest {
                     expect(monitor.partialFrames >= 2 && monitor.distinctPartialFrames >= 2, "Insufficient real progressive frames: partial=${monitor.partialFrames} distinct=${monitor.distinctPartialFrames}", errors)
                     result.put("partialFrames", monitor.partialFrames).put("distinctPartialFrames", monitor.distinctPartialFrames).put("completionCount", mounted.completions)
                 }
+                checkTime(deadline)
                 result.put("complete", true).put("gestureVerified", gestureComplete).put("imageFixtures", offline.report())
             }
         } finally {
@@ -692,7 +704,10 @@ class MarklineLongStreamLoopTest {
             JSONObject().put("file", file.name).put("elapsedMs", SystemClock.elapsedRealtime() - started).put("displayHeight", finite(host.playback.displayHeight)).put("playing", host.playback.isPlaying).put("paused", host.playback.playbackPaused).put("complete", host.playback.isPlaybackComplete).put("scrollY", host.scroll.scrollY).put("revealedTail", host.playback.contentDescription?.toString()?.takeLast(96) ?: JSONObject.NULL).put("viewport", viewportState(host.scroll))
         }
         evidence.put(entry)
-        val (bitmap, metadata) = copyWindowViewport(host.scroll, deadline)
+        // Frame settling and metadata collection have their own bounded waits.
+        // Do not spend PixelCopy's callback budget before submitting its request.
+        entry.put("copyStartedElapsedMs", SystemClock.elapsedRealtime() - started).put("copyBudgetMs", 5_000L)
+        val (bitmap, metadata) = copyWindowViewport(host.scroll, SystemClock.elapsedRealtime() + 5_000L)
         try {
             entry.put("capture", metadata)
             onMain {
@@ -939,7 +954,7 @@ class MarklineLongStreamLoopTest {
         throw IllegalStateException(message)
     }
 
-    private fun checkTime(deadline: Long) { check(SystemClock.elapsedRealtime() < deadline) { "Case exceeded 90-second deadline" } }
+    private fun checkTime(deadline: Long) { check(SystemClock.elapsedRealtime() < deadline) { "Test operation exceeded deadline: now=${SystemClock.elapsedRealtime()}, deadline=$deadline" } }
 
     private fun remaining(deadline: Long): Long { checkTime(deadline); return (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L) }
 
