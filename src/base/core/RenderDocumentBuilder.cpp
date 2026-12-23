@@ -407,7 +407,7 @@ bool RenderDocumentBuilder::preparePresentationInternal(size_t sourceEnd) {
     }
     if (sourceEnd == std::string::npos || sourceEnd >= parser->sourceContent().size()) return true;
     std::string source = parser->sourceContent();
-    auto prefix = sourceEnd == 0 ? std::shared_ptr<SyntaxNode>() : StreamPresentation::prefixRoot(parser->rootNode(), sourceEnd, mBuildParam);
+    auto prefix = sourceEnd == 0 ? std::shared_ptr<SyntaxNode>() : StreamPresentation::prefixRoot(parser->rootNode(), sourceEnd, mBuildParam, source);
     if (!prefix) {
         // Uncloneable extensions or synthetic text ranges use the same configured parser.
         parser->parse(source.substr(0, sourceEnd));

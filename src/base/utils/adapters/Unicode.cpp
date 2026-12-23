@@ -1,3 +1,11 @@
+//
+//  Unicode.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 09/21/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "Unicode.h"
 #include "../utf8proc/utf8proc.h"
 #include <cstdlib>

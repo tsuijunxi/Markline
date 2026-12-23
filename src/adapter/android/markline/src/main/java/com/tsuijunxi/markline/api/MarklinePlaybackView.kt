@@ -8,8 +8,12 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.BuildConfig
+import com.tsuijunxi.markline.native_.diagnostics.SamplePaintDiagnostics
+
 import com.tsuijunxi.markline.native_.runtime.MarklinePlaybackFrame
 import com.tsuijunxi.markline.native_.runtime.PlaybackTextFade
+import com.tsuijunxi.markline.native_.runtime.PlaybackBuildBudget
 
 import android.animation.ValueAnimator
 import android.content.Context
@@ -148,15 +152,18 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     /** Main-thread callback with playing state and current revealed height in logical units. */
     var playbackChangeHandler: ((Boolean, Float) -> Unit)? = null
     /** Optional PLAYBACK_BUFFERED feedback, emitted on changes and immediately on assignment.
-     * Connect to stream.setBuildDemand; false also covers pause/offscreen. Lead time is 0.5s. */
+     * Connect to stream.setBuildDemand; false also covers pause/offscreen. Lead time follows observed preparation/mount latency plus a safety margin. */
     var buildDemandHandler: ((Boolean) -> Unit)? = null
         set(value) { requireMainThread(); field = value; lastBuildDemand = null; updateBuildDemand() }
+    private var buildBudget = PlaybackBuildBudget()
+    internal var sampleRefillLeadSeconds: Double? = null
     private fun updateBuildDemand() {
         if (buildDemandHandler == null) return
         val visible = Rect()
         val active = !playbackPaused && isAttachedToWindow && isShown && windowVisibility == VISIBLE && (height == 0 || getGlobalVisibleRect(visible))
+        val leadSeconds = if (BuildConfig.DEBUG) sampleRefillLeadSeconds ?: buildBudget.leadSeconds else buildBudget.leadSeconds
         val needed = !playbackEnabled || (active && pending == null &&
-            (current?.advancePlaybackProgress(frame.progress, playbackRate * 0.5, contentView.playbackScrollOverrides()) ?: frame.total) >= frame.total)
+            (current?.advancePlaybackProgress(frame.progress, playbackRate * leadSeconds, contentView.playbackScrollOverrides()) ?: frame.total) >= frame.total)
         reportBuildDemand(needed)
     }
     private fun reportBuildDemand(needed: Boolean) {
@@ -216,6 +223,9 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         completionNotified = false
         sourceFinished = update.final
         val append = current?.let { next.isSourceAppendOf(it) } ?: false
+        if (replacingContent || !append) buildBudget = PlaybackBuildBudget()
+        if (next.streamBuildStartedAtNanos > 0L)
+            buildBudget.observePreparation((System.nanoTime() - next.streamBuildStartedAtNanos) / 1e9)
         if (replacingContent || !append || current == null) {
             discardPending(next)
             installDocument(next)
@@ -232,6 +242,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     }
 
     private fun installDocument(document: MarklineDocument, source: Int = -1) {
+        val mountStartedAt = System.nanoTime()
         if (source < 0) textFade.reset()
         // Resume by source position instead of replaying rows from a newer publication.
         // Preserve completed-prefix spacing until the next revealed row reaches it.
@@ -246,6 +257,8 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         frame = document.playbackFrame(if (playbackEnabled) 0.0 else Double.POSITIVE_INFINITY, source, false)
         if (source == Int.MAX_VALUE) textFade.reset(frame.sourceEnd)
         updatePresentation()
+        buildBudget.observeMount((System.nanoTime() - mountStartedAt) / 1e9)
+        if (BuildConfig.DEBUG) SamplePaintDiagnostics.installed(this)
     }
 
     private fun discardPending(except: MarklineDocument? = null) {
@@ -259,7 +272,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         textFade.advance(elapsed)
         if (!isPlaying) { updatePresentation(); return }
         val progress = current?.advancePlaybackProgress(frame.progress, min(elapsed, 0.15) * playbackRate, contentView.playbackScrollOverrides()) ?: 0.0
-        if (progress < frame.nextProgress) { frame.progress = progress; if (isFading) updatePresentation() else updateClock(); return }
+        if (progress < frame.nextProgress) { frame.progress = progress; updateBuildDemand(); if (isFading) updatePresentation() else updateClock(); return }
         frame = current?.playbackFrame(progress, includeText = false) ?: MarklinePlaybackFrame()
         val next = pending?.document
         if (frame.complete && next != null) {

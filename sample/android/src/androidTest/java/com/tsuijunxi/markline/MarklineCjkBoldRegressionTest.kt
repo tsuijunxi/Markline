@@ -1,3 +1,11 @@
+//
+//  MarklineCjkBoldRegressionTest.kt
+//  Markline
+//
+//  Created by tsuijunxi on 11/13/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline
 
 import android.app.Application

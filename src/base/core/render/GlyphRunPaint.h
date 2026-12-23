@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  GlyphRunPaint.h
-//  Markline
-//
-
 #ifndef GlyphRunPaint_h
 #define GlyphRunPaint_h
 

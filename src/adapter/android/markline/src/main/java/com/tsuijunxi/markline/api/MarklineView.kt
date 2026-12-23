@@ -628,7 +628,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
     }
 
     override fun onDetachedFromWindow() {
-        RetryImageLayout.cancelRequestsIn(this)
+        RetryImageLayout.pauseRequestsIn(this)
         pendingAppearance = null
         MarklineEngine.removeImageSizeListener(imageSizeListener)
         cancelSelection()

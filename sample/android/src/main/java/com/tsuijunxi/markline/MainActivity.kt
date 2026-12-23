@@ -33,6 +33,11 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(this@MainActivity, MarklineChatActivity::class.java)) }
         }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         addLargeMessageItem()
+        if (BuildConfig.DEBUG) linearLayout.addView(TextView(this).apply {
+            text = "大消息流式统计"; textSize = 14f; setTextColor(sampleTheme().foreground)
+            setPadding(20, 20.dp2px(), 20, 20.dp2px())
+            setOnClickListener { startActivity(Intent(this@MainActivity, MarklineLargeMessageProfileActivity::class.java)) }
+        }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         linearLayout.addView(TextView(this).apply {
             text = "业务组合卡片"; textSize = 14f; setTextColor(sampleTheme().foreground)
             setPadding(20, 20.dp2px(), 20, 20.dp2px())

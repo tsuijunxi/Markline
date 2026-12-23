@@ -159,7 +159,7 @@ public:
     /// Creates a selection event covering all published visible text.
     std::shared_ptr<const SelectionEvent> createSelectAllEvent(EventOrigin origin = EventOrigin::Programmatic) const;
     /// Resolves a range without driving the gesture controller; returns logical text and visual fragments.
-    SelectionSnapshot resolveSelection(double anchorX, double anchorY, double focusX, double focusY, SelectionGranularity granularity = SelectionGranularity::Word) const;
+    SelectionSnapshot resolveSelection(double anchorX, double anchorY, double focusX, double focusY, SelectionGranularity granularity = SelectionGranularity::Word, bool clampToContent = false) const;
     /// Checks generation/disposition and proposes an action; the caller performs any permitted side effect.
     DefaultActionDecision completeActivateEvent(const ActivateEvent& event, EventDisposition disposition) const;
     /// Queries the current publication at document-local logical coordinates.

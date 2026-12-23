@@ -63,6 +63,7 @@ CGFloat normalizedMetric(CGFloat value, CGFloat fallback, CGFloat minimum, CGFlo
 - (id)copyWithZone:(NSZone *)zone {
     MarklineParam *copy = [[[self class] allocWithZone:zone] init];
     copy.content = self.content;
+    copy.enableMath = self.enableMath;
     copy.layoutStyle = self.layoutStyle;
     copy.maxWidth = self.maxWidth;
     copy.fontName = self.fontName;

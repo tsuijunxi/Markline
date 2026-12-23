@@ -1,0 +1,88 @@
+#include "HarmonyRenderNode.h"
+#include <arkui/native_interface.h>
+#include <native_drawing/drawing_canvas.h>
+#include <native_drawing/drawing_path.h>
+#include <native_drawing/drawing_rect.h>
+#include <cmath>
+#include <stdexcept>
+
+namespace md {
+namespace {
+void checked(int32_t code) { if (code != 0) throw std::runtime_error("ArkUI native node operation failed"); }
+}
+HarmonyRenderNode::HarmonyRenderNode(ArkUI_NodeContentHandle content) : content_(content) {
+    api_ = static_cast<ArkUI_NativeNodeAPI_1*>(OH_ArkUI_QueryModuleInterfaceByName(ARKUI_NATIVE_NODE, "ArkUI_NativeNodeAPI_1"));
+    if (!api_ || !content_) throw std::invalid_argument("Native node content unavailable");
+}
+std::unique_ptr<HarmonyRenderNode> HarmonyRenderNode::create(ArkUI_NodeContentHandle content) {
+    std::unique_ptr<HarmonyRenderNode> result(new HarmonyRenderNode(content));
+    result->node_ = result->api_->createNode(ARKUI_NODE_CUSTOM);
+    if (!result->node_) throw std::bad_alloc();
+    checked(result->api_->addNodeCustomEventReceiver(result->node_, receive));
+    checked(result->api_->registerNodeCustomEvent(result->node_, ARKUI_NODE_CUSTOM_EVENT_ON_DRAW, 1, result.get()));
+    checked(OH_ArkUI_NodeContent_AddNode(content, result->node_));
+    result->attached_ = true;
+    return result;
+}
+HarmonyRenderNode::~HarmonyRenderNode() {
+    if (!node_ || !api_) return;
+    if (attached_) OH_ArkUI_NodeContent_RemoveNode(content_, node_);
+    api_->unregisterNodeCustomEvent(node_, ARKUI_NODE_CUSTOM_EVENT_ON_DRAW);
+    api_->removeNodeCustomEventReceiver(node_, receive);
+    api_->disposeNode(node_);
+}
+void HarmonyRenderNode::update(std::shared_ptr<void> owner, HarmonyGraphics* graphics, HarmonyNodeFrame frame) {
+    if ((!owner && !owner_) || (!graphics && !graphics_) || !std::isfinite(frame.width) || !std::isfinite(frame.height) ||
+        !std::isfinite(frame.density) || frame.width < 0 || frame.height < 0 || frame.density <= 0 || frame.clips.size() % 4)
+        throw std::invalid_argument("Invalid native drawing frame");
+    ArkUI_NumberValue width[1]{}, height[1]{};
+    width[0].f32 = static_cast<float>(frame.width); height[0].f32 = static_cast<float>(frame.height);
+    ArkUI_AttributeItem widthItem{width, 1}, heightItem{height, 1};
+    if (!sized_ || frame.width != frame_.width) checked(api_->setAttribute(node_, NODE_WIDTH, &widthItem));
+    if (!sized_ || frame.height != frame_.height) checked(api_->setAttribute(node_, NODE_HEIGHT, &heightItem));
+    sized_ = true;
+    if (owner) { owner_ = std::move(owner); graphics_ = graphics; }
+    frame_ = std::move(frame);
+    api_->markDirty(node_, NODE_NEED_RENDER);
+}
+void HarmonyRenderNode::receive(ArkUI_NodeCustomEvent* event) {
+    if (!event || OH_ArkUI_NodeCustomEvent_GetEventType(event) != ARKUI_NODE_CUSTOM_EVENT_ON_DRAW) return;
+    auto* self = static_cast<HarmonyRenderNode*>(OH_ArkUI_NodeCustomEvent_GetUserData(event));
+    if (self) self->draw(OH_ArkUI_NodeCustomEvent_GetDrawContextInDraw(event));
+}
+void HarmonyRenderNode::draw(ArkUI_DrawContext* context) noexcept {
+    if (!context || !graphics_ || !owner_) return;
+    auto* canvas = static_cast<OH_Drawing_Canvas*>(OH_ArkUI_DrawContext_GetCanvas(context));
+    if (!canvas) return;
+    OH_Drawing_CanvasSave(canvas);
+    try {
+        OH_Drawing_CanvasScale(canvas, frame_.density, frame_.density);
+        auto* clip = OH_Drawing_RectCreate(frame_.clipLeft, frame_.clipTop, frame_.width, frame_.height);
+        if (!clip) throw std::bad_alloc();
+        OH_Drawing_CanvasClipRect(canvas, clip, INTERSECT, false); OH_Drawing_RectDestroy(clip);
+        if (frame_.revealing) {
+            auto* path = OH_Drawing_PathCreate();
+            if (!path) throw std::bad_alloc();
+            for (size_t i = 0; i < frame_.clips.size(); i += 4) {
+                const float x = frame_.clips[i] - frame_.originX - frame_.offsetX;
+                const float y = frame_.clips[i + 1] - frame_.originY;
+                OH_Drawing_PathAddRect(path, x, y, x + frame_.clips[i + 2], y + frame_.clips[i + 3], PATH_DIRECTION_CW);
+            }
+            OH_Drawing_CanvasClipPath(canvas, path, INTERSECT, false); OH_Drawing_PathDestroy(path);
+        }
+        OH_Drawing_CanvasTranslate(canvas, -frame_.offsetX, 0);
+        FrameRect visible;
+        auto* bounds = OH_Drawing_RectCreate(0, 0, 0, 0);
+        if (!bounds) throw std::bad_alloc();
+        OH_Drawing_CanvasGetLocalClipBounds(canvas, bounds);
+        visible = {OH_Drawing_RectGetLeft(bounds), OH_Drawing_RectGetTop(bounds),
+            OH_Drawing_RectGetWidth(bounds), OH_Drawing_RectGetHeight(bounds)};
+        OH_Drawing_RectDestroy(bounds);
+        graphics_->drawTo(canvas, visible);
+    } catch (...) {
+        // Never unwind through ArkUI's C callback. Preparation failures are
+        // rejected before publication; a runtime allocation failure skips this draw.
+    }
+    OH_Drawing_CanvasRestore(canvas);
+}
+}

@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  RenderPlan.h
-//  Markline
-//
-
 #ifndef RenderPlan_h
 #define RenderPlan_h
 

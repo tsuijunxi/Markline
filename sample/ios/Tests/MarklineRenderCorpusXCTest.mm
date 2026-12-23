@@ -1,3 +1,11 @@
+//
+//  MarklineRenderCorpusXCTest.mm
+//  Markline
+//
+//  Created by tsuijunxi on 11/12/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #import <XCTest/XCTest.h>
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>

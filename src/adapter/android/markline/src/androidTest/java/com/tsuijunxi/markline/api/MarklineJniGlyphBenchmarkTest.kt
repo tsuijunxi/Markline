@@ -2,6 +2,10 @@
 //  MarklineJniGlyphBenchmarkTest.kt
 //  Markline
 //
+//  Created by tsuijunxi on 12/12/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 //  JNI transfer, real GPU pixel and redraw allocation regression.
 //
 

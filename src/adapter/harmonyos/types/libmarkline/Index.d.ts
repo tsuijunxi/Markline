@@ -1,0 +1,219 @@
+import { NodeContent } from '@kit.ArkUI';
+//
+//  Index.d.ts
+//  Markline
+//
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
+/** Opaque native object. Never construct or serialize a handle. */
+export interface NativeHandle { readonly __marklineHandle?: string; }
+export interface FontAsset { family: string; data: Uint8Array; faceIndex?: number; style?: number; }
+export interface LayoutInsets { top?: number; left?: number; bottom?: number; right?: number; }
+export interface LayoutStyle {
+  tableBackgroundColor?: number;
+  tableHeaderBackgroundColor?: number;
+  tableBorderColor?: number;
+  quoteRuleColor?: number;
+  quoteForegroundColor?: number;
+  codeBackgroundColor?: number;
+  linkColor?: number;
+  underlineColor?: number;
+  strikeThroughColor?: number;
+  codeLineNumberColor?: number;
+  codePlainColor?: number;
+  codeKeywordColor?: number;
+  codeStringColor?: number;
+  codeCommentColor?: number;
+  codeNumberColor?: number;
+  codeOperatorColor?: number;
+  codeTypeColor?: number;
+  codeFunctionColor?: number;
+  codePropertyColor?: number;
+  codePreprocessorColor?: number;
+
+  tableBorderWidth?: number;
+  quoteRuleWidth?: number;
+  listLeftPadding?: number;
+  underlineWidth?: number;
+  underlineBottomPaddingFactor?: number;
+  strikeThroughWidth?: number;
+  tableCellInsets?: LayoutInsets;
+  quoteContentInsets?: LayoutInsets;
+  codeContentInsets?: LayoutInsets;
+
+  headingFontScales?: number[];
+  headingSpacingBefore?: number; headingSpacingAfter?: number;
+  paragraphSpacing?: number; codeFontScale?: number;
+  codeLineNumbers?: boolean; codeLanguage?: boolean;
+  codeCopyButton?: boolean; codeWrapLines?: boolean;
+}
+export interface ContainerDefinition {
+  tag: string; key: string; markdown: string; region?: string; chromeInsets?: LayoutInsets;
+}
+export interface ContainerInfo {
+  frame: Float64Array; bodyFrame: Float64Array;
+  tag: string; key: string; region: string; sourceStart: number; sourceEnd: number;
+}
+export interface CustomViewMeasureContext {
+  minWidth: number; maxWidth: number; minHeight: number; maxHeight: number;
+  fontFamily: string; fontSize: number; fontStyle: number;
+}
+export interface CustomViewSize { width: number; height: number; depth?: number; }
+/** Pure synchronous sizing; no UI access, async work or recursive engine calls.
+ * Runs on the owning ArkTS runtime while the native build worker waits. A
+ * non-positive maximum is unconstrained. Throwing fails that build only. */
+export type CustomViewMeasure = (attributes: Record<string,string>, context: CustomViewMeasureContext) => CustomViewSize;
+export interface CustomViewDefinition {
+  tag: string; key?: string; width?: number; height?: number; depth?: number;
+  /** Takes precedence over fixed dimensions and survives stream/rebuild ownership. */
+  measure?: CustomViewMeasure;
+}
+/** Detached logical document/content rectangle, including space below the baseline. */
+export interface CustomViewInfo {
+  id: string; tag: string; key: string; frame: Float64Array; baseline: number;
+  block: string; sourceStart: number; sourceEnd: number; attributes: Record<string,string>;
+}
+export interface BuildOptions {
+  customViews?: CustomViewDefinition[];
+  customContainers?: ContainerDefinition[];
+  layoutStyle?: LayoutStyle;
+  width: number;
+  fontSize?: number;
+  lineHeightMultiple?: number;
+  fontFamily?: string;
+  fontStyle?: number;
+  /** Natural=0, left=1, right=2, center=3, justified=4. */
+  alignment?: number;
+  rightToLeft?: boolean;
+  enableMath?: boolean;
+}
+export interface DocumentSummary {
+  text: string;
+  contentHeight: number;
+  lineCount: number;
+  truncated: boolean;
+}
+export interface ActivationInfo {
+  readonly sequence: string; readonly generation: string;
+  readonly x: number; readonly y: number;
+  readonly target: number; readonly parent: number; readonly kind: number; readonly origin: number;
+  readonly sourceStart: number; readonly sourceEnd: number;
+  readonly url: string; readonly label: string; readonly taskMark: string;
+  readonly path: number[];
+}
+export interface ActionDecision { status: number; kind: number; shouldExecute: boolean; }
+export interface DocumentInfo { width: number; height: number; text: string; }
+export interface StreamBuildDecision { kind: number; delayMilliseconds: number; }
+export interface ScheduledStreamUpdate { revision: number; finalUpdate: boolean; status: number; document: NativeHandle | null; }
+export interface StreamUpdate { revision: number; finalUpdate: boolean; document: NativeHandle; }
+export interface BlockInfo {
+  id: string;
+  frame: Float64Array;
+  contentWidth: number;
+  contentHeight: number;
+  pinnedWidth: number;
+  headerHeight: number;
+  language: string;
+  code: string;
+  showLanguage: boolean;
+  showCopy: boolean;
+}
+export interface LinkInfo { url: string; label: string; }
+export interface ReadingNode {
+  id: number;
+  role: number;
+  headingLevel: number;
+  url: string;
+  checked: boolean;
+  label: string;
+  block: string;
+  frame: Float64Array;
+}
+export interface DocumentImage {
+  index: number;
+  url: string;
+  label: string;
+  block: string;
+  sourceStart: number;
+  sourceEnd: number;
+  frame: Float64Array;
+}
+export interface DocumentHeading {
+  identifier: string; title: string; level: number;
+  sourceStart: number; sourceEnd: number; frame: Float64Array;
+}
+export interface TextFragment {
+  frame: Float64Array; block: string; sourceStart: number; sourceEnd: number;
+}
+export enum SelectionMode { Grapheme = 0, Word = 1, All = 2 }
+export interface SelectionPosition {
+  frame: Float64Array; block: string; sourceRegion: string;
+  sourceOffset: number; regionOffset: number; affinity: number; rightToLeft: boolean;
+}
+export interface DocumentSelection {
+  valid: boolean; backward: boolean; text: string;
+  sourceStart: number; sourceEnd: number; fragments: TextFragment[];
+  start: SelectionPosition; end: SelectionPosition;
+}
+export interface SearchMatch {
+  text: string; sourceStart: number; sourceEnd: number; fragments: TextFragment[];
+}
+export interface PlaybackViewport { blockIndex: number; offsetX: number; }
+/** Detached geometry; clips use unscrolled document coordinates, sourceEnd uses UTF-8 bytes. */
+export interface PlaybackFrame {
+  progress: number; total: number; nextProgress: number; contentHeight: number; rowTop: number;
+  sourceEnd: number; complete: boolean; activeBlock: string; text: string;
+  clips: Float64Array; chromeClips: Float64Array;
+}
+export interface NativePaintFrame {
+  width: number; height: number; density: number;
+  originX: number; originY: number; offsetX: number; clipLeft: number; clipTop: number;
+  revealing: boolean; clips: Float64Array;
+}
+interface NativeApi {
+  prepareNativePaint(document: NativeHandle, block: number, pinned: boolean, foreground: number, layer: number): Promise<NativeHandle>;
+  createNativeNode(content: NodeContent): NativeHandle;
+  updateNativeNode(node: NativeHandle, paint: NativeHandle | null, frame: NativePaintFrame): void;
+  activateReadingNode(document: NativeHandle, identifier: number): NativeHandle | null;
+  activate(document: NativeHandle, x: number, y: number, target: number, origin: number): NativeHandle | null;
+  activationInfo(event: NativeHandle): ActivationInfo;
+  completeActivation(document: NativeHandle, event: NativeHandle, disposition: number): ActionDecision;
+  preparePlayback(document: NativeHandle): Promise<void>;
+  playbackFrame(document: NativeHandle, progress: number, resumeSource: number, includeText: boolean): PlaybackFrame;
+  advancePlayback(document: NativeHandle, progress: number, budget: number, viewports: PlaybackViewport[]): number;
+  sourceExtends(document: NativeHandle, previous: NativeHandle): boolean;
+  createEngine(fonts: FontAsset[]): Promise<NativeHandle>;
+  build(engine: NativeHandle, source: string, options: BuildOptions): Promise<NativeHandle>;
+  createStream(engine: NativeHandle, options: BuildOptions): Promise<NativeHandle>;
+  configureScheduling(stream: NativeHandle, policy: number, intervalMilliseconds: number): void;
+  submitInput(stream: NativeHandle, operation: number, source: string): number;
+  buildDecision(stream: NativeHandle): StreamBuildDecision;
+  setBuildDemand(stream: NativeHandle, needed: boolean): void;
+  renderRevision(stream: NativeHandle, revision: number): Promise<ScheduledStreamUpdate>;
+  isPublishedRevision(stream: NativeHandle, revision: number): boolean;
+  cancelStream(stream: NativeHandle): void;
+  update(stream: NativeHandle, operation: number, source: string): Promise<StreamUpdate>;
+  updateContainers(stream: NativeHandle, definitions: ContainerDefinition[]): Promise<StreamUpdate>;
+  retain(handle: NativeHandle): NativeHandle;
+  dispose(handle: NativeHandle): void;
+  documentInfo(document: NativeHandle, originalSource: boolean): DocumentInfo;
+  blocks(document: NativeHandle): BlockInfo[];
+  images(document: NativeHandle): DocumentImage[];
+  containers(document: NativeHandle): ContainerInfo[];
+  customViews(document: NativeHandle): CustomViewInfo[];
+  summarize(document: NativeHandle, lineLimit: number): Promise<DocumentSummary>;
+  headings(document: NativeHandle): Promise<DocumentHeading[]>;
+  findText(document: NativeHandle, query: string, caseSensitive: boolean, limit: number): Promise<SearchMatch[]>;
+  /** Returns whether this publication needs rebuilding, including stale cache generations. */
+  publishImageSize(document: NativeHandle, index: number, width: number, height: number): boolean;
+  rebuildResources(document: NativeHandle): Promise<NativeHandle>;
+  relayout(document: NativeHandle, width: number): Promise<NativeHandle>;
+  /** Call after preparePaint(document, -1, ...) to keep first preparation on a worker. */
+  accessibility(document: NativeHandle): ReadingNode[];
+  hitLink(document: NativeHandle, x: number, y: number): LinkInfo | null;
+  select(document: NativeHandle, anchorX: number, anchorY: number, focusX: number, focusY: number, mode: SelectionMode, clamp: boolean): Promise<DocumentSelection>;
+}
+declare const native: NativeApi;
+export default native;

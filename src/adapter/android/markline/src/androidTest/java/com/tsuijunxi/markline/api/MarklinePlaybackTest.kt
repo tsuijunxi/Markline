@@ -670,18 +670,42 @@ class MarklinePlaybackTest {
         val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = instrumentation.startActivitySync(intent)
         lateinit var view: MarklinePlaybackView
-        main {
-            view = MarklinePlaybackView(activity); view.playbackEnabled = true; view.playbackRate = 10.0
-            view.applyStreamUpdate(update(document, 1))
-            activity.setContentView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
+        var created = false
+        try {
+            main {
+                view = MarklinePlaybackView(activity); created = true; view.playbackEnabled = true; view.playbackRate = 10.0
+                view.applyStreamUpdate(update(document, 1))
+                activity.setContentView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
+            }
+            var advanced = false
+            val deadline = SystemClock.elapsedRealtime() + 3000
+            while (!advanced && SystemClock.elapsedRealtime() < deadline) {
+                main { advanced = view.displayHeight > 0 }
+                if (!advanced) SystemClock.sleep(16)
+            }
+            assertTrue("Playback window produced no visible progress", advanced)
+            main {
+                (view.parent as android.view.ViewGroup).removeView(view)
+                val field = view.javaClass.getDeclaredField("scheduled").apply { isAccessible = true }
+                assertFalse(field.getBoolean(view))
+            }
+        } finally {
+            main { if (created) view.release(); document.close(); activity.finish() }
         }
-        SystemClock.sleep(200)
-        main {
-            assertTrue(view.displayHeight > 0)
-            (view.parent as android.view.ViewGroup).removeView(view)
-            val field = view.javaClass.getDeclaredField("scheduled").apply { isAccessible = true }
-            assertFalse(field.getBoolean(view))
-            view.release(); assertEquals(0L, document.getDocumentGeneration()); activity.finish()
+        assertEquals(0L, document.getDocumentGeneration())
+    }
+
+    @Test fun calibrationSkipsHiddenWorkAndRetainPreservesSchedulingClock() {
+        build("```text\n" + "0123456789".repeat(100) + "\n```\n\nEnd").use { document ->
+            document.streamBuildStartedAtNanos = System.nanoTime()
+            document.retain().use { retained ->
+                assertEquals(document.streamBuildStartedAtNanos, retained.streamBuildStartedAtNanos)
+                val total = retained.playbackFrame(0.0, includeText = false).total
+                val visible = com.tsuijunxi.markline.native_.diagnostics.SamplePaintDiagnostics.visiblePlaybackUnits(retained)
+                assertTrue(visible > 0 && visible < total)
+                assertTrue(retained.advancePlaybackProgress(0.0, visible + 0.001, null) >= total)
+                assertTrue(retained.advancePlaybackProgress(0.0, visible - 0.01, null) < total)
+            }
         }
     }
 }

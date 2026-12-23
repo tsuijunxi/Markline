@@ -94,15 +94,22 @@ class MarklineChatActivity : AppCompatActivity() {
             if (destroyed || !following || !list.isAttachedToWindow || list.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
                 stopFollowingClock(); return
             }
+            // Use the last completed layout even when playback has requested another.
+            // Waiting for a frame with no pending layout can starve continuous playback.
+            val waitingForLayout = list.isLayoutRequested
             val last = manager.findViewByPosition(messages.lastIndex) ?: run { stopFollowingClock(); return }
             val distance = manager.getDecoratedBottom(last) - (list.height - list.paddingBottom)
-            if (abs(distance) <= 1) { list.scrollBy(0, distance); stopFollowingClock(); return }
-            val elapsed = if (lastFollowFrame > 0) (frameTimeNanos - lastFollowFrame) / 1e9 else 1.0 / 60.0
+            if (abs(distance) <= 1) {
+                if (distance != 0) list.scrollBy(0, distance)
+                if (waitingForLayout) startFollowingClock() else stopFollowingClock()
+                return
+            }
+            val elapsed = if (lastFollowFrame > 0) (frameTimeNanos - lastFollowFrame) / 1e9 else 1.0 / (list.display?.refreshRate?.takeIf { it > 0f } ?: 60f)
             lastFollowFrame = frameTimeNanos
             val step = (distance * (1.0 - exp(-elapsed.coerceAtMost(0.05) * 16.0))).roundToInt()
                 .let { if (it == 0) distance.compareTo(0) else it }
             list.scrollBy(0, step)
-            if (list.canScrollVertically(distance.compareTo(0))) startFollowingClock() else stopFollowingClock()
+            if (waitingForLayout || list.canScrollVertically(distance.compareTo(0))) startFollowingClock() else stopFollowingClock()
         }
     }
     private val tick = object : Runnable {
@@ -127,7 +134,9 @@ class MarklineChatActivity : AppCompatActivity() {
         fixture = JSONObject(assets.open("markline_chat.json").bufferedReader().use { it.readText() })
         turns = fixture.getJSONArray("turns"); restored = savedInstanceState?.getString("messages")
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(theme.background) }
-        manager = LinearLayoutManager(this).apply { stackFromEnd = true }
+        // Preserve the leading visible anchor when a streaming row grows.
+        // Only the follow clock moves the viewport toward the new bottom.
+        manager = LinearLayoutManager(this)
         chatAdapter = ChatAdapter()
         list = RecyclerView(this).apply {
             layoutManager = manager; adapter = chatAdapter; itemAnimator = null
@@ -335,6 +344,8 @@ class MarklineChatActivity : AppCompatActivity() {
         val generation = message.generation
         val requestEpoch = epoch
         val playback = MarklinePlaybackView(this).apply { playbackEnabled = true; playbackRate = 60.0; loadingIndicatorEnabled = true; textFadeEnabled = true }
+        val sourceStream = message.stream
+        playback.buildDemandHandler = { sourceStream?.setBuildDemand(it) }
         message.playback = playback
         playback.setOnTouchListener { _, event ->
             if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) { following = false; stopFollowingClock(); updateControls() }
@@ -347,7 +358,9 @@ class MarklineChatActivity : AppCompatActivity() {
             override fun onPlaybackComplete(view: MarklinePlaybackView) {
                 if (message.inputFinished) main.post {
                     if (!destroyed && requestEpoch == epoch && message.generation == generation && message.playback === view && message in messages) {
-                        releasePlayback(message)
+                        // Preserve the visible native host and its loaded images.
+                        view.listener = null
+                        if (!view.isAttachedToWindow) releasePlayback(message)
                         if (!message.stopRequested) message.status = "已完成"
                         scheduleRefresh(); continueConversationAfter(message)
                     }
@@ -437,7 +450,7 @@ class MarklineChatActivity : AppCompatActivity() {
     }
     private fun stopAnswer() {
         autoRemaining = 0; finishActive("已停止")
-        messages.forEach { message -> message.playback?.let {
+        messages.forEach { message -> message.playback?.takeUnless { it.isPlaybackComplete }?.let {
             message.stopRequested = true
             if (message.inputFinished) message.status = "已停止"
             it.showAll()
@@ -564,6 +577,10 @@ class MarklineChatActivity : AppCompatActivity() {
         }
         fun unbind() {
             mountedPlayback?.let { if (it.parent === bubble) bubble.removeView(it) }
+            // Completed containers live only while visible; history uses the static document.
+            message?.let { current ->
+                if (current.inputFinished && current.playback?.let { it.isPlaybackComplete && it.playbackCompletionHandler == null } == true) releasePlayback(current)
+            }
             mountedPlayback = null
             markdown.release(); boundDocument = null; holders.remove(this)
         }

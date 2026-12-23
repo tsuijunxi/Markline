@@ -157,6 +157,11 @@ std::string StreamRenderSession::content() const {
     return content_;
 }
 
+size_t StreamRenderSession::contentSize() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return content_.size();
+}
+
 bool StreamRenderSession::closed() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return closed_;

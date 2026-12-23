@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+#
+#  benchmark_textkit.py
+#  Markline
+#
+#  Created by tsuijunxi on 12/08/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
+#
+
 """Compare Markline, UITextView (TextKit2), and YYTextView on a booted simulator.
 
 Example (build the Release demo first):

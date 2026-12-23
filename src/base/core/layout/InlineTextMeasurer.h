@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  InlineTextMeasurer.h
-//  Markline
-//
-
 #ifndef InlineTextMeasurer_h
 #define InlineTextMeasurer_h
 

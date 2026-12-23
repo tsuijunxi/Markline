@@ -1,3 +1,11 @@
+#
+#  Markline.podspec
+#  Markline
+#
+#  Created by tsuijunxi on 09/27/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
+#
+
 manifest = lambda do |name|
   File.readlines(File.join(__dir__, "config", name)).map(&:strip).reject(&:empty?)
 end

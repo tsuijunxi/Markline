@@ -93,7 +93,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     }
     prepared.presentation.sourceEnd = content.size();
     if (!session.latestRequest(revision).finalUpdate()) {
-        prepared.presentation = StreamPresentation::analyze(content, prepared.parsedDocument.root);
+        prepared.presentation = StreamPresentation::analyze(content, prepared.parsedDocument.root, builder_->parserExtensions().allowedCustomHtmlTags);
         if (prepared.presentation.pending()) {
             if (publishedDocument_ && publishedParserGeneration_ == builder_->parserGeneration() && publishedResourceGeneration_ == ResourceSizeRegistry::shared().generation() && builder_->canReusePresentation(*publishedDocument_) && runtime_->fontGenerationIsCurrent()) {
                 prepared.document = publishedDocument_->withPendingSource(content, prepared.presentation.sourceEnd);

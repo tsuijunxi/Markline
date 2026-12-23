@@ -1,3 +1,11 @@
+//
+//  stream_task_source_mapping_test.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 12/15/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "LiSyntaxNode.h"
 #include "MarkdownParser.h"
 #include "ParagraphLayoutRuntime.h"

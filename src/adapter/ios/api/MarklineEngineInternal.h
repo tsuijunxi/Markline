@@ -81,6 +81,10 @@ class ParagraphLayoutRuntime;
 
 @end
 
+@interface MarklineDocument (PlaybackScheduling)
+@property (nonatomic, assign) NSTimeInterval ml_streamBuildStartedAt;
+@end
+
 @interface MarklineEngine (Internal)
 
 + (MarklineParam *)snapshotParam:(MarklineParam *)param;

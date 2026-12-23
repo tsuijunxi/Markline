@@ -14,17 +14,24 @@ from this release. The HTML renderer and command-line tool are not bundled.
 `markline.patch` is the complete diff against the release's `src/md4c.c` and
 `src/md4c.h`, with paths relative to this directory. It preserves:
 
+- Registered business-block callbacks that preserve opaque body bytes, with
+  custom line markers reset before each line analysis.
 - Original-input ranges on link, image and inline-code callbacks. Link and image
   callback details use their distinct upstream layouts, including is_autolink.
 - Original input addresses for NUL replacement callbacks, without duplicating
   the NUL in the following text callback.
 - Matched `\(...\)` / `\[...\]` delimiters and closed display-math blocks.
-  Math bodies retain raw text and line endings. Unmatched delimiters fall back
+  Math parsing is opt-in through MarklineParam.enableMath. Math bodies retain
+  raw text and line endings. Unmatched delimiters fall back
   to normal Markdown; code/HTML and enclosing container boundaries are respected.
 
 Upstream 0.6.0 features such as footnotes, admonitions and highlight spans remain
 subject to Markline's extension registry and AST support. They are not enabled
 merely by upgrading the parser. Math rendering still uses Markline's text fallback.
+
+Strikethrough delimiter flanking is corrected for adjacent word/CJK text and
+inner whitespace; literal escapes, code spans and paragraph boundaries remain
+unchanged. Covered by `scripts/tests/md4c_strikethrough_test.c`.
 
 ## Pristine upstream file hashes (SHA-256)
 

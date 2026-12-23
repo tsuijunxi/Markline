@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+#
+#  generate_text_benchmark_fixtures.py
+#  Markline
+#
+#  Created by tsuijunxi on 12/09/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
+#
+
 """Extract distinct plain-prose inputs from the production Markdown corpus.
 
 This deliberately removes Markdown structure for text-engine comparisons.

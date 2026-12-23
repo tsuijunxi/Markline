@@ -1,0 +1,92 @@
+[
+  {
+    "family": "MarklineDemoBody",
+    "file": "MarklineDemoBody.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "monospace",
+    "file": "DroidSansMono.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoCJK",
+    "file": "MarklineDemoCJK.otf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoArabic",
+    "file": "MarklineDemoArabic.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoHebrew",
+    "file": "MarklineDemoHebrew.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoDevanagari",
+    "file": "MarklineDemoDevanagari.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoBengali",
+    "file": "MarklineDemoBengali.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoTamil",
+    "file": "MarklineDemoTamil.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoTelugu",
+    "file": "MarklineDemoTelugu.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoMalayalam",
+    "file": "MarklineDemoMalayalam.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoThai",
+    "file": "MarklineDemoThai.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoEmoji",
+    "file": "MarklineDemoEmoji.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoFlags",
+    "file": "MarklineDemoFlags.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoSymbols",
+    "file": "MarklineDemoSymbols.ttf",
+    "faceIndex": 0,
+    "style": 0
+  },
+  {
+    "family": "MarklineDemoSymbolsExtra",
+    "file": "MarklineDemoSymbolsExtra.ttf",
+    "faceIndex": 0,
+    "style": 0
+  }
+]

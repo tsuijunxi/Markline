@@ -26,11 +26,22 @@ StreamRenderRequest AndroidStreamRenderState::replace(const std::string& content
 StreamRenderRequest AndroidStreamRenderState::finish() { return session_.finish(); }
 
 StreamRenderResult AndroidStreamRenderState::render(uint64_t revision) {
+#if defined(DEBUG) && DEBUG
+    lastProfileReady_ = false;
+#endif
     const StreamRenderRequest request = session_.latestRequest(revision);
     if (!request.valid()) return StreamRenderResult(StreamRenderStatus::Stale, revision, false, {});
     StreamPreparedDocument prepared;
+#if defined(DEBUG) && DEBUG
+    diagnostics::StreamWorkMetrics work;
+    diagnostics::StreamWorkCapture capture(&work);
+    lastSampleWork_ = {};
+#endif
     StreamRenderResult result = session_.render(request, [this, &prepared](const std::string& content, uint64_t currentRevision) {
         if (!buildContext_) return std::shared_ptr<RenderDocument>();
+#if defined(DEBUG) && DEBUG
+        ++lastSampleWork_.buildCount;
+#endif
         prepared = buildContext_->prepare(content, currentRevision, session_);
         return prepared.document;
     });
@@ -38,7 +49,14 @@ StreamRenderResult AndroidStreamRenderState::render(uint64_t revision) {
         buildContext_->commit(prepared);
         session_.recordBuildDuration(result.revision(), prepared.profile.totalNanoseconds);
     }
-    if (prepared.document) {
+    bool hasWork = prepared.document != nullptr;
+#if defined(DEBUG) && DEBUG
+    hasWork = hasWork || lastSampleWork_.buildCount != 0;
+    lastSampleWork_.stages = work;
+    lastSampleWork_.publishedCount = result.published() ? 1 : 0;
+    lastSampleWork_.buildNanoseconds = prepared.profile.totalNanoseconds;
+#endif
+    if (hasWork) {
         lastProfile_ = prepared.profile;
         lastProfileRevision_ = revision;
         lastProfileReady_ = true;
@@ -51,6 +69,12 @@ bool AndroidStreamRenderState::profile(uint64_t revision, StreamBuildProfile& pr
     profile = lastProfile_;
     return true;
 }
+
+#if defined(DEBUG) && DEBUG
+const AndroidStreamSampleWork* AndroidStreamRenderState::sampleWork(uint64_t revision) const {
+    return lastProfileReady_ && lastProfileRevision_ == revision ? &lastSampleWork_ : nullptr;
+}
+#endif
 
 void AndroidStreamRenderState::cancel() { session_.cancel(); }
 uint64_t AndroidStreamRenderState::revision() const { return session_.revision(); }

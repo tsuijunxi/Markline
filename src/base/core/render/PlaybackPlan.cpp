@@ -203,7 +203,9 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
 #if MARKLINE_STREAM_PROFILING_ENABLED
             const diagnostics::StreamWorkScope graphemeWork(diagnostics::StreamWorkStage::PlaybackGraphemes);
 #endif
-            if (!band.blockContainerId.empty()) joinGraphemes(band.unitIndices, textUnits);
+            // Fallback font runs can split a prose grapheme too. Preserve the
+            // structural scope while sharing/reusing completed row data.
+            joinGraphemes(band.unitIndices, textUnits);
         }
 #if MARKLINE_STREAM_PROFILING_ENABLED
         const diagnostics::StreamWorkScope emitWork(diagnostics::StreamWorkStage::PlaybackEmit);

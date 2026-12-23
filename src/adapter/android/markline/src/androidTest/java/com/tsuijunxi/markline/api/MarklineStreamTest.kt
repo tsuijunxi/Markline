@@ -497,7 +497,8 @@ class MarklineStreamTest {
     @Test fun bufferedSchedulingKeepsAllInputAndFinishesWithoutDemand() {
         MarklineEngine.init(InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application)
         val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
-        val stream = MarklineStream(param, true, MarklineStreamSchedulingPolicy.PLAYBACK_BUFFERED)
+        val stream = MarklineStream(param)
+        assertEquals(MarklineStreamSchedulingPolicy.PLAYBACK_BUFFERED, stream.schedulingPolicy)
         val first = CountDownLatch(1)
         val callbacks = CountDownLatch(21)
         val failures = java.util.Collections.synchronizedList(mutableListOf<Throwable>())

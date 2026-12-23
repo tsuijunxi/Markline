@@ -6,6 +6,30 @@ All notable Markline changes are documented here.
 
 ### Changed
 
+- Streams now default to PlaybackBuffered scheduling on iOS and Android. Paced
+  samples connect playback demand so buffered input can coalesce while content
+  is still revealing. First content, replacement and finish bypass demand;
+  consumers without feedback continue building normally. Adaptive remains an
+  explicit option.
+
+- Streaming defers unfinished reference-definition lines until newline or finish,
+  preventing earlier reference images from loading a partial destination URL.
+
+- Formula delimiters are now opt-in through `MarklineParam.enableMath` on both
+  platforms. Default parsing preserves Markdown punctuation escapes; parameter
+  copies and streaming sessions retain the explicit choice. Formula layout
+  remains text fallback.
+- Corrected strikethrough flanking next to Latin/CJK words and inner whitespace,
+  with explicit escape, code and paragraph-boundary regressions.
+
+- Android CI now runs Debug/Release unit tests, validates diagnostic isolation
+  in packaged AARs/APKs, and includes sample QA chat playback, 20-document
+  WebView comparison and two-round streaming regressions.
+  Build and instrumentation scripts retain local logs and test reports on failure.
+- Paced code/table playback advances by text cluster and skips horizontally
+  invisible text without spending reveal time. Documentation now reflects this
+  behavior instead of the former row-based playback.
+
 - Android now recommends `MarklineEngine.init(application)` for complete setup and
   `MarklineView.adoptDocument(document)` to transfer a newly built document to its
   view. Accepted documents close on replacement/release; rejected documents remain
@@ -31,8 +55,10 @@ All notable Markline changes are documented here.
 
 - Streaming paragraphs and reference labels now display their current parse;
   late definitions update earlier links without holding all following content.
-  Incomplete inline destinations (including HTML image tags) and atomic code/table
-  rows retain display boundaries. Multiline inline HTML callbacks are assembled
+  Incomplete inline destinations (including HTML image tags), trailing reference
+  definitions and incomplete table rows retain display boundaries. Code bodies
+  can publish a growing tail line while possible fence markers wait.
+  Multiline inline HTML callbacks are assembled
   before parsing attributes, preserving image sources and original source ranges.
 - The iOS QA chat sample now uses progressive playback, sizes rows to revealed
   height, follows the bottom smoothly, and waits for playback before the next turn.

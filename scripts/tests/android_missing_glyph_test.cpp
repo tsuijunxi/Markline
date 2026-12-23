@@ -1,3 +1,11 @@
+//
+//  android_missing_glyph_test.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 11/12/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "AndroidFontRunProvider.h"
 #include "AndroidParagraphTextRuntimeAdapter.h"
 #include "AndroidTypefaceBlobBridge.h"

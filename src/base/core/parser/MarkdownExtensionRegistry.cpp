@@ -83,7 +83,6 @@ MarkdownExtensionRegistry MarkdownExtensionCatalog::registryForPreset(MarkdownEx
             registry.setEnabled(MarkdownExtensionId::Table, true);
             registry.setEnabled(MarkdownExtensionId::Strikethrough, true);
             registry.setEnabled(MarkdownExtensionId::TaskList, true);
-            registry.setEnabled(MarkdownExtensionId::LatexMathSpans, true);
             registry.setEnabled(MarkdownExtensionId::PermissiveUrlAutolink, true);
             registry.setEnabled(MarkdownExtensionId::PermissiveEmailAutolink, true);
             registry.setEnabled(MarkdownExtensionId::PermissiveWwwAutolink, true);

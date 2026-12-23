@@ -216,6 +216,8 @@
     self.marklineView = [[MarklinePlaybackView alloc] initWithFrame:CGRectZero];
     [self.marklineView bindDocument:document];
     self.marklineView.playbackEnabled = self.playbackSwitch.isOn;
+    __weak MarklineStream *sourceStream = self.stream;
+    self.marklineView.buildDemandHandler = ^(BOOL needed) { [sourceStream setBuildDemand:needed]; };
     [self.marklineView showAll];
     [self playbackSpeedChanged];
     __weak typeof(self) weakSelf = self;
@@ -238,6 +240,8 @@
 
 - (void)playbackModeChanged {
     self.marklineView.playbackEnabled = self.playbackSwitch.isOn;
+    __weak MarklineStream *sourceStream = self.stream;
+    self.marklineView.buildDemandHandler = ^(BOOL needed) { [sourceStream setBuildDemand:needed]; };
     [self updatePlaybackStatus];
 }
 

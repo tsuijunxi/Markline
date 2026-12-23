@@ -1,5 +1,12 @@
 # frozen_string_literal: true
 # encoding: UTF-8
+#
+#  generate_render_corpus.rb
+#  Markline
+#
+#  Created by tsuijunxi on 11/12/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
+#
 
 require 'digest'
 require 'json'

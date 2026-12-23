@@ -1,3 +1,11 @@
+//
+//  CodeSyntaxColors.h
+//  Markline
+//
+//  Created by tsuijunxi on 12/12/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #pragma once
 
 // In CodeTokenKind order. One field list for native defaults and iOS/JNI bindings.

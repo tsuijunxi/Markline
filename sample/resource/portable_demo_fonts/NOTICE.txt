@@ -1,0 +1,79 @@
+Sample fonts only; not part of the Markline SDK.
+Derived from Android Open Source Project font assets. Subset and renamed with fonttools 4.61.1, except unmodified DroidSansMono.ttf.
+
+MarklineDemoBody.ttf
+Original: Roboto-Regular.ttf, face 0
+Copyright 2011 Google Inc. All Rights Reserved.
+Licensed under the Apache License, Version 2.0
+
+MarklineDemoCJK.otf
+Original: NotoSansCJK-Regular.ttc, face 2
+© 2014-2021 Adobe (http://www.adobe.com/).
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoArabic.ttf
+Original: NotoNaskhArabic-Regular.ttf, face 0
+Copyright 2014 Google Inc. All Rights Reserved.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoHebrew.ttf
+Original: NotoSansHebrew-Regular.ttf, face 0
+Copyright 2012 Google Inc. All Rights Reserved.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoDevanagari.ttf
+Original: NotoSansDevanagari-VF.ttf, face 0
+Copyright 2015 Google Inc. All Rights Reserved.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoBengali.ttf
+Original: NotoSansBengali-VF.ttf, face 0
+Copyright 2017 Google Inc. All Rights Reserved.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoTamil.ttf
+Original: NotoSansTamil-VF.ttf, face 0
+Copyright 2017 Google Inc. All Rights Reserved.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoTelugu.ttf
+Original: NotoSansTelugu-VF.ttf, face 0
+Copyright 2019 Google LLC. All Rights Reserved.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoMalayalam.ttf
+Original: NotoSansMalayalam-VF.ttf, face 0
+Copyright 2018 Google Inc. All Rights Reserved.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoThai.ttf
+Original: NotoSansThai-Regular.ttf, face 0
+Copyright 2011 Google Inc. All Rights Reserved.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoSymbols.ttf
+Original: NotoSansSymbols-Regular-Subsetted.ttf, face 0
+Copyright 2013 Google Inc. All Rights Reserved.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoSymbolsExtra.ttf
+Original: NotoSansSymbols-Regular-Subsetted2.ttf, face 0
+Copyright 2013 Google Inc. All Rights Reserved.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+MarklineDemoEmoji.ttf
+Regional-indicator placeholder mappings removed; flags use the dedicated face.
+Original: NotoColorEmojiLegacy.ttf, face 0
+Copyright 2013 Google Inc.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+DroidSansMono.ttf
+Original: Droid Sans Mono from the Android Open Source Project system font set.
+Digitized data copyright © 2007, Google Corporation.
+Licensed under the Apache License, Version 2.0 (APACHE-2.0.txt).
+Unmodified font bytes; registered as the logical monospace family for code.
+
+MarklineDemoFlags.ttf
+Original: NotoColorEmojiFlags.ttf, face 0; subset and renamed.
+Copyright 2013 Google Inc.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.

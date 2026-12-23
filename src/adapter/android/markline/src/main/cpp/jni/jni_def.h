@@ -108,6 +108,7 @@ struct JNIParamBindings final {
     jmethodID getAlignment = nullptr;
     jmethodID getFontName = nullptr;
     jmethodID getEnableRTL = nullptr;
+    jmethodID getEnableMath = nullptr;
     jmethodID getContent = nullptr;
     jmethodID getLayoutStyle = nullptr;
 };
