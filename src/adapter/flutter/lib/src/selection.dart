@@ -2,12 +2,83 @@
 //  selection.dart
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 part of '../markline.dart';
 
 enum MarklineSelectionMode { grapheme, word, all }
+
+/// Programmatic selection for one mounted MarklineView. It owns no document.
+/// Keep it for the view's lifetime; dispose it when the host is finished.
+final class MarklineSelectionController {
+  _ViewSelection? _owner;
+  bool _disposed = false;
+
+  /// Attached does not imply that document preparation has finished.
+  bool get isAttached => !_disposed && _owner != null;
+
+  /// Current native selected text, or empty when unbound/cleared.
+  String get selectedText {
+    _checkOpen();
+    return _owner?.value?.text ?? '';
+  }
+
+  /// Returns false when unbound, unprepared, disabled, revealing, superseded or
+  /// cancelled. Completion means the native result was applied to this view.
+  Future<bool> selectAllText() {
+    _checkOpen();
+    return _owner?.selectAllText() ?? Future<bool>.value(false);
+  }
+
+  /// Clears highlights, handles, menu and pending programmatic commands.
+  void clearSelection() {
+    _checkOpen();
+    _owner?.clear();
+  }
+
+  void _checkOpen() {
+    if (_disposed) throw StateError('MarklineSelectionController is disposed');
+  }
+
+  void _attach(_ViewSelection owner) {
+    _checkOpen();
+    if (_owner != null && !identical(_owner, owner))
+      throw StateError('A selection controller can attach to only one view');
+    _owner = owner;
+  }
+
+  void _detach(_ViewSelection owner) {
+    if (identical(_owner, owner)) _owner = null;
+  }
+
+  /// Detaches selection only; the view and its document remain owned by the host.
+  void dispose() {
+    if (_disposed) return;
+    final owner = _owner;
+    _owner = null;
+    try {
+      owner?.clear();
+    } finally {
+      _disposed = true;
+    }
+  }
+}
+
+/// A host action appended to the selection menu. The markline. prefix is reserved.
+final class MarklineSelectionAction {
+  MarklineSelectionAction({required this.identifier, required this.title}) {
+    if (identifier.isEmpty ||
+        title.isEmpty ||
+        identifier.startsWith('markline.')) {
+      throw ArgumentError(
+        'Selection actions need a title and a nonreserved identifier',
+      );
+    }
+  }
+  final String identifier, title;
+}
 
 /// A caret in published content coordinates. UTF-8 region offsets disambiguate
 /// Markdown slots owned by custom containers; they are not Dart string indices.

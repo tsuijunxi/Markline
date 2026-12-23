@@ -2,7 +2,8 @@
 //  paint_snapshot.dart
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 part of '../markline.dart';
@@ -111,8 +112,17 @@ List<_ReadingNode> _copyReadingNodes(
 }
 
 final class _DocumentPaintData {
-  _DocumentPaintData(this.main, this.blocks, this.readingNodes, this.images);
+  _DocumentPaintData(
+    this.main,
+    this.blocks,
+    this.readingNodes,
+    this.images,
+    this.containers,
+    this.customViews,
+  );
   final List<MarklineImage> images;
+  final List<MarklineContainer> containers;
+  final List<MarklineCustomView> customViews;
   final List<_ReadingNode> readingNodes;
   final _PaintData main;
   final List<_BlockData> blocks;
@@ -266,6 +276,8 @@ _DocumentPaintData _copyDocumentPaint(
       blocks,
       _copyReadingNodes(api, document),
       _copyImages(api, document),
+      _copyContainers(api, document),
+      _copyCustomViews(api, document),
     );
   } finally {
     calloc.free(block);

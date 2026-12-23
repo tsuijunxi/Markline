@@ -2,7 +2,8 @@
 //  document_query.dart
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 part of '../markline.dart';
@@ -197,3 +198,53 @@ Future<List<MarklineSearchMatch>> _searchWorker(
     calloc.free(fragment);
   }
 });
+
+/// Native summary text and clipping height; lineCount is the full visual count.
+final class MarklineSummary {
+  const MarklineSummary(
+    this.text,
+    this.contentHeight,
+    this.lineCount,
+    this.truncated,
+  );
+  final String text;
+  final double contentHeight;
+  final int lineCount;
+  final bool truncated;
+}
+
+final class _NativeSummary extends Struct {
+  @Double()
+  external double contentHeight;
+  @UintPtr()
+  external int lineCount;
+  @Int32()
+  external int truncated;
+}
+
+Future<MarklineSummary> _summaryWorker(String path, int address, int limit) =>
+    Isolate.run(() {
+      final api = _Bindings.open(path);
+      final doc = Pointer<_NativeDocument>.fromAddress(address);
+      final info = calloc<_NativeSummary>();
+      final required = calloc<UintPtr>();
+      Pointer<Uint8> text = nullptr;
+      try {
+        _check(api.summary(doc, limit, info, nullptr, 0, required), 'summary');
+        text = calloc<Uint8>(required.value);
+        _check(
+          api.summary(doc, limit, info, text, required.value, required),
+          'summary',
+        );
+        return MarklineSummary(
+          _readSpan(text, required.value - 1),
+          info.ref.contentHeight,
+          info.ref.lineCount,
+          info.ref.truncated != 0,
+        );
+      } finally {
+        calloc.free(text);
+        calloc.free(info);
+        calloc.free(required);
+      }
+    });

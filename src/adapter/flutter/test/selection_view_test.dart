@@ -2,7 +2,8 @@
 //  selection_view_test.dart
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 import 'dart:io';
@@ -118,6 +119,86 @@ void main() {
       }
     },
   );
+  testWidgets('keyboard select-all, copy and escape use native selection', (
+    tester,
+  ) async {
+    final engine = (await tester.runAsync(selectionEngine))!;
+    final document = (await tester.runAsync(
+      () => engine.build(
+        'Alpha **bold** and last.',
+        config: const MarklineConfig(width: 240),
+      ),
+    ))!;
+    final matches = (await tester.runAsync(() => document.findText('Alpha')))!;
+    MarklineSelection? selected;
+    String? copied;
+    var ready = false;
+    final errors = <Object>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData')
+          copied = (call.arguments as Map)['text'] as String;
+        return null;
+      },
+    );
+    try {
+      await tester.pumpWidget(
+        selectionHost(
+          MarklineView(
+            document: document,
+            onSearchResults: (_) => ready = true,
+            onSelectionChanged: (s) => selected = s,
+            onError: (e, _) => errors.add(e),
+          ),
+        ),
+      );
+      await waitSelection(tester, () => ready);
+      final origin = tester.getTopLeft(find.byType(MarklineView));
+      await tester.longPressAt(
+        origin + matches.single.fragments.first.rect.center,
+      );
+      await waitSelection(tester, () => selected != null);
+      expect(selected!.text, 'Alpha');
+      await tester.pumpAndSettle();
+      expect(find.text('Select all'), findsOneWidget);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await waitSelection(
+        tester,
+        () => selected?.text == 'Alpha bold and last.',
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(selected, isNull);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await waitSelection(
+        tester,
+        () => selected?.text == 'Alpha bold and last.',
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(copied, 'Alpha bold and last.');
+      expect(selected, isNull);
+      expect(find.text('Select all'), findsNothing);
+      expect(errors, isEmpty);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      );
+      document.dispose();
+      engine.dispose();
+    }
+  });
   testWidgets(
     'hosted selection uses horizontal content offset and tracks its handles',
     (tester) async {

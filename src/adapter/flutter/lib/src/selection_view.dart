@@ -2,7 +2,8 @@
 //  selection_view.dart
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 part of '../markline.dart';
@@ -27,7 +28,37 @@ final class _ViewSelection {
   bool _dragging = false, _toolbarWanted = false, _overlayPending = false;
   bool _busy = false;
   int _generation = 0;
-  (ui.Offset, ui.Offset, MarklineSelectionMode, bool)? _pending;
+  (ui.Offset, ui.Offset, MarklineSelectionMode, bool, Completer<bool>?)?
+  _pending;
+  Completer<bool>? _activeCompletion;
+  void _complete(Completer<bool>? completion, bool accepted) {
+    if (completion != null && !completion.isCompleted)
+      completion.complete(accepted);
+  }
+
+  Future<bool> selectAllText() {
+    final drawing = state._drawing;
+    if (!state.mounted ||
+        !state.widget.selectionEnabled ||
+        drawing == null ||
+        state._preparing != 0 ||
+        !identical(drawing.input, state.widget.document) ||
+        (state.widget.playbackEnabled &&
+            state._playback.frame?.complete != true))
+      return Future<bool>.value(false);
+    clear();
+    focusNode.requestFocus();
+    _toolbarWanted = true;
+    final completion = Completer<bool>();
+    _request(
+      ui.Offset.zero,
+      ui.Offset.zero,
+      MarklineSelectionMode.all,
+      false,
+      completion: completion,
+    );
+    return completion.future;
+  }
 
   rendering.RenderBox? get _box {
     final box = state.context.findRenderObject();
@@ -150,7 +181,10 @@ final class _ViewSelection {
   void move(ui.Offset global) {
     if (!_dragging || _anchor == null) return;
     _pointer = global;
-    final point = _contentPoint(global + _pointerAdjustment, clampHostedBody: true);
+    final point = _contentPoint(
+      global + _pointerAdjustment,
+      clampHostedBody: true,
+    );
     if (point != null)
       _request(
         _anchor!,
@@ -204,6 +238,11 @@ final class _ViewSelection {
     _queueOverlay();
   }
 
+  void refreshMenu() {
+    _overlay?.hideToolbar();
+    _queueOverlay();
+  }
+
   void scrolled() {
     if (!state.mounted || value == null) return;
     _overlay?.hideToolbar();
@@ -215,9 +254,12 @@ final class _ViewSelection {
     ui.Offset anchor,
     ui.Offset focus,
     MarklineSelectionMode mode,
-    bool clamp,
-  ) {
-    _pending = (anchor, focus, mode, clamp);
+    bool clamp, {
+    Completer<bool>? completion,
+  }) {
+    _complete(_pending?.$5, false);
+    _complete(_activeCompletion, false);
+    _pending = (anchor, focus, mode, clamp, completion);
     if (!_busy) _drain();
   }
 
@@ -229,7 +271,11 @@ final class _ViewSelection {
         final request = _pending!;
         _pending = null;
         final drawing = state._drawing;
-        if (drawing == null) break;
+        if (drawing == null) {
+          _complete(request.$5, false);
+          break;
+        }
+        _activeCompletion = request.$5;
         final generation = _generation;
         try {
           final result = await drawing.source.resolveSelection(
@@ -241,14 +287,21 @@ final class _ViewSelection {
           if (!state.mounted ||
               generation != _generation ||
               !identical(drawing, state._drawing) ||
-              _pending != null)
+              _pending != null) {
+            _complete(request.$5, false);
             continue;
+          }
           value = result.valid ? result : null;
           state._selectionChanged();
           _queueOverlay();
+          _complete(request.$5, value != null && value!.text.isNotEmpty);
         } catch (error, stack) {
+          _complete(request.$5, false);
           if (state.mounted && generation == _generation)
             state._reportError(error, stack);
+        } finally {
+          if (identical(_activeCompletion, request.$5))
+            _activeCompletion = null;
         }
       }
     } finally {
@@ -332,6 +385,11 @@ final class _ViewSelection {
     final s = value;
     final box = _box;
     if (s == null || box == null) return const widgets.SizedBox.shrink();
+    final generation = _generation;
+    final identifiers = <String>{};
+    final actions = state._selectionActions
+        .where((action) => identifiers.add(action.identifier))
+        .toList();
     final first = _caretBounds(s.start), last = _caretBounds(s.end);
     final bounds = first == null
         ? last
@@ -351,11 +409,13 @@ final class _ViewSelection {
             color: const ui.Color(0xff202124),
             borderRadius: widgets.BorderRadius.circular(8),
           ),
-          child: widgets.Row(
-            mainAxisSize: widgets.MainAxisSize.min,
+          child: widgets.Wrap(
             children: [
-              _menuButton('Copy', 'markline-selection-copy', _copy),
+              _menuButton('Copy', 'markline-selection-copy', () {
+                if (_menuCurrent(s, generation)) _copy();
+              }),
               _menuButton('Select all', 'markline-selection-all', () {
+                if (!_menuCurrent(s, generation)) return;
                 _overlay?.hideToolbar();
                 _toolbarWanted = true;
                 _request(
@@ -365,12 +425,44 @@ final class _ViewSelection {
                   false,
                 );
               }),
+              _menuButton('Cancel', 'markline-selection-cancel', () {
+                if (_menuCurrent(s, generation)) clear();
+              }),
+              for (final action in actions)
+                _menuButton(
+                  action.title,
+                  'markline-selection-action-${action.identifier}',
+                  () {
+                    if (!_menuCurrent(s, generation) ||
+                        !state._selectionActions.any(
+                          (current) => current.identifier == action.identifier,
+                        ))
+                      return;
+                    final callback = state.widget.onSelectionAction;
+                    final text = s.text;
+                    clear();
+                    try {
+                      callback?.call(action.identifier, text);
+                    } catch (error, stack) {
+                      state._reportError(error, stack);
+                    }
+                  },
+                ),
             ],
           ),
         ),
       ),
     );
   }
+
+  bool _menuCurrent(MarklineSelection expected, int generation) =>
+      state.mounted &&
+      state.widget.selectionEnabled &&
+      !_dragging &&
+      !_busy &&
+      _pending == null &&
+      generation == _generation &&
+      identical(value, expected);
 
   widgets.Widget _menuButton(
     String label,
@@ -402,6 +494,34 @@ final class _ViewSelection {
     ),
   );
 
+  widgets.KeyEventResult keyEvent(widgets.FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return widgets.KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    final command = keyboard.isControlPressed || keyboard.isMetaPressed;
+    if (event.logicalKey == LogicalKeyboardKey.escape && value != null) {
+      clear();
+      return widgets.KeyEventResult.handled;
+    }
+    if (!command || keyboard.isAltPressed || keyboard.isShiftPressed)
+      return widgets.KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.keyA) {
+      _overlay?.hideToolbar();
+      _toolbarWanted = false;
+      _request(
+        ui.Offset.zero,
+        ui.Offset.zero,
+        MarklineSelectionMode.all,
+        false,
+      );
+      return widgets.KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyC && value != null) {
+      _copy();
+      return widgets.KeyEventResult.handled;
+    }
+    return widgets.KeyEventResult.ignored;
+  }
+
   Future<void> _copy() async {
     final text = value?.text;
     if (text == null) return;
@@ -415,6 +535,9 @@ final class _ViewSelection {
 
   void clear({bool notify = true}) {
     _generation++;
+    _complete(_pending?.$5, false);
+    _complete(_activeCompletion, false);
+    _activeCompletion = null;
     _pending = null;
     _anchor = null;
     _pointer = null;

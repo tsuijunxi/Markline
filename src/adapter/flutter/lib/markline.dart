@@ -2,7 +2,8 @@
 //  markline.dart
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 /// Direct Dart FFI access to Markline's shared C++ engine.
@@ -11,6 +12,7 @@
 /// ownership: dispose each returned document, engine and stream when no longer used.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -28,10 +30,17 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 part 'src/native_bindings.dart';
+part 'src/stream.dart';
 part 'src/paint_snapshot.dart';
 part 'src/markline_view.dart';
 part 'src/image.dart';
 part 'src/document_query.dart';
+part 'src/layout_style.dart';
+part 'src/custom_container.dart';
+part 'src/custom_view.dart';
+part 'src/custom_view_measure.dart';
+part 'src/activation.dart';
+part 'src/summary_view.dart';
 part 'src/search_highlight.dart';
 part 'src/playback.dart';
 part 'src/playback_view.dart';
@@ -53,6 +62,10 @@ final class MarklineFontAsset {
   final int style;
 }
 
+/// Natural follows the paragraph base direction. Justified expansion retains
+/// the shared core's existing limitations.
+enum MarklineAlignment { natural, left, right, center, justified }
+
 /// Sizes and coordinates use logical units, independent of physical pixel density.
 final class MarklineConfig {
   const MarklineConfig({
@@ -63,6 +76,10 @@ final class MarklineConfig {
     this.fontStyle = 0,
     this.rightToLeft = false,
     this.enableMath = false,
+    this.alignment = MarklineAlignment.natural,
+    this.layoutStyle,
+    this.customContainers = const [],
+    this.customViews = const [],
   });
   final double width;
   final double fontSize;
@@ -71,6 +88,10 @@ final class MarklineConfig {
   final int fontStyle;
   final bool rightToLeft;
   final bool enableMath;
+  final MarklineAlignment alignment;
+  final MarklineLayoutStyle? layoutStyle;
+  final List<MarklineContainerDefinition> customContainers;
+  final List<MarklineCustomViewDefinition> customViews;
 }
 
 final class MarklineSize {
@@ -111,6 +132,15 @@ final class MarklineEngine implements Finalizable {
     return MarklineEngine._(api, Pointer.fromAddress(address));
   }
 
+  /// Uses this device's system fonts and emoji on iOS/macOS/Android.
+  /// Custom font assets remain supported by [create].
+  static Future<MarklineEngine> createSystemFonts({String? libraryPath}) async {
+    final api = _Bindings.open(libraryPath);
+    final path = api.path;
+    final address = await Isolate.run(() => _createSystemNative(path));
+    return MarklineEngine._(api, Pointer.fromAddress(address));
+  }
+
   Future<MarklineDocument> build(
     String source, {
     required MarklineConfig config,
@@ -130,12 +160,35 @@ final class MarklineEngine implements Finalizable {
     }
   }
 
-  Future<MarklineStream> createStream({required MarklineConfig config}) async {
+  Future<MarklineStream> createStream({
+    required MarklineConfig config,
+    MarklineStreamSchedulingPolicy schedulingPolicy =
+        MarklineStreamSchedulingPolicy.playbackBuffered,
+    Duration coalescingInterval = const Duration(milliseconds: 80),
+  }) async {
+    if (coalescingInterval.isNegative ||
+        coalescingInterval.inMilliseconds > 1000) {
+      throw ArgumentError.value(coalescingInterval, 'coalescingInterval');
+    }
     _checkOpen();
     _pending++;
     try {
       final address = await _streamWorker(_api.path, _pointer.address, config);
-      return MarklineStream._(_api, Pointer.fromAddress(address));
+      final stream = Pointer<_NativeStream>.fromAddress(address);
+      try {
+        _check(
+          _api.streamConfigureScheduling(
+            stream,
+            schedulingPolicy.index,
+            coalescingInterval.inMilliseconds,
+          ),
+          'streamConfigureScheduling',
+        );
+        return MarklineStream._(_api, stream, schedulingPolicy);
+      } catch (_) {
+        _api.streamRelease(stream);
+        rethrow;
+      }
     } finally {
       _finishOperation();
     }
@@ -175,7 +228,14 @@ final class MarklineDocument implements Finalizable {
     _api.documentFinalizer.attach(this, _pointer.cast(), detach: this);
   }
   final _Bindings _api;
+  Stopwatch? _streamPreparation;
   Pointer<_NativeDocument> _pointer;
+
+  /// Detached mounting geometry. A MarklineView needs customViewBuilder when nonempty.
+  List<MarklineCustomView> get customViews {
+    _checkOpen();
+    return _copyCustomViews(_api, _pointer);
+  }
 
   void _checkOpen() {
     if (_pointer == nullptr) throw StateError('MarklineDocument is disposed');
@@ -245,6 +305,21 @@ final class MarklineDocument implements Finalizable {
     }
   }
 
+  /// Summarizes visual lines off the UI isolate. Zero means no line limit.
+  Future<MarklineSummary> summarize({int lineLimit = 0}) async {
+    if (lineLimit < 0) throw ArgumentError.value(lineLimit, 'lineLimit');
+    final retained = retain();
+    try {
+      return await _summaryWorker(
+        _api.path,
+        retained._pointer.address,
+        lineLimit,
+      );
+    } finally {
+      retained.dispose();
+    }
+  }
+
   /// Published headings and native anchors, prepared off the UI isolate.
   Future<List<MarklineHeading>> headings() async {
     final retained = retain();
@@ -310,6 +385,13 @@ final class MarklineDocument implements Finalizable {
     mode: MarklineSelectionMode.all,
   );
 
+  /// Container geometry captured by this publication. It stays unchanged when
+  /// later stream updates reuse the underlying syntax nodes.
+  List<MarklineContainer> get containers {
+    _checkOpen();
+    return _copyContainers(_api, _pointer);
+  }
+
   /// Published image rectangles; source offsets use UTF-8 bytes. A first query
   /// prepares native reading metadata; views perform that work on their worker.
   List<MarklineImage> get images {
@@ -344,9 +426,33 @@ final class MarklineDocument implements Finalizable {
   Future<MarklineDocument> rebuildResources() async {
     final retained = retain();
     try {
-      final address = await _rebuildResourcesWorker(
+      final address = await _rebuildDocumentWorker(
         _api.path,
         retained._pointer.address,
+      );
+      return MarklineDocument._(_api, Pointer.fromAddress(address));
+    } finally {
+      retained.dispose();
+    }
+  }
+
+  /// Rebuilds on a worker at [width] logical units (1..32768), preserving source,
+  /// captured style, fonts, container declarations and streaming visibility.
+  /// Own the returned document; this publication remains unchanged.
+  Future<MarklineDocument> relayoutToWidth(double width) async {
+    if (!width.isFinite || width < 1 || width > 32768) {
+      throw ArgumentError.value(
+        width,
+        'width',
+        'Expected a finite value in 1..32768',
+      );
+    }
+    final retained = retain();
+    try {
+      final address = await _rebuildDocumentWorker(
+        _api.path,
+        retained._pointer.address,
+        width,
       );
       return MarklineDocument._(_api, Pointer.fromAddress(address));
     } finally {
@@ -357,7 +463,8 @@ final class MarklineDocument implements Finalizable {
   /// Creates a separately owned reference, for example when sharing with a view.
   MarklineDocument retain() {
     _checkOpen();
-    return MarklineDocument._(_api, _api.documentRetain(_pointer));
+    return MarklineDocument._(_api, _api.documentRetain(_pointer))
+      .._streamPreparation = _streamPreparation;
   }
 
   void dispose() {
@@ -365,77 +472,5 @@ final class MarklineDocument implements Finalizable {
     _api.documentFinalizer.detach(this);
     _api.documentRelease(_pointer);
     _pointer = nullptr;
-  }
-}
-
-final class MarklineStreamUpdate {
-  const MarklineStreamUpdate(this.revision, this.finalUpdate, this.document);
-  final int revision;
-  final bool finalUpdate;
-
-  /// An owned result. Disposing the stream does not invalidate this document.
-  final MarklineDocument document;
-}
-
-/// A serialized native stream. Each operation builds off the UI isolate.
-/// The current implementation uses Isolate.run per update; sustained playback
-/// performance and a persistent worker are still pending target-runtime validation.
-final class MarklineStream implements Finalizable {
-  MarklineStream._(this._api, this._pointer) {
-    _api.streamFinalizer.attach(this, _pointer.cast(), detach: this);
-  }
-  final _Bindings _api;
-  Pointer<_NativeStream> _pointer;
-  Future<void> _tail = Future<void>.value();
-  int _pending = 0;
-  bool _disposed = false;
-  bool _finishing = false;
-
-  Future<MarklineStreamUpdate> append(String chunk) => _enqueue(0, chunk);
-  Future<MarklineStreamUpdate> replace(String source) => _enqueue(1, source);
-  Future<MarklineStreamUpdate> finish() => _enqueue(2, '');
-
-  Future<MarklineStreamUpdate> _enqueue(int kind, String source) {
-    if (_disposed || _finishing)
-      return Future.error(StateError('MarklineStream is closed'));
-    if (kind == 2) _finishing = true;
-    _pending++;
-    final operation = _tail.then((_) async {
-      if (_disposed) throw StateError('MarklineStream is disposed');
-      final result = await _updateWorker(
-        _api.path,
-        _pointer.address,
-        kind,
-        source,
-      );
-      final document = Pointer<_NativeDocument>.fromAddress(result.$3);
-      if (_disposed) {
-        _api.documentRelease(document);
-        throw StateError('MarklineStream is disposed');
-      }
-      return MarklineStreamUpdate(
-        result.$1,
-        result.$2,
-        MarklineDocument._(_api, document),
-      );
-    });
-    // A rejected update must not poison later queued operations or retain results.
-    _tail = operation.then<void>((_) {}, onError: (Object _, StackTrace __) {});
-    return operation.whenComplete(() {
-      _pending--;
-      if (_disposed && _pending == 0) _release();
-    });
-  }
-
-  void _release() {
-    _api.streamFinalizer.detach(this);
-    _api.streamRelease(_pointer);
-    _pointer = nullptr;
-  }
-
-  void dispose() {
-    if (_disposed) return;
-    _disposed = true;
-    if (_pending == 0) _release();
   }
 }

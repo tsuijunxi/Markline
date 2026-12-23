@@ -2,7 +2,8 @@
 //  document_query_test.dart
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 import 'dart:convert';
@@ -11,6 +12,47 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:markline/markline.dart';
 
 void main() {
+  test(
+    'native summaries use visual bands and survive document disposal',
+    () async {
+      final engine = await MarklineEngine.create(
+        libraryPath: Platform.environment['MARKLINE_TEST_LIBRARY']!,
+        fonts: [
+          MarklineFontAsset(
+            'Body',
+            await File(
+              '../../../sample/android/src/main/assets/fonts/Roboto-Regular.ttf',
+            ).readAsBytes(),
+          ),
+        ],
+      );
+      final document = await engine.build(
+        'First **bold**.\n\nSecond paragraph.\n\nLast paragraph.',
+        config: const MarklineConfig(width: 240),
+      );
+      try {
+        final short = await document.summarize(lineLimit: 1);
+        expect(short.text, 'First bold.');
+        expect(short.truncated, isTrue);
+        expect(short.lineCount, greaterThan(1));
+        expect(short.contentHeight, lessThan(document.size.height));
+        await expectLater(
+          document.summarize(lineLimit: -1),
+          throwsArgumentError,
+        );
+        final pending = document.summarize();
+        document.dispose();
+        final full = await pending;
+        expect(full.truncated, isFalse);
+        expect(full.lineCount, short.lineCount);
+        expect(full.text, contains('Last paragraph.'));
+      } finally {
+        document.dispose();
+        engine.dispose();
+      }
+    },
+  );
+
   test(
     'background queries preserve native Unicode ranges and survive disposal',
     () async {

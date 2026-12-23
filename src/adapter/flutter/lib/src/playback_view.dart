@@ -2,7 +2,8 @@
 //  playback_view.dart
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 part of '../markline.dart';
@@ -112,6 +113,22 @@ final class _ViewPlayback {
     clear();
     ticker.dispose();
   }
+}
+
+// Same decaying peak estimate as the native PlaybackBuildBudget. This is a
+// refill safety margin, not a performance report or a fixed per-frame budget.
+final class _PlaybackBuildBudget {
+  double _preparation = -1, _mount = -1;
+  double get leadSeconds => _preparation < 0
+      ? 0.5
+      : 0.05 + 1.5 * (_preparation + math.max(0, _mount));
+  double _observe(double peak, double seconds) =>
+      seconds.isFinite && seconds >= 0
+      ? math.max(seconds, math.max(0, peak) * 0.9)
+      : peak;
+  void observePreparation(double seconds) =>
+      _preparation = _observe(_preparation, seconds);
+  void observeMount(double seconds) => _mount = _observe(_mount, seconds);
 }
 
 widgets.Widget _revealMask(

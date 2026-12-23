@@ -2,7 +2,8 @@
 //  markline_view.dart
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 part of '../markline.dart';
@@ -11,18 +12,28 @@ part of '../markline.dart';
 /// Build with the available logical width; place this widget in the host's
 /// vertical scroll view. The widget retains its visible document and rebuilds
 /// resource geometry on a worker when decoded image dimensions become available.
-/// Link activations are delivered to the host; custom attachments are pending.
+/// Link activations are delivered to the host. Business chrome mounts around
+/// declared Markdown bodies in the same document.
 final class MarklineView extends widgets.StatefulWidget {
   const MarklineView({
     super.key,
     required this.document,
     this.foreground = const ui.Color(0xff1f2937),
     this.onError,
+    this.summaryLineLimit = 0,
+    this.onSummaryChanged,
     this.imageProvider,
+    this.containerBuilder,
+    this.customViewBuilder,
     this.onLink,
+    this.onActivate,
+    this.onDefaultAction,
     this.selectionEnabled = true,
+    this.selectionController,
     this.selectionColor = const ui.Color(0x663399ff),
     this.onSelectionChanged,
+    this.selectionActions = const [],
+    this.onSelectionAction,
     this.searchQuery = '',
     this.searchCaseSensitive = true,
     this.activeSearchMatch = -1,
@@ -36,15 +47,29 @@ final class MarklineView extends widgets.StatefulWidget {
     this.playbackFinal = true,
     this.onPlaybackChanged,
     this.onPlaybackComplete,
+    this.onBuildDemandChanged,
   });
   final MarklineDocument document;
+
+  /// Queries summary geometry after each published layout, including image
+  /// relayout. Does not clip this view; use MarklineSummaryView for preview UI.
+  final int summaryLineLimit;
+  final void Function(MarklineSummary)? onSummaryChanged;
 
   /// Long-press selection reuses native text/geometry. Requires an ancestor
   /// Overlay for selection handles/menu. Selection is cleared on publication
   /// replacement and disabled while glyph playback is incomplete.
   final bool selectionEnabled;
+  final MarklineSelectionController? selectionController;
   final ui.Color selectionColor;
   final void Function(MarklineSelection?)? onSelectionChanged;
+
+  /// Host actions follow copy/select-all/cancel. First occurrence of each ID wins.
+  /// The view captures the list on binding/update. Selection is cleared before
+  /// dispatch; callbacks from an obsolete menu cannot affect a newer selection.
+  final List<MarklineSelectionAction> selectionActions;
+  final void Function(String identifier, String selectedText)?
+  onSelectionAction;
 
   /// Reveal retained glyphs at weighted units per second using native geometry.
   /// Pause affects the reveal clock only. Set final=false while more source
@@ -54,6 +79,13 @@ final class MarklineView extends widgets.StatefulWidget {
   final void Function(MarklinePlaybackFrame, double displayHeight)?
   onPlaybackChanged;
   final void Function()? onPlaybackComplete;
+
+  /// Connect to stream.setBuildDemand for just-in-time buffered publications.
+  /// Changes are delivered after a frame, using visible playback and observed
+  /// preparation cost. Background blocking dispatches on the lifecycle event,
+  /// since a background app may receive no frames. Paused/hidden playback holds
+  /// ordinary appends.
+  final void Function(bool needed)? onBuildDemandChanged;
 
   /// Literal visible-text query. Highlight geometry is recomputed when the
   /// displayed publication changes, including decoded-image resource relayout.
@@ -67,8 +99,16 @@ final class MarklineView extends widgets.StatefulWidget {
   final ui.Color searchHighlight, activeSearchHighlight;
   final void Function(List<MarklineSearchMatch>)? onSearchResults;
   final void Function(MarklineLink)? onLink;
+
+  /// Called synchronously; the view releases the native event after dispatch.
+  /// Detached metadata stays readable. Return a disposition to intercept defaults.
+  final MarklineEventDisposition Function(MarklineActivation)? onActivate;
+  final void Function(MarklineActivation, MarklineActionDecision)?
+  onDefaultAction;
   final ui.Color foreground;
   final MarklineImageProvider? imageProvider;
+  final MarklineContainerBuilder? containerBuilder;
+  final MarklineCustomViewBuilder? customViewBuilder;
   final void Function(Object, StackTrace)? onError;
 
   @override
@@ -80,7 +120,11 @@ final class _MarklineViewState extends widgets.State<MarklineView>
         widgets.SingleTickerProviderStateMixin<MarklineView>,
         widgets.WidgetsBindingObserver {
   late final _ViewPlayback _playback;
+  _PlaybackBuildBudget _buildBudget = _PlaybackBuildBudget();
+  bool? _lastBuildDemand;
+  bool _demandCallbackPending = false;
   late final _ViewSelection _selection;
+  List<MarklineSelectionAction> _selectionActions = const [];
   _CanvasDocument? _pendingDrawing;
   widgets.ScrollPosition? _scrollPosition;
   final Map<String, double> _blockOffsets = {};
@@ -91,6 +135,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
   _CanvasDocument? _drawing;
   int _generation = 0;
   int _searchGeneration = 0;
+  int _summaryGeneration = 0;
   List<MarklineSearchMatch> _searchMatches = const [];
   int _preparing = 0;
   bool _resourceRebuilding = false, _resourceScheduled = false;
@@ -98,6 +143,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
   @override
   void initState() {
     super.initState();
+    _selectionActions = List.unmodifiable(widget.selectionActions);
     _selection = _ViewSelection(this);
     _playback = _ViewPlayback(this, _playbackChanged, () {
       final blocks = _drawing?.data.blocks ?? const <_BlockData>[];
@@ -111,6 +157,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
     semantics.SemanticsBinding.instance.addSemanticsEnabledListener(
       _semanticsChanged,
     );
+    widget.selectionController?._attach(_selection);
     _prepare();
   }
 
@@ -183,6 +230,53 @@ final class _MarklineViewState extends widgets.State<MarklineView>
       rate: widget.playbackRate,
       includeText: semantics.SemanticsBinding.instance.semanticsEnabled,
     );
+    _updateBuildDemand();
+  }
+
+  void _emitBuildDemand(bool needed) {
+    if (_lastBuildDemand == needed || widget.onBuildDemandChanged == null)
+      return;
+    _lastBuildDemand = needed;
+    try {
+      widget.onBuildDemandChanged!(needed);
+    } catch (error, stack) {
+      _reportError(error, stack);
+    }
+  }
+
+  void _updateBuildDemand() {
+    // A background app may receive no more frames. Block immediately on the
+    // lifecycle event instead of waiting for a post-frame notification.
+    if (mounted && widget.playbackEnabled && !_appActive) {
+      _emitBuildDemand(false);
+      return;
+    }
+    if (!mounted ||
+        widget.onBuildDemandChanged == null ||
+        _demandCallbackPending)
+      return;
+    _demandCallbackPending = true;
+    widgets.WidgetsBinding.instance.addPostFrameCallback((_) {
+      _demandCallbackPending = false;
+      if (!mounted || widget.onBuildDemandChanged == null) return;
+      final document = _playback.document;
+      final frame = _playback.frame;
+      final active = _playback.active && !_playback.paused;
+      final needed =
+          !widget.playbackEnabled ||
+          (active &&
+              _pendingDrawing == null &&
+              _preparing == 0 &&
+              (document == null ||
+                  frame == null ||
+                  document.advancePlayback(
+                        _playback.progress,
+                        _playback.rate * _buildBudget.leadSeconds,
+                        viewports: _playback.viewports(),
+                      ) >=
+                      frame.total));
+      _emitBuildDemand(needed);
+    });
   }
 
   void _semanticsChanged() {
@@ -196,7 +290,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
     if (_playback.frame?.complete == true && _pendingDrawing != null) {
       final next = _pendingDrawing!;
       _pendingDrawing = null;
-      _replaceDrawing(next);
+      _replaceDrawing(next, resumingPending: true);
     } else {
       setState(() {});
     }
@@ -233,7 +327,22 @@ final class _MarklineViewState extends widgets.State<MarklineView>
   @override
   void didUpdateWidget(MarklineView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.selectionController, widget.selectionController)) {
+      oldWidget.selectionController?._detach(_selection);
+      widget.selectionController?._attach(_selection);
+    }
+    if (oldWidget.onBuildDemandChanged != widget.onBuildDemandChanged)
+      _lastBuildDemand = null;
+    if (!foundation.listEquals(_selectionActions, widget.selectionActions) ||
+        oldWidget.onSelectionAction != widget.onSelectionAction) {
+      _selectionActions = List.unmodifiable(widget.selectionActions);
+      _selection.refreshMenu();
+    }
+    if (oldWidget.summaryLineLimit != widget.summaryLineLimit ||
+        (oldWidget.onSummaryChanged == null && widget.onSummaryChanged != null))
+      _updateSummary();
     if (!identical(oldWidget.document, widget.document) ||
+        !identical(oldWidget.selectionController, widget.selectionController) ||
         !widget.selectionEnabled ||
         (widget.playbackEnabled && !oldWidget.playbackEnabled)) {
       final hadSelection = _selection.value != null;
@@ -295,10 +404,41 @@ final class _MarklineViewState extends widgets.State<MarklineView>
     });
   }
 
-  void _replaceDrawing(_CanvasDocument next, {bool resourceRebuild = false}) {
+  Future<void> _updateSummary() async {
+    final generation = ++_summaryGeneration;
+    final drawing = _drawing;
+    if (drawing == null || widget.onSummaryChanged == null) return;
+    try {
+      final summary = await drawing.source.summarize(
+        lineLimit: widget.summaryLineLimit,
+      );
+      if (mounted &&
+          generation == _summaryGeneration &&
+          identical(drawing, _drawing) &&
+          identical(drawing.input, widget.document))
+        widget.onSummaryChanged?.call(summary);
+    } catch (error, stack) {
+      if (mounted && generation == _summaryGeneration)
+        _reportError(error, stack);
+    }
+  }
+
+  void _replaceDrawing(
+    _CanvasDocument next, {
+    bool resourceRebuild = false,
+    bool resumingPending = false,
+  }) {
     final previous = _drawing;
     final append =
         previous != null && next.source.sourceExtends(previous.source);
+    if (!append) _buildBudget = _PlaybackBuildBudget();
+    // A queued publication was already measured when prepared. Its time spent
+    // waiting for visible playback is not preparation latency.
+    final preparation = resumingPending ? null : next.input._streamPreparation;
+    if (preparation != null && !resourceRebuild)
+      _buildBudget.observePreparation(
+        preparation.elapsedMicroseconds / 1000000,
+      );
     if (widget.playbackEnabled &&
         append &&
         !resourceRebuild &&
@@ -321,6 +461,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
       _searchMatches = const [];
     });
     _search();
+    _updateSummary();
     _scheduleResources();
     _updatePlaybackClock();
     _queuePlaybackCallback();
@@ -350,6 +491,8 @@ final class _MarklineViewState extends widgets.State<MarklineView>
   Future<void> _prepare() async {
     final generation = ++_generation;
     _preparing++;
+    final mount = Stopwatch()..start();
+    _updateBuildDemand();
     try {
       final next = await _CanvasDocument.create(
         widget.document,
@@ -361,10 +504,12 @@ final class _MarklineViewState extends widgets.State<MarklineView>
         return;
       }
       _replaceDrawing(next);
+      _buildBudget.observeMount(mount.elapsedMicroseconds / 1000000);
     } catch (error, stack) {
       if (mounted && generation == _generation) _reportError(error, stack);
     } finally {
       _preparing--;
+      _updateBuildDemand();
       _scheduleResources();
       _queuePlaybackCallback();
     }
@@ -438,6 +583,19 @@ final class _MarklineViewState extends widgets.State<MarklineView>
   }
 
   @override
+  void deactivate() {
+    widget.selectionController?._detach(_selection);
+    _selection.clear(notify: false);
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    widget.selectionController?._attach(_selection);
+  }
+
+  @override
   void dispose() {
     _generation++;
     _searchGeneration++;
@@ -447,11 +605,69 @@ final class _MarklineViewState extends widgets.State<MarklineView>
       _semanticsChanged,
     );
     _scrollPosition?.removeListener(_parentScrolled);
+    widget.selectionController?._detach(_selection);
     _selection.dispose();
     _playback.dispose();
     _pendingDrawing?.dispose();
     _drawing?.dispose();
     super.dispose();
+  }
+
+  bool get _hasActivation =>
+      widget.onActivate != null ||
+      widget.onDefaultAction != null ||
+      widget.onLink != null;
+
+  void _dispatchReadingActivation(_CanvasDocument expected, int identifier) {
+    if (!identical(expected, _drawing)) return;
+    _dispatchActivation(
+      ui.Offset.zero,
+      MarklineEventOrigin.accessibility,
+      readingNode: identifier,
+    );
+  }
+
+  void _dispatchActivation(
+    ui.Offset point,
+    MarklineEventOrigin origin, {
+    int? readingNode,
+  }) {
+    final drawing = _drawing;
+    if (drawing == null ||
+        !identical(drawing.input, widget.document) ||
+        (widget.playbackEnabled && _playback.frame?.complete != true))
+      return;
+    if (_selection.value != null) {
+      _selection.clear();
+      return;
+    }
+    MarklineActivation? event;
+    try {
+      event = readingNode == null
+          ? drawing.source.activationAt(point, origin: origin)
+          : drawing.source.activationForReadingNode(readingNode);
+      if (event == null) return;
+      final disposition =
+          widget.onActivate?.call(event) ?? MarklineEventDisposition.proceed;
+      if (!mounted ||
+          !identical(drawing, _drawing) ||
+          !identical(drawing.input, widget.document))
+        return;
+      final decision = drawing.source.completeActivation(
+        event,
+        disposition: disposition,
+      );
+      if (decision.shouldExecute) {
+        if (widget.onDefaultAction != null)
+          widget.onDefaultAction!(event, decision);
+        else if (event.kind == MarklineActivationKind.link)
+          widget.onLink?.call(MarklineLink(event.url, event.label));
+      }
+    } catch (error, stack) {
+      if (mounted) _reportError(error, stack);
+    } finally {
+      event?.dispose();
+    }
   }
 
   void _selectionGeometryChanged() {
@@ -505,6 +721,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
     return widgets.Focus(
       includeSemantics: false,
       focusNode: _selection.focusNode,
+      onKeyEvent: selecting ? _selection.keyEvent : null,
       onFocusChange: (focused) {
         if (!focused) _selection.clear();
       },
@@ -530,15 +747,17 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                   : null,
               onLongPressEnd: selecting ? (_) => _selection.endDrag() : null,
               onLongPressCancel: selecting ? _selection.endDrag : null,
-              onTapUp: revealing || (widget.onLink == null && selection == null)
+              onTapUp: revealing || (!_hasActivation && selection == null)
                   ? null
                   : (details) {
                       if (_selection.value != null) {
                         _selection.clear();
                         return;
                       }
-                      final link = drawing.source.linkAt(details.localPosition);
-                      if (link != null) widget.onLink!(link);
+                      _dispatchActivation(
+                        details.localPosition,
+                        MarklineEventOrigin.touch,
+                      );
                     },
               child: _playbackViewport(
                 drawing.size,
@@ -548,20 +767,47 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                   clipBehavior: ui.Clip.hardEdge,
                   children: [
                     ..._selection.targets(),
+                    for (final container in drawing.data.containers)
+                      _mountContainer(
+                        context,
+                        container,
+                        widget.containerBuilder,
+                      ),
                     widgets.Positioned.fill(
                       child: widgets.CustomPaint(
                         painter: _NativePainter(
                           drawing.main,
+                          onActivateReadingNode: _hasActivation
+                              ? (id) => _dispatchReadingActivation(drawing, id)
+                              : null,
                           semanticDirection: widgets.Directionality.of(context),
+                          onActivate: _hasActivation
+                              ? _dispatchActivation
+                              : null,
                           onLink: _selection.value != null
                               ? (_) => _selection.clear()
                               : widget.onLink,
                           readingNodes: drawing.data.readingNodes
-                              .where((n) => n.block.isEmpty && n.role != 6)
+                              .where(
+                                (n) =>
+                                    n.block.isEmpty &&
+                                    n.role != 6 &&
+                                    n.role != 14,
+                              )
                               .toList(),
                         ),
                       ),
                     ),
+                    for (final view in drawing.data.customViews.where(
+                      (view) => view.blockIdentifier.isEmpty,
+                    ))
+                      _positionCustomView(
+                        context,
+                        view,
+                        ui.Offset.zero,
+                        widget.customViewBuilder,
+                        frame,
+                      ),
                     for (final image in drawing.data.images.where(
                       (image) => image.blockIdentifier.isEmpty,
                     ))
@@ -573,6 +819,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                         widget.onError,
                         drawing.data.readingNodes,
                         playbackFrame: frame,
+                        onActivate: _hasActivation ? _dispatchActivation : null,
                       ),
                     if (highlights[''] case final rects?)
                       _highlightLayer(
@@ -597,6 +844,9 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                           key: widgets.ValueKey(drawing.data.blocks[i].id),
                           block: drawing.data.blocks[i],
                           source: drawing.source,
+                          onActivateReadingNode: _hasActivation
+                              ? (id) => _dispatchReadingActivation(drawing, id)
+                              : null,
                           highlights:
                               highlights[drawing.data.blocks[i].id] ?? const [],
                           revealRect:
@@ -605,9 +855,20 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                               ? focus!.rect
                               : null,
                           revealToken: revealToken,
+                          onActivate: _hasActivation
+                              ? _dispatchActivation
+                              : null,
                           onLink: _selection.value != null
                               ? (_) => _selection.clear()
                               : widget.onLink,
+                          customViews: drawing.data.customViews
+                              .where(
+                                (view) =>
+                                    view.blockIdentifier ==
+                                    drawing.data.blocks[i].id,
+                              )
+                              .toList(),
+                          customViewBuilder: widget.customViewBuilder,
                           images: drawing.data.images
                               .where(
                                 (image) =>
@@ -631,7 +892,8 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                               .where(
                                 (n) =>
                                     n.block == drawing.data.blocks[i].id &&
-                                    n.role != 6,
+                                    n.role != 6 &&
+                                    n.role != 14,
                               )
                               .toList(),
                         ),
@@ -660,6 +922,7 @@ widgets.Widget _positionImage(
   void Function(Object, StackTrace)? onError,
   List<_ReadingNode> readingNodes, {
   MarklinePlaybackFrame? playbackFrame,
+  void Function(ui.Offset, MarklineEventOrigin)? onActivate,
 }) => widgets.Positioned(
   key: widgets.ValueKey(('image', image.sourceStart, image.url)),
   left: image.rect.left - origin.dx,
@@ -669,16 +932,29 @@ widgets.Widget _positionImage(
   child: _revealMask(
     playbackFrame,
     image.rect.topLeft,
-    _DocumentImage(
-      image: image,
-      provider: provider,
-      onSize: onSize,
-      onError: onError,
-      semanticsProvidedByParent: readingNodes.any(
-        (node) =>
-            node.role == 5 &&
-            node.block == image.blockIdentifier &&
-            node.rect.contains(image.rect.center),
+    widgets.Semantics(
+      onTap:
+          onActivate != null &&
+              !readingNodes.any(
+                (node) =>
+                    node.role == 5 &&
+                    node.block == image.blockIdentifier &&
+                    node.rect.contains(image.rect.center),
+              )
+          ? () =>
+                onActivate(image.rect.center, MarklineEventOrigin.accessibility)
+          : null,
+      child: _DocumentImage(
+        image: image,
+        provider: provider,
+        onSize: onSize,
+        onError: onError,
+        semanticsProvidedByParent: readingNodes.any(
+          (node) =>
+              node.role == 5 &&
+              node.block == image.blockIdentifier &&
+              node.rect.contains(image.rect.center),
+        ),
       ),
     ),
   ),
@@ -693,6 +969,8 @@ final class _HostedBlock extends widgets.StatelessWidget {
     required this.revealRect,
     required this.revealToken,
     required this.onLink,
+    this.onActivate,
+    this.onActivateReadingNode,
     required this.body,
     required this.pinned,
     this.bodyBackground,
@@ -700,6 +978,8 @@ final class _HostedBlock extends widgets.StatelessWidget {
     this.playbackFrame,
     required this.readingNodes,
     required this.images,
+    required this.customViews,
+    required this.customViewBuilder,
     required this.imageProvider,
     required this.onImageSize,
     required this.onError,
@@ -710,7 +990,11 @@ final class _HostedBlock extends widgets.StatelessWidget {
   final Object revealToken;
   final MarklineDocument source;
   final void Function(MarklineLink)? onLink;
+  final void Function(ui.Offset, MarklineEventOrigin)? onActivate;
+  final void Function(int)? onActivateReadingNode;
   final List<MarklineImage> images;
+  final List<MarklineCustomView> customViews;
+  final MarklineCustomViewBuilder? customViewBuilder;
   final MarklineImageProvider? imageProvider;
   final void Function(MarklineImage, MarklineSize) onImageSize;
   final void Function(Object, StackTrace)? onError;
@@ -735,14 +1019,18 @@ final class _HostedBlock extends widgets.StatelessWidget {
               child: widgets.GestureDetector(
                 excludeFromSemantics: true,
                 behavior: widgets.HitTestBehavior.opaque,
-                onTapUp: onLink == null
+                onTapUp: onLink == null && onActivate == null
                     ? null
                     : (details) {
-                        final link = source.linkAt(
-                          details.localPosition +
-                              ui.Offset(block.frame[0], block.frame[1]),
-                        );
-                        if (link != null) onLink!(link);
+                        final point =
+                            details.localPosition +
+                            ui.Offset(block.frame[0], block.frame[1]);
+                        if (onActivate != null)
+                          onActivate!(point, MarklineEventOrigin.touch);
+                        else {
+                          final link = source.linkAt(point);
+                          if (link != null) onLink?.call(link);
+                        }
                       },
                 child: widgets.SizedBox(
                   width: math.max(block.contentWidth, block.frame[2]),
@@ -767,6 +1055,8 @@ final class _HostedBlock extends widgets.StatelessWidget {
                               ),
                               readingNodes: readingNodes,
                               onLink: onLink,
+                              onActivate: onActivate,
+                              onActivateReadingNode: onActivateReadingNode,
                               semanticOrigin: ui.Offset(
                                 block.frame[0],
                                 block.frame[1],
@@ -775,6 +1065,14 @@ final class _HostedBlock extends widgets.StatelessWidget {
                           ),
                         ),
                       ),
+                      for (final view in customViews)
+                        _positionCustomView(
+                          context,
+                          view,
+                          ui.Offset(block.frame[0], block.frame[1]),
+                          customViewBuilder,
+                          playbackFrame,
+                        ),
                       for (final image in images)
                         _positionImage(
                           image,
@@ -784,6 +1082,7 @@ final class _HostedBlock extends widgets.StatelessWidget {
                           onError,
                           readingNodes,
                           playbackFrame: playbackFrame,
+                          onActivate: onActivate,
                         ),
                       if (highlights.isNotEmpty)
                         _highlightLayer(
@@ -906,7 +1205,11 @@ final class _NativePainter extends widgets.CustomPainter {
     this.semanticOrigin = ui.Offset.zero,
     this.semanticDirection = ui.TextDirection.ltr,
     this.onLink,
+    this.onActivate,
+    this.onActivateReadingNode,
   });
+  final void Function(ui.Offset, MarklineEventOrigin)? onActivate;
+  final void Function(int)? onActivateReadingNode;
   final _CanvasPaintData drawing;
   final List<_ReadingNode> readingNodes;
   final ui.Offset semanticOrigin;
@@ -929,7 +1232,17 @@ final class _NativePainter extends widgets.CustomPainter {
                 header: node.headingLevel > 0,
                 image: node.role == 6,
                 link: node.role == 5,
-                onTap: node.role == 5 && node.url.isNotEmpty && onLink != null
+                onTap:
+                    (node.role == 5 || node.role == 6 || node.role == 7) &&
+                        onActivateReadingNode != null
+                    ? () => onActivateReadingNode!(node.id)
+                    : (node.role == 5 || node.role == 6 || node.role == 7) &&
+                          onActivate != null
+                    ? () => onActivate!(
+                        node.rect.center,
+                        MarklineEventOrigin.accessibility,
+                      )
+                    : node.role == 5 && node.url.isNotEmpty && onLink != null
                     ? () => onLink!(MarklineLink(node.url, node.label))
                     : null,
                 checked: node.role == 7 ? node.checked : null,
@@ -942,7 +1255,12 @@ final class _NativePainter extends widgets.CustomPainter {
       !identical(readingNodes, oldDelegate.readingNodes) ||
       semanticOrigin != oldDelegate.semanticOrigin ||
       semanticDirection != oldDelegate.semanticDirection ||
-      onLink != oldDelegate.onLink;
+      onLink != oldDelegate.onLink ||
+      onActivate != oldDelegate.onActivate ||
+      onActivateReadingNode != oldDelegate.onActivateReadingNode;
+  @override
+  bool? hitTest(ui.Offset position) => false;
+
   @override
   void paint(ui.Canvas canvas, ui.Size size) {
     final data = drawing.data;

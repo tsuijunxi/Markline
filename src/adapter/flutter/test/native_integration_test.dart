@@ -2,7 +2,8 @@
 //  native_integration_test.dart
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 import 'dart:io';
@@ -96,19 +97,27 @@ void main() {
     final whole = await engine.build(chunks.join(), config: config);
     try {
       expect(updates.map((value) => value.revision), [1, 2, 3]);
-      expect(updates.first.document.text, isNot(contains('https://')));
+      for (final update in updates) {
+        expect(
+          update.published || update.status == MarklineStreamRenderStatus.stale,
+          isTrue,
+        );
+        if (update.published)
+          expect(update.document!.text, isNot(contains('https://')));
+      }
+      expect(finalUpdate.published, isTrue);
       expect(finalUpdate.finalUpdate, isTrue);
-      expect(finalUpdate.document.text, whole.text);
-      expect(finalUpdate.document.size.height, whole.size.height);
+      expect(finalUpdate.document!.text, whole.text);
+      expect(finalUpdate.document!.size.height, whole.size.height);
       stream.dispose();
-      expect(finalUpdate.document.source, chunks.join());
+      expect(finalUpdate.document!.source, chunks.join());
       await expectLater(stream.append('closed'), throwsStateError);
     } finally {
       stream.dispose();
       whole.dispose();
-      finalUpdate.document.dispose();
+      finalUpdate.document!.dispose();
       for (final update in updates) {
-        update.document.dispose();
+        update.document?.dispose();
       }
     }
   });
@@ -122,24 +131,27 @@ void main() {
       );
       final update = await stream.append('Recovered text.');
       try {
-        expect(update.document.text, contains('Recovered'));
+        expect(update.document!.text, contains('Recovered'));
       } finally {
-        update.document.dispose();
+        update.document!.dispose();
       }
       final finished = await stream.finish();
-      finished.document.dispose();
+      finished.document!.dispose();
     } finally {
       stream.dispose();
     }
   });
 
   test(
-    'disposing a queued stream rejects pending work without using freed native state',
+    'disposing a queued stream settles stale work without using freed native state',
     () async {
       final stream = await engine.createStream(config: config);
       final update = stream.append('Pending work.');
       stream.dispose();
-      await expectLater(update, throwsStateError);
+      final cancelled = await update;
+      expect(cancelled.status, MarklineStreamRenderStatus.stale);
+      expect(cancelled.document, isNull);
+      await expectLater(stream.append('closed'), throwsStateError);
       stream.dispose();
     },
   );

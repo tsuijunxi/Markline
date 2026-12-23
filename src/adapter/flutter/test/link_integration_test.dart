@@ -2,7 +2,8 @@
 //  link_integration_test.dart
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 import 'dart:io';
@@ -104,6 +105,10 @@ void main() {
         calls,
         hasLength(3),
       ); // No bubbling duplicate from the outer document.
+      tester.semantics.tap(find.semantics.byLabel('Cell'));
+      await tester.pump();
+      expect(calls, hasLength(4));
+      expect(calls.last.url, 'https://example.test/cell');
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
