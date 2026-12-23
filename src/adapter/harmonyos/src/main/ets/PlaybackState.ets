@@ -2,7 +2,8 @@
 //  PlaybackState.ets
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 import { MarklineDocument, PlaybackFrame, PlaybackViewport } from './Markline';
@@ -61,10 +62,28 @@ export class PlaybackState {
     return true;
   }
 
+  needsBuild(leadSeconds: number, viewports: PlaybackViewport[] = []): boolean {
+    if (!this.active || this.paused) return false;
+    return this.document === null || this.frame === null ||
+      this.document.advancePlayback(this.cursor, this.rate * leadSeconds, viewports) >= this.frame.total;
+  }
+
   clear(): void {
     this.document = null; this.frame = null; this.cursor = 0;
     this.fullHeight = 0; this.minimumHeight = 0; this.lastTime = -1;
   }
+}
+
+// Same refill estimate as the native PlaybackBuildBudget; not a benchmark.
+export class PlaybackBuildBudget {
+  private preparation: number = -1;
+  private mount: number = -1;
+  private observe(peak: number, seconds: number): number {
+    return Number.isFinite(seconds) && seconds >= 0 ? Math.max(seconds, Math.max(0, peak) * 0.9) : peak;
+  }
+  observePreparation(seconds: number): void { this.preparation = this.observe(this.preparation, seconds); }
+  observeMount(seconds: number): void { this.mount = this.observe(this.mount, seconds); }
+  get leadSeconds(): number { return this.preparation < 0 ? 0.5 : 0.05 + 1.5 * (this.preparation + Math.max(0, this.mount)); }
 }
 
 // PathShape commands use physical pixels; Canvas clips stay in logical vp.
@@ -84,4 +103,40 @@ export function playbackClipPath(rects: Float64Array, originX: number, originY: 
     commands += part;
   }
   return commands.length > 0 ? commands : 'M0 0L0 0Z';
+}
+
+// Hosted code/table views consume only their own reveal geometry. Preserve the
+// object identity when the global cursor advances outside this block.
+export interface HostedPlaybackFrame {
+  clips: Float64Array;
+  chromeClips: Float64Array;
+}
+
+function hostedClips(rects: Float64Array, bounds: Float64Array): Float64Array {
+  const result: number[] = [];
+  const left: number = bounds[0]; const top: number = bounds[1];
+  const right: number = left + bounds[2]; const bottom: number = top + bounds[3];
+  for (let i = 0; i < rects.length; i += 4) {
+    const x: number = Math.max(left, rects[i]); const y: number = Math.max(top, rects[i + 1]);
+    const r: number = Math.min(right, rects[i] + rects[i + 2]);
+    const b: number = Math.min(bottom, rects[i + 1] + rects[i + 3]);
+    if (r <= x || b <= y) continue;
+    if (x === left && y === top && r === right && b === bottom) return new Float64Array(bounds);
+    result.push(x, y, r - x, b - y);
+  }
+  return new Float64Array(result);
+}
+function sameHostedClips(a: Float64Array, b: Float64Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+export function hostedPlaybackFrame(frame: PlaybackFrame | null, block: string,
+  bounds: Float64Array, previous: HostedPlaybackFrame | null): HostedPlaybackFrame | null {
+  if (frame === null || frame.complete) return null;
+  const clips: Float64Array = hostedClips(frame.clips, bounds);
+  const chromeClips: Float64Array = frame.activeBlock === block && frame.chromeClips.length > 0
+    ? hostedClips(frame.chromeClips, bounds) : clips;
+  if (previous !== null && sameHostedClips(previous.clips, clips) && sameHostedClips(previous.chromeClips, chromeClips)) return previous;
+  return { clips: clips, chromeClips: chromeClips };
 }

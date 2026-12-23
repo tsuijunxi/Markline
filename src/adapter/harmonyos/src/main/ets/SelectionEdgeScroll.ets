@@ -2,7 +2,8 @@
 //  SelectionEdgeScroll.ets
 //  Markline
 //
-//  Created on 12/21/2026.
+//  Created by tsuijunxi on 12/21/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 /** Optional access to the existing vertical scroll host. No controller is replaced. */

@@ -15,7 +15,7 @@ async function main() {
     const moduleDir = path.join(temp, 'node_modules/libmarkline.so');
     fs.mkdirSync(moduleDir, {recursive:true});
     fs.writeFileSync(path.join(moduleDir,'index.js'), `module.exports=require(${JSON.stringify(process.env.MARKLINE_TEST_NAPI)});`);
-    for (const name of ['Markline','PlaybackState']) {
+    for (const name of ['Markline','NativeDrawing','PlaybackState']) {
       const file = path.resolve(__dirname, `../src/main/ets/${name}.ets`);
       const result = ts.transpileModule(fs.readFileSync(file,'utf8'), {fileName:file,reportDiagnostics:true,
         compilerOptions:{target:ts.ScriptTarget.ES2021,module:ts.ModuleKind.CommonJS,esModuleInterop:true}});
@@ -23,7 +23,7 @@ async function main() {
       fs.writeFileSync(path.join(temp,`${name}.js`),result.outputText);
     }
     const {MarklineEngine} = require(path.join(temp,'Markline.js'));
-    const {PlaybackState,playbackClipPath} = require(path.join(temp,'PlaybackState.js'));
+    const {PlaybackState,playbackClipPath,hostedPlaybackFrame} = require(path.join(temp,'PlaybackState.js'));
     const font = fs.readFileSync(path.resolve(__dirname,'../../../../sample/android/src/main/assets/fonts/Roboto-Regular.ttf'));
     assert(process.env.MARKLINE_TEST_FALLBACK_FONT, 'Unicode fallback font required');
     engine = await MarklineEngine.create([{family:'Body',data:font},
@@ -33,7 +33,27 @@ async function main() {
     const paint = await doc.preparePaint(0xff1f2937,true);
     assert(paint.playbackPrepared && paint.blocks.length === 1);
     assert(paint.blocks[0].bodyBackground !== null);
-    assert(paint.blocks[0].body.resources.length > 0);
+    assert(paint.blocks[0].body); // Host verifies ownership/state, not Native Drawing.
+    // A global cursor change outside this block must not invalidate its view.
+    const bounds=new Float64Array([10,100,400,80]);
+    const global={...paint.source.playbackFrame(0),complete:false,clips:new Float64Array([0,0,500,90]),chromeClips:new Float64Array(),activeBlock:''};
+    const before=hostedPlaybackFrame(global,'code',bounds,null);
+    assert.equal(before.clips.length,0);
+    const waiting=hostedPlaybackFrame({...global,progress:99,clips:new Float64Array([0,0,500,95])},'code',bounds,before);
+    assert.equal(waiting,before);
+    const partial=hostedPlaybackFrame({...global,clips:new Float64Array([0,0,500,130])},'code',bounds,before);
+    assert.notEqual(partial,before);assert.deepEqual(Array.from(partial.clips),[10,100,400,30]);
+    const done=hostedPlaybackFrame({...global,clips:new Float64Array([0,0,500,180])},'code',bounds,partial);
+    assert.deepEqual(Array.from(done.clips),Array.from(bounds));
+    assert.equal(hostedPlaybackFrame({...global,clips:new Float64Array([0,0,500,600])},'code',bounds,done),done);
+    const chrome=hostedPlaybackFrame({...global,activeBlock:'code',clips:new Float64Array([10,100,30,20]),chromeClips:new Float64Array([10,100,400,30])},'code',bounds,done);
+    assert.deepEqual(Array.from(chrome.clips),[10,100,30,20]);
+    assert.deepEqual(Array.from(chrome.chromeClips),[10,100,400,30]);
+    // Preserve offscreen horizontal content so scrolling never cuts revealed text.
+    assert.deepEqual(Array.from(hostedPlaybackFrame({...global,clips:new Float64Array([350,100,40,20])},'code',bounds,null).clips),[350,100,40,20]);
+    assert.equal(hostedPlaybackFrame({...global,complete:true},'code',bounds,done),null);
+    assert.equal(hostedPlaybackFrame(null,'code',bounds,done),null);
+
     const state = () => {const s=new PlaybackState();s.bind(paint.source,paint.height);s.configure(true,false,60,true);return s;};
     const atRate = hz => {
       const s=state(); s.step(0);
@@ -67,6 +87,14 @@ async function main() {
     assert.equal(playbackClipPath(new Float64Array([0,0,1,1]),100,200,40,30,2),'M0 0L0 0Z');
     assert.throws(()=>playbackClipPath(new Float64Array(3),0,0,1,1,1),/geometry/);
     assert.throws(()=>playbackClipPath(new Float64Array(),0,0,1,1,0),/geometry/);
+    const refill = state();
+    assert.equal(refill.needsBuild(0.5), false);
+    refill.configure(true, true, 60, true); assert.equal(refill.needsBuild(1000), false);
+    refill.configure(false, false, 60, true); assert.equal(refill.needsBuild(1000), false);
+    refill.configure(true, false, 60, true); assert.equal(refill.needsBuild(1000), true);
+    // The budget query must not reveal any extra glyphs itself.
+    assert.equal(refill.frame.progress, 0);
+    refill.clear();
     s.clear();assert.equal(s.running,false);assert.equal(s.frame,null);
     paint.dispose();
     console.log('Playback state passed: real native layers, 60/120 Hz, pause/background, stall cap, source resume, accessibility prefix, pixel clip coordinates');

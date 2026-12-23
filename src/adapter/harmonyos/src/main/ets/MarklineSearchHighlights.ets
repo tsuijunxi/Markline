@@ -2,7 +2,8 @@
 //  MarklineSearchHighlights.ets
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 import { SearchMatch, TextFragment } from './Markline';
@@ -12,22 +13,22 @@ export function hasSearchHighlights(matches: SearchMatch[], block: string): bool
 }
 
 // Paint-only overlay; all ranges/rectangles originate in the shared engine.
-@Component
+@ComponentV2
 export struct MarklineSearchHighlights {
-  @Prop @Watch('changed') matches: SearchMatch[] = [];
-  @Prop @Watch('draw') block: string = '';
-  @Prop @Watch('draw') layerWidth: number = 0;
-  @Prop @Watch('draw') layerHeight: number = 0;
-  @Prop @Watch('draw') originX: number = 0;
-  @Prop @Watch('draw') originY: number = 0;
-  @Prop @Watch('draw') offsetX: number = 0;
-  @Prop @Watch('draw') clipLeft: number = 0;
-  @Prop @Watch('draw') clipTop: number = 0;
-  @Prop @Watch('changed') activeMatch: number = -1;
-  @Prop @Watch('draw') color: number = 0x66ffd54f;
-  @Prop @Watch('draw') activeColor: number = 0x99ff9800;
-  @Prop @Watch('reveal') revealActiveMatch: boolean = false;
-  onReveal: (fragment: TextFragment) => void = (_fragment: TextFragment): void => {};
+  @Param matches: SearchMatch[] = [];
+  @Param block: string = '';
+  @Param layerWidth: number = 0;
+  @Param layerHeight: number = 0;
+  @Param originX: number = 0;
+  @Param originY: number = 0;
+  @Param offsetX: number = 0;
+  @Param clipLeft: number = 0;
+  @Param clipTop: number = 0;
+  @Param activeMatch: number = -1;
+  @Param color: number = 0x66ffd54f;
+  @Param activeColor: number = 0x99ff9800;
+  @Param revealActiveMatch: boolean = false;
+  @Event onReveal: (fragment: TextFragment) => void = (_fragment: TextFragment): void => {};
   private context: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private ready: boolean = false;
 
@@ -63,6 +64,15 @@ export struct MarklineSearchHighlights {
     }
     context.restore();
   }
+
+  @Monitor('matches', 'activeMatch')
+  private changedInputsChanged(): void { this.changed(); }
+
+  @Monitor('block', 'layerWidth', 'layerHeight', 'originX', 'originY', 'offsetX', 'clipLeft', 'clipTop', 'color', 'activeColor')
+  private drawInputsChanged(): void { this.draw(); }
+
+  @Monitor('revealActiveMatch')
+  private revealInputsChanged(): void { this.reveal(); }
 
   build() {
     Canvas(this.context).width(this.layerWidth).height(this.layerHeight)

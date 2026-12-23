@@ -2,12 +2,13 @@
 //  MarklineImage.ets
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 import { PathShape, RectShape } from '@ohos.arkui.shape';
 import { playbackClipPath } from './PlaybackState';
-import { DocumentImage, ReadingNode } from './Markline';
+import { DocumentImage, ReadingNode, EventOrigin } from './Markline';
 
 export function hasImageReadingLabel(nodes: ReadingNode[], info: DocumentImage): boolean {
   const x: number = info.frame[0] + info.frame[2] / 2;
@@ -18,16 +19,17 @@ export function hasImageReadingLabel(nodes: ReadingNode[], info: DocumentImage):
 }
 
 // ArkUI loads/caches images; the shared C++ publication owns all geometry.
-@Component
+@ComponentV2
 export struct MarklineImage {
-  @Prop @Watch('notifySize') info: DocumentImage;
-  imageSource: (info: DocumentImage) => ResourceStr = (info: DocumentImage): ResourceStr => info.url;
-  onSize: (info: DocumentImage, width: number, height: number) => void = (): void => {};
-  onError: (error: Error) => void = (error: Error): void => { throw error; };
-  @Prop semanticsProvidedByParent: boolean = false;
-  @Prop revealEnabled: boolean = false;
-  @Prop revealClips: Float64Array = new Float64Array();
-  @State private failed: boolean = false;
+  @Require @Param info: DocumentImage;
+  @Param imageSource: (info: DocumentImage) => ResourceStr = (info: DocumentImage): ResourceStr => info.url;
+  @Event onSize: (info: DocumentImage, width: number, height: number) => void = (): void => {};
+  @Event onError: (error: Error) => void = (error: Error): void => { throw error; };
+  @Event onActivate: (origin: EventOrigin) => void = (): void => {};
+  @Param semanticsProvidedByParent: boolean = false;
+  @Param revealEnabled: boolean = false;
+  @Param revealClips: Float64Array = new Float64Array();
+  @Local private failed: boolean = false;
   private decodedWidth: number = 0;
   private decodedHeight: number = 0;
 
@@ -42,6 +44,9 @@ export struct MarklineImage {
       this.info.frame[0], this.info.frame[1], this.info.frame[2], this.info.frame[3], this.getUIContext().vp2px(1)) }) :
       new RectShape({ width: this.info.frame[2], height: this.info.frame[3] });
   }
+
+  @Monitor('info')
+  private notifySizeInputsChanged(): void { this.notifySize(); }
 
   build() {
     Stack() {
@@ -63,6 +68,15 @@ export struct MarklineImage {
       }
     }.width(this.info.frame[2]).height(this.info.frame[3])
       .backgroundColor('#f3f4f6').clipShape(this.playbackShape())
+      .onClick((event: ClickEvent): void => {
+        if (!this.failed && !this.revealEnabled) this.onActivate(EventOrigin.Touch);
+      })
+      .onAccessibilityActionIntercept((action: AccessibilityAction): AccessibilityActionInterceptResult => {
+        if (!this.failed && !this.revealEnabled && !this.semanticsProvidedByParent && action === AccessibilityAction.ACCESSIBILITY_CLICK) {
+          this.onActivate(EventOrigin.Accessibility); return AccessibilityActionInterceptResult.ACTION_INTERCEPT;
+        }
+        return AccessibilityActionInterceptResult.ACTION_CONTINUE;
+      })
       .accessibilityLevel(this.revealEnabled || (this.semanticsProvidedByParent && !this.failed) ? 'no-hide-descendants' : 'auto')
   }
 }

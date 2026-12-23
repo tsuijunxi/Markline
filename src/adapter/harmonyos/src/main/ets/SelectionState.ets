@@ -2,17 +2,21 @@
 //  SelectionState.ets
 //  Markline
 //
-//  Created on 12/21/2026.
+//  Created by tsuijunxi on 12/21/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-import { MarklineDocument, MarklineBlockPaint, DocumentSelection, SelectionPosition, SelectionMode } from './Markline';
+import { MarklineDocument, MarklineBlockPaint, DocumentSelection, SelectionPosition, SelectionMode, MarklineSelectionAction } from './Markline';
 
 class SelectionRequest {
   anchorX: number; anchorY: number; focusX: number; focusY: number;
   mode: SelectionMode; clamp: boolean;
-  constructor(ax: number, ay: number, fx: number, fy: number, mode: SelectionMode, clamp: boolean) {
-    this.anchorX = ax; this.anchorY = ay; this.focusX = fx; this.focusY = fy; this.mode = mode; this.clamp = clamp;
+  completed: ((accepted: boolean) => void) | undefined;
+  constructor(ax: number, ay: number, fx: number, fy: number, mode: SelectionMode, clamp: boolean,
+    completed: ((accepted: boolean) => void) | undefined = undefined) {
+    this.anchorX = ax; this.anchorY = ay; this.focusX = fx; this.focusY = fy; this.mode = mode; this.clamp = clamp; this.completed = completed;
   }
+  complete(accepted: boolean): void { const callback = this.completed; this.completed = undefined; callback?.(accepted); }
 }
 
 // Borrow the view snapshot. Native API work retains its own reference. A drag
@@ -22,7 +26,9 @@ export class SelectionState {
   private document: MarklineDocument | null = null;
   private pending: SelectionRequest | null = null;
   private busy: boolean = false;
+  private active: SelectionRequest | null = null;
   private generation: number = 0;
+  private menuRevision: number = 0;
   value: DocumentSelection | null = null;
   private changed: (selection: DocumentSelection | null) => void;
   private failed: (error: Error) => void;
@@ -36,14 +42,34 @@ export class SelectionState {
   }
 
   clear(): void {
-    this.generation++; this.pending = null;
+    this.generation++; this.menuRevision++;
+    this.pending?.complete(false); this.active?.complete(false); this.pending = null;
     const changed: boolean = this.value !== null; this.value = null;
     if (changed) this.changed(null);
   }
 
-  resolve(ax: number, ay: number, fx: number, fy: number, mode: SelectionMode = SelectionMode.Word, clamp: boolean = false): void {
-    if (this.document === null) return;
-    this.pending = new SelectionRequest(ax, ay, fx, fy, mode, clamp);
+  get actionRevision(): number { return this.menuRevision; }
+
+  invokeAction(identifier: string, actions: MarklineSelectionAction[], revision: number,
+    callback: (identifier: string, text: string) => void): boolean {
+    if (this.busy || this.pending !== null || this.document === null || this.value === null || !this.value.valid || this.value.text.length === 0 ||
+        revision !== this.menuRevision || !actions.some((action: MarklineSelectionAction): boolean => action.identifier === identifier)) return false;
+    const text = this.value.text;
+    this.clear(); callback(identifier, text); return true;
+  }
+
+  selectAllText(): Promise<boolean> {
+    this.clear();
+    return new Promise<boolean>((resolve: (accepted: boolean) => void): void => {
+      this.resolve(0, 0, 0, 0, SelectionMode.All, false, resolve);
+    });
+  }
+
+  resolve(ax: number, ay: number, fx: number, fy: number, mode: SelectionMode = SelectionMode.Word, clamp: boolean = false,
+    completed: ((accepted: boolean) => void) | undefined = undefined): void {
+    if (this.document === null) { completed?.(false); return; }
+    this.pending?.complete(false); this.active?.complete(false);
+    this.pending = new SelectionRequest(ax, ay, fx, fy, mode, clamp, completed);
     if (!this.busy) this.drain();
   }
 
@@ -52,15 +78,17 @@ export class SelectionState {
     this.busy = true;
     try {
       while (this.pending !== null && this.document !== null) {
-        const request: SelectionRequest = this.pending; this.pending = null;
+        const request: SelectionRequest = this.pending; this.pending = null; this.active = request;
         const generation: number = this.generation;
         const document: MarklineDocument = this.document;
         try {
           const result: DocumentSelection = await document.resolveSelection(request.anchorX, request.anchorY,
             request.focusX, request.focusY, request.mode, request.clamp);
-          if (generation !== this.generation || document !== this.document || this.pending !== null) continue;
-          this.value = result.valid ? result : null; this.changed(this.value);
-        } catch (error) { if (generation === this.generation) this.failed(error as Error); }
+          if (generation !== this.generation || document !== this.document || this.pending !== null) { request.complete(false); continue; }
+          this.menuRevision++; this.value = result.valid ? result : null; this.changed(this.value);
+          request.complete(this.value !== null && this.value.text.length > 0);
+        } catch (error) { request.complete(false); if (generation === this.generation) this.failed(error as Error); }
+        finally { if (this.active === request) this.active = null; }
       }
     } finally { this.busy = false; }
   }

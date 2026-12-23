@@ -2,7 +2,8 @@
 //  SearchViewport.ets
 //  Markline
 //
-//  Created on 12/20/2026.
+//  Created by tsuijunxi on 12/20/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 // Pure geometry used by hosted search reveal. Coordinates stay in logical vp.
