@@ -2,7 +2,8 @@
 //  PortableColorGlyphTest.cpp
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "PortableFontCollection.h"
@@ -14,6 +15,8 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <set>
+#include <tuple>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -38,19 +41,35 @@ int main(int argc, char** argv) {
     assert(address != MAP_FAILED);
     std::shared_ptr<const void> owner(address, [length](const void* data) { munmap(const_cast<void*>(data), length); });
     HarfBuzzFontBlob emoji;
-    emoji.familyName = "Emoji";
+    emoji.familyName = "ColorAssetForTest";
     emoji.backing = std::make_shared<const FontData>(std::move(owner), static_cast<const uint8_t*>(address), length);
     auto fonts = PortableFontCollection::create({std::move(body), std::move(emoji)});
     assert(fonts);
+    TextShaperOptions shaping; shaping.fontName="Body";shaping.fontSize=24;
+    assert(fonts->fallbackOptions(shaping).emojiFont.familyName=="ColorAssetForTest");
+    assert(fonts->fallbackOptions(shaping).fallbackFont.familyName=="Body");
     auto param = std::make_shared<MLBuildParam>();
     param->fontName = "Body"; param->fontSize = 24; param->maxWidth = 320;
     PortablePlatformScope scope(fonts);
     RenderDocumentBuilder builder(param);
     builder.setParagraphLayoutRuntime(fonts->createLayoutRuntime(24));
     builder.callback = [](const std::string& reason) { std::cerr << reason << "\n"; };
-    const std::string source = u8"A 😀😀 👨‍👩‍👧‍👦 🇨🇳 B";
+    const std::string source = u8"A 😀😀 👨‍👩‍👧‍👦 🇨🇳 👩🏽‍💻 1️⃣ ♥️ B";
     auto document = builder.build(source);
     assert(document);
+    // A ZWJ family must remain one shaped glyph under an arbitrary asset name.
+    const std::string familyText=u8"👨‍👩‍👧‍👦";
+    const int familyStart=static_cast<int>(source.find(familyText));
+    const int familyEnd=familyStart+static_cast<int>(familyText.size());
+    std::set<std::tuple<uint32_t,double,double,int,int>> familyGlyphs;
+    for (const auto& fragment:document->getRenderTree()->renderSnapshot()->fragments()) {
+        if (!fragment.retainedGlyphRun) continue;
+        for (const auto& glyph:fragment.retainedGlyphRun->glyphs) {
+            if (glyph.sourceRange.start<familyEnd && glyph.sourceRange.end>familyStart)
+                familyGlyphs.emplace(glyph.glyphId,glyph.x,glyph.y,glyph.sourceRange.start,glyph.sourceRange.end);
+        }
+    }
+    assert(familyGlyphs.size()==1);
     std::string failure;
     auto painted = PortablePaintList::create(document->getMainRenderPlan(), fonts, 0xff123456, &failure);
     if (!painted) std::cerr << failure << "\n";

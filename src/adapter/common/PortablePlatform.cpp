@@ -2,7 +2,8 @@
 //  PortablePlatform.cpp
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "PortablePlatform.h"
@@ -51,7 +52,7 @@ public:
         options.shaperOptions.fontName = font.family;
         options.shaperOptions.fontStyle = font.style;
         options.shaperOptions.fontSize = font.size;
-        options.fallbackOptions = FontFallbackOptions::fromShapingOptions(options.shaperOptions);
+        options.fallbackOptions = font.collection->fallbackOptions(options.shaperOptions);
         auto shaped = font.runtime->shapeParagraph(InlineItem::textRun(text.empty() ? " " : text, {0, static_cast<int>(text.empty() ? 1 : text.size())}), options);
         if (!shaped.ready) throw std::runtime_error("portable font cannot measure text");
         double width = 0, ascent = 0, descent = 0;
@@ -123,7 +124,7 @@ std::vector<GlyphRunPaintRequest> shapePortableText(const std::string& text,
     options.shaperOptions.fontName = portable->family;
     options.shaperOptions.fontStyle = portable->style;
     options.shaperOptions.fontSize = portable->size;
-    options.fallbackOptions = FontFallbackOptions::fromShapingOptions(options.shaperOptions);
+    options.fallbackOptions = portable->collection->fallbackOptions(options.shaperOptions);
     auto shaped = portable->runtime->shapeParagraph(InlineItem::textRun(text, {0, static_cast<int>(text.size())}), options);
     if (!shaped.ready) {
         if (failure) for (const auto& issue : shaped.issues) *failure += issue + "; ";

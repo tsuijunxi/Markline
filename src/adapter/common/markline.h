@@ -2,7 +2,8 @@
 //  markline.h
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #ifndef MARKLINE_C_API_H
@@ -26,6 +27,7 @@ typedef struct MarklineStream MarklineStream;
 typedef struct MarklinePaintList MarklinePaintList;
 typedef struct MarklineSearchResults MarklineSearchResults;
 typedef struct MarklineSelection MarklineSelection;
+typedef struct MarklineActivation MarklineActivation;
 typedef struct MarklinePlaybackFrame MarklinePlaybackFrame;
 
 typedef enum MarklineStatus {
@@ -47,6 +49,60 @@ typedef struct MarklineFontSource {
     int32_t style; /* Plain=1 (or 0), bold=2, italic=4; bits may be combined. */
 } MarklineFontSource;
 
+/* Matches the shared core; justified expansion has the same native limitations. */
+typedef enum MarklineAlignment {
+    MARKLINE_ALIGN_NATURAL = 0, MARKLINE_ALIGN_LEFT = 1, MARKLINE_ALIGN_RIGHT = 2,
+    MARKLINE_ALIGN_CENTER = 3, MARKLINE_ALIGN_JUSTIFIED = 4
+} MarklineAlignment;
+
+typedef struct MarklineAttributeView {
+    const char* name; size_t name_length;
+    const char* value; size_t value_length;
+} MarklineAttributeView;
+
+/* A measurement handler is retained by copied definitions and all rebuilds.
+ * Dispatch may run on any build/release thread. A non-NULL request must be
+ * completed exactly once (synchronously or on the host runtime's owning thread).
+ * Its fields remain borrowed until complete. A NULL request is the final release
+ * notification: no further dispatch can occur; release host callback resources.
+ * Do not synchronously reenter a build or wait for a build inside dispatch. */
+typedef struct MarklineCustomMeasureHandler MarklineCustomMeasureHandler;
+typedef struct MarklineCustomMeasureRequest {
+    double min_width, max_width, min_height, max_height; /* <=0 maximum: unconstrained. */
+    const char* font_family; size_t font_family_length;
+    double font_size; int32_t font_style;
+    const MarklineAttributeView* attributes; size_t attribute_count;
+} MarklineCustomMeasureRequest;
+typedef struct MarklineCustomViewSize { double width, height, depth; } MarklineCustomViewSize;
+typedef void (*MarklineCustomMeasureDispatch)(void* user_data, MarklineCustomMeasureRequest* request);
+MARKLINE_API MarklineStatus markline_custom_measure_handler_create(MarklineCustomMeasureDispatch dispatch, void* user_data, MarklineCustomMeasureHandler** handler);
+MARKLINE_API void markline_custom_measure_handler_release(MarklineCustomMeasureHandler* handler);
+/* Failure must also complete, unblocking the build. Invalid dimensions fail the
+ * build; they never become a partially laid-out visible attachment. */
+MARKLINE_API MarklineStatus markline_custom_measure_complete(MarklineCustomMeasureRequest* request, MarklineStatus status, const MarklineCustomViewSize* size);
+
+/* Native-equivalent attachment in logical units. Height/depth are above/below
+ * baseline. When measure is non-NULL it takes precedence over fixed dimensions.
+ * Input strings are copied and the measurement handler is retained. ABI 8. */
+typedef struct MarklineCustomViewDefinition {
+    const char* tag;
+    const char* key; /* Optional id. NULL/empty matches only a tag without id. */
+    double width, height, depth;
+    MarklineCustomMeasureHandler* measure;
+} MarklineCustomViewDefinition;
+typedef struct MarklineCustomViewView {
+    double x, y, width, height, baseline; /* height includes baseline depth. */
+    const char* identifier; size_t identifier_length;
+    const char* tag; size_t tag_length;
+    const char* key; size_t key_length;
+    const char* block_identifier; size_t block_identifier_length;
+    const MarklineAttributeView* attributes; size_t attribute_count;
+    int32_t source_start, source_end;
+} MarklineCustomViewView;
+MARKLINE_API MarklineStatus markline_document_custom_view_count(const MarklineDocument* document, size_t* count);
+/* Geometry/strings/attributes are frozen per publication and borrowed until release. */
+MARKLINE_API MarklineStatus markline_document_custom_view(const MarklineDocument* document, size_t index, MarklineCustomViewView* view);
+
 typedef struct MarklineOptions {
     double width;
     double font_size;
@@ -55,7 +111,108 @@ typedef struct MarklineOptions {
     int32_t font_style;
     int32_t right_to_left;
     int32_t enable_math;
+    int32_t alignment; /* MarklineAlignment; defaults to natural. */
+    const MarklineCustomViewDefinition* custom_views;
+    size_t custom_view_count; /* Borrowed only during a build/create call. ABI 7. */
 } MarklineOptions;
+
+/* Activation kinds: none=0, link=1, image=2, task=3. Strings/path are
+ * borrowed until activation_release, independently of the source document. */
+typedef struct MarklineActivationView {
+    uint64_t sequence, generation;
+    double x, y;
+    int32_t target, parent, kind, origin, source_start, source_end;
+    const char* url; size_t url_length;
+    const char* label; size_t label_length;
+    const char* task_mark; size_t task_mark_length;
+    const int32_t* path; size_t path_count;
+} MarklineActivationView;
+typedef struct MarklineActionDecision {
+    int32_t status; /* Ready=0, prevented=1, handled=2, unsupported=3, stale=4, invalid=5. */
+    int32_t kind; /* Same activation kinds above. */
+    int32_t should_execute;
+} MarklineActionDecision;
+/* target=-1 hits the supplied document/content point; >=0 addresses a target
+ * (e.g. accessibility activation). origin: touch=0, accessibility=1, programmatic=2.
+ * No hit returns OK with a NULL activation. Completion proposes an action only;
+ * the host performs navigation/image opening/source edits. disposition:
+ * continue=0, preventDefault=1, handled=2. Check against the CURRENT document. */
+MARKLINE_API MarklineStatus markline_document_activate(const MarklineDocument* document,
+    double x, double y, int32_t target, int32_t origin, MarklineActivation** activation);
+/* Activate a published accessibility node by its reading identifier, without
+ * guessing a point inside its possibly multiline/merged bounding rectangle.
+ * Missing/nonactionable nodes produce no activation; negative ids are invalid. ABI 8 additive. */
+MARKLINE_API MarklineStatus markline_document_activate_reading_node(const MarklineDocument* document,
+    int32_t identifier, MarklineActivation** activation);
+MARKLINE_API MarklineStatus markline_activation_view(const MarklineActivation* activation, MarklineActivationView* view);
+MARKLINE_API MarklineStatus markline_document_complete_activation(const MarklineDocument* document,
+    const MarklineActivation* activation, int32_t disposition, MarklineActionDecision* decision);
+MARKLINE_API void markline_activation_release(MarklineActivation* activation);
+
+typedef struct MarklineSummaryInfo {
+    double content_height;
+    size_t line_count; /* Total visual bands in the full document. */
+    int32_t truncated;
+} MarklineSummaryInfo;
+
+/* Initialize before changing fields. Metrics are finite and nonnegative;
+ * font scales must be positive. This is a per-build snapshot, never global. */
+typedef struct MarklineInsets { double top, left, bottom, right; } MarklineInsets;
+/* Declarative business-owned content. tag/id matches an allowed HTML card.
+ * The engine does not extract Markdown from its opaque body. Insets reserve
+ * host chrome around one real Markdown child. All input strings are copied. */
+typedef struct MarklineContainerDefinition {
+    const char* tag; const char* key; const char* region;
+    const uint8_t* markdown; size_t markdown_length;
+    MarklineInsets chrome_insets;
+} MarklineContainerDefinition;
+typedef struct MarklineContainerView {
+    double x, y, width, height;
+    double body_x, body_y, body_width, body_height; /* relative to the card */
+    const char* tag; size_t tag_length;
+    const char* key; size_t key_length;
+    const char* region; size_t region_length;
+    int32_t source_start, source_end;
+} MarklineContainerView;
+MARKLINE_API MarklineStatus markline_document_container_count(const MarklineDocument* document, size_t* count);
+/* Borrowed strings survive until document_release. Hosts MUST mount chrome and
+ * exclude the body rectangle from its painting, hit-testing and semantics. */
+MARKLINE_API MarklineStatus markline_document_container(const MarklineDocument* document, size_t index, MarklineContainerView* view);
+
+typedef struct MarklineLayoutStyle {
+    double heading_font_scales[6];
+    double heading_spacing_before, heading_spacing_after, paragraph_spacing, code_font_scale;
+    int32_t code_line_numbers, code_language, code_copy_button, code_wrap_lines;
+    double table_border_width;
+    double quote_rule_width;
+    double list_left_padding;
+    double underline_width;
+    double underline_bottom_padding_factor;
+    double strike_through_width;
+    MarklineInsets table_cell_insets;
+    MarklineInsets quote_content_insets;
+    MarklineInsets code_content_insets;
+    /* Presence bits distinguish an omitted override from transparent ARGB=0.
+     * colors: table bg/header/border, quote rule/text, code bg, link,
+     * underline, strike-through, code line number. Syntax: plain, keyword,
+     * string, comment, number, operator, type, function, property, preprocessor. */
+    uint32_t color_mask, colors[10];
+    uint32_t syntax_color_mask, syntax_colors[10];
+
+} MarklineLayoutStyle;
+MARKLINE_API MarklineStatus markline_document_build_containers(const MarklineEngine* engine,
+    const MarklineOptions* options, const MarklineLayoutStyle* style,
+    const MarklineContainerDefinition* containers, size_t count,
+    const uint8_t* source, size_t length, MarklineDocument** document);
+MARKLINE_API MarklineStatus markline_stream_create_containers(const MarklineEngine* engine,
+    const MarklineOptions* options, const MarklineLayoutStyle* style,
+    const MarklineContainerDefinition* containers, size_t count, MarklineStream** stream);
+MARKLINE_API void markline_layout_style_init(MarklineLayoutStyle* style);
+MARKLINE_API MarklineStatus markline_document_build_styled(const MarklineEngine* engine,
+    const MarklineOptions* options, const MarklineLayoutStyle* style,
+    const uint8_t* source, size_t length, MarklineDocument** document);
+MARKLINE_API MarklineStatus markline_stream_create_styled(const MarklineEngine* engine,
+    const MarklineOptions* options, const MarklineLayoutStyle* style, MarklineStream** stream);
 
 typedef struct MarklineDocumentSize { double width; double height; } MarklineDocumentSize;
 typedef struct MarklineStreamUpdate {
@@ -193,11 +350,14 @@ typedef struct MarklinePlaybackFrameView {
 
 /* All exported operations contain C++ exceptions. No callback into a UI runtime
  * occurs during building. Call synchronous builds from a worker/isolate.
- * Engines are immutable. A stream serializes its own operations; releasing an
- * engine/stream must not overlap calls using that handle. Documents are retained
+ * Engines are immutable. Stream builds serialize, while scheduled ingestion and
+ * controls may run during a build. Releasing an engine/stream must not overlap calls using that handle. Documents are retained
  * independently and remain valid after their engine/stream is released. */
 MARKLINE_API uint32_t markline_abi_version(void);
 MARKLINE_API void markline_options_init(MarklineOptions* options);
+/* Device fonts on Apple/Android; other hosts return MARKLINE_INVALID_FONT.
+ * Engine/documents retain font data. No platform view or UI thread required. */
+MARKLINE_API MarklineStatus markline_engine_create_system(MarklineEngine** engine);
 MARKLINE_API MarklineStatus markline_engine_create(const MarklineFontSource* fonts, size_t count, MarklineEngine** engine);
 MARKLINE_API void markline_engine_release(MarklineEngine* engine);
 
@@ -246,6 +406,12 @@ MARKLINE_API MarklineStatus markline_document_hit_link(const MarklineDocument* d
 
 /* Heading views borrow a cached immutable vector owned by the document.
  * First preparation, like search, belongs on a worker. */
+/* Worker query. line_limit=0 means unlimited. required includes the UTF-8 NUL.
+ * NULL buffer with zero capacity queries size; metadata is returned either way.
+ * Geometry and text come from the same immutable publication as selection. */
+MARKLINE_API MarklineStatus markline_document_copy_summary(const MarklineDocument* document,
+    size_t line_limit, MarklineSummaryInfo* info, char* buffer, size_t capacity, size_t* required);
+
 MARKLINE_API MarklineStatus markline_document_heading_count(const MarklineDocument* document, size_t* count);
 MARKLINE_API MarklineStatus markline_document_heading(const MarklineDocument* document, size_t index, MarklineHeadingView* heading);
 /* Literal visible-text search. Empty query or limit=0 returns no matches.
@@ -282,6 +448,11 @@ MARKLINE_API MarklineStatus markline_document_publish_image_size(const MarklineD
 /* Worker operation. Preserves original source, build parameters and the active
  * streaming presentation boundary while relaying resource sizes to layout. */
 MARKLINE_API MarklineStatus markline_document_rebuild_resources(const MarklineDocument* document, MarklineDocument** rebuilt);
+/* Worker operation. Returns a separately owned publication at width [1, 32768].
+ * Preserves source, captured style, container declarations, font options and the
+ * streaming presentation boundary. Existing publications are never mutated. */
+MARKLINE_API MarklineStatus markline_document_relayout(const MarklineDocument* document, double width, MarklineDocument** rebuilt);
+
 
 /* Prepare the immutable core playback index on a worker before frame/advance
  * queries on the UI thread. No reshaping occurs for later progress queries.
@@ -305,7 +476,36 @@ MARKLINE_API MarklineStatus markline_document_source_extends(const MarklineDocum
 MARKLINE_API MarklineStatus markline_stream_create(const MarklineEngine* engine, const MarklineOptions* options, MarklineStream** stream);
 MARKLINE_API MarklineStatus markline_stream_append(MarklineStream* stream, const uint8_t* chunk, size_t length, MarklineStreamUpdate* update);
 MARKLINE_API MarklineStatus markline_stream_replace(MarklineStream* stream, const uint8_t* source, size_t length, MarklineStreamUpdate* update);
+// Replaces all declarations and republishes the current source as a new revision.
+// Copies inputs before returning. On failure declarations/baseline remain intact;
+// a failed build may consume a revision, but does not change the source or close the stream.
+MARKLINE_API MarklineStatus markline_stream_update_containers(MarklineStream* stream,
+    const MarklineContainerDefinition* containers, size_t count, MarklineStreamUpdate* update);
 MARKLINE_API MarklineStatus markline_stream_finish(MarklineStream* stream, MarklineStreamUpdate* update);
+/* Scheduled hosts ingest on their ordered input queue and render on one worker.
+ * These reuse StreamRenderSession's policy; no worker waits for demand. Configure
+ * before the first input. Policy: adaptive=0, coalesced=1, playback-buffered=2.
+ * Do not interleave legacy append/replace/finish with scheduled submit/render. */
+MARKLINE_API MarklineStatus markline_stream_configure_scheduling(MarklineStream* stream, int32_t policy, uint32_t interval_milliseconds);
+/* kind: append=0, replace=1, finish=2. Receives input even while demand is false.
+ * No parsing/layout occurs. Successful finish closes input but remains renderable. */
+MARKLINE_API MarklineStatus markline_stream_submit(MarklineStream* stream, int32_t kind,
+    const uint8_t* bytes, size_t length, uint64_t* revision);
+/* decision: idle=0, ready=1, wait=2, demand-blocked=3. A wait supplies delay_ms. */
+MARKLINE_API MarklineStatus markline_stream_next_build_decision(const MarklineStream* stream, int32_t* decision, uint32_t* delay_ms);
+MARKLINE_API MarklineStatus markline_stream_set_build_demand(MarklineStream* stream, int32_t needed);
+/* Worker operation. MarklineStatus reports API errors; render_status reports
+ * published=0, stale=1, build-failed=2, closed=3, invalid-request=4. Nonpublished
+ * results own no document. First content, replace and finish bypass demand gates.
+ * The host checks next_build_decision before starting; rendering never sleeps. */
+MARKLINE_API MarklineStatus markline_stream_render_revision(MarklineStream* stream, uint64_t revision,
+    MarklineStreamUpdate* update, int32_t* render_status);
+/* Check again on the UI runtime before delivering an async render result.
+ * Replacement, cancellation or a newer publication can obsolete a worker result. */
+MARKLINE_API MarklineStatus markline_stream_is_published_revision(const MarklineStream* stream, uint64_t revision, int32_t* published);
+/* Invalidates pending/in-flight work; previously returned documents stay owned. */
+MARKLINE_API MarklineStatus markline_stream_cancel(MarklineStream* stream);
+
 MARKLINE_API void markline_stream_release(MarklineStream* stream);
 
 #ifdef __cplusplus

@@ -2,19 +2,25 @@
 //  markline.cpp
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "markline.h"
 #include "PortablePlatform.h"
 #include "PortablePaintList.h"
+#include "PortableRenderAccess.h"
 #include "BlockContainerMountSpec.h"
 #include "RenderDocument.h"
 #include "RenderDocumentBuilder.h"
 #include "StreamRenderSession.h"
 #include "StreamDocumentBuildContext.h"
 #include "ResourceSizeRegistry.h"
+#include "MLLayoutConfig.h"
+#include "PortableCustomContainer.h"
+#include "PortableCustomMeasure.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -22,6 +28,7 @@
 #include <mutex>
 #include <new>
 #include <string>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -29,6 +36,20 @@ struct MarklineEngine {
     std::shared_ptr<const md::PortableFontCollection> fonts;
 };
 struct MarklineDocument {
+    struct ContainerSnapshot {
+        MarklineContainerView geometry{};
+        std::string tag, key, region;
+    };
+    struct CustomViewSnapshot {
+        MarklineCustomViewView geometry{};
+        std::string identifier, tag, key, block;
+        std::map<std::string, std::string> attributes;
+        std::vector<MarklineAttributeView> attributeViews;
+    };
+    std::vector<CustomViewSnapshot> customViewSnapshots;
+    md::PortableCustomViewDefinitions customViews;
+    std::vector<ContainerSnapshot> containerSnapshots;
+    md::PortableContainerDefinitions containers;
     std::atomic<size_t> references{1};
     mutable std::once_flag accessibilityOnce;
     mutable md::AccessibilitySnapshot accessibility;
@@ -40,15 +61,55 @@ struct MarklineDocument {
     std::shared_ptr<md::RenderDocument> document;
     std::shared_ptr<const md::PortableFontCollection> fonts;
     std::shared_ptr<const md::MLBuildParam> parameters;
+    std::shared_ptr<const md::MarkdownLayoutStyle> style;
     uint64_t resourceGeneration = 0;
     MarklineDocument(std::shared_ptr<md::RenderDocument> document, std::shared_ptr<const md::PortableFontCollection> fonts,
-        std::shared_ptr<const md::MLBuildParam> parameters, uint64_t resourceGeneration)
-        : document(std::move(document)), fonts(std::move(fonts)), parameters(std::move(parameters)), resourceGeneration(resourceGeneration) {}
+        std::shared_ptr<const md::MLBuildParam> parameters, uint64_t resourceGeneration,
+        md::PortableContainerDefinitions definitions, md::PortableCustomViewDefinitions views = {})
+        : customViews(std::move(views)), containers(std::move(definitions)), document(std::move(document)), fonts(std::move(fonts)),
+          parameters(std::move(parameters)), resourceGeneration(resourceGeneration) {
+        // Reused syntax nodes may share their deferred chrome with later builds.
+        // Capture geometry now, before another layout can update that chrome.
+        if ((!containers || containers->empty()) && (!customViews || customViews->empty())) return;
+        const auto tree = this->document->getRenderTree();
+        if (!tree) return;
+        for (const auto& item : tree->renderSnapshot()->fragments()) {
+            if (const auto view = std::dynamic_pointer_cast<md::PortableCustomView>(item.platformView)) {
+                CustomViewSnapshot snapshot;
+                const auto& r = item.rect;
+                snapshot.geometry.x=r.x; snapshot.geometry.y=r.y; snapshot.geometry.width=r.width;
+                snapshot.geometry.height=r.height; snapshot.geometry.baseline=item.baseline;
+                snapshot.geometry.source_start=item.sourceRange.start; snapshot.geometry.source_end=item.sourceRange.end;
+                snapshot.identifier=item.stableNodeId; snapshot.tag=view->tag; snapshot.key=view->key;
+                snapshot.block=item.blockContainerId; snapshot.attributes=view->attributes;
+                customViewSnapshots.push_back(std::move(snapshot));
+                continue;
+            }
+            if (!item.isContainerChrome) continue;
+            const auto chrome = std::dynamic_pointer_cast<md::PortableContainerChrome>(item.platformView);
+            if (!chrome) continue;
+            const auto& r = item.rect;
+            const auto& b = chrome->body;
+            ContainerSnapshot snapshot;
+            snapshot.geometry = {r.x, r.y, r.width, r.height, b.x, b.y, b.width, b.height,
+                nullptr, 0, nullptr, 0, nullptr, 0, item.sourceRange.start, item.sourceRange.end};
+            snapshot.tag = chrome->tag;
+            snapshot.key = chrome->key;
+            snapshot.region = chrome->region;
+            containerSnapshots.push_back(std::move(snapshot));
+        }
+        for (auto& snapshot : customViewSnapshots) for (const auto& attribute : snapshot.attributes)
+            snapshot.attributeViews.push_back({attribute.first.c_str(),attribute.first.size(),attribute.second.c_str(),attribute.second.size()});
+    }
 };
 struct MarklinePlaybackFrame {
     MarklinePlaybackFrameView view{};
     std::vector<MarklineRect> clips, chrome;
     std::string activeBlock, text;
+};
+struct MarklineActivation {
+    std::shared_ptr<const md::ActivateEvent> event;
+    std::vector<int32_t> path;
 };
 struct MarklineSelection { md::SelectionSnapshot snapshot; };
 struct MarklineSearchResults { std::vector<md::SelectionSnapshot> matches; };
@@ -57,12 +118,30 @@ struct MarklinePaintList {
     std::unique_ptr<md::PortablePaintList> list;
 };
 struct MarklineStream {
+    md::PortableContainerDefinitions containers;
+    md::PortableCustomViewDefinitions customViews;
+    std::shared_ptr<const md::MarkdownLayoutStyle> style;
     std::mutex mutex;
+    std::mutex inputMutex;
     std::shared_ptr<const md::PortableFontCollection> fonts;
     std::shared_ptr<const md::MLBuildParam> parameters;
     md::StreamRenderSession session;
     std::unique_ptr<md::StreamDocumentBuildContext> context;
 };
+
+namespace md {
+PortableRenderPublication portableRenderPublication(const MarklineDocument* document,
+    int32_t blockIndex, bool pinned, int32_t layer) {
+    if (!document || blockIndex < -1 || (blockIndex == -1 && (pinned || layer)) || layer < 0 || layer > 2)
+        throw std::invalid_argument("Invalid native render publication");
+    auto plan = blockIndex == -1 ? document->document->getMainRenderPlan() :
+        document->document->getBlockContainerRenderPlan(static_cast<size_t>(blockIndex), pinned);
+    if (!plan) throw std::invalid_argument("Missing native render plan");
+    if (layer != 0) plan = std::make_shared<const RenderPlan>(
+        BlockContainerPlanner::playbackLayer(*plan, static_cast<BlockPaintLayer>(layer)));
+    return {std::move(plan), document->fonts};
+}
+}
 
 namespace {
 template<class Function> MarklineStatus protect(Function&& function) noexcept {
@@ -103,14 +182,123 @@ const md::FrameRenderItem* imageFor(const MarklineDocument& document, size_t ind
 const std::string& imageUrl(const md::FrameRenderItem& image) {
     return image.imageResourceId.empty() ? image.url : image.imageResourceId;
 }
+bool validCustomTag(const char* tag) {
+    if (!tag || *tag<'a' || *tag>'z') return false;
+    for (const char* c=tag;*c;++c) if (!((*c>='a'&&*c<='z')||(*c>='0'&&*c<='9')||*c=='-')) return false;
+    return true;
+}
+bool validCustomViews(const MarklineCustomViewDefinition* views, size_t count) {
+    if ((!views && count) || count>1024) return false;
+    for (size_t i=0;i<count;++i) {
+        const auto& v=views[i];
+        if (!validCustomTag(v.tag)) return false;
+        for (double value : {v.width,v.height,v.depth}) if (!std::isfinite(value)||value<0||value>32768) return false;
+        if (!v.measure && (v.width<=0 || v.height+v.depth<=0 || v.height+v.depth>32768)) return false;
+        for (size_t j=0;j<i;++j) if (std::strcmp(v.tag,views[j].tag)==0 && std::strcmp(v.key ? v.key : "",views[j].key ? views[j].key : "")==0) return false;
+    }
+    return true;
+}
+md::PortableCustomViewDefinitions copyCustomViews(const MarklineOptions& options) {
+    if (!options.custom_view_count) return {};
+    auto result=std::make_shared<std::vector<md::PortableCustomViewDefinition>>();
+    result->reserve(options.custom_view_count);
+    for (size_t i=0;i<options.custom_view_count;++i) {
+        const auto& v=options.custom_views[i]; result->push_back({v.tag,v.key ? v.key : "",v.width,v.height,v.depth,md::retainPortableCustomMeasure(v.measure)});
+    }
+    return result;
+}
+
 bool validOptions(const MarklineOptions* options) {
     return options && std::isfinite(options->width) && options->width > 0 &&
         std::isfinite(options->font_size) && options->font_size > 0 &&
         std::isfinite(options->line_height_multiple) && options->line_height_multiple >= 0 &&
-        (options->font_style & ~7) == 0;
+        (options->font_style & ~7) == 0 && options->alignment >= MARKLINE_ALIGN_NATURAL && options->alignment <= MARKLINE_ALIGN_JUSTIFIED && validCustomViews(options->custom_views,options->custom_view_count);
+}
+bool validStyle(const MarklineLayoutStyle* style) {
+    if (!style) return true;
+    if ((style->color_mask & ~1023u) || (style->syntax_color_mask & ~1023u)) return false;
+    for (double scale : style->heading_font_scales) if (!std::isfinite(scale) || scale <= 0 || scale > 32) return false;
+    for (double metric : {style->heading_spacing_before, style->heading_spacing_after, style->paragraph_spacing})
+        if (!std::isfinite(metric) || metric < 0 || metric > 100) return false;
+    if (!std::isfinite(style->code_font_scale) || style->code_font_scale <= 0 || style->code_font_scale > 32) return false;
+    for (int flag : {style->code_line_numbers, style->code_language, style->code_copy_button, style->code_wrap_lines})
+        if (flag != 0 && flag != 1) return false;
+    for (double metric : {style->table_border_width, style->quote_rule_width, style->list_left_padding, style->underline_width, style->underline_bottom_padding_factor, style->strike_through_width})
+        if (!std::isfinite(metric) || metric < 0 || metric > 32768) return false;
+    for (const auto& insets : {style->table_cell_insets, style->quote_content_insets, style->code_content_insets})
+        for (double metric : {insets.top, insets.left, insets.bottom, insets.right})
+            if (!std::isfinite(metric) || metric < 0 || metric > 32768) return false;
+    return true;
+}
+std::shared_ptr<const md::MarkdownLayoutStyle> layoutStyle(const MarklineLayoutStyle* options) {
+    auto style = md::MLLayoutConfig::Instance().snapshot();
+    if (options) {
+        std::copy(options->heading_font_scales, options->heading_font_scales + 6, style.typography.headingFontScales.begin());
+        style.typography.headingSpacingBeforeFactor = options->heading_spacing_before;
+        style.typography.headingSpacingAfterFactor = options->heading_spacing_after;
+        style.typography.paragraphSpacingFactor = options->paragraph_spacing;
+        style.typography.codeBlockFontScale = options->code_font_scale;
+        style.showsCodeBlockLineNumbers = options->code_line_numbers;
+        style.showsCodeBlockLanguage = options->code_language;
+        style.showsCodeBlockCopyButton = options->code_copy_button;
+        style.wrapsCodeBlockLines = options->code_wrap_lines;
+        if (options->color_mask & (1u << 0)) style.tableBackgroundRGBA = options->colors[0];
+        if (options->color_mask & (1u << 1)) style.tableHeaderBackgroundRGBA = options->colors[1];
+        if (options->color_mask & (1u << 2)) style.tableBorderColor = std::make_shared<md::PortableColor>(options->colors[2]);
+        if (options->color_mask & (1u << 3)) style.quoteRuleColor = std::make_shared<md::PortableColor>(options->colors[3]);
+        if (options->color_mask & (1u << 4)) style.quoteForegroundColor = std::make_shared<md::PortableColor>(options->colors[4]);
+        if (options->color_mask & (1u << 5)) style.codeBackgroundColor = std::make_shared<md::PortableColor>(options->colors[5]);
+        if (options->color_mask & (1u << 6)) style.linkForegroundColor = std::make_shared<md::PortableColor>(options->colors[6]);
+        if (options->color_mask & (1u << 7)) style.underlineColor = std::make_shared<md::PortableColor>(options->colors[7]);
+        if (options->color_mask & (1u << 8)) style.strikeThroughColor = std::make_shared<md::PortableColor>(options->colors[8]);
+        if (options->color_mask & (1u << 9)) style.codeLineNumberRGBA = options->colors[9];
+        for (size_t i = 0; i < 10; ++i) if (options->syntax_color_mask & (1u << i)) style.codeTokenColors[i] = options->syntax_colors[i];
+        style.tableBorderWidth = options->table_border_width;
+        style.quoteRuleWidth = options->quote_rule_width;
+        style.listLeftPadding = options->list_left_padding;
+        style.underlineWidth = options->underline_width;
+        style.underlineBottomPaddingFactor = options->underline_bottom_padding_factor;
+        style.strikeThroughWidth = options->strike_through_width;
+        style.tableCellInsets = {options->table_cell_insets.top, options->table_cell_insets.left, options->table_cell_insets.bottom, options->table_cell_insets.right};
+        style.quoteContentInsets = {options->quote_content_insets.top, options->quote_content_insets.left, options->quote_content_insets.bottom, options->quote_content_insets.right};
+        style.codeContentInsets = {options->code_content_insets.top, options->code_content_insets.left, options->code_content_insets.bottom, options->code_content_insets.right};
+
+    }
+    return std::make_shared<const md::MarkdownLayoutStyle>(std::move(style));
 }
 bool validSource(const uint8_t* bytes, size_t length) {
     return (bytes || !length) && length <= md::ParserLimits{}.maxInputBytes;
+}
+bool validContainers(const MarklineContainerDefinition* values, size_t count) {
+    if ((!values && count) || count > 1024) return false;
+    size_t total = 0;
+    for (size_t i=0;i<count;++i) {
+        const auto& v=values[i];
+        if (!v.tag || !*v.tag || !v.key || !*v.key || !v.region || !*v.region || !validSource(v.markdown,v.markdown_length)) return false;
+        total += v.markdown_length; if (total > md::ParserLimits{}.maxInputBytes) return false;
+        for (const char* c=v.tag;*c;++c) if (!((*c>='a'&&*c<='z')||(*c>='0'&&*c<='9')||*c=='-')) return false;
+        if (*v.tag<'a'||*v.tag>'z') return false;
+        for (double n : {v.chrome_insets.top,v.chrome_insets.left,v.chrome_insets.bottom,v.chrome_insets.right})
+            if (!std::isfinite(n)||n<0||n>32768) return false;
+        for (size_t j=0;j<i;++j) if (std::strcmp(values[j].tag,v.tag)==0 && std::strcmp(values[j].key,v.key)==0) return false;
+    }
+    return true;
+}
+bool customKindsConflict(const MarklineOptions& options, const MarklineContainerDefinition* containers, size_t count) {
+    for (size_t i=0;i<count;++i) for (size_t j=0;j<options.custom_view_count;++j)
+        if (std::strcmp(containers[i].tag,options.custom_views[j].tag)==0 && options.custom_views[j].key && std::strcmp(containers[i].key,options.custom_views[j].key)==0) return true;
+    return false;
+}
+md::PortableContainerDefinitions copyContainers(const MarklineContainerDefinition* values, size_t count) {
+    auto out=std::make_shared<std::vector<md::PortableContainerDefinition>>(); out->reserve(count);
+    for (size_t i=0;i<count;++i) {
+        const auto& v=values[i]; md::PortableContainerDefinition definition;
+        definition.tag=v.tag; definition.key=v.key; definition.region=v.region;
+        if (v.markdown_length) definition.markdown.assign(reinterpret_cast<const char*>(v.markdown),v.markdown_length);
+        definition.chromeInsets={v.chrome_insets.top,v.chrome_insets.left,v.chrome_insets.bottom,v.chrome_insets.right};
+        out->push_back(std::move(definition));
+    }
+    return out;
 }
 std::string text(const uint8_t* bytes, size_t length) {
     return length ? std::string(reinterpret_cast<const char*>(bytes), length) : std::string();
@@ -125,6 +313,7 @@ std::shared_ptr<md::RenderDocumentBuilder> builderFor(const std::shared_ptr<cons
     param->style = options.font_style;
     param->enableRTL = options.right_to_left != 0;
     param->enableMath = options.enable_math != 0;
+    param->align = static_cast<md::Align>(options.alignment);
     param->normalize();
     runtime = fonts->createLayoutRuntime(static_cast<int>(param->fontSize));
     auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
@@ -132,7 +321,8 @@ std::shared_ptr<md::RenderDocumentBuilder> builderFor(const std::shared_ptr<cons
     return builder;
 }
 MarklineStatus updateStream(MarklineStream* stream, const uint8_t* bytes, size_t length,
-    md::StreamUpdateKind kind, MarklineStreamUpdate* update) {
+    md::StreamUpdateKind kind, MarklineStreamUpdate* update,
+    const md::PortableContainerDefinitions* containers = nullptr) {
     if (update) *update = {};
     if (!stream || !update || !validSource(bytes, length)) return MARKLINE_INVALID_ARGUMENT;
     return protect([&]() -> MarklineStatus {
@@ -141,29 +331,81 @@ MarklineStatus updateStream(MarklineStream* stream, const uint8_t* bytes, size_t
         if (kind == md::StreamUpdateKind::Append &&
             length > md::ParserLimits{}.maxInputBytes - stream->session.contentSize()) return MARKLINE_INVALID_ARGUMENT;
         md::PortablePlatformScope scope(stream->fonts);
-        auto request = kind == md::StreamUpdateKind::Finish ? stream->session.finish() :
-            (kind == md::StreamUpdateKind::Replace ? stream->session.replace(text(bytes, length)) : stream->session.append(text(bytes, length)));
+        // Declaration changes invalidate parsing and layout together. Build with a
+        // fresh context; never mutate a baseline or chrome retained by old documents.
+        std::unique_ptr<md::StreamDocumentBuildContext> candidate;
+        if (containers) {
+            if (stream->customViews) for (const auto& container : **containers) for (const auto& view : *stream->customViews)
+                if (container.tag==view.tag && container.key==view.key) return MARKLINE_INVALID_ARGUMENT;
+            auto runtime = stream->fonts->createLayoutRuntime(static_cast<int>(stream->parameters->fontSize));
+            auto builder = std::make_shared<md::RenderDocumentBuilder>(std::make_shared<md::MLBuildParam>(*stream->parameters));
+            builder->setParagraphLayoutRuntime(runtime);
+            builder->setLayoutStyle(*stream->style);
+            md::configurePortableContainers(*builder, *containers, stream->customViews);
+            const auto fonts = stream->fonts;
+            const int fontSize = static_cast<int>(stream->parameters->fontSize);
+            candidate.reset(new md::StreamDocumentBuildContext(std::move(builder), runtime,
+                [fonts, fontSize] { return fonts->createLayoutRuntime(fontSize); }));
+        }
+        auto* context = candidate ? candidate.get() : stream->context.get();
+        md::StreamRenderRequest request;
+        {
+            std::lock_guard<std::mutex> inputLock(stream->inputMutex);
+            if (stream->session.closed()) return MARKLINE_CLOSED;
+            if (kind == md::StreamUpdateKind::Append &&
+                length > md::ParserLimits{}.maxInputBytes - stream->session.contentSize()) return MARKLINE_INVALID_ARGUMENT;
+            // Declaration replacement captures the source under the input lock.
+            // It must not overwrite an append accepted while waiting for a build.
+            request = containers ? stream->session.replace(stream->session.content()) :
+                (kind == md::StreamUpdateKind::Finish ? stream->session.finish() :
+                (kind == md::StreamUpdateKind::Replace ? stream->session.replace(text(bytes, length)) : stream->session.append(text(bytes, length))));
+        }
         if (!request.valid()) return MARKLINE_CLOSED;
         md::StreamPreparedDocument prepared;
         auto result = stream->session.render(request, [&](const std::string& source, uint64_t revision) {
-            prepared = stream->context->prepare(source, revision, stream->session);
+            prepared = context->prepare(source, revision, stream->session);
             return prepared.document;
         });
         update->revision = result.revision();
         update->final_update = result.finalUpdate() ? 1 : 0;
         if (!result.published()) return MARKLINE_BUILD_FAILED;
-        auto owned = std::unique_ptr<MarklineDocument>(new MarklineDocument(result.document(), stream->fonts, stream->parameters, prepared.resourceGeneration));
-        stream->context->commit(prepared);
+        auto owned = std::unique_ptr<MarklineDocument>(new MarklineDocument(result.document(), stream->fonts, stream->parameters, prepared.resourceGeneration, containers ? *containers : stream->containers, stream->customViews));
+        owned->style = stream->style;
+        context->commit(prepared);
+        if (candidate) {
+            stream->context = std::move(candidate);
+            stream->containers = *containers;
+        }
         update->document = owned.release();
+        return MARKLINE_OK;
+    });
+}
+MarklineStatus rebuildDocument(const MarklineDocument* document, double width, MarklineDocument** rebuilt) {
+    if (rebuilt) *rebuilt = nullptr;
+    if (!document || !rebuilt || !std::isfinite(width) || width < 1 || width > 32768) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        md::PortablePlatformScope scope(document->fonts);
+        auto parameters = std::make_shared<md::MLBuildParam>(*document->parameters);
+        parameters->maxWidth = width;
+        auto builder = std::make_shared<md::RenderDocumentBuilder>(parameters);
+        builder->setParagraphLayoutRuntime(document->fonts->createLayoutRuntime(static_cast<int>(document->parameters->fontSize)));
+        const auto resourceGeneration = md::ResourceSizeRegistry::shared().generation();
+        if (document->style) builder->setLayoutStyle(*document->style);
+        md::configurePortableContainers(*builder,document->containers,document->customViews);
+        const auto sourceEnd = document->document->getPresentationSourceEnd();
+        auto result = builder->build(document->document->getSourceContent(), sourceEnd < 0 ? std::string::npos : static_cast<size_t>(sourceEnd));
+        if (!result) return MARKLINE_BUILD_FAILED;
+        *rebuilt = new MarklineDocument(std::move(result), document->fonts, builder->buildParam(), resourceGeneration, document->containers, document->customViews);
+        (*rebuilt)->style = document->style;
         return MARKLINE_OK;
     });
 }
 } // namespace
 
 extern "C" {
-uint32_t markline_abi_version(void) { return 5; }
+uint32_t markline_abi_version(void) { return 8; }
 void markline_options_init(MarklineOptions* options) {
-    if (options) *options = {320, 16, 0.35, nullptr, 0, 0, 0};
+    if (options) *options = {320, 16, 0.35, nullptr, 0, 0, 0, MARKLINE_ALIGN_NATURAL, nullptr, 0};
 }
 MarklineStatus markline_engine_create(const MarklineFontSource* sources, size_t count, MarklineEngine** engine) {
     if (engine) *engine = nullptr;
@@ -189,19 +431,47 @@ MarklineStatus markline_engine_create(const MarklineFontSource* sources, size_t 
         return MARKLINE_OK;
     });
 }
+MarklineStatus markline_engine_create_system(MarklineEngine** engine) {
+    if (!engine) return MARKLINE_INVALID_ARGUMENT;
+    *engine = nullptr;
+    return protect([&]() -> MarklineStatus {
+        auto fonts = md::PortableFontCollection::createSystem();
+        if (!fonts) return MARKLINE_INVALID_FONT;
+        auto owned = std::unique_ptr<MarklineEngine>(new MarklineEngine{std::move(fonts)});
+        *engine = owned.release();
+        return MARKLINE_OK;
+    });
+}
 void markline_engine_release(MarklineEngine* engine) { delete engine; }
+void markline_layout_style_init(MarklineLayoutStyle* style) {
+    if (style) *style = {{1.5, 1.375, 1.25, 1.125, 1, 1}, 1, 0.3, 0.65, 0.9, 1, 0, 0, 0, 1, 4, 0, 1, 1, 1, {5, 8, 5, 8}, {4, 8, 4, 0}, {0, 0, 0, 0}};
+}
 MarklineStatus markline_document_build(const MarklineEngine* engine, const MarklineOptions* options,
     const uint8_t* bytes, size_t length, MarklineDocument** document) {
+    return markline_document_build_styled(engine, options, nullptr, bytes, length, document);
+}
+MarklineStatus markline_document_build_styled(const MarklineEngine* engine, const MarklineOptions* options,
+    const MarklineLayoutStyle* style, const uint8_t* bytes, size_t length, MarklineDocument** document) {
+    return markline_document_build_containers(engine,options,style,nullptr,0,bytes,length,document);
+}
+MarklineStatus markline_document_build_containers(const MarklineEngine* engine, const MarklineOptions* options,
+    const MarklineLayoutStyle* style, const MarklineContainerDefinition* containers, size_t count,
+    const uint8_t* bytes, size_t length, MarklineDocument** document) {
     if (document) *document = nullptr;
-    if (!engine || !document || !validOptions(options) || !validSource(bytes, length)) return MARKLINE_INVALID_ARGUMENT;
+    if (!engine || !document || !validOptions(options) || !validStyle(style) || !validContainers(containers,count) || customKindsConflict(*options,containers,count) || !validSource(bytes, length)) return MARKLINE_INVALID_ARGUMENT;
     return protect([&]() -> MarklineStatus {
         md::PortablePlatformScope scope(engine->fonts);
         std::shared_ptr<md::ParagraphLayoutRuntime> runtime;
         auto builder = builderFor(engine->fonts, *options, runtime);
+        const auto capturedStyle = layoutStyle(style); builder->setLayoutStyle(*capturedStyle);
+        const auto capturedContainers=copyContainers(containers,count);
+        const auto capturedViews=copyCustomViews(*options);
+        md::configurePortableContainers(*builder,capturedContainers,capturedViews);
         const auto resourceGeneration = md::ResourceSizeRegistry::shared().generation();
         auto built = builder->build(text(bytes, length));
         if (!built) return MARKLINE_BUILD_FAILED;
-        *document = new MarklineDocument(std::move(built), engine->fonts, builder->buildParam(), resourceGeneration);
+        *document = new MarklineDocument(std::move(built), engine->fonts, builder->buildParam(), resourceGeneration, capturedContainers, capturedViews);
+        (*document)->style = capturedStyle;
         return MARKLINE_OK;
     });
 }
@@ -251,6 +521,57 @@ MarklineStatus markline_document_accessibility_node(const MarklineDocument* docu
         return MARKLINE_OK;
     });
 }
+MarklineStatus markline_document_activate(const MarklineDocument* document, double x, double y,
+    int32_t target, int32_t origin, MarklineActivation** activation) {
+    if (activation) *activation = nullptr;
+    if (!document || !activation || !std::isfinite(x) || !std::isfinite(y) || target < -1 || origin < 0 || origin > 2)
+        return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        auto event = target < 0 ? document->document->createActivateEvent(x, y, static_cast<md::EventOrigin>(origin)) :
+            document->document->createActivateEventForTarget(target, static_cast<md::EventOrigin>(origin));
+        if (!event || !event->target().valid()) return MARKLINE_OK;
+        auto out = std::unique_ptr<MarklineActivation>(new MarklineActivation());
+        out->event = std::move(event);
+        const auto& path = out->event->path().nodeIdentifiers();
+        out->path.assign(path.begin(), path.end());
+        *activation = out.release(); return MARKLINE_OK;
+    });
+}
+MarklineStatus markline_document_activate_reading_node(const MarklineDocument* document,
+    int32_t identifier, MarklineActivation** activation) {
+    if (activation) *activation=nullptr;
+    if (!document || !activation || identifier<0) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        const auto* node=accessibilityFor(*document).nodeById(identifier);
+        if (!node || node->targetIdentifier<0 ||
+            (!node->supportsAction(md::AccessibilityAction::Activate) &&
+             !node->supportsAction(md::AccessibilityAction::Open) &&
+             !node->supportsAction(md::AccessibilityAction::Toggle))) return MARKLINE_OK;
+        return markline_document_activate(document,0,0,node->targetIdentifier,
+            static_cast<int32_t>(md::EventOrigin::Accessibility),activation);
+    });
+}
+MarklineStatus markline_activation_view(const MarklineActivation* activation, MarklineActivationView* view) {
+    if (!activation || !view) return MARKLINE_INVALID_ARGUMENT;
+    const auto& e = *activation->event; const auto& t = e.target();
+    *view = {e.sequence(), e.documentGeneration(), e.documentPoint().x(), e.documentPoint().y(),
+        t.identifier(), t.parentIdentifier(), static_cast<int32_t>(t.role()), static_cast<int32_t>(e.origin()),
+        t.sourceRange().start, t.sourceRange().end,
+        t.url().data(), t.url().size(), t.label().data(), t.label().size(), t.taskMark().data(), t.taskMark().size(),
+        activation->path.data(), activation->path.size()};
+    return MARKLINE_OK;
+}
+MarklineStatus markline_document_complete_activation(const MarklineDocument* document,
+    const MarklineActivation* activation, int32_t disposition, MarklineActionDecision* decision) {
+    if (!document || !activation || !decision || disposition < 0 || disposition > 2) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        const auto result = document->document->completeActivateEvent(*activation->event, static_cast<md::EventDisposition>(disposition));
+        *decision = {static_cast<int32_t>(result.status()), static_cast<int32_t>(result.action().kind()), result.shouldExecute() ? 1 : 0};
+        return MARKLINE_OK;
+    });
+}
+void markline_activation_release(MarklineActivation* activation) { delete activation; }
+
 MarklineStatus markline_document_hit_link(const MarklineDocument* document, double x, double y, int32_t* index) {
     if (index) *index = -1;
     if (!document || !index || !std::isfinite(x) || !std::isfinite(y)) return MARKLINE_INVALID_ARGUMENT;
@@ -336,6 +657,51 @@ MarklineStatus markline_document_block(const MarklineDocument* document, size_t 
         return MARKLINE_OK;
     });
 }
+MarklineStatus markline_document_copy_summary(const MarklineDocument* document, size_t lineLimit,
+    MarklineSummaryInfo* info, char* buffer, size_t capacity, size_t* required) {
+    if (!document || !info || !required || (!buffer && capacity)) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        const auto summary = document->document->summarize(lineLimit);
+        *info = {summary.contentHeight, summary.lineCount, summary.truncated ? 1 : 0};
+        *required = summary.text.size() + 1;
+        if (!buffer && !capacity) return MARKLINE_OK;
+        if (capacity < *required) return MARKLINE_BUFFER_TOO_SMALL;
+        std::memcpy(buffer, summary.text.c_str(), *required);
+        return MARKLINE_OK;
+    });
+}
+
+MarklineStatus markline_document_custom_view_count(const MarklineDocument* document, size_t* count) {
+    if (!document || !count) return MARKLINE_INVALID_ARGUMENT;
+    *count=document->customViewSnapshots.size(); return MARKLINE_OK;
+}
+MarklineStatus markline_document_custom_view(const MarklineDocument* document, size_t index, MarklineCustomViewView* view) {
+    if (view) *view={};
+    if (!document || !view || index>=document->customViewSnapshots.size()) return MARKLINE_INVALID_ARGUMENT;
+    const auto& snapshot=document->customViewSnapshots[index]; *view=snapshot.geometry;
+    view->identifier=snapshot.identifier.c_str();view->identifier_length=snapshot.identifier.size();
+    view->tag=snapshot.tag.c_str();view->tag_length=snapshot.tag.size();
+    view->key=snapshot.key.c_str();view->key_length=snapshot.key.size();
+    view->block_identifier=snapshot.block.c_str();view->block_identifier_length=snapshot.block.size();
+    view->attributes=snapshot.attributeViews.data();view->attribute_count=snapshot.attributeViews.size();
+    return MARKLINE_OK;
+}
+
+MarklineStatus markline_document_container_count(const MarklineDocument* document, size_t* count) {
+    if (!document || !count) return MARKLINE_INVALID_ARGUMENT;
+    *count = document->containerSnapshots.size();
+    return MARKLINE_OK;
+}
+MarklineStatus markline_document_container(const MarklineDocument* document, size_t index, MarklineContainerView* view) {
+    if (!document || !view || index >= document->containerSnapshots.size()) return MARKLINE_INVALID_ARGUMENT;
+    const auto& snapshot = document->containerSnapshots[index];
+    *view = snapshot.geometry;
+    view->tag = snapshot.tag.data(); view->tag_length = snapshot.tag.size();
+    view->key = snapshot.key.data(); view->key_length = snapshot.key.size();
+    view->region = snapshot.region.data(); view->region_length = snapshot.region.size();
+    return MARKLINE_OK;
+}
+
 MarklineStatus markline_document_heading_count(const MarklineDocument* document, size_t* count) {
     if (!document || !count) return MARKLINE_INVALID_ARGUMENT;
     return protect([&]() -> MarklineStatus { *count = headingsFor(*document).size(); return MARKLINE_OK; });
@@ -454,19 +820,10 @@ MarklineStatus markline_document_publish_image_size(const MarklineDocument* docu
     });
 }
 MarklineStatus markline_document_rebuild_resources(const MarklineDocument* document, MarklineDocument** rebuilt) {
-    if (rebuilt) *rebuilt = nullptr;
-    if (!document || !rebuilt) return MARKLINE_INVALID_ARGUMENT;
-    return protect([&]() -> MarklineStatus {
-        md::PortablePlatformScope scope(document->fonts);
-        auto builder = std::make_shared<md::RenderDocumentBuilder>(std::make_shared<md::MLBuildParam>(*document->parameters));
-        builder->setParagraphLayoutRuntime(document->fonts->createLayoutRuntime(static_cast<int>(document->parameters->fontSize)));
-        const auto resourceGeneration = md::ResourceSizeRegistry::shared().generation();
-        const auto sourceEnd = document->document->getPresentationSourceEnd();
-        auto result = builder->build(document->document->getSourceContent(), sourceEnd < 0 ? std::string::npos : static_cast<size_t>(sourceEnd));
-        if (!result) return MARKLINE_BUILD_FAILED;
-        *rebuilt = new MarklineDocument(std::move(result), document->fonts, document->parameters, resourceGeneration);
-        return MARKLINE_OK;
-    });
+    return rebuildDocument(document, document ? document->parameters->maxWidth : 0, rebuilt);
+}
+MarklineStatus markline_document_relayout(const MarklineDocument* document, double width, MarklineDocument** rebuilt) {
+    return rebuildDocument(document, width, rebuilt);
 }
 MarklineStatus markline_document_prepare_playback(const MarklineDocument* document) {
     if (!document) return MARKLINE_INVALID_ARGUMENT;
@@ -531,13 +888,24 @@ MarklineStatus markline_document_source_extends(const MarklineDocument* document
 }
 
 MarklineStatus markline_stream_create(const MarklineEngine* engine, const MarklineOptions* options, MarklineStream** stream) {
+    return markline_stream_create_styled(engine, options, nullptr, stream);
+}
+MarklineStatus markline_stream_create_styled(const MarklineEngine* engine, const MarklineOptions* options,
+    const MarklineLayoutStyle* style, MarklineStream** stream) {
+    return markline_stream_create_containers(engine,options,style,nullptr,0,stream);
+}
+MarklineStatus markline_stream_create_containers(const MarklineEngine* engine, const MarklineOptions* options,
+    const MarklineLayoutStyle* style, const MarklineContainerDefinition* containers, size_t count, MarklineStream** stream) {
     if (stream) *stream = nullptr;
-    if (!engine || !stream || !validOptions(options)) return MARKLINE_INVALID_ARGUMENT;
+    if (!engine || !stream || !validOptions(options) || !validStyle(style) || !validContainers(containers,count) || customKindsConflict(*options,containers,count)) return MARKLINE_INVALID_ARGUMENT;
     return protect([&]() -> MarklineStatus {
         md::PortablePlatformScope scope(engine->fonts);
         std::shared_ptr<md::ParagraphLayoutRuntime> runtime;
         auto builder = builderFor(engine->fonts, *options, runtime);
         auto owned = std::unique_ptr<MarklineStream>(new MarklineStream());
+        owned->style = layoutStyle(style); builder->setLayoutStyle(*owned->style);
+        owned->containers=copyContainers(containers,count); owned->customViews=copyCustomViews(*options);
+        md::configurePortableContainers(*builder,owned->containers,owned->customViews);
         owned->fonts = engine->fonts;
         owned->parameters = builder->buildParam();
         auto fonts = engine->fonts;
@@ -554,8 +922,93 @@ MarklineStatus markline_stream_append(MarklineStream* stream, const uint8_t* byt
 MarklineStatus markline_stream_replace(MarklineStream* stream, const uint8_t* bytes, size_t length, MarklineStreamUpdate* update) {
     return updateStream(stream, bytes, length, md::StreamUpdateKind::Replace, update);
 }
+MarklineStatus markline_stream_update_containers(MarklineStream* stream,
+    const MarklineContainerDefinition* containers, size_t count, MarklineStreamUpdate* update) {
+    if (update) *update = {};
+    if (!stream || !update || !validContainers(containers, count)) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() {
+        const auto captured = copyContainers(containers, count);
+        return updateStream(stream, nullptr, 0, md::StreamUpdateKind::Append, update, &captured);
+    });
+}
 MarklineStatus markline_stream_finish(MarklineStream* stream, MarklineStreamUpdate* update) {
     return updateStream(stream, nullptr, 0, md::StreamUpdateKind::Finish, update);
+}
+MarklineStatus markline_stream_configure_scheduling(MarklineStream* stream, int32_t policy, uint32_t interval_milliseconds) {
+    if (!stream || policy < 0 || policy > 2 || interval_milliseconds > 1000) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        std::lock_guard<std::mutex> lock(stream->inputMutex);
+        const md::StreamBuildSchedulingOptions options{static_cast<md::StreamBuildSchedulingPolicy>(policy), interval_milliseconds};
+        return stream->session.configureScheduling(options) ? MARKLINE_OK : MARKLINE_INVALID_ARGUMENT;
+    });
+}
+MarklineStatus markline_stream_submit(MarklineStream* stream, int32_t kind,
+    const uint8_t* bytes, size_t length, uint64_t* revision) {
+    if (revision) *revision = 0;
+    if (!stream || !revision || kind < 0 || kind > 2 || !validSource(bytes, length) || (kind == 2 && length))
+        return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        std::lock_guard<std::mutex> lock(stream->inputMutex);
+        if (stream->session.closed()) return MARKLINE_CLOSED;
+        if (kind == 0 && length > md::ParserLimits{}.maxInputBytes - stream->session.contentSize()) return MARKLINE_INVALID_ARGUMENT;
+        const auto request = kind == 2 ? stream->session.finish() :
+            (kind == 1 ? stream->session.replace(text(bytes, length)) : stream->session.append(text(bytes, length)));
+        if (!request.valid()) return MARKLINE_CLOSED;
+        *revision = request.revision();
+        return MARKLINE_OK;
+    });
+}
+MarklineStatus markline_stream_next_build_decision(const MarklineStream* stream, int32_t* decision, uint32_t* delay_ms) {
+    if (!stream || !decision || !delay_ms) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        const auto next = stream->session.nextBuildDecision();
+        *decision = static_cast<int32_t>(next.kind);
+        *delay_ms = next.delayMilliseconds;
+        return MARKLINE_OK;
+    });
+}
+MarklineStatus markline_stream_set_build_demand(MarklineStream* stream, int32_t needed) {
+    if (!stream || (needed != 0 && needed != 1)) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus { stream->session.setBuildDemand(needed != 0); return MARKLINE_OK; });
+}
+MarklineStatus markline_stream_render_revision(MarklineStream* stream, uint64_t revision,
+    MarklineStreamUpdate* update, int32_t* render_status) {
+    if (update) *update = {};
+    if (render_status) *render_status = static_cast<int32_t>(md::StreamRenderStatus::InvalidRequest);
+    if (!stream || !revision || !update || !render_status) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        std::lock_guard<std::mutex> lock(stream->mutex);
+        const auto request = stream->session.latestRequest(revision);
+        if (!request.valid() || !stream->session.canPublishRevision(revision)) {
+            update->revision = revision;
+            *render_status = static_cast<int32_t>(md::StreamRenderStatus::Stale);
+            return MARKLINE_OK;
+        }
+        md::PortablePlatformScope scope(stream->fonts);
+        md::StreamPreparedDocument prepared;
+        const auto result = stream->session.render(request, [&](const std::string& source, uint64_t current) {
+            prepared = stream->context->prepare(source, current, stream->session);
+            return prepared.document;
+        });
+        update->revision = result.revision();
+        update->final_update = result.finalUpdate() ? 1 : 0;
+        *render_status = static_cast<int32_t>(result.status());
+        if (!result.published()) return MARKLINE_OK;
+        auto owned = std::unique_ptr<MarklineDocument>(new MarklineDocument(result.document(), stream->fonts,
+            stream->parameters, prepared.resourceGeneration, stream->containers, stream->customViews));
+        owned->style = stream->style;
+        stream->context->commit(prepared);
+        update->document = owned.release();
+        return MARKLINE_OK;
+    });
+}
+MarklineStatus markline_stream_is_published_revision(const MarklineStream* stream, uint64_t revision, int32_t* published) {
+    if (!stream || !published) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus { *published=stream->session.isPublishedRevision(revision)?1:0;return MARKLINE_OK; });
+}
+MarklineStatus markline_stream_cancel(MarklineStream* stream) {
+    if (!stream) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus { stream->session.cancel(); return MARKLINE_OK; });
 }
 void markline_stream_release(MarklineStream* stream) { delete stream; }
 } // extern C

@@ -2,7 +2,8 @@
 #  MarklinePortable.podspec
 #  Markline
 #
-#  Created on 12/19/2026.
+#  Created by tsuijunxi on 12/19/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
 #
 
 # Shared C++/C ABI target for Flutter and other direct engine consumers.
@@ -15,6 +16,7 @@ fribidi = read_manifest.call('markline_fribidi_files.txt')
 portable = Dir.glob(File.join(__dir__, 'src/adapter/common/*.{h,cpp}')).map do |path|
   path.delete_prefix("#{__dir__}/")
 end
+portable << 'src/adapter/common/apple/PortableSystemFonts_Apple.cpp'
 syntax_sources = ['src/adapter/common/vendor/TreeSitter_runtime_lib.c']
 syntax_headers = ['src/base/thirdparty/treesitter/runtime/include', 'src/base/thirdparty/treesitter/runtime/src']
 %w[json javascript typescript python c cpp].each do |language|
@@ -43,6 +45,7 @@ Pod::Spec.new do |s|
   s.public_header_files = 'src/adapter/common/markline.h'
   s.private_header_files = sources.select { |path| %w[.h .hh .hpp].include?(File.extname(path)) } - ['src/adapter/common/markline.h']
   s.libraries = 'c++'
+  s.frameworks = 'CoreText', 'CoreFoundation', 'CoreGraphics', 'ImageIO'
   s.preserve_paths = ['NOTICE', 'config/*.txt', 'src/base/thirdparty/**/*']
   # Match the CMake library's C-only export surface, generated from its header.
   s.script_phase = {

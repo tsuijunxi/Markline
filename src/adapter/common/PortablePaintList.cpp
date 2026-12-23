@@ -2,11 +2,13 @@
 //  PortablePaintList.cpp
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "PortablePaintList.h"
 #include "PortablePlatform.h"
+#include "PortableCustomContainer.h"
 #include "Graphics2D.h"
 #include "RenderPlanPainter.h"
 #include "HarfBuzz.h"
@@ -62,7 +64,7 @@ public:
         for (const auto& run : runs) if (drawGlyphRun(run, PaintMode::Draw).status != GlyphPaintStatus::Painted) return false;
         return true;
     }
-    void draw(const std::shared_ptr<View>&) override { unsupported_ = true; failure_ = "native attachment requires host mounting"; }
+    void draw(const std::shared_ptr<View>& view) override { if (std::dynamic_pointer_cast<PortableContainerChrome>(view) || std::dynamic_pointer_cast<PortableCustomView>(view)) return; unsupported_ = true; failure_ = "native attachment requires host mounting"; }
     GlyphPaintResult drawGlyphRun(const GlyphRunPaintRequest& request, PaintMode mode) override {
         GlyphPaintResult result;
         result.glyphPathRequired = true;
@@ -72,6 +74,8 @@ public:
         PlatformFontBridgeRequest fontRequest;
         fontRequest.familyName = text.fontName;
         fontRequest.fontStyle = text.fontStyle;
+        fontRequest.fontSize = static_cast<int>(text.fontSize);
+        fontRequest.fontGeneration = request.fontGeneration;
         auto font = fonts_->resolveFont(fontRequest);
         if (!font.isValid() || !std::isfinite(text.fontSize) || text.fontSize <= 0) {
             failure_ = "unavailable retained glyph font: " + text.fontName; return result;
@@ -83,7 +87,7 @@ public:
             const auto key = std::make_pair(font.fingerprint, glyph.glyphId);
             auto found = glyphs_.find(key);
             if (found == glyphs_.end()) {
-                auto drawing = adapters::extractHarfBuzzGlyphDrawing(font.face, glyph.glyphId, font.variations.get());
+                auto drawing = fonts_->glyphDrawing(fontRequest, font, glyph.glyphId);
                 if (!drawing.ready) { failure_ = "glyph resource unavailable: " + font.familyName + ":" + std::to_string(glyph.glyphId); result.glyphPathFailed = true; return result; }
                 if (output_.resources.size() >= UINT32_MAX) throw std::length_error("too many glyph resources");
                 PortablePaintResource resource;

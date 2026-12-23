@@ -2,7 +2,8 @@
 //  PortableFontCollection.cpp
 //  Markline
 //
-//  Created on 12/19/2026.
+//  Created by tsuijunxi on 12/19/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
 #include "PortableFontCollection.h"
@@ -50,9 +51,34 @@ std::shared_ptr<const PortableFontCollection> PortableFontCollection::create(std
         // Identity includes the immutable collection and entry, never just a name.
         font.fingerprint = "portable:" + std::to_string(result->generation_) + ":" + std::to_string(result->fonts_.size());
         font.applyFontTracking = false;
+        if (result->emojiFamily_.empty() && adapters::harfBuzzFaceHasColorGlyphs(font.face))
+            result->emojiFamily_ = font.familyName;
         result->fonts_.push_back(std::move(font));
     }
+    result->primaryFamily_ = result->fonts_.front().familyName;
     return result;
+}
+
+std::shared_ptr<const PortableFontCollection> PortableFontCollection::fromProviders(
+    PlatformFontBlobProvider blobs, PlatformFontCoverageProvider coverage, GlyphDrawingProvider drawing) {
+    if (!blobs || !coverage) return {};
+    auto result = std::shared_ptr<PortableFontCollection>(new PortableFontCollection());
+    result->generation_ = nextCollection.fetch_add(1, std::memory_order_relaxed);
+    result->primaryFamily_ = "System";
+    result->emojiFamily_ = "SystemEmoji";
+    result->systemBlobs_ = std::move(blobs);
+    result->systemCoverage_ = std::move(coverage);
+    result->systemDrawing_ = std::move(drawing);
+    PlatformFontBridgeRequest request;
+    request.familyName = "System";
+    if (!result->systemBlobs_(request).isValid()) return {};
+    return result;
+}
+
+adapters::HarfBuzzGlyphDrawing PortableFontCollection::glyphDrawing(const PlatformFontBridgeRequest& request,
+    const HarfBuzzFontBlob& font, uint32_t glyph) const {
+    if (systemDrawing_) return systemDrawing_(request, glyph);
+    return adapters::extractHarfBuzzGlyphDrawing(font.face, glyph, font.variations.get());
 }
 
 const HarfBuzzFontBlob* PortableFontCollection::find(const std::string& family, int style) const {
@@ -68,11 +94,13 @@ const HarfBuzzFontBlob* PortableFontCollection::find(const std::string& family, 
 }
 
 HarfBuzzFontBlob PortableFontCollection::resolveFont(const PlatformFontBridgeRequest& request) const {
+    if (systemBlobs_) return systemBlobs_(request);
     const auto* font = find(request.familyName, request.fontStyle);
     return font ? *font : HarfBuzzFontBlob{};
 }
 
 PlatformFontCoverageResult PortableFontCollection::resolveCoverage(const PlatformFontCoverageRequest& request) const {
+    if (systemCoverage_) return systemCoverage_(request);
     PlatformFontCoverageResult result;
     result.request = request;
     auto accept = [&](const HarfBuzzFontBlob* font) {
@@ -93,6 +121,13 @@ PlatformFontCoverageResult PortableFontCollection::resolveCoverage(const Platfor
     return result;
 }
 
+FontFallbackOptions PortableFontCollection::fallbackOptions(const TextShaperOptions& shaping) const {
+    auto options = FontFallbackOptions::fromShapingOptions(shaping);
+    options.fallbackFont.familyName = systemBlobs_ ? "SystemFallback" : primaryFamily();
+    options.emojiFont.familyName = emojiFamily_.empty() ? primaryFamily() : emojiFamily_;
+    return options;
+}
+
 std::shared_ptr<FontFallbackRuntime> PortableFontCollection::createTextRuntime() const {
     auto owner = shared_from_this();
     return std::make_shared<FontFallbackRuntime>(
@@ -108,7 +143,7 @@ std::shared_ptr<ParagraphLayoutRuntime> PortableFontCollection::createLayoutRunt
     runtime.platform = PlatformFontBridgeKind::PortableFontData;
     runtime.shaperOptions.fontName = primaryFamily();
     runtime.shaperOptions.fontSize = fontSize;
-    runtime.fallbackOptions = FontFallbackOptions::fromShapingOptions(runtime.shaperOptions);
+    runtime.fallbackOptions = fallbackOptions(runtime.shaperOptions);
     runtime.fontGeneration = generation_;
     runtime.allowFallbackShaper = false;
     runtime.requireRealShaping = true;
