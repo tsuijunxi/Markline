@@ -197,7 +197,7 @@ static double MLStreamArgument(NSString *flag, double fallback) {
     param.content = @""; param.maxWidth = self.buildWidth; param.fontSize = 14;
     // Fixed colors keep per-run comparisons independent of the device theme.
     param.foregroundColor = UIColor.blackColor; param.backgroundColor = UIColor.whiteColor;
-    self.stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES schedulingPolicy:(MarklineStreamSchedulingPolicy)(NSInteger)MIN(2, MAX(0, MLStreamArgument(@"--stream-profile-scheduling", 0)))];
+    self.stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES schedulingPolicy:(MarklineStreamSchedulingPolicy)(NSInteger)MIN(2, MAX(0, MLStreamArgument(@"--stream-profile-scheduling", 0))) preparesPlayback:YES];
     __weak __typeof__(self) weakSelf = self;
 #if MARKLINE_STREAM_PROFILING_ENABLED
     NSUInteger token = self.runToken;

@@ -14,11 +14,11 @@
 
 namespace md {
 
-AndroidStreamRenderState::AndroidStreamRenderState(std::shared_ptr<MLBuildParam> buildParam, std::shared_ptr<MLCustomViewGenerator> customViewGenerator, bool renderObjectReuseEnabled, std::shared_ptr<const MarkdownLayoutStyle> style) {
+AndroidStreamRenderState::AndroidStreamRenderState(std::shared_ptr<MLBuildParam> buildParam, std::shared_ptr<MLCustomViewGenerator> customViewGenerator, bool renderObjectReuseEnabled, std::shared_ptr<const MarkdownLayoutStyle> style, bool preparesPlayback) {
     const std::shared_ptr<RenderDocumentBuilder> builder = AndroidRenderDocumentBuilderFactory::create(buildParam, customViewGenerator, std::string(), style);
     StreamDocumentBuildContext::RuntimeFactory runtimeFactory = [buildParam] { return AndroidRenderDocumentBuilderFactory::createParagraphLayoutRuntime(buildParam); };
     StreamDocumentBuildContext::ParseErrorHandler parseErrorHandler = [](const std::string& content, const std::string& message) { JNIValueBridge::reportParseError(content, message); };
-    if (builder) buildContext_ = std::make_shared<StreamDocumentBuildContext>(builder, builder->paragraphLayoutRuntime(), std::move(runtimeFactory), std::move(parseErrorHandler), renderObjectReuseEnabled);
+    if (builder) buildContext_ = std::make_shared<StreamDocumentBuildContext>(builder, builder->paragraphLayoutRuntime(), std::move(runtimeFactory), std::move(parseErrorHandler), renderObjectReuseEnabled, preparesPlayback);
 }
 
 StreamRenderRequest AndroidStreamRenderState::append(const std::string& chunk) { return session_.append(chunk); }

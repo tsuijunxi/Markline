@@ -219,7 +219,7 @@ class MarklineChatActivity : AppCompatActivity() {
             val requestEpoch = epoch
             releasePlayback(receiving)
             createPlayback(receiving)
-            val source = MarklineStream(param(""))
+            val source = MarklineStream(param(""), preparesPlayback = true)
             receiving.stream = source; receiving.awaiting = true; receiving.finishing = false
             source.replaceContent(receiving.source) { update ->
                 if (!destroyed && receiving.stream === source && receiving.generation == generation) {
@@ -327,7 +327,7 @@ class MarklineChatActivity : AppCompatActivity() {
         val previous = message.document; message.document = null
         message.source = ""; message.status = "正在回答"; message.nextChunk = 0; message.awaiting = false; message.finishing = false
         message.chunks = chunks(turns.getJSONObject(message.fixture).getString("answer"))
-        message.stream = MarklineStream(param("")); active = message
+        message.stream = MarklineStream(param(""), preparesPlayback = true); active = message
         createPlayback(message)
         main.removeCallbacks(tick); main.post(tick); refreshRows(); previous?.close(); updateControls()
     }

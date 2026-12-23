@@ -309,7 +309,7 @@
     message.stopRequested = NO; message.inputFinished = NO;
     message.source = @""; message.document = nil; message.status = @"正在回答"; message.nextChunk = 0; message.awaiting = NO; message.finishing = NO;
     message.chunks = [self chunks:self.turns[message.fixture][@"answer"]];
-    message.stream = [[MarklineStream alloc] initWithParam:[self param:@""]]; self.active = message;
+    message.stream = [[MarklineStream alloc] initWithParam:[self param:@""] renderObjectReuseEnabled:YES schedulingPolicy:MarklineStreamSchedulingPolicyAdaptive preparesPlayback:YES]; self.active = message;
     message.playback = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, self.documentWidth, 1)];
     message.playback.playbackEnabled = YES; message.playback.playbackRate = 100;
     NSUInteger playbackGeneration = message.generation;
@@ -345,7 +345,7 @@
             BOOL finishing = message.finishing;
             NSString *status = message.status;
             [message.stream cancel];
-            MarklineStream *source = [[MarklineStream alloc] initWithParam:[self param:@""]];
+            MarklineStream *source = [[MarklineStream alloc] initWithParam:[self param:@""] renderObjectReuseEnabled:YES schedulingPolicy:MarklineStreamSchedulingPolicyAdaptive preparesPlayback:YES];
             message.stream = source;
             message.awaiting = YES;
             message.finishing = NO;

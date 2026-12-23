@@ -37,7 +37,7 @@ enum class MarklineStreamParseMode { FULL, INCREMENTAL, REUSED, FULL_FALLBACK }
  * @property reusedRenderObjectBlockCount Stable layout blocks cloned from the previous RenderNode baseline.
  * @property parseDurationMillis Parse-stage duration including associated snapshot work, in milliseconds.
  * @property layoutDurationMillis Layout/build stage duration used by streaming scheduling, in milliseconds.
- * @property totalDurationMillis Total recorded build duration, in milliseconds; excludes screen drawing and playback.
+ * @property totalDurationMillis Total build duration in milliseconds, including playback-index preparation; excludes playback ticks and drawing.
  * @property fallbackReason Diagnostic reason for full-parse fallback; empty when no reason was recorded.
  * @property renderObjectReuseEnabled Whether this session allows RenderNode reuse; other cache layers remain independent.
  * @property reuseCheckDurationMillis Time spent checking stable layout blocks for reuse, in milliseconds.
@@ -88,11 +88,17 @@ data class MarklineStreamUpdate(val revision: Long, val status: MarklineStreamRe
 /**
  * Coalesces revisions on a serial worker and delivers callbacks on the main thread.
  * A published document belongs to the receiver and must be closed when no longer used.
+ * @param preparesPlayback Prepare the playback index before UI callbacks. Enable for MarklinePlaybackView; defaults to false for ordinary streams.
  * @param baseParam Content-independent configuration captured for subsequent builds.
  * @property renderObjectReuseEnabled Enables stable RenderNode cloning; other caches remain independent.
  */
 @Keep
-class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val renderObjectReuseEnabled: Boolean = true, val schedulingPolicy: MarklineStreamSchedulingPolicy = MarklineStreamSchedulingPolicy.ADAPTIVE) : Closeable {
+class MarklineStream @JvmOverloads constructor(
+    baseParam: MarklineParam,
+    val renderObjectReuseEnabled: Boolean = true,
+    val schedulingPolicy: MarklineStreamSchedulingPolicy = MarklineStreamSchedulingPolicy.ADAPTIVE,
+    val preparesPlayback: Boolean = false
+) : Closeable {
     private val baseParam: MarklineParam
     private val customViewGenerator: CustomViewGeneratorManager
     private val executor = MarklineLatestOnlyExecutor("markline-stream-render")
@@ -108,7 +114,7 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
         val layoutStyle = baseParam.layoutStyle ?: MarklineConfig.snapshot()
         this.baseParam = baseParam.withLayoutStyle(layoutStyle)
         customViewGenerator = CustomViewGeneratorManager(this.baseParam.customViews)
-        nativePtr = nCreate(this.baseParam, customViewGenerator.nPtr, renderObjectReuseEnabled, schedulingPolicy.ordinal)
+        nativePtr = nCreate(this.baseParam, customViewGenerator.nPtr, renderObjectReuseEnabled, schedulingPolicy.ordinal, preparesPlayback)
     }
 
     /** Appends text; returns the queued revision, or zero if the request is rejected. */
@@ -294,7 +300,7 @@ class MarklineStream @JvmOverloads constructor(baseParam: MarklineParam, val ren
         customViewGenerator.close()
     }
 
-    private external fun nCreate(param: MarklineParam, generatorPtr: Long, renderObjectReuseEnabled: Boolean, policy: Int): Long
+    private external fun nCreate(param: MarklineParam, generatorPtr: Long, renderObjectReuseEnabled: Boolean, policy: Int, preparesPlayback: Boolean): Long
 
     private external fun nAppend(ptr: Long, chunk: String): Long
 

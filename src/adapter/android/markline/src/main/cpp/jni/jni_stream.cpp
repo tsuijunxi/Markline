@@ -19,12 +19,12 @@ namespace md {
 
 class AndroidStreamJniBridge final {
 public:
-    static jlong create(jobject param, jlong generatorHandle, bool renderObjectReuseEnabled, int policy) {
+    static jlong create(jobject param, jlong generatorHandle, bool renderObjectReuseEnabled, int policy, bool preparesPlayback) {
         const std::shared_ptr<MLBuildParam> buildParam = JNIValueBridge::buildParam(param);
         const auto style = JNIValueBridge::layoutStyle(param);
         const std::shared_ptr<MLCustomViewGenerator> generator = AndroidCustomGeneratorHandleRegistry::acquire(generatorHandle);
         if (!buildParam || !generator || !style) return 0L;
-        auto stream = std::make_shared<AndroidStreamRenderState>(buildParam, generator, renderObjectReuseEnabled, style);
+        auto stream = std::make_shared<AndroidStreamRenderState>(buildParam, generator, renderObjectReuseEnabled, style, preparesPlayback);
         if (policy < 0 || policy > 2) return 0L;
         stream->configureScheduling({static_cast<StreamBuildSchedulingPolicy>(policy), 80});
         return AndroidStreamHandleRegistry::insert(std::move(stream));
@@ -58,8 +58,8 @@ public:
 
 } // namespace md
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nCreate(JNIEnv*, jobject, jobject param, jlong generatorHandle, jboolean renderObjectReuseEnabled, jint policy) {
-    return md::AndroidStreamJniBridge::create(param, generatorHandle, renderObjectReuseEnabled == JNI_TRUE, policy);
+extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nCreate(JNIEnv*, jobject, jobject param, jlong generatorHandle, jboolean renderObjectReuseEnabled, jint policy, jboolean preparesPlayback) {
+    return md::AndroidStreamJniBridge::create(param, generatorHandle, renderObjectReuseEnabled == JNI_TRUE, policy, preparesPlayback == JNI_TRUE);
 }
 extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_api_MarklineStream_nAppend(JNIEnv* env, jobject, jlong handle, jstring chunk) {
     return md::AndroidStreamJniBridge::request(handle, md::JNIValueBridge::toString(env, chunk), md::StreamUpdateKind::Append);

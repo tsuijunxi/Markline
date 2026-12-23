@@ -208,7 +208,7 @@
         return custom;
     };
     MLSampleApplyTheme(self.param, self.traitCollection);
-    self.stream = [[MarklineStream alloc] initWithParam:self.param renderObjectReuseEnabled:self.reuseSwitch.isOn];
+    self.stream = [[MarklineStream alloc] initWithParam:self.param renderObjectReuseEnabled:self.reuseSwitch.isOn schedulingPolicy:MarklineStreamSchedulingPolicyAdaptive preparesPlayback:YES];
 
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:self.param];
     [self.marklineView releaseContent];
@@ -285,7 +285,7 @@
     BOOL finished = self.stream.closed;
     [self.stream cancel];
     MLSampleApplyTheme(self.param, self.traitCollection);
-    MarklineStream *source = [[MarklineStream alloc] initWithParam:self.param renderObjectReuseEnabled:self.reuseSwitch.isOn];
+    MarklineStream *source = [[MarklineStream alloc] initWithParam:self.param renderObjectReuseEnabled:self.reuseSwitch.isOn schedulingPolicy:MarklineStreamSchedulingPolicyAdaptive preparesPlayback:YES];
     self.stream = source;
     self.awaitingUpdate = YES;
     __weak typeof(self) weakSelf = self;

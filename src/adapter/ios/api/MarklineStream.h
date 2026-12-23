@@ -114,7 +114,7 @@ typedef NS_ENUM(NSInteger, MarklineStreamParseMode) {
 /// Time spent committing reuse baselines after publication, in seconds.
 @property (nonatomic, assign, readonly) NSTimeInterval baselineCommitDuration;
 
-/// Total recorded build duration, in seconds; excludes screen drawing and playback.
+/// Total build duration, including playback-index preparation; excludes playback ticks and drawing.
 @property (nonatomic, assign, readonly) NSTimeInterval totalDuration;
 
 /// Diagnostic reason for full-parse fallback; empty when no reason was recorded.
@@ -165,6 +165,9 @@ typedef void (^MarklineStreamCompletion)(MarklineStreamUpdate *update);
 /// Whether this session allows RenderNode reuse; other cache layers remain independent.
 @property (nonatomic, assign, readonly) BOOL renderObjectReuseEnabled;
 
+/// Whether this stream prepares playback indexes on its worker. Defaults to NO.
+@property (nonatomic, assign, readonly) BOOL preparesPlayback;
+
 
 /// Captures parameters and creates a serial background session with RenderNode reuse enabled.
 - (instancetype)initWithParam:(MarklineParam *)param;
@@ -174,7 +177,11 @@ typedef void (^MarklineStreamCompletion)(MarklineStreamUpdate *update);
 
 /// Coalesced modes select the newest revision at build time, with an 80ms minimum start interval.
 /// PlaybackBuffered additionally honors setBuildDemand; first content, replace and finish bypass it.
-- (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled schedulingPolicy:(MarklineStreamSchedulingPolicy)policy NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled schedulingPolicy:(MarklineStreamSchedulingPolicy)policy;
+
+/// Enable for MarklinePlaybackView; completes playback preparation before callbacks.
+/// Ordinary streams can leave this off. Scheduling and input semantics are unchanged.
+- (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled schedulingPolicy:(MarklineStreamSchedulingPolicy)policy preparesPlayback:(BOOL)preparesPlayback NS_DESIGNATED_INITIALIZER;
 
 /// Optional consumer feedback. YES resumes pending work; input and finalization remain independent.
 /// Cancel on owner teardown to complete callbacks retained while demand is blocked.

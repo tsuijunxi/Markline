@@ -115,9 +115,14 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
 }
 
 - (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled schedulingPolicy:(MarklineStreamSchedulingPolicy)policy {
+    return [self initWithParam:param renderObjectReuseEnabled:renderObjectReuseEnabled schedulingPolicy:policy preparesPlayback:NO];
+}
+
+- (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled schedulingPolicy:(MarklineStreamSchedulingPolicy)policy preparesPlayback:(BOOL)preparesPlayback {
     self = [super init];
     if (self) {
         _renderObjectReuseEnabled = renderObjectReuseEnabled;
+        _preparesPlayback = preparesPlayback;
         _baseParam = [MarklineEngine snapshotParam:copyParam(param, @"")];
         _renderQueue = dispatch_queue_create("com.markline.stream-render", DISPATCH_QUEUE_SERIAL);
         _session = std::make_shared<md::StreamRenderSession>();
@@ -128,7 +133,7 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
         md::StreamDocumentBuildContext::ParseErrorHandler parseErrorHandler = [](const std::string& content, const std::string& message) { [MarklineEngine handleErrorWithContent:StreamValueBridge::string(content) message:StreamValueBridge::string(message)]; };
         auto builder = [MarklineEngine buildDocumentBuilderWithParam:_baseParam];
         auto runtime = runtimeFactory();
-        _buildContext = std::make_shared<md::StreamDocumentBuildContext>(std::move(builder), std::move(runtime), std::move(runtimeFactory), std::move(parseErrorHandler), renderObjectReuseEnabled);
+        _buildContext = std::make_shared<md::StreamDocumentBuildContext>(std::move(builder), std::move(runtime), std::move(runtimeFactory), std::move(parseErrorHandler), renderObjectReuseEnabled, preparesPlayback);
     }
     return self;
 }

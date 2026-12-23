@@ -180,7 +180,7 @@ class MarklineStreamActivity : ComponentActivity() {
         val param = MarklineParam(content = "流式输出准备中…", maxWidth = MLSize(widthDp, TypedValue.COMPLEX_UNIT_DIP), fontSize = MLSize(16F, TypedValue.COMPLEX_UNIT_SP), alignment = TexAlignment.NATURAL,
             foregroundColor = theme.foreground, backgroundColor = theme.surface, layoutStyle = theme.style(),
             customViews = mapOf("stream-badge" to streamBadge(theme)))
-        stream = MarklineStream(param, renderObjectReuseEnabled = reuseSwitch.isChecked)
+        stream = MarklineStream(param, renderObjectReuseEnabled = reuseSwitch.isChecked, preparesPlayback = true)
         val document = MarklineEngine.buildDocument(param) ?: return
         if (::marklineView.isInitialized) {
             parent?.removeView(marklineView)

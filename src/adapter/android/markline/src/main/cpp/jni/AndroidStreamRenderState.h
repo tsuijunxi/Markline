@@ -22,7 +22,7 @@ struct MarkdownLayoutStyle;
 
 class AndroidStreamRenderState final {
 public:
-    AndroidStreamRenderState(std::shared_ptr<MLBuildParam> buildParam, std::shared_ptr<MLCustomViewGenerator> customViewGenerator, bool renderObjectReuseEnabled = true, std::shared_ptr<const MarkdownLayoutStyle> style = {});
+    AndroidStreamRenderState(std::shared_ptr<MLBuildParam> buildParam, std::shared_ptr<MLCustomViewGenerator> customViewGenerator, bool renderObjectReuseEnabled = true, std::shared_ptr<const MarkdownLayoutStyle> style = {}, bool preparesPlayback = false);
 
     bool configureScheduling(StreamBuildSchedulingOptions options) { return session_.configureScheduling(options); }
     StreamBuildDecision nextBuildDecision() const { return session_.nextBuildDecision(); }
