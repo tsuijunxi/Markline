@@ -1,3 +1,11 @@
+//
+//  HarfBuzz.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 11/06/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "HarfBuzz.h"
 
 #include <algorithm>
@@ -202,6 +210,11 @@ std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFaceFromTables(
     return retained;
 }
 
+bool harfBuzzFaceHasColorGlyphs(const std::shared_ptr<const HarfBuzzFace>& face) {
+    return face && (hb_ot_color_has_png(face->value) || hb_ot_color_has_layers(face->value) ||
+        hb_ot_color_has_paint(face->value) || hb_ot_color_has_svg(face->value));
+}
+
 bool harfBuzzFaceCoversCodePoint(const std::shared_ptr<const HarfBuzzFace>& face, int32_t codePoint) {
     if (!face || codePoint < 0 || codePoint > 0x10FFFF) return false;
     std::call_once(face->coverageInit, [&] {
@@ -360,6 +373,68 @@ HarfBuzzOutline extractHarfBuzzGlyphOutline(
     hb_draw_funcs_set_cubic_to_func(funcs.get(), cubicTo, nullptr, nullptr);
     hb_draw_funcs_set_close_path_func(funcs.get(), closePath, nullptr, nullptr);
     result.ready = hb_font_draw_glyph_or_fail(handle.font.get(), glyphId, funcs.get(), &result);
+    return result;
+}
+
+HarfBuzzGlyphDrawing extractHarfBuzzGlyphDrawing(
+    const std::shared_ptr<const HarfBuzzFace>& face, uint32_t glyphId,
+    const std::vector<FontVariationAxis>* variations) {
+    HarfBuzzGlyphDrawing result;
+    if (!face) return result;
+    auto handle = makeFont(face->data ? face->data->data() : nullptr,
+        face->data ? face->data->size() : 0, face->index, face, face->applyFontTracking);
+    if (!handle.face || !handle.font) return result;
+    auto& outline = result.outline;
+    outline.glyphId = glyphId;
+    outline.unitsPerEm = static_cast<int>(hb_face_get_upem(handle.face.get()));
+    if (outline.unitsPerEm <= 0) return result;
+    hb_font_set_scale(handle.font.get(), outline.unitsPerEm, outline.unitsPerEm);
+    if (variations) {
+        std::vector<hb_variation_t> axes;
+        for (const auto& axis : *variations) if (axis.tag.size() == 4) {
+            axes.push_back({HB_TAG(axis.tag[0], axis.tag[1], axis.tag[2], axis.tag[3]), static_cast<float>(axis.value)});
+        }
+        if (!axes.empty()) hb_font_set_variations(handle.font.get(), axes.data(), static_cast<unsigned int>(axes.size()));
+    }
+    hb_glyph_extents_t ink;
+    if (hb_font_get_glyph_extents(handle.font.get(), glyphId, &ink)) {
+        result.imageX = ink.x_bearing; result.imageY = -ink.y_bearing;
+        result.imageWidth = ink.width; result.imageHeight = -ink.height;
+    }
+    Blob png(hb_ot_color_glyph_reference_png(handle.font.get(), glyphId));
+    unsigned int pngSize = 0;
+    const char* pngData = hb_blob_get_data(png.get(), &pngSize);
+    if (pngSize) {
+        hb_glyph_extents_t extents;
+        if (!hb_font_get_glyph_extents(handle.font.get(), glyphId, &extents)) return result;
+        result.png.assign(reinterpret_cast<const uint8_t*>(pngData), reinterpret_cast<const uint8_t*>(pngData) + pngSize);
+        result.imageX = extents.x_bearing;
+        result.imageY = -extents.y_bearing;
+        result.imageWidth = extents.width;
+        result.imageHeight = -extents.height;
+        outline.format = GlyphOutlineFormat::BitmapColor;
+        result.ready = result.imageWidth > 0 && result.imageHeight > 0;
+        return result;
+    }
+    unsigned int layerCount = 0;
+    Blob svg(hb_ot_color_glyph_reference_svg(handle.face.get(), glyphId));
+    if (hb_blob_get_length(svg.get()) || hb_ot_color_glyph_has_paint(handle.face.get(), glyphId) ||
+        hb_ot_color_glyph_get_layers(handle.face.get(), glyphId, 0, &layerCount, nullptr) > 0) return result;
+    outline.format = outlineFormat(handle.face.get());
+    DrawFuncs funcs(hb_draw_funcs_create());
+    hb_draw_funcs_set_move_to_func(funcs.get(), moveTo, nullptr, nullptr);
+    hb_draw_funcs_set_line_to_func(funcs.get(), lineTo, nullptr, nullptr);
+    hb_draw_funcs_set_quadratic_to_func(funcs.get(), quadraticTo, nullptr, nullptr);
+    hb_draw_funcs_set_cubic_to_func(funcs.get(), cubicTo, nullptr, nullptr);
+    hb_draw_funcs_set_close_path_func(funcs.get(), closePath, nullptr, nullptr);
+    outline.ready = hb_font_draw_glyph_or_fail(handle.font.get(), glyphId, funcs.get(), &outline);
+    // A genuine empty glyph (e.g. space) has no contours but still carries advance.
+    if (!outline.ready) {
+        hb_glyph_extents_t extents;
+        outline.ready = hb_font_get_glyph_extents(handle.font.get(), glyphId, &extents) && extents.width == 0 && extents.height == 0;
+    }
+    outline.formatSupported = outline.ready;
+    result.ready = outline.ready;
     return result;
 }
 

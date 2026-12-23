@@ -11,6 +11,8 @@
 #import "MarklineView.h"
 #import "MarklineParam.h"
 #import "MarklineStream.h"
+#import "MarklineEngineInternal.h"
+#include "PlaybackBuildBudget.h"
 #import <QuartzCore/QuartzCore.h>
 #include "RenderDocument.h"
 #include <cmath>
@@ -44,10 +46,12 @@ static char MarklinePlaybackViewportContext;
 @property (nonatomic, strong) CADisplayLink *playbackDisplayLink;
 @property (nonatomic, strong) CAShapeLayer *revealMask;
 @property (nonatomic) md::PlaybackFrame playbackFrame;
+@property (nonatomic) md::PlaybackBuildBudget buildBudget;
 @property (nonatomic) NSTimeInterval lastTick;
 @property (nonatomic) uint64_t lastRevision;
 #if MARKLINE_STREAM_PROFILING_ENABLED
 @property (nonatomic) uint64_t installedRevision;
+@property (nonatomic, strong) NSNumber *ml_refillLeadSecondsOverride;
 @property (nonatomic) BOOL observedBufferEmpty;
 @property (nonatomic, copy) void (^lifecycleObserver)(MLPlaybackDiagnosticEvent, uint64_t);
 #endif
@@ -66,10 +70,14 @@ static char MarklinePlaybackViewportContext;
 
 @implementation MarklinePlaybackView
 #if MARKLINE_STREAM_PROFILING_ENABLED
-- (void)ml_setLifecycleObserver:(void (^)(MLPlaybackDiagnosticEvent, uint64_t))observer { self.lifecycleObserver = observer; }
+- (void)ml_setLifecycleObserver:(void (^)(MLPlaybackDiagnosticEvent, uint64_t))observer {
+    self.lifecycleObserver = observer;
+}
+
 - (void)observeEvent:(MLPlaybackDiagnosticEvent)event revision:(uint64_t)revision {
     if (self.lifecycleObserver) self.lifecycleObserver(event, revision);
 }
+
 - (void)observeBuffer {
     if (!self.lifecycleObserver) return;
     BOOL empty = self.playbackEnabled && !self.playbackPaused && self.window && self.applicationActive && [self isInViewport] && self.currentDocument && !self.sourceFinished && !self.isPlaying && !self.pendingUpdate;
@@ -77,6 +85,7 @@ static char MarklinePlaybackViewportContext;
     self.observedBufferEmpty = empty;
     [self observeEvent:empty ? MLPlaybackDiagnosticBufferEmpty : MLPlaybackDiagnosticBufferResumed revision:self.installedRevision];
 }
+
 #endif
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -107,9 +116,14 @@ static char MarklinePlaybackViewportContext;
 - (void)updateBuildDemand {
     if (!self.buildDemandHandler) return;
     const BOOL active = !self.playbackPaused && self.window && self.applicationActive && [self isInViewport];
-    // Lead time follows visible playback, not raw units in hidden columns.
+    // Just-in-time refill follows visible playback and observed pipeline cost,
+    // not input cadence or raw units in hidden columns.
+    double leadSeconds = _buildBudget.leadSeconds();
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    if (self.ml_refillLeadSecondsOverride) leadSeconds = self.ml_refillLeadSecondsOverride.doubleValue;
+#endif
     const BOOL needed = !self.playbackEnabled || (active && !self.pendingUpdate &&
-        [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:self.playbackRate * 0.5] >= _playbackFrame.total);
+        [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:self.playbackRate * leadSeconds] >= _playbackFrame.total);
     if (self.hasBuildDemand && self.lastBuildDemand == needed) return;
     self.hasBuildDemand = YES;
     self.lastBuildDemand = needed;
@@ -160,6 +174,7 @@ static char MarklinePlaybackViewportContext;
 }
 
 - (void)installDocument:(MarklineDocument *)document resumeSource:(int)source {
+    const NSTimeInterval mountStartedAt = CACurrentMediaTime();
     // Resume by source position so newly appended revisions do not replay visible rows.
     // A completed prefix includes trailing block spacing that is absent from its last row.
     self.minimumPlaybackHeight = source >= 0 && self.currentDocument ? MIN(self.displayHeight, document.height) : 0;
@@ -187,6 +202,7 @@ static char MarklinePlaybackViewportContext;
     self.contentView.summaryLineLimit = 0;
     self.playbackFrame = document.document->playbackFrame(self.playbackEnabled ? 0 : INFINITY, source, false);
     [self updatePresentation];
+    _buildBudget.observeMount(CACurrentMediaTime() - mountStartedAt);
 #if MARKLINE_STREAM_PROFILING_ENABLED
     [self observeEvent:MLPlaybackDiagnosticInstalled revision:self.installedRevision];
 #endif
@@ -198,6 +214,9 @@ static char MarklinePlaybackViewportContext;
     self.completionNotified = NO;
     self.sourceFinished = update.isFinal;
     const BOOL append = self.currentDocument && update.document.document->sourceExtends(*self.currentDocument.document);
+    if (replacing || !append) _buildBudget = md::PlaybackBuildBudget();
+    if (update.document.ml_streamBuildStartedAt > 0)
+        _buildBudget.observePreparation(CACurrentMediaTime() - update.document.ml_streamBuildStartedAt);
     if (replacing || !append || !self.currentDocument) {
 #if MARKLINE_STREAM_PROFILING_ENABLED
         if (self.pendingUpdate) [self observeEvent:MLPlaybackDiagnosticDiscarded revision:self.pendingUpdate.revision];

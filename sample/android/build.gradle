@@ -1,3 +1,11 @@
+//
+//  build.gradle
+//  Markline
+//
+//  Created by tsuijunxi on 11/10/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 import org.gradle.util.GradleVersion
 
 // Top-level build file where you can add configuration options common to all sub-projects/modules.

@@ -133,6 +133,7 @@ class MarklineChatDemoTest {
         main { assertEquals(4, messages(activity).size); assertNull(field(activity, "active")) }
     }
     private fun playback(message: Any) = field(message, "playback") as? MarklinePlaybackView
+    private fun playbackFinished(message: Any) = field(message, "inputFinished") == true && playback(message)?.isPlaybackComplete != false
     private fun wholeAnswerChunks(activity: MarklineChatActivity, interval: Long) {
         (field(activity, "fixture") as JSONObject).put("chunkSizes", JSONArray().put(10000)).put("intervalMillis", interval)
     }
@@ -142,8 +143,135 @@ class MarklineChatDemoTest {
         File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
     }
+    @Test fun continuousPlaybackKeepsScrollingWhileRowsRequestLayout() = withDemo { activity, root ->
+        val list = root.findViewWithTag<RecyclerView>("chat-list")
+        val manager = list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+        var scrolled = 0
+        lateinit var clock: android.view.Choreographer
+        val layoutPulse = object : android.view.Choreographer.FrameCallback {
+            override fun doFrame(time: Long) {
+                list.requestLayout()
+                clock.postFrameCallback(this)
+            }
+        }
+        main {
+            (field(activity, "turns") as JSONArray).getJSONObject(0).put("answer",
+                (1..100).joinToString("\n\n") { "第${it}行：持续输出新的文字，检查自动跟随是否仍然滚动。" })
+            wholeAnswerChunks(activity, 1)
+            root.findViewWithTag<Button>("chat-发送").performClick()
+        }
+        waitFor("Continuous answer did not start") { playback(messages(activity).last()!!)?.isPlaying == true }
+        main {
+            playback(messages(activity).last()!!)!!.playbackRate = 180.0
+            clock = android.view.Choreographer.getInstance()
+            activity.javaClass.getDeclaredMethod("stopFollowingClock").apply { isAccessible = true }.invoke(activity)
+            // Model continuous publications requesting layout ahead of the follow callback.
+            clock.postFrameCallback(layoutPulse)
+            activity.javaClass.getDeclaredMethod("startFollowingClock").apply { isAccessible = true }.invoke(activity)
+            list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) { scrolled += dy }
+            })
+        }
+        try {
+            waitFor("Growing playback did not scroll and keep the revealed tail visible") {
+                val container = playback(messages(activity).last()!!)
+                val tail = manager.findViewByPosition(messages(activity).lastIndex)
+                container != null && container.isPlaying && field(activity, "following") == true &&
+                    container.displayHeight * activity.resources.displayMetrics.density > list.height * 1.5 &&
+                    scrolled > list.height / 2 && tail != null &&
+                    manager.getDecoratedBottom(tail) - (list.height - list.paddingBottom) <= 96 * activity.resources.displayMetrics.density
+            }
+        } finally {
+            main { clock.removeFrameCallback(layoutPulse); root.findViewWithTag<Button>("chat-停止").performClick() }
+        }
+    }
+
+    @Test fun growingTailDoesNotMoveViewportBeforeTheFollowClockScrolls() = withDemo { activity, root ->
+        val list = root.findViewWithTag<RecyclerView>("chat-list")
+        val manager = list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+        instrumentation.waitForIdleSync()
+        lateinit var tail: View
+        var position = 0
+        var top = 0
+        var targetHeight = 0
+        main {
+            activity.javaClass.getDeclaredMethod("stopFollowingClock").apply { isAccessible = true }.invoke(activity)
+            position = manager.findFirstVisibleItemPosition()
+            top = manager.getDecoratedTop(requireNotNull(manager.findViewByPosition(position)))
+            tail = requireNotNull(manager.findViewByPosition(messages(activity).lastIndex))
+            targetHeight = tail.height + (80 * activity.resources.displayMetrics.density).toInt()
+            tail.layoutParams = tail.layoutParams.apply { height = targetHeight }
+        }
+        waitFor("Tail did not grow") { tail.height == targetHeight }
+        main {
+            val anchor = requireNotNull(manager.findViewByPosition(position))
+            assertEquals("Row growth must not jump the viewport before animated following", top, manager.getDecoratedTop(anchor))
+        }
+    }
+
+    @Test fun completingVisibleImageAnswerKeepsTheLoadedViewAndRequest() = withDemo { activity, root ->
+        val previous = MarklineEngine.getImageLoader()
+        var requests = 0
+        val bitmap = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GREEN) }
+        val loader = object : com.tsuijunxi.markline.api.IImageLoader {
+            override fun load(imageview: android.widget.ImageView, url: String, callback: com.tsuijunxi.markline.api.IImageLoader.ILoadResult?) {
+                requests++
+                imageview.setImageBitmap(bitmap)
+                callback?.onLoadSuccess(80, 40)
+            }
+        }
+        try {
+            main {
+                MarklineEngine.registerImageLoader(loader)
+                (field(activity, "turns") as JSONArray).getJSONObject(0).put("answer",
+                    "<img src=\"https://example.com/qa-stable-image.png\" width=\"160\" height=\"80\" />\n\n" + "播放完成后图片保持不变。".repeat(8))
+                wholeAnswerChunks(activity, 1)
+                root.findViewWithTag<Button>("chat-发送").performClick()
+            }
+            lateinit var answer: Any
+            lateinit var container: MarklinePlaybackView
+            lateinit var image: android.widget.ImageView
+            waitFor("Image answer did not load during playback") {
+                val current = messages(activity).last()!!
+                playback(current)?.let { it.isPlaying && it.findViewById<android.widget.ImageView>(com.tsuijunxi.markline.R.id.markline_image_iv)?.drawable != null } == true
+            }
+            main {
+                answer = messages(activity).last()!!; container = playback(answer)!!
+                image = container.findViewById(com.tsuijunxi.markline.R.id.markline_image_iv)
+                container.playbackRate = 1000.0
+            }
+            waitFor("Image answer did not finish") { playbackFinished(answer) && field(answer, "status") == "已完成" }
+            main {
+                assertSame("Finishing must not replace the visible playback host", container, playback(answer))
+                assertTrue(container.isAttachedToWindow)
+                assertSame(image, container.findViewById(com.tsuijunxi.markline.R.id.markline_image_iv))
+                assertNotNull(image.drawable)
+                assertEquals("An unchanged image must load only once", 1, requests)
+                activity.javaClass.getDeclaredField("following").apply { isAccessible = true }.setBoolean(activity, false)
+                root.findViewWithTag<RecyclerView>("chat-list").scrollToPosition(0)
+            }
+            waitFor("Completed offscreen row retained its playback container") { playback(answer) == null }
+            main { assertNull("Recycling must release the completed image", image.drawable) }
+        } finally {
+            main {
+                activity.finish()
+                if (previous != null) MarklineEngine.registerImageLoader(previous)
+            }
+        }
+    }
+
     @Test fun onePublishedDocumentRevealsProgressivelyBetweenInputBatches() = withDemo { activity, root ->
-        main { wholeAnswerChunks(activity, 2500); root.findViewWithTag<Button>("chat-发送").performClick() }
+        main {
+            wholeAnswerChunks(activity, 2500)
+            root.findViewWithTag<Button>("chat-发送").performClick()
+            // Drive exactly one input tick. A delayed finish is a legitimate new
+            // publication and must not race this within-publication assertion.
+            val handler = field(activity, "main") as android.os.Handler
+            val inputTick = field(activity, "tick") as Runnable
+            handler.removeCallbacks(inputTick)
+            inputTick.run()
+            handler.removeCallbacks(inputTick)
+        }
         waitFor("Published answer did not start progressive playback") {
             val answer = messages(activity).last()!!
             field(answer, "document") != null && playback(answer)?.isPlaying == true && !playback(answer)?.contentDescription.isNullOrEmpty()
@@ -169,7 +297,7 @@ class MarklineChatDemoTest {
         }
         screenshot("within-publication-later")
         main { root.findViewWithTag<Button>("chat-停止").performClick() }
-        waitFor("Stop did not close playback and finish the source") { field(activity, "active") == null && playback(messages(activity).last()!!) == null }
+        waitFor("Stop did not finish playback and the source") { field(activity, "active") == null && playbackFinished(messages(activity).last()!!) }
     }
     @Test fun rowRecyclingKeepsPlaybackIdentityAndResumesWithoutReplayingThePrefix() = withDemo { activity, root ->
         main { wholeAnswerChunks(activity, 1); root.findViewWithTag<Button>("chat-发送").performClick() }
@@ -204,7 +332,7 @@ class MarklineChatDemoTest {
             playback(answer) === container && container.isAttachedToWindow && container.contentDescription.toString().length > pausedText.length
         }
         main { assertTrue(container.contentDescription.toString().startsWith(pausedText)) }
-        waitFor("Playback did not naturally finish") { playback(answer) == null && field(answer, "status") == "已完成" }
+        waitFor("Playback did not naturally finish") { playbackFinished(answer) && field(answer, "status") == "已完成" }
     }
     @Test fun stopRemainsAvailableAfterInputFinishesWhileTextIsStillPlaying() = withDemo { activity, root ->
         main { wholeAnswerChunks(activity, 1); root.findViewWithTag<Button>("chat-发送").performClick() }
@@ -217,7 +345,7 @@ class MarklineChatDemoTest {
             assertTrue("Stop must remain enabled while revealing buffered text", stop.isEnabled)
             stop.performClick()
         }
-        waitFor("Stop did not reveal the final document") { playback(messages(activity).last()!!) == null }
+        waitFor("Stop did not reveal the final document") { playbackFinished(messages(activity).last()!!) }
         lateinit var source: String
         lateinit var document: MarklineDocument
         main {
@@ -268,7 +396,7 @@ class MarklineChatDemoTest {
                     .put("sourceLength", (field(answer, "source") as String).length)
                     .put("revealedLength", revealed.length).put("displayHeight", container?.displayHeight)
                     .put("inputFinished", field(answer, "inputFinished")))
-                complete = field(answer, "inputFinished") == true && container == null
+                complete = playbackFinished(answer) && field(answer, "status") == "已完成"
             }
             if (!complete) Thread.sleep(25)
         }

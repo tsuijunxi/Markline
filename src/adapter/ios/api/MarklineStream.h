@@ -169,14 +169,19 @@ typedef void (^MarklineStreamCompletion)(MarklineStreamUpdate *update);
 @property (nonatomic, assign, readonly) BOOL preparesPlayback;
 
 
-/// Captures parameters and creates a serial background session with RenderNode reuse enabled.
+- (instancetype)init NS_UNAVAILABLE;
+
+/// Creates a PlaybackBuffered serial session with RenderNode reuse enabled.
+/// Connect MarklinePlaybackView.buildDemandHandler to setBuildDemand for playback backpressure.
+/// Without consumer feedback, construction remains enabled.
 - (instancetype)initWithParam:(MarklineParam *)param;
 
 /// Controls RenderNode reuse only; AST and paragraph-transaction caches remain enabled.
 - (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled;
 
-/// Coalesced modes select the newest revision at build time, with an 80ms minimum start interval.
-/// PlaybackBuffered additionally honors setBuildDemand; first content, replace and finish bypass it.
+/// Coalesced selects the newest revision with an 80ms minimum start interval.
+/// PlaybackBuffered follows setBuildDemand without that interval, so a refill deadline is not delayed.
+/// First content, replace and finish bypass either restriction.
 - (instancetype)initWithParam:(MarklineParam *)param renderObjectReuseEnabled:(BOOL)renderObjectReuseEnabled schedulingPolicy:(MarklineStreamSchedulingPolicy)policy;
 
 /// Enable for MarklinePlaybackView; completes playback preparation before callbacks.
@@ -186,8 +191,6 @@ typedef void (^MarklineStreamCompletion)(MarklineStreamUpdate *update);
 /// Optional consumer feedback. YES resumes pending work; input and finalization remain independent.
 /// Cancel on owner teardown to complete callbacks retained while demand is blocked.
 - (void)setBuildDemand:(BOOL)needed;
-
-- (instancetype)init NS_UNAVAILABLE;
 
 /// Appends text and returns the queued revision, or zero if the request is rejected.
 - (uint64_t)appendChunk:(NSString *)chunk completion:(nullable MarklineStreamCompletion)completion;

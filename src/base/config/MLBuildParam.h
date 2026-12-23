@@ -26,6 +26,8 @@ struct MLBuildParam {
     Align align = Align::Natural;
     std::string fontName;
     bool enableRTL = false;
+    // Opt-in syntax; otherwise backslash punctuation keeps Markdown semantics.
+    bool enableMath = false;
 
     void normalize() {
         const auto normalized = [](double value, double fallback, double minimum, double maximum) {

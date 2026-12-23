@@ -1,0 +1,7 @@
+{
+  "name": "markline-harmony-entry",
+  "version": "0.2.0",
+  "dependencies": {
+    "markline": "file:../../../src/adapter/harmonyos"
+  }
+}

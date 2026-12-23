@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  BreakOpportunity.h
-//  Markline
-//
-
 #ifndef BreakOpportunity_h
 #define BreakOpportunity_h
 

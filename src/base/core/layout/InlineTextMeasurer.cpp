@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  InlineTextMeasurer.cpp
-//  Markline
-//
-
 #include "InlineTextMeasurer.h"
 
 #include "FactoryProvider.h"

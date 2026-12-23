@@ -26,6 +26,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// Original Markdown source; defaults to an empty string.
 @property (nonatomic, copy) NSString *content;
 
+/// Enables formula delimiters ($...$, $$...$$, \(...\), \[...\]); defaults to NO.
+/// Formula bodies currently use text fallback; this does not enable mathematical typesetting.
+@property (nonatomic, assign) BOOL enableMath;
+
 /// Available layout width in points; set before building. Defaults to the minimum width of 1.
 @property (nonatomic, assign) CGFloat maxWidth;
 

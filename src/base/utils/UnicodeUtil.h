@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  UnicodeUtil.h
-//  Markline
-//
-
 #ifndef UnicodeUtil_h
 #define UnicodeUtil_h
 

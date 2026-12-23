@@ -146,6 +146,7 @@ bool JNIRuntime::loadBindings(JNIEnv* env, JNIBindings& bindings) {
         bindings.param.getAlignment = env->GetMethodID(bindings.param.type, "getAlignValue", "()I");
         bindings.param.getFontName = env->GetMethodID(bindings.param.type, "getFontName", "()Ljava/lang/String;");
         bindings.param.getEnableRTL = env->GetMethodID(bindings.param.type, "getEnableSemanticContentRightToLeft", "()Z");
+        bindings.param.getEnableMath = env->GetMethodID(bindings.param.type, "getEnableMath", "()Z");
         bindings.param.getContent = env->GetMethodID(bindings.param.type, "getContent", "()Ljava/lang/String;");
         bindings.param.getLayoutStyle = env->GetMethodID(bindings.param.type, "getLayoutStyle", "()Lcom/tsuijunxi/markline/api/MarklineStyle;");
     }

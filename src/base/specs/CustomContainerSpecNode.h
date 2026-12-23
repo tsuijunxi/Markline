@@ -1,3 +1,11 @@
+//
+//  CustomContainerSpecNode.h
+//  Markline
+//
+//  Created by tsuijunxi on 12/12/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #pragma once
 #include "SpecNode.h"
 #include "View.h"

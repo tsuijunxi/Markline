@@ -34,8 +34,12 @@ scripts/ci_android_instrumentation.sh
 
 The instrumentation script requires a running emulator or connected device.
 Pull-request CI creates an API 29 emulator automatically.
-It runs both the library suite and the sample app's real image-loader integration
-test, without fetching an external image.
+It runs both the library suite and the sample app's image-loader integration
+and QA chat playback tests, plus the 20-document WebView comparison and
+two-round streaming loop. The image-loader test uses a local resource.
+The package script also runs Debug/Release unit tests and checks diagnostic
+isolation in the unshrunk AAR and sample APK. Android logs and test reports
+are saved locally under `artifacts/android/` even on failure.
 
 ## 4. Review
 

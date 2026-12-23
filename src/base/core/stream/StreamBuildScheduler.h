@@ -1,3 +1,11 @@
+//
+//  StreamBuildScheduler.h
+//  Markline
+//
+//  Created by tsuijunxi on 12/15/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #pragma once
 
 #include <algorithm>
@@ -41,8 +49,8 @@ public:
         if (!pending) return {};
         if (options_.policy == StreamBuildSchedulingPolicy::Adaptive || !published_ || urgent_)
             return {StreamBuildDecisionKind::Ready, 0};
-        if (options_.policy == StreamBuildSchedulingPolicy::PlaybackBuffered && !demand_)
-            return {StreamBuildDecisionKind::DemandBlocked, 0};
+        if (options_.policy == StreamBuildSchedulingPolicy::PlaybackBuffered)
+            return {demand_ ? StreamBuildDecisionKind::Ready : StreamBuildDecisionKind::DemandBlocked, 0};
         const uint64_t elapsed = nowMilliseconds >= lastStartMilliseconds_ ? nowMilliseconds - lastStartMilliseconds_ : 0;
         if (started_ && elapsed < options_.intervalMilliseconds)
             return {StreamBuildDecisionKind::Wait, static_cast<uint32_t>(options_.intervalMilliseconds - elapsed)};

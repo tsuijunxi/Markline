@@ -135,6 +135,7 @@ public:
     result->align = static_cast<md::Align>(param.align);
     result->fontName = MarklineParamBridge::string(param.fontName ?: @"");
     result->enableRTL = param.enableSemanticContentRightToLeft;
+    result->enableMath = param.enableMath;
     return result;
 }
 
@@ -151,6 +152,7 @@ public:
     CustomViewParamGenerateFunc generate = [param.generatefunc copy];
     if (generate) {
         md::MarkdownExtensionOptions extensionOptions;
+        extensionOptions.overrides.push_back({md::MarkdownExtensionId::LatexMathSpans, param.enableMath != NO});
         for (NSString *tag in param.allowedCustomHTMLTags ?: @[]) {
             NSString *normalized = [tag.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (normalized.length > 0) extensionOptions.allowedCustomHtmlTags.push_back(MarklineParamBridge::string(normalized));

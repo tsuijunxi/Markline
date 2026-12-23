@@ -1,3 +1,11 @@
+//
+//  MarklinePlaybackFrame.kt
+//  Markline
+//
+//  Created by tsuijunxi on 12/16/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 package com.tsuijunxi.markline.native_.runtime
 
 internal data class MarklinePlaybackFrame(var progress: Double = 0.0, val total: Double = 0.0,

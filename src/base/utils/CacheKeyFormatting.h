@@ -1,3 +1,11 @@
+//
+//  CacheKeyFormatting.h
+//  Markline
+//
+//  Created by tsuijunxi on 12/09/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 // Internal cache-key formatting; C++14, without stream or locale state.
 #pragma once
 

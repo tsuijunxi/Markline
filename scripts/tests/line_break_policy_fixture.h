@@ -1,3 +1,11 @@
+//
+//  line_break_policy_fixture.h
+//  Markline
+//
+//  Created by tsuijunxi on 12/11/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #pragma once
 
 // Experimental policy composition used only by boundary regression tests.

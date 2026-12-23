@@ -1,4 +1,12 @@
 #!/usr/bin/env ruby
+#
+#  test_android_missing_glyph.rb
+#  Markline
+#
+#  Created by tsuijunxi on 11/12/2026.
+#  Copyright © 2026 tsuijunxi. All rights reserved.
+#
+
 require 'tmpdir'
 require 'open3'
 

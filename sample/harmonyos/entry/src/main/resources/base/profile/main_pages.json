@@ -1,0 +1,10 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/DemoReader",
+    "pages/DemoBenchmark",
+    "pages/AdapterValidation",
+    "pages/ValidationRunner",
+    "pages/PerformanceRunner"
+  ]
+}

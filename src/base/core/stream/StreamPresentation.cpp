@@ -68,11 +68,58 @@ bool verbatim(SyntaxNode& node) {
     return node.getNodeCode() == NodeCode::Code || dynamic_cast<FenceCodeSyntaxNode*>(&node);
 }
 
+// An EOF reference definition can still grow its destination. It must not
+// resolve earlier images against a URL prefix before newline/finish.
+bool referenceDefinitionTail(const std::string& source, size_t start) {
+    size_t cursor = start;
+    while (cursor < source.size()) {
+        while (cursor < source.size() && (source[cursor] == ' ' || source[cursor] == '\t')) ++cursor;
+        if (cursor < source.size() && source[cursor] == '>') { ++cursor; continue; }
+        break;
+    }
+    if (cursor + 1 < source.size() && (source[cursor] == '-' || source[cursor] == '+' || source[cursor] == '*') && source[cursor + 1] == ' ')
+        cursor += 2;
+    else {
+        size_t digits = cursor;
+        while (digits < source.size() && std::isdigit(static_cast<unsigned char>(source[digits]))) ++digits;
+        if (digits > cursor && digits + 1 < source.size() && (source[digits] == '.' || source[digits] == ')') && source[digits + 1] == ' ')
+            cursor = digits + 2;
+    }
+    while (cursor < source.size() && (source[cursor] == ' ' || source[cursor] == '\t')) ++cursor;
+    if (cursor >= source.size() || source[cursor] != '[') return false;
+    const size_t label = ++cursor;
+    for (; cursor < source.size(); ++cursor) {
+        if (source[cursor] == '\\') { ++cursor; continue; }
+        if (source[cursor] == ']') return cursor > label && cursor + 1 < source.size() && source[cursor + 1] == ':';
+    }
+    return false;
+}
+
+bool literalTail(SyntaxNode& node, size_t offset) {
+    const SourceRange range = node.getSourceRange();
+    if (range.isValid() && range.start <= static_cast<int>(offset) && range.end > static_cast<int>(offset) &&
+        (node.getNodeCode() == NodeCode::Code || node.getNodeCode() == NodeCode::Extension ||
+         dynamic_cast<const FenceCodeSyntaxNode*>(&node) || node.isCustomContainer())) return true;
+    for (const auto& child : node.mChildren) if (child && literalTail(*child, offset)) return true;
+    return false;
+}
+
+// A parser text span may start at '<' while its escaping slash belongs to
+// the preceding source span. Check original source, not only this node's range.
+bool escapedMarkup(const std::string& source, size_t offset) {
+    size_t slashes = 0;
+    while (offset > 0 && source[offset-1] == '\\') { ++slashes; --offset; }
+    return (slashes & 1) != 0;
+}
+
 // HTML image syntax can span chunks inside a quoted src attribute. A '>' in
-// an attribute value is not the end of the tag. Complete tags stay with MD4C.
-bool incompleteImageTag(const std::string& source, size_t start) {
+// an attribute value is not the end of the tag. Registered custom names use the
+// same rule; unregistered angle text keeps its existing literal interpretation.
+// Complete tags stay with MD4C.
+bool incompleteTag(const std::string& source, size_t start, const std::string& tag, bool closingAllowed = false) {
     size_t cursor = start + 1;
-    for (char expected : std::string("img")) {
+    if (closingAllowed && cursor < source.size() && source[cursor] == '/') ++cursor;
+    for (char expected : tag) {
         if (cursor == source.size()) return true;
         if (std::tolower(static_cast<unsigned char>(source[cursor++])) != expected) return false;
     }
@@ -91,7 +138,8 @@ bool incompleteImageTag(const std::string& source, size_t start) {
 // Ordinary text may be reclassified by a later chunk. Show the current parse
 // instead of holding every following block behind a document-scoped reference.
 // Only incomplete inline link/image syntax is withheld, to avoid flashing URLs.
-void pendingInline(const std::string& source, SyntaxNode& node, size_t unitStart, StreamPresentationBoundary& boundary) {
+void pendingInline(const std::string& source, SyntaxNode& node, size_t unitStart, StreamPresentationBoundary& boundary,
+    const std::vector<std::string>& customHtmlTags) {
     if (verbatim(node) || node.getNodeCode() == NodeCode::Extension ||
         node.getNodeCode() == NodeCode::Link || dynamic_cast<ImageSyntaxNode*>(&node)) return;
     const SourceRange range = node.getSourceRange();
@@ -101,7 +149,10 @@ void pendingInline(const std::string& source, SyntaxNode& node, size_t unitStart
         const size_t end = std::min(source.size(), static_cast<size_t>(range.end));
         for (size_t cursor = static_cast<size_t>(range.start); cursor < end; ++cursor) {
             if (source[cursor] == '\\') { ++cursor; continue; }
-            if (source[cursor] == '<' && incompleteImageTag(source, cursor)) {
+            if (source[cursor] == '<' && !escapedMarkup(source,cursor) && (incompleteTag(source, cursor, "img") ||
+                std::any_of(customHtmlTags.begin(), customHtmlTags.end(), [&](const std::string& tag) {
+                    return incompleteTag(source, cursor, tag, true);
+                }))) {
                 defer(boundary, unitStart, StreamPresentationWait::Inline);
                 return;
             }
@@ -121,7 +172,7 @@ void pendingInline(const std::string& source, SyntaxNode& node, size_t unitStart
             }
         }
     }
-    for (const auto& child : node.mChildren) if (child) pendingInline(source, *child, unitStart, boundary);
+    for (const auto& child : node.mChildren) if (child) pendingInline(source, *child, unitStart, boundary, customHtmlTags);
 }
 
 void pendingBlockContent(const std::string& source, SyntaxNode& node, StreamPresentationBoundary& boundary) {
@@ -174,7 +225,8 @@ bool trimPrefix(SyntaxNode& node, int end) {
 
 } // namespace
 
-StreamPresentationBoundary StreamPresentation::analyze(const std::string& source, const std::shared_ptr<SyntaxNode>& root) {
+StreamPresentationBoundary StreamPresentation::analyze(const std::string& source, const std::shared_ptr<SyntaxNode>& root,
+    const std::vector<std::string>& customHtmlTags) {
     StreamPresentationBoundary boundary;
     boundary.sourceEnd = source.size();
     if (!root || source.empty()) return boundary;
@@ -187,13 +239,18 @@ StreamPresentationBoundary StreamPresentation::analyze(const std::string& source
         if (!markerChar->second.empty() && source.find(std::string(3, markerChar->second.front()), tail) != std::string::npos)
             defer(boundary, tail, StreamPresentationWait::Line);
     }
+    if (tail < source.size() && referenceDefinitionTail(source, tail) && !literalTail(*root, source.size() - 1))
+        defer(boundary, tail, StreamPresentationWait::Line);
     pendingBlockContent(source, *root, boundary);
-    pendingInline(source, *root, 0, boundary);
+    pendingInline(source, *root, 0, boundary, customHtmlTags);
     return boundary;
 }
 
-std::shared_ptr<SyntaxNode> StreamPresentation::prefixRoot(const std::shared_ptr<SyntaxNode>& root, size_t end, const std::shared_ptr<MLBuildParam>& param) {
-    if (!root || trailingUnmappedFence(*root)) return {};
+std::shared_ptr<SyntaxNode> StreamPresentation::prefixRoot(const std::shared_ptr<SyntaxNode>& root, size_t end, const std::shared_ptr<MLBuildParam>& param, const std::string& source) {
+    const size_t tail = lineStart(source, source.size());
+    if (!root || trailingUnmappedFence(*root) || (end <= tail && referenceDefinitionTail(source, tail))) return {};
+    // Reference definitions affect earlier nodes; clipping the resolved AST is
+    // insufficient. Reparse the prefix without the unfinished definition.
     // The builder reparses the prefix with the same configured parser when the
     // trailing fence has no range; never publish a clipped AST containing its shell.
     try {

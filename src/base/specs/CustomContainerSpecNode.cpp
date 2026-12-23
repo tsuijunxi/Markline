@@ -1,3 +1,11 @@
+//
+//  CustomContainerSpecNode.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 12/12/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "CustomContainerSpecNode.h"
 #include "BlockRenderNode.h"
 #include <cmath>

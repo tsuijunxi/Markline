@@ -29,6 +29,7 @@ import java.util.Collections
  * @property backgroundColor Document background as packed ARGB; transparent by default.
  * @property enableSemanticContentRightToLeft Requests an RTL base direction and container defaults.
  * @property layoutStyle Immutable request-local style; null captures global defaults during construction.
+ * @property enableMath Opt-in formula delimiters; false preserves Markdown escapes. Bodies use text fallback.
  * @property customViews Tag-to-callback definitions captured for ordinary builds, streaming and relayout.
  * The map is copied; measurement runs on the build thread and native Views are created on main.
  */
@@ -46,7 +47,8 @@ open class MarklineParam (
     val backgroundColor: Int = Color.TRANSPARENT,
     var enableSemanticContentRightToLeft : Boolean = false,
     val layoutStyle: MarklineStyle? = null,
-    customViews: Map<String, CustomViewParam> = emptyMap()
+    customViews: Map<String, CustomViewParam> = emptyMap(),
+    val enableMath: Boolean = false
 ) {
     /** Immutable snapshot of custom attachment callbacks, retained by parameter copies. */
     val customViews: Map<String, CustomViewParam> = Collections.unmodifiableMap(LinkedHashMap(customViews))
@@ -79,7 +81,7 @@ open class MarklineParam (
         sourceEnd: Long = presentationSourceEnd
     ): MarklineParam = MarklineParam(
         content, maxWidth, fontSize, fontName, fontStyle, lineHeightMultiple, alignment,
-        foregroundColor, backgroundColor, enableSemanticContentRightToLeft, layoutStyle, customViews
+        foregroundColor, backgroundColor, enableSemanticContentRightToLeft, layoutStyle, customViews, enableMath
     ).also { it.presentationSourceEnd = sourceEnd }
 
     /** Returns normalized layout width in logical dp units, clamped to the engine's supported range. */

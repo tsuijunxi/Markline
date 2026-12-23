@@ -1,3 +1,11 @@
+//
+//  build.gradle
+//  Markline
+//
+//  Created by tsuijunxi on 09/27/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 import groovy.json.JsonSlurper
 import java.util.jar.JarInputStream
 

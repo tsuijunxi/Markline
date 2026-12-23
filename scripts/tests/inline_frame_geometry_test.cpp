@@ -1,3 +1,11 @@
+//
+//  inline_frame_geometry_test.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 12/13/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "paragraph_projection_fixtures.h"
 #include "ParagraphLayoutTransaction.h"
 #include <cassert>

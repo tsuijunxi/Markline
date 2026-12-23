@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  TextShaper.h
-//  Markline
-//
-
 #ifndef TextShaper_h
 #define TextShaper_h
 

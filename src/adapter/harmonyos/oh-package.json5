@@ -1,0 +1,10 @@
+{
+  "name": "markline",
+  "version": "0.2.0",
+  "description": "Markline shared C++ Markdown engine for ArkUI",
+  "main": "Index.ets",
+  "license": "MIT",
+  "dependencies": {
+    "libmarkline.so": "file:./types/libmarkline"
+  }
+}

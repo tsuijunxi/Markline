@@ -7432,7 +7432,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const std::string originalText = root->getRawContent();
     const size_t pending = md::StreamPresentation::analyze(source, root).sourceEnd;
     XCTAssertEqual(pending, source.find("!["));
-    const auto prefix = md::StreamPresentation::prefixRoot(root, pending, nullptr);
+    const auto prefix = md::StreamPresentation::prefixRoot(root, pending, nullptr, source);
     XCTAssertTrue(prefix != nullptr);
     if (prefix) {
         XCTAssertEqual(prefix->getRawContent(), std::string("正文 & prefix"));
@@ -7469,7 +7469,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         if (boundary.pending()) {
             XCTAssertTrue(boundary.sourceEnd == 0 || partial[boundary.sourceEnd - 1] == '\n' || partial[boundary.sourceEnd - 1] == '\r');
         }
-        const auto prefix = md::StreamPresentation::prefixRoot(parser.rootNode(), boundary.sourceEnd, nullptr);
+        const auto prefix = md::StreamPresentation::prefixRoot(parser.rootNode(), boundary.sourceEnd, nullptr, partial);
         if (!prefix) continue; // Synthetic parser ranges intentionally use the normal-parser fallback.
         const std::function<void(const std::shared_ptr<md::SyntaxNode>&)> inspect = [&](const std::shared_ptr<md::SyntaxNode>& node) {
             if (!node) return;
@@ -15165,7 +15165,7 @@ static NSString *MLSearchDemoTestSource(void) {
 - (void)testSampleMenuContainsOnlyTheRetainedDemos {
     MLViewController *controller = [MLViewController new];
     [controller loadViewIfNeeded];
-    NSArray<NSString *> *titles = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试", @"文字性能对比（三个口径）"];
+    NSArray<NSString *> *titles = @[@"Markline 扩展语法", @"Markline 生产样例集", @"Markline 流式渲染", @"Markline QA 聊天", @"大消息测试", @"文字性能对比（三个口径）", @"业务组合卡片", @"大消息流式统计"];
     XCTAssertEqual([controller tableView:controller.tableView numberOfRowsInSection:0], titles.count);
     for (NSUInteger row = 0; row < titles.count; ++row) {
         UITableViewCell *cell = [controller tableView:controller.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
@@ -15262,6 +15262,10 @@ static NSString *MLSearchDemoTestSource(void) {
         controller.view.frame = CGRectMake(0, 0, 393, 852);
         [controller.view layoutIfNeeded];
         MarklineStream *stream = [controller valueForKey:@"stream"];
+            // This offscreen fixture stages every revision before manually advancing playback.
+            // Backpressure itself is covered by the window/blocked-demand tests.
+            ((MarklinePlaybackView *)[controller valueForKey:@"marklineView"]).buildDemandHandler = nil;
+            [stream setBuildDemand:YES];
         NSArray<NSString *> *chunks = [controller valueForKey:@"chunks"];
         for (NSString *chunk in chunks) {
             XCTestExpectation *built = [self expectationWithDescription:@"demo chunk with attachments"];
@@ -15980,6 +15984,10 @@ static NSString *MLSearchDemoTestSource(void) {
             controller.view.frame = CGRectMake(0, 0, 393, 852);
             [controller resetStreaming];
             MarklineStream *stream = [controller valueForKey:@"stream"];
+            // This offscreen fixture stages every revision before manually advancing playback.
+            // Backpressure itself is covered by the window/blocked-demand tests.
+            ((MarklinePlaybackView *)[controller valueForKey:@"marklineView"]).buildDemandHandler = nil;
+            [stream setBuildDemand:YES];
             NSArray<NSString *> *chunks = [controller valueForKey:@"chunks"];
             MarklinePlaybackView *view = [controller valueForKey:@"marklineView"];
             for (NSUInteger index = 0; index < chunks.count; ++index) {
@@ -17145,6 +17153,25 @@ static NSString *MLSearchDemoTestSource(void) {
     XCTAssertEqual(mainCount, 1u); XCTAssertEqual(childCount, 1u);
 #endif
 }
+- (void)testUniformInputSchedulePreservesClustersAndSpansPlayback {
+    MLLargeMessageProfileViewController *controller = [MLLargeMessageProfileViewController new];
+    [controller loadViewIfNeeded]; controller.view.frame = CGRectMake(0, 0, 420, 800);
+    NSString *source = [@"中文 **bold** 👨‍👩‍👧‍👦 é 🇨🇳 " stringByPaddingToLength:2000 withString:@"中文 **bold** 👨‍👩‍👧‍👦 é 🇨🇳 " startingAtIndex:0];
+    [controller setValue:source forKey:@"source"];
+    [controller startRun];
+    [[controller valueForKey:@"inputTimer"] invalidate];
+    NSArray<NSString *> *chunks = [controller valueForKey:@"chunks"];
+    XCTAssertEqualObjects([chunks componentsJoinedByString:@""], source);
+    XCTAssertGreaterThan(chunks.count, 1u);
+    XCTAssertEqualWithAccuracy([[controller valueForKey:@"inputInterval"] doubleValue] * (chunks.count - 1), 36.1, 0.001);
+    XCTAssertEqualWithAccuracy([[controller valueForKey:@"buildWidth"] doubleValue], 360, 0.001);
+    NSUInteger offset = 0;
+    for (NSString *chunk in chunks) {
+        offset += chunk.length;
+        if (offset < source.length) XCTAssertEqual([source rangeOfComposedCharacterSequenceAtIndex:offset].location, offset);
+    }
+    [controller releaseRun];
+}
 - (void)testManualStreamResolvesViewportBeforeConstructingSession {
 #if MARKLINE_STREAM_PROFILING_ENABLED
     MLLargeMessageProfileViewController *controller = [MLLargeMessageProfileViewController new];
@@ -17177,7 +17204,10 @@ static NSString *MLSearchDemoTestSource(void) {
     [controller setValue:@"A paragraph with enough **formatted text** to remain hidden while playback advances.\n" forKey:@"source"];
     [controller startRun];
     NSTimer *timer = [controller valueForKey:@"inputTimer"];
-    XCTAssertEqualWithAccuracy(timer.timeInterval, 0.06, 0.0001);
+    XCTAssertNotNil(timer);
+    XCTAssertLessThanOrEqual(timer.fireDate.timeIntervalSinceNow, 0.1);
+    NSArray *planned = [controller valueForKey:@"chunks"];
+    XCTAssertEqualWithAccuracy([[controller valueForKey:@"inputInterval"] doubleValue] * (planned.count - 1), 38 * 0.95, 0.001);
     [timer invalidate];
     NSArray *chunks = [controller valueForKey:@"chunks"];
     for (NSUInteger i = 0; i <= chunks.count; ++i) [controller sendNext];
@@ -17228,10 +17258,10 @@ static NSString *MLSearchDemoTestSource(void) {
     [view releaseContent];
 #endif
 }
-- (void)testPlaybackBufferedStreamFinishesAndCancelsWhileDemandIsBlocked {
+- (void)testDefaultPlaybackBufferedStreamFinishesAndCancelsWhileDemandIsBlocked {
     for (NSNumber *cancel in @[@NO, @YES]) {
         MarklineParam *param = [MarklineParam new]; param.maxWidth = 320;
-        MarklineStream *stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES schedulingPolicy:MarklineStreamSchedulingPolicyPlaybackBuffered];
+        MarklineStream *stream = [[MarklineStream alloc] initWithParam:param];
         [stream setBuildDemand:NO];
         XCTestExpectation *first = [self expectationWithDescription:@"first bypasses demand"];
         [stream appendChunk:@"First paragraph.\n\n" completion:^(MarklineStreamUpdate *u) { XCTAssertTrue(u.isPublished); [first fulfill]; }];
@@ -17311,4 +17341,43 @@ static NSString *MLSearchDemoTestSource(void) {
     [previous makeKeyWindow];
 }
 
+@end
+
+
+@interface MarklineMathOptionXCTest : XCTestCase
+@end
+@implementation MarklineMathOptionXCTest
+- (void)testDefaultPreservesMarkdownEscapesAndOptInSurvivesCopies {
+    MarklineParam *param = [MarklineParam new];
+    param.maxWidth = 360;
+    param.content = @"\\[literal\\] and \\(x_1\\)";
+    XCTAssertFalse(param.enableMath);
+    MarklineDocument *ordinary = [MarklineEngine buildDocumentWithParam:param];
+    XCTAssertNotNil(ordinary);
+    XCTAssertEqualObjects(ordinary.rawContent, @"[literal] and (x_1)");
+    param.enableMath = YES;
+    MarklineParam *copy = [param copy];
+    XCTAssertTrue(copy.enableMath);
+    param.enableMath = NO;
+    MarklineDocument *math = [MarklineEngine buildDocumentWithParam:copy];
+    XCTAssertNotNil(math);
+    XCTAssertEqualObjects(math.rawContent, @"literal and x_1");
+}
+- (void)testStreamCapturesExplicitMathChoice {
+    for (NSNumber *enabled in @[@NO, @YES]) {
+        MarklineParam *param = [MarklineParam new];
+        param.maxWidth = 360; param.enableMath = enabled.boolValue;
+        MarklineStream *stream = [[MarklineStream alloc] initWithParam:param];
+        param.enableMath = !enabled.boolValue;
+        XCTestExpectation *done = [self expectationWithDescription:@"final math publication"];
+        [stream appendChunk:@"before \\(x_1\\) after" completion:^(MarklineStreamUpdate *update) {}];
+        [stream finishWithCompletion:^(MarklineStreamUpdate *update) {
+            XCTAssertNotNil(update.document);
+            XCTAssertEqualObjects(update.document.rawContent, enabled.boolValue ? @"before x_1 after" : @"before (x_1) after");
+            [done fulfill];
+        }];
+        [self waitForExpectationsWithTimeout:10 handler:nil];
+        [stream cancel];
+    }
+}
 @end

@@ -1,3 +1,11 @@
+//
+//  HarfBuzz.h
+//  Markline
+//
+//  Created by tsuijunxi on 11/06/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #pragma once
 
 #include "FontTypes.h"
@@ -24,6 +32,9 @@ using FontTableProvider = std::function<std::shared_ptr<const FontData>(uint32_t
 std::shared_ptr<const HarfBuzzFace> makeHarfBuzzFaceFromTables(
     FontTableProvider provider, unsigned int unitsPerEm, bool applyFontTracking = true);
 
+// Immutable face metadata; works for byte-backed and table-backed fonts.
+bool harfBuzzFaceHasColorGlyphs(const std::shared_ptr<const HarfBuzzFace>& face);
+
 // Read-only nominal lookup. The face owns one lazily initialized immutable font.
 bool harfBuzzFaceCoversCodePoint(const std::shared_ptr<const HarfBuzzFace>& face, int32_t codePoint);
 
@@ -49,6 +60,22 @@ struct HarfBuzzOutline {
     bool formatSupported = false;
     std::vector<GlyphOutlineCommand> commands;
 };
+
+// Immutable font-space paint resources. Bitmap glyphs retain a copied PNG;
+// outline glyphs keep their real contours. Unsupported color formats fail rather
+// than being silently converted to monochrome or reshaped by the host.
+struct HarfBuzzGlyphDrawing {
+    HarfBuzzOutline outline;
+    std::vector<uint8_t> png;
+    double imageX = 0.0;
+    double imageY = 0.0;
+    double imageWidth = 0.0;
+    double imageHeight = 0.0;
+    bool ready = false;
+};
+HarfBuzzGlyphDrawing extractHarfBuzzGlyphDrawing(
+    const std::shared_ptr<const HarfBuzzFace>& face, uint32_t glyphId,
+    const std::vector<FontVariationAxis>* variations = nullptr);
 
 bool harfBuzzAvailable();
 

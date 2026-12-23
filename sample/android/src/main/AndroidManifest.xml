@@ -23,6 +23,7 @@
         <activity android:name=".MarklineListActivity" />
         <activity android:name=".MarklineBusinessCardActivity" />
         <activity android:name=".MarklineStreamActivity" />
+        <activity android:name=".MarklineLargeMessageProfileActivity" />
         <activity android:name=".MarklineChatActivity" android:configChanges="uiMode" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MarklineSearchActivity" android:windowSoftInputMode="adjustResize" />
     </application>

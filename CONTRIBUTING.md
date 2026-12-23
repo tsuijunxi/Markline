@@ -137,9 +137,18 @@ packaging step. Linux CI instrumentation requires a readable, writable `/dev/kvm
 for the runner user. The workflow checks those permissions and requires hardware
 acceleration rather than falling back to a slow software emulator.
 
+The package script runs Debug/Release unit tests, builds the SDK and sample,
+and checks diagnostic isolation in both AARs and APKs. The AAR check runs before
+consumer shrinking, so isolation must not depend on R8. Logs and unit-test XML
+are saved locally under `artifacts/android/build/`.
+
 The instrumentation script runs the library suite and then the sample app's
-real Glide adapter test. They use distinct test application IDs; keep filters
-scoped to the intended test task when running a single class.
+real Glide adapter, QA chat playback, 20-document WebView comparison and
+two-round long-stream tests. Logs and test XML are saved
+locally under `artifacts/android/instrumentation/` even on failure. The SDK and
+sample use distinct test application IDs; keep filters scoped to the intended
+test task when running a single class. CI leaves system animations enabled
+because playback deliberately honors the system animation preference.
 
 `MarklineSearchXCTest` and `MarklineSearchTest` cover decoded-text queries,
 Unicode normalization/case folding, source geometry, worker-result adoption,
@@ -154,7 +163,8 @@ Test both ordinary short documents and long documents collapsed from the bottom.
 
 `MarklinePlaybackXCTest` and `MarklinePlaybackTest` exercise the optional
 presentation clock independently from parsing: Unicode boundaries, code/table
-rows, latest-pending ownership, stale/replace results, pause and bounded catch-up,
+text clusters, horizontal visibility, latest-pending ownership, stale/replace
+results, pause and bounded catch-up,
 display-height notifications, final completion, and detach/release. Compare
 intermediate pixels and completed output against ordinary rendering. Timing tests
 use injected elapsed time except for a bounded attached-view timer check.
@@ -176,9 +186,81 @@ With both simulators available, run `ruby scripts/render_validation/run.rb
 compares native and WebView semantics before cross-platform comparison; only
 a successful static stage proceeds to the two-round streaming loop. Results,
 logs and viewport screenshots go under ignored `artifacts/render-corpus/`.
+For a targeted Android streaming retry, filter the instrumentation method to
+`MarklineLongStreamLoopTest#testStreamingCorpusLoop`. Pass
+`-e caseIds 05-headings` (optionally `-e rounds 2`). Unknown IDs fail immediately. Reports
+record the filter; an unfiltered CI run always exercises all 20 cases.
+
 Review the generated `comparison.html` as well as the JSON verdict: system
 fonts and line wrapping differ, so semantic equality is not a pixel-perfect
 visual certification. Keep UI spacing in the test host, not in the SDK.
+
+## Large-message streaming measurement
+
+PlaybackBuffered refills use an online deadline estimate. The playback view waits
+until its visible stock approaches preparation + mounting latency with a safety
+margin, then the stream selects the latest accumulated revision. It does not wait
+for a fixed chunk count. Recent slow samples raise the estimate immediately;
+peaks decay gradually. Until a prepared publication has supplied a timing sample,
+the conservative lead remains 0.5 seconds. The default learned lead is 50 ms plus
+1.5 times recent preparation/mount peaks. These few clock reads are functional
+scheduling in Release, not detailed profiling. Pending-document wait is excluded
+from the estimate. First content, replacement and finish still bypass demand;
+when playback requests a refill, the fixed coalescing interval does not delay it.
+
+This is an online heuristic, not a global optimality guarantee: future arrivals
+and latency spikes are unknown. Compare build counts **and** buffer-empty durations
+against the same input/playback schedule. iOS records lifecycle transitions; the
+Android sample estimates waiting from visible playback state once per frame.
+Neither is a GPU presentation measurement or an exact attribution of all waiting
+to scheduling rather than upstream input availability.
+
+Both Debug samples default to PlaybackBuffered scheduling with playback-demand feedback.
+The SDK stream also defaults to PlaybackBuffered; without a feedback handler, builds
+remain enabled. Adaptive remains available explicitly (iOS profiling flag
+`--stream-profile-scheduling 0`) for comparison.
+
+Both Debug samples provide a **大消息流式统计** entry using the same
+`sample/resource/markline_large_message_profile.md` fixture. Default input spans
+36.1 seconds (95% of the nominal 38-second playback), in approximately 64 UTF-16
+unit chunks with composed-character boundaries. Absolute input deadlines prevent
+cumulative timer drift; reports include planned offsets and observed lateness.
+The host uses a 360 × 400 logical-unit viewport and 14-unit text where space permits. A calibration
+run queries visible playback work from the already-built final publication,
+including horizontal skips. Subsequent runs use that work count for the nominal
+38-second rate; source UTF-16 length is not a playback-work estimate. No extra
+parse or layout is performed for calibration. Report `calibratedPlayback` must
+be true for scored runs (one calibration plus three scored runs). For same-binary
+A/B, iOS accepts `--stream-profile-fixed-lead-seconds 0.5`; Android instrumentation
+accepts `-e fixedLeadSeconds 0.5`. Omit these to measure the learned deadline.
+Both controls are sample diagnostics and do not run in normal Release playback.
+Playback completion is measured independently; 38 seconds is a target, not an assertion.
+
+Android instrumentation `MarklineLargeMessageProfileTest` covers chunk boundaries,
+actual stage/paint counters, memory sampling, release/rerun and run replacement.
+Its three-run 38-second measurement is opt-in:
+
+```sh
+adb -s <emulator-serial> shell am instrument -w -r \
+  -e class com.tsuijunxi.markline.MarklineLargeMessageProfileTest#measureUniformLargeMessageThreeRuns \
+  -e measureLargeMessage true \
+  com.tsuijunxi.markline.sample.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+On iOS, launch the sample with `--markline-large-message-profile
+--stream-profile-autostart --stream-profile-auto-release --stream-profile-runs 4`.
+Optional `--stream-profile-input-seconds` and `--stream-profile-playback-seconds`
+override pacing. Per-run JSON stays in the app's private storage; collect local
+copies into ignored `artifacts/` and compare medians, retaining individual baselines.
+
+Build includes parsing, layout, publication and other setup/conversion work;
+do not add it to its component times. UI update handling time and actual document
+installation count are separate observations. CPU paint excludes GPU completion
+and actual presentation. Memory is sampled every 10 ms from each run's pre-session
+baseline; iOS uses process `phys_footprint`, Android process RSS. These metrics
+include platform caches and measurement buffers and are not directly comparable
+across operating systems or exclusive SDK allocation measurements. Later runs
+reuse process caches. Do not overlap measurements with builds or another benchmark.
 
 ## Pull Request Notes
 

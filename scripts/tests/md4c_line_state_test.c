@@ -1,3 +1,11 @@
+//
+//  md4c_line_state_test.c
+//  Markline
+//
+//  Created by tsuijunxi on 12/13/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 // A reused line must distinguish ordinary HTML from a registered business block.
 // Include the parser implementation to make the previously uninitialized state
 // deterministic instead of relying on whichever bytes happen to be on the stack.

@@ -10,6 +10,7 @@
 
 #include "StreamRenderSession.h"
 #include "StreamDocumentBuildContext.h"
+#include "DiagnosticTrace.h"
 
 #include <memory>
 #include <string>
@@ -19,6 +20,13 @@ namespace md {
 class MLBuildParam;
 class MLCustomViewGenerator;
 struct MarkdownLayoutStyle;
+
+#if defined(DEBUG) && DEBUG
+struct AndroidStreamSampleWork {
+    diagnostics::StreamWorkMetrics stages;
+    uint64_t buildCount = 0, publishedCount = 0, buildNanoseconds = 0;
+};
+#endif
 
 class AndroidStreamRenderState final {
 public:
@@ -33,6 +41,9 @@ public:
     StreamRenderRequest finish();
     StreamRenderResult render(uint64_t revision);
     bool profile(uint64_t revision, StreamBuildProfile& profile) const;
+#if defined(DEBUG) && DEBUG
+    const AndroidStreamSampleWork* sampleWork(uint64_t revision) const;
+#endif
     void cancel();
     uint64_t revision() const;
     std::string content() const;
@@ -46,6 +57,9 @@ private:
     StreamBuildProfile lastProfile_;
     uint64_t lastProfileRevision_ = 0;
     bool lastProfileReady_ = false;
+#if defined(DEBUG) && DEBUG
+    AndroidStreamSampleWork lastSampleWork_;
+#endif
 };
 
 } // namespace md

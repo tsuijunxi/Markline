@@ -92,6 +92,8 @@ public:
     const ParserLimits& parserLimits() const { return parser->limits(); }
     /// Identity of the parser configuration used to validate compatible reuse inputs.
     uint64_t parserGeneration() const { return parserGeneration_; }
+    /// Borrows the resolved parser policy; valid until the next configuration change.
+    const ResolvedMarkdownExtensions& parserExtensions() const { return parser->extensionRegistry(); }
     /// Number of stable layout blocks actually reused in the last build.
     size_t reusedBlockRenderObjectCount() const { return reusedBlockRenderObjectCount_; }
     /// Borrows last-build timings in nanoseconds; overwritten by the next build.

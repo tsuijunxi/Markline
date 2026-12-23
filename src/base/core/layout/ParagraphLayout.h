@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  ParagraphLayout.h
-//  Markline
-//
-
 #ifndef ParagraphLayout_h
 #define ParagraphLayout_h
 
@@ -83,8 +78,7 @@ struct InlineFrameItem {
         : type(item.type), shapedSourceOffset(item.textSourceRanges.empty() ? 0 : mappedSourceOffset), width(item.width),
           sourceRange(item.sourceRange), shapedText(std::move(item.shapedText)), metadataOwner(std::move(metadata)) {
         if (!metadataOwner || metadataOwner->fallbackText != item.text) {
-            auto owner = metadataOwner ? std::make_shared<InlineFrameMetadata>(*metadataOwner)
-                                       : std::make_shared<InlineFrameMetadata>(item, false);
+            auto owner = metadataOwner ? std::make_shared<InlineFrameMetadata>(*metadataOwner) : std::make_shared<InlineFrameMetadata>(item, false);
             owner->fallbackText = std::move(item.text);
             metadataOwner = std::move(owner);
         }

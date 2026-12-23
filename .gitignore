@@ -65,8 +65,44 @@ compile_commands.json
 scripts/render_validation/node_modules/
 .markline-stage/
 artifacts/
+# Local stability reports, if copied into the checkout
+/markline-stability-*/
 *.log
 *LinkMap*.txt
 *.trace/
 *.profraw
 *.profdata
+
+# Flutter/Dart generated state
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.packages
+**/.symlinks/
+src/adapter/flutter/pubspec.lock
+src/adapter/flutter/example/**/ephemeral/
+src/adapter/flutter/example/**/Pods/
+src/adapter/flutter/example/**/Generated.xcconfig
+src/adapter/flutter/example/**/flutter_export_environment.sh
+
+# HarmonyOS generated dependencies and build state
+**/.hvigor/
+**/oh_modules/
+
+# HarmonyOS local build tools and distributable archives
+sample/harmonyos/node_modules/
+src/adapter/harmonyos/node_modules/
+*.har
+
+# Hvigor-generated module constants
+src/adapter/harmonyos/BuildProfile.ets
+sample/harmonyos/**/BuildProfile.ets
+
+# Local Flutter example IDE and CocoaPods resolution
+src/adapter/flutter/example/android/*.iml
+src/adapter/flutter/example/ios/Podfile.lock
+
+# Python bytecode and CTest temporary state
+__pycache__/
+*.py[cod]
+/Testing/

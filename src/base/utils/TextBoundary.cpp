@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  TextBoundary.cpp
-//  Markline
-//
-
 #include "TextBoundary.h"
 
 #include "UnicodeUtil.h"

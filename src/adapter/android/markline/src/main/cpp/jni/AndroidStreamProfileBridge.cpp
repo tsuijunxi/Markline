@@ -66,6 +66,17 @@ jobject AndroidStreamProfileBridge::buildMetrics(JNIEnv* env, jlong handle, uint
     if (stream && stream->profile(revision, profile)) {
         const JNIMapWriter writer(env, map.get());
         for (const auto& entry : profile.metrics.values()) writer.putLong(entry.first, static_cast<jlong>(entry.second));
+        if (const auto* work = stream->sampleWork(revision)) {
+            writer.putLong("sampleBuildCount", work->buildCount);
+            writer.putLong("sampleCorePublishedCount", work->publishedCount);
+            writer.putLong("sampleBuildNanoseconds", work->buildNanoseconds);
+            const char* counts[] = {"sampleParseCount", "sampleLayoutCount", "samplePublishCount"};
+            const char* times[] = {"sampleParseNanoseconds", "sampleLayoutNanoseconds", "samplePublishNanoseconds"};
+            for (size_t i = 0; i < 3; ++i) {
+                writer.putLong(counts[i], work->stages.stages[i].count);
+                writer.putLong(times[i], work->stages.stages[i].nanoseconds);
+            }
+        }
     }
     return map.release();
 #else

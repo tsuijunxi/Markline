@@ -3711,9 +3711,14 @@ md_collect_marks(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines, int table_m
                     /* Strikethrough: standard GFM left/right-flanking rules. */
                     unsigned flags = MD_MARK_POTENTIAL_OPENER | MD_MARK_POTENTIAL_CLOSER;
 
-                    if(off > line->beg  &&  !ISUNICODEWHITESPACEBEFORE(off)  &&  !ISUNICODEPUNCTBEFORE(off))
+                    int before_space = (off == line->beg || ISUNICODEWHITESPACEBEFORE(off));
+                    int after_space = (tmp == line->end || ISUNICODEWHITESPACE(tmp));
+                    int before_punct = (off > line->beg && ISUNICODEPUNCTBEFORE(off));
+                    int after_punct = (tmp < line->end && ISUNICODEPUNCT(tmp));
+
+                    if(after_space || (after_punct && !before_space && !before_punct))
                         flags &= ~MD_MARK_POTENTIAL_OPENER;
-                    if(tmp < line->end  &&  !ISUNICODEWHITESPACE(tmp)  &&  !ISUNICODEPUNCT(tmp))
+                    if(before_space || (before_punct && !after_space && !after_punct))
                         flags &= ~MD_MARK_POTENTIAL_CLOSER;
                     if(flags != 0)
                         ADD_MARK(ch, off, tmp, flags);

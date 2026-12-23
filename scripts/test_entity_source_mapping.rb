@@ -51,6 +51,9 @@ Dir.mktmpdir("markline-entity-mapping-") do |directory|
   line_state_test = File.join(directory, "md4c-line-state")
   run!(*cc, "-std=c99", "-O0", "-UNDEBUG", *flags, "scripts/tests/md4c_line_state_test.c", "-o", line_state_test)
   puts run!(line_state_test)
+  strike_test = File.join(directory, "md4c-strikethrough")
+  run!(*cc, "-std=c99", "-O0", "-UNDEBUG", *flags, "scripts/tests/md4c_strikethrough_test.c", "src/base/thirdparty/mdc4/md4c.c", "-o", strike_test)
+  puts run!(strike_test)
   objects = sources.select { |path| path.end_with?(".c") }.each_with_index.map do |source, index|
     object = File.join(directory, "vendor-#{index}.o")
     run!(*cc, "-std=c99", "-O0", *flags, "-c", source, "-o", object)
