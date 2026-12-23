@@ -165,7 +165,27 @@ class MarklineCodeBlockTest {
             assertTrue("fixed column has no line-number ink", before.toSet().size > 1)
             host.scrollView.scrollTo((100 * screenDensity).toInt(), 0)
             assertTrue(host.scrollView.scrollX > 0)
+            assertArrayEquals("pinned=${host.spec.pinnedLeadingWidth * screenDensity}, size=${host.width}x${host.height}, header=${host.spec.headerHeight * screenDensity}", before, column(host))
+            // Exercise a scroll offset beyond one viewport: clipping is in
+            // content coordinates and must leave the visible code body intact.
+            host.scrollView.scrollTo(host.scrollView.getChildAt(0).width, 0)
+            assertTrue(host.scrollView.scrollX > host.width)
             assertArrayEquals(before, column(host))
+            val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+            try {
+                host.draw(Canvas(bitmap))
+                val left = kotlin.math.ceil(host.spec.pinnedLeadingWidth * screenDensity).toInt() + 2
+                val top = kotlin.math.ceil(host.spec.headerHeight * screenDensity).toInt() + 2
+                var hasCodeInk = false
+                for (y in top until host.height - (8 * screenDensity).toInt()) {
+                    for (x in left until host.width - 2) {
+                        val color = bitmap.getPixel(x, y)
+                        if ((color ushr 24) > 0 && android.graphics.Color.red(color) < 180 &&
+                            android.graphics.Color.green(color) < 180 && android.graphics.Color.blue(color) < 180) hasCodeInk = true
+                    }
+                }
+                assertTrue("scrolled code body has no visible glyphs", hasCodeInk)
+            } finally { bitmap.recycle() }
             assertEquals(body, document.getCodeBlocks().single().codeText)
         }
     }
@@ -219,10 +239,13 @@ class MarklineCodeBlockTest {
     }
 
     @Test fun removedCopyButtonCannotCopyAnOldPublication() = withView(MarklineStyle(showsCodeBlockCopyButton = true)) { activity, view, _ ->
-        val next = build(MarklineStyle(showsCodeBlockCopyButton = true), "new publication\n")
+        val next = build(MarklineStyle(showsCodeBlockCopyButton = false), "new publication\n")
         main {
-            val oldButton = requireNotNull(host(view).codeCopyButton)
+            val oldHost = host(view)
+            val oldButton = requireNotNull(oldHost.codeCopyButton)
             assertTrue(view.applyStreamUpdate(MarklineStreamUpdate(1, MarklineStreamRenderStatus.PUBLISHED, false, next)))
+            assertNull(oldHost.parent)
+            assertNull(host(view).codeCopyButton)
             clipboard(activity).setPrimaryClip(android.content.ClipData.newPlainText(null, "sentinel"))
             oldButton.performClick()
             assertEquals("sentinel", clipboard(activity).primaryClip?.getItemAt(0)?.text.toString())

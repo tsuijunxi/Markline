@@ -148,6 +148,7 @@ class MarklineCustomViewTest {
         val context = application()
         val measured = AtomicInteger()
         val rendered = AtomicInteger()
+        var renderFailure: Throwable? = null
         val callbacks = CustomViewParam(
             layoutFunc = { attributes ->
                 assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
@@ -156,10 +157,16 @@ class MarklineCustomViewTest {
                 CustomViewSize(72.0, 15.0, 5.0)
             },
             renderFunc = { nativeContext, attributes, width, height, depth ->
-                assertEquals(Looper.getMainLooper(), Looper.myLooper())
-                assertEquals(72.0, width, 0.0)
-                assertEquals(15.0, height, 0.0)
-                assertEquals(5.0, depth, 0.0)
+                try {
+                    assertEquals(Looper.getMainLooper(), Looper.myLooper())
+                    // Layout geometry passes through Float before the render callback.
+                    assertEquals(72.0, width, 0.00001)
+                    assertEquals(15.0, height, 0.00001)
+                    assertEquals(5.0, depth, 0.00001)
+                } catch (failure: Throwable) {
+                    renderFailure = failure
+                    throw failure
+                }
                 rendered.incrementAndGet()
                 TextView(nativeContext).apply { text = attributes.getValue("content"); tag = "callback-badge" }
             }
@@ -181,7 +188,8 @@ class MarklineCustomViewTest {
                     view.layout(0, 0, view.measuredWidth, view.measuredHeight)
                     draw(view)
                     draw(view)
-                    assertEquals(1, rendered.get())
+                    renderFailure?.let { throw it }
+                    assertEquals("view=${view.width}x${view.height}, document=${document.getHeight()}", 1, rendered.get())
                     val badge = view.findViewWithTag<TextView>("callback-badge")
                     assertNotNull(badge)
                     assertEquals("Ready", badge.text.toString())

@@ -623,26 +623,32 @@ class AndroidGlyphPathCanvasBackendTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = instrumentation.targetContext.applicationContext as android.app.Application
         MarklineEngine.init(application)
-        val generation = maxOf(1001L, AndroidFontCatalogHost.generation() + 1)
-        assertTrue(AndroidFontCatalogHost.install(AndroidFontCatalogManifest(
-            generation,
-            listOf(AndroidFontFaceManifest("Fixture", "test.ttf", defaultSans = true))
-        )))
-        val stableId = AndroidFontCatalogHost.stableFontId("test.ttf")
-        assertTrue(!stableId.isNullOrBlank())
-        val glyphId = AndroidFontCatalogHost.shapeFirstGlyph("test.ttf", "A")
-        assertTrue(glyphId > 0)
+        val manifestField = AndroidFontCatalogHost::class.java.getDeclaredField("installedManifest").apply { isAccessible = true }
+        val original = requireNotNull(manifestField.get(null) as? AndroidFontCatalogManifest)
+        try {
+            val generation = maxOf(1001L, AndroidFontCatalogHost.generation() + 1)
+            assertTrue(AndroidFontCatalogHost.install(AndroidFontCatalogManifest(
+                generation,
+                listOf(AndroidFontFaceManifest("Fixture", "test.ttf", defaultSans = true))
+            )))
+            val stableId = AndroidFontCatalogHost.stableFontId("test.ttf")
+            assertTrue(!stableId.isNullOrBlank())
+            val glyphId = AndroidFontCatalogHost.shapeFirstGlyph("test.ttf", "A")
+            assertTrue(glyphId > 0)
 
-        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
-        val graphics = Graphics2D(instrumentation.targetContext, Canvas(bitmap))
-        assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
-        assertEquals(AndroidRetainedGlyphCanvasBackend.DRAWN, graphics.drawRetainedGlyphs(intArrayOf(glyphId), floatArrayOf(16f, 64f), stableId!!, generation, 32f))
-        assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
-        var painted = false
-        for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
-            if (bitmap.getPixel(x, y) ushr 24 != 0) painted = true
+            val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+            val graphics = Graphics2D(instrumentation.targetContext, Canvas(bitmap))
+            assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+            assertEquals(AndroidRetainedGlyphCanvasBackend.DRAWN, graphics.drawRetainedGlyphs(intArrayOf(glyphId), floatArrayOf(16f, 64f), stableId!!, generation, 32f))
+            assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            var painted = false
+            for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
+                if (bitmap.getPixel(x, y) ushr 24 != 0) painted = true
+            }
+            assertTrue(painted)
+        } finally {
+            assertTrue(AndroidFontCatalogHost.install(original.copy(generation = AndroidFontCatalogHost.generation() + 1)))
         }
-        assertTrue(painted)
     }
 
     @Test

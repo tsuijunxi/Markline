@@ -42,6 +42,16 @@ internal class BlockContainerView(
     private val onCodeCopy: ((String) -> Unit)? = null
 ) : FrameLayout(context) {
     val scrollView = object : HorizontalScrollView(context) {
+        // Clip the entire scrolling layer, including its scrollbar and native
+        // attachments, so it cannot paint over fixed chrome. Android supplies
+        // this canvas in scrolled content coordinates.
+        override fun draw(canvas: Canvas) {
+            val saved = canvas.save()
+            canvas.clipRect(scrollX + spec.pinnedLeadingWidth * screenDensity, scrollY + spec.headerHeight * screenDensity,
+                (scrollX + width).toFloat(), (scrollY + height).toFloat())
+            super.draw(canvas)
+            canvas.restoreToCount(saved)
+        }
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         private var downX = 0f
         private var downY = 0f
@@ -133,7 +143,9 @@ internal class BlockContainerView(
                     minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                     setPadding(0, 0, 0, 0)
                     contentDescription = "Copy complete code"
-                    setOnClickListener { onCodeCopy?.invoke(spec.identifier) }
+                    setOnClickListener {
+                        if (this@BlockContainerView.parent != null) onCodeCopy?.invoke(spec.identifier)
+                    }
                 }
                 header.addView(copyButton, LayoutParams(pixels(56f.coerceAtMost(spec.viewportWidth)), height, Gravity.RIGHT))
             }
