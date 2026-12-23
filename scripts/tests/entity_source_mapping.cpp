@@ -12,6 +12,7 @@
 #include <cmath>
 #include "HtmlTagParser.h"
 #include "StreamMarkdownDocument.h"
+#include "StreamPresentation.h"
 #include "RenderDocumentBuilder.h"
 #include "InlineContent.h"
 #include "TextSyntaxNode.h"
@@ -80,19 +81,20 @@ void testDefaultMathParsing() {
         {"latex-math-display", R"(\begin{align*}a&=1\\b&=2\end{align*})"}
     };
     md::MarkdownParser parser;
-    parser.parse(source);
-    check(mathNodes(parser.rootNode()) == expected, "default parser did not preserve inline/display math contents");
+    parser.parse(R"(\[literal\] and \(literal\))");
+    check(mathNodes(parser.rootNode()).empty() && parser.getRawContent() == "[literal] and (literal)",
+          "default parser consumed Markdown punctuation escapes as math");
     for (const auto preset : {md::MarkdownExtensionPreset::GitHub, md::MarkdownExtensionPreset::GitHubSafe}) {
         md::MarkdownExtensionOptions options;
         options.preset = preset;
         parser.setExtensionOptions(options);
-        parser.parse(source);
-        check(mathNodes(parser.rootNode()) == expected, "GitHub preset did not enable math parsing");
-        options.overrides.push_back({md::MarkdownExtensionId::LatexMathSpans, false});
-        parser.setExtensionOptions(options);
         parser.parse("$x$ and $$y$$");
         check(mathNodes(parser.rootNode()).empty() && parser.getRawContent() == "$x$ and $$y$$",
-              "explicit math disable did not preserve literal dollars");
+              "preset unexpectedly enabled math parsing");
+        options.overrides.push_back({md::MarkdownExtensionId::LatexMathSpans, true});
+        parser.setExtensionOptions(options);
+        parser.parse(source);
+        check(mathNodes(parser.rootNode()) == expected, "explicit math enable lost formula contents");
     }
     md::MarkdownExtensionOptions commonmark;
     commonmark.preset = md::MarkdownExtensionPreset::CommonMark;
@@ -120,8 +122,33 @@ std::string syntaxSignature(const std::shared_ptr<md::SyntaxNode>& node) {
     return result + ")";
 }
 
+void testPendingReferenceDestination() {
+    auto param = std::make_shared<md::MLBuildParam>();
+    param->maxWidth = 360;
+    const std::string prefix = "![image][ref]\n\nVisible body\n\n";
+    const std::string definition = "[ref]: images/fixture.png";
+    for (size_t length = 6; length <= definition.size(); ++length) {
+        const std::string source = prefix + definition.substr(0, length);
+        md::RenderDocumentBuilder builder(param);
+        builder.parse(source);
+        const auto boundary = md::StreamPresentation::analyze(source, builder.parsedRootNode());
+        check(boundary.pending() && boundary.sourceEnd == prefix.size(), "unfinished reference definition was published");
+        check(builder.preparePresentation(boundary.sourceEnd), "reference prefix prepare failed");
+        md::MarkdownParser expected(param); expected.parse(prefix);
+        check(builder.parsedRootNode()->getRawContent() == expected.getRawContent(), "partial reference URL affected earlier image");
+    }
+    for (const auto& source : {prefix + definition + "\n", std::string("```\n[ref]: partial"), std::string("    [ref]: partial")}) {
+        md::MarkdownParser parser(param); parser.parse(source);
+        check(!md::StreamPresentation::analyze(source, parser.rootNode()).pending(), "complete definition or literal code was held");
+    }
+    std::cout << "pending reference destinations: partial URLs wait for newline/finish\n";
+}
+
 void testMathDelimiters() {
     md::MarkdownParser parser;
+    md::MarkdownExtensionOptions mathOptions;
+    mathOptions.overrides.push_back({md::MarkdownExtensionId::LatexMathSpans, true});
+    parser.setExtensionOptions(mathOptions);
     const auto findMath = [](const std::shared_ptr<md::SyntaxNode>& root) {
         std::vector<std::shared_ptr<md::SyntaxNode>> nodes;
         std::function<void(const std::shared_ptr<md::SyntaxNode>&)> walk;
@@ -220,18 +247,20 @@ a&=20
     }
     md::MarkdownExtensionOptions html;
     html.preset = md::MarkdownExtensionPreset::GitHub;
+    html.overrides.push_back({md::MarkdownExtensionId::LatexMathSpans, true});
     parser.setExtensionOptions(html);
-    html.overrides.push_back({md::MarkdownExtensionId::LatexMathSpans, false});
+    html.overrides.front().enabled = false;
     ordinary.setExtensionOptions(html);
     const std::string rawHtml = "<div>\n\\(literal\\)\n$$\n- inside HTML\n$$\n</div>";
     parser.parse(rawHtml);
     ordinary.parse(rawHtml);
     check(syntaxSignature(parser.rootNode()) == syntaxSignature(ordinary.rootNode()), "math escaped raw HTML block boundaries");
-    parser.setExtensionOptions(md::MarkdownExtensionOptions());
+    parser.setExtensionOptions(mathOptions);
     // Every ASCII byte boundary, including half a delimiter and list-like
     // formula rows, must agree with a fresh full parse at that revision.
     auto param = std::make_shared<md::MLBuildParam>();
     param->maxWidth = 360;
+    param->enableMath = true;
     md::RenderDocumentBuilder builder(param);
     for (const auto& delimiter : {delimiters[1], delimiters[2], delimiters[3]}) {
         const std::string body = delimiter.first == R"(\()" ? "a_1 + 2" : formula;
@@ -675,6 +704,7 @@ int main() {
     testBlockSpacing();
     testDefaultMathParsing();
     testMathDelimiters();
+    testPendingReferenceDestination();
     testStreamTaskSourceMapping();
     testLinkedImages();
     testListRawContent();

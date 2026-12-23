@@ -81,6 +81,7 @@ public:
     bool canPublishRevision(uint64_t revision) const;
     bool isPublishedRevision(uint64_t revision) const;
     std::string content() const;
+    size_t contentSize() const;
     bool closed() const;
     std::shared_ptr<RenderDocument> publishedDocument() const;
     unsigned int recommendedCoalescingDelayMilliseconds() const;

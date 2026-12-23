@@ -1,3 +1,11 @@
+//
+//  android_bold_synthesis_test.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 11/13/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "AndroidFontStyleSynthesis.h"
 #include "AndroidOwnedFontShaper.h"
 #include "AndroidHarfBuzzGlyphOutlineExtractor.h"

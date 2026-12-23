@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  InlineItem.h
-//  Markline
-//
-
 #ifndef InlineItem_h
 #define InlineItem_h
 

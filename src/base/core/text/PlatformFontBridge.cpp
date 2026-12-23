@@ -22,6 +22,7 @@ const char* PlatformFontBridge::kindName(PlatformFontBridgeKind kind) {
         case PlatformFontBridgeKind::IOSCoreText: return "ios-coretext";
         case PlatformFontBridgeKind::AndroidTypeface: return "android-typeface";
         case PlatformFontBridgeKind::StaticFixture: return "static-fixture";
+        case PlatformFontBridgeKind::PortableFontData: return "portable-font-data";
     }
     return "unknown";
 }

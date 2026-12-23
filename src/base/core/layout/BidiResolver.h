@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  BidiResolver.h
-//  Markline
-//
-
 #ifndef BidiResolver_h
 #define BidiResolver_h
 

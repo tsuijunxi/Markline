@@ -1,3 +1,11 @@
+//
+//  SyntaxTree.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 09/21/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 #include "SyntaxTree.h"
 
 #if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER

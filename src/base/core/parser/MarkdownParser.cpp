@@ -210,8 +210,8 @@ MarkdownParser::MarkdownParser() {
     
 }
 
-MarkdownParser::MarkdownParser(const std::shared_ptr<MLBuildParam>& param) : mBuildParam(param) {
-    if (mBuildParam) mBuildParam->normalize();
+MarkdownParser::MarkdownParser(const std::shared_ptr<MLBuildParam>& param) {
+    setBuildParam(param);
 }
 
 void MarkdownParser::parse(const std::string& content) {
@@ -954,6 +954,7 @@ void MarkdownParser::adoptRootNode(std::shared_ptr<SyntaxNode> rootNode, std::st
 void MarkdownParser::setBuildParam(const std::shared_ptr<MLBuildParam>& param) {
     mBuildParam = param;
     if (mBuildParam) mBuildParam->normalize();
+    mExtensionRegistry.registry.setEnabled(MarkdownExtensionId::LatexMathSpans, param && param->enableMath);
 }
 
 std::string MarkdownParser::getRawContent() {

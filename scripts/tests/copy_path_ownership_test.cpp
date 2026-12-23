@@ -1,3 +1,11 @@
+//
+//  copy_path_ownership_test.cpp
+//  Markline
+//
+//  Created by tsuijunxi on 12/13/2026.
+//  Copyright © 2026 tsuijunxi. All rights reserved.
+//
+
 // Owned results must survive caller mutation, cancellation and publication replacement.
 #include "RenderTree.h"
 #include "LeafRenderNode.h"

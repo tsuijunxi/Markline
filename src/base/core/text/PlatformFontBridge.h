@@ -20,7 +20,8 @@ enum class PlatformFontBridgeKind {
     Unknown,
     IOSCoreText,
     AndroidTypeface,
-    StaticFixture
+    StaticFixture,
+    PortableFontData
 };
 
 struct PlatformFontBridgeRequest {

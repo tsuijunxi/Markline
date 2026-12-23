@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  BidiResolver.cpp
-//  Markline
-//
-
 #include "BidiResolver.h"
 
 #include "UnicodeUtil.h"

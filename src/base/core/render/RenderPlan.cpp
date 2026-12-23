@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  RenderPlan.cpp
-//  Markline
-//
-
 #include "RenderPlan.h"
 #include "RenderTree.h"
 #include "Color.h"

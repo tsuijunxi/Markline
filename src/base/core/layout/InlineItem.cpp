@@ -6,11 +6,6 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-//
-//  InlineItem.cpp
-//  Markline
-//
-
 #include "InlineItem.h"
 #include <algorithm>
 
