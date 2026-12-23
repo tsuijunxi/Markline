@@ -101,3 +101,8 @@ sample/harmonyos/**/BuildProfile.ets
 # Local Flutter example IDE and CocoaPods resolution
 src/adapter/flutter/example/android/*.iml
 src/adapter/flutter/example/ios/Podfile.lock
+
+# Python bytecode and CTest temporary state
+__pycache__/
+*.py[cod]
+/Testing/

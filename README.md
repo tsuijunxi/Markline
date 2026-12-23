@@ -23,13 +23,16 @@ Markline currently supports iOS and Android. Support for Flutter, Windows, and L
 
 - Embedded HTML supports a limited set of tags and registered custom tags.
   Browser HTML/CSS layout and JavaScript execution are outside the engine's scope.
-- Mathematical notation and footnotes do not currently have dedicated layout;
-  unsupported syntax uses text fallback.
+- Formula delimiters are disabled by default to preserve Markdown escapes.
+  Set `param.enableMath = YES` on iOS or `enableMath = true` in Android build
+  parameters to recognize them. Formula bodies use text fallback, not mathematical
+  typesetting. Footnotes do not currently have dedicated layout.
 - Streaming can reparse an unfinished tail or fall back to a full parse when
   later input changes earlier semantics, such as reference-link definitions.
   Each accepted update contains a complete document.
 - Paced reveal presents an already-built document. Text advances by text cluster,
-  code and tables by row, and images and custom views as whole attachments.
+  including code and table text. Horizontally clipped code/table text does not
+  consume reveal time; images and custom views appear as whole attachments.
   Pausing playback does not pause input or construction.
 - Collapsed summaries still build the full document; they do not provide partial
   parsing or layout.
@@ -117,6 +120,12 @@ This example shows a single build; hosts issuing overlapping requests should
 discard results for superseded requests.
 
 ### Stream Input
+
+Streams default to `PlaybackBuffered`. For paced reveal with a
+`MarklinePlaybackView`, connect its `buildDemandHandler` to the stream's
+`setBuildDemand` method; input can then accumulate while playback has enough
+buffer. Without feedback, construction remains enabled. First content,
+replacement and finish bypass demand.
 
 With an existing `MarklineView`, keep one strong `MarklineStream *stream` property
 for each response. Callbacks run on main:

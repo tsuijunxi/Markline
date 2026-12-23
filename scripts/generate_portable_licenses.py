@@ -48,6 +48,8 @@ def main():
         sections.append("=" * 72 + "\n" + name + "\n" + "=" * 72 + "\n" +
                         (ROOT / name).read_text(encoding="utf-8").rstrip() + "\n")
     expected = "\n".join(sections)
+    # Keep license wording intact while removing whitespace-only blank lines.
+    expected = "\n".join("" if not line.strip() else line for line in expected.split("\n"))
     stale = []
     for name in OUTPUTS:
         path = ROOT / name

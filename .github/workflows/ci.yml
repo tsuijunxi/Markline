@@ -101,5 +101,6 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-linux-hw-accel: false
-          disable-animations: true
+          # Playback honors the system animation setting; test its real clock.
+          disable-animations: false
           script: JAVA_HOME="${{ steps.build-java.outputs.path }}" scripts/ci_android_instrumentation.sh
