@@ -543,7 +543,12 @@ ParagraphFrame layoutTransactionClusters(const std::shared_ptr<const std::vector
         const bool trailingSpace = bidiContext.bidi.paragraph.baseDirection != TextDirection::RightToLeft &&
             isBreakableSpace(unit) && isCharacter(unit.item.text(), ' ');
         if (wrapLines && lineUnits.size() > 1 && lineWidth > maxWidth && !trailingSpace) {
-            const size_t breakCount = lastBreakCount < lineUnits.size() ? lastBreakCount : previousBreakCount;
+            // A tab is a valid boundary before itself. Carry the tab whole;
+            // punctuation emergency rules must not split the preceding word
+            // just because the tab's stop exceeds this line's width.
+            const bool carryTab = tabWidth > 0.0 && unit.item.type == InlineItemType::Glue && isCharacter(unit.item.text(), '\t');
+            const size_t breakCount = carryTab ? lineUnits.size() - 1 :
+                (lastBreakCount < lineUnits.size() ? lastBreakCount : previousBreakCount);
             if (breakCount > 0) {
                 // Consume only this line; the carried tail stays in logical order.
                 appendTransactionLine(paragraph, std::move(lineUnits), lineHeight, maxWidth, align, bidiContext, wrapLines, breakCount);
