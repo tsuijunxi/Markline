@@ -267,7 +267,8 @@ bool StreamMarkdownDocument::canParseIncrementally(const std::string& content, c
     // A newly arrived display-math closer can absorb preceding Markdown
     // blocks, including lists and blank lines. Reparse these documents until
     // parser-confirmed unresolved delimiter ranges can bound the mutable tail.
-    if (content.find("$$") != std::string::npos || content.find("\\[") != std::string::npos) {
+    if (builder.parserExtensions().isFeatureGateEnabled(MarkdownExtensionId::LatexMathSpans) &&
+        (content.find("$$") != std::string::npos || content.find("\\[") != std::string::npos)) {
         reason = "cross-block-math-delimiter";
         return false;
     }
