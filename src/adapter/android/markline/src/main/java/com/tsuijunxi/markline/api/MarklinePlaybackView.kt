@@ -296,6 +296,15 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         if (playbackEnabled && (isPlaying || isFading)) current?.playbackFrame(frame.progress)?.text else null
 
     private fun updatePresentation() {
+        // Reveal one ordered unit immediately; preserve pause and subsequent pacing.
+        if (playbackEnabled && !playbackPaused && frame.progress == 0.0 && !frame.complete &&
+            frame.nextProgress.isFinite() && frame.nextProgress > 0.0) {
+            current?.let { document ->
+                val progress = document.advancePlaybackProgress(0.0, frame.nextProgress, contentView.playbackScrollOverrides())
+                frame = document.playbackFrame(progress, includeText = false)
+                textFade.reset(frame.sourceEnd)
+            }
+        }
         val fade = textFadeEnabled && playbackEnabled && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
         current?.let { document ->
             val visual = document.playbackFrame(frame.progress, includeText = false, visualSourceStart = if (fade) textFade.querySource else Int.MAX_VALUE)

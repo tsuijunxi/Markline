@@ -378,6 +378,16 @@ static char MarklinePlaybackViewportContext;
 }
 
 - (void)updatePresentation {
+    // Prime one ordered content unit without waiting for the first display tick.
+    // frame(0) remains a zero-progress query; paused views still reveal nothing.
+    if (self.currentDocument && self.playbackEnabled && !self.playbackPaused &&
+        _playbackFrame.progress == 0 && !_playbackFrame.complete &&
+        std::isfinite(_playbackFrame.nextProgress) && _playbackFrame.nextProgress > 0) {
+        const double progress = [self.contentView advancePlaybackProgress:0 budget:_playbackFrame.nextProgress];
+        self.playbackFrame = self.currentDocument.document->playbackFrame(progress, -1, false);
+        // The primed unit must be visible now, rather than start a zero-alpha fade.
+        _textFade.reset(_playbackFrame.sourceEnd);
+    }
     if (self.currentDocument) {
         const BOOL enabled = self.textFadeEnabled && self.playbackEnabled && !UIAccessibilityIsReduceMotionEnabled();
         const auto visual = self.currentDocument.document->playbackFrame(_playbackFrame.progress, -1, false,
