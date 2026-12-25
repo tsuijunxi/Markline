@@ -1,3 +1,4 @@
+import 'element_fixtures.dart';
 //
 //  stream_scheduling_test.dart
 //  Markline
@@ -14,7 +15,7 @@ void main() {
   test('buffered input keeps moving and finish bypasses blocked work', () async {
     final engine = await selectionEngine();
     final stream = await engine.createStream(
-      config: const MarklineConfig(width: 240),
+      config: MarklineConfig(width: 240),
     );
     final documents = <MarklineDocument>[];
     try {
@@ -46,7 +47,7 @@ void main() {
       documents.add(finalUpdate.document!);
       final full = await engine.build(
         'Alpha. More. More. Final.',
-        config: const MarklineConfig(width: 240),
+        config: MarklineConfig(width: 240),
       );
       documents.add(full);
       expect(finalUpdate.document!.text, full.text);
@@ -65,7 +66,7 @@ void main() {
     () async {
       final engine = await selectionEngine();
       final stream = await engine.createStream(
-        config: const MarklineConfig(width: 240),
+        config: MarklineConfig(width: 240),
       );
       final first = await stream.append('First.');
       try {
@@ -89,18 +90,18 @@ void main() {
       final engine = await selectionEngine();
       const source =
           'Before.\n\n<business-card id="trip">\nopaque\n</business-card>\n\nAfter.';
-      const initial = MarklineContainerDefinition(
+      final initial = cardElement(
         tag: 'business-card',
         key: 'trip',
         markdown: 'Original body.',
       );
-      const changed = MarklineContainerDefinition(
+      final changed = cardElement(
         tag: 'business-card',
         key: 'trip',
         markdown: 'Changed body.',
       );
       final stream = await engine.createStream(
-        config: const MarklineConfig(width: 240, customContainers: [initial]),
+        config: MarklineConfig(width: 240, customElements: [initial]),
       );
       final documents = <MarklineDocument>[];
       try {
@@ -109,7 +110,7 @@ void main() {
         stream.setBuildDemand(false);
         final held = stream.append('\n\nHeld source.');
         final updated = await stream
-            .updateContainers([changed])
+            .updateCustomElements([changed])
             .timeout(const Duration(seconds: 5));
         documents.add(updated.document!);
         expect((await held).status, MarklineStreamRenderStatus.stale);
@@ -117,16 +118,18 @@ void main() {
         expect(updated.document!.source, source + '\n\nHeld source.');
         expect(updated.document!.text, contains('Changed body.'));
         expect(first.document!.text, contains('Original body.'));
-        await expectLater(
-          stream.updateContainers(const [
-            MarklineContainerDefinition(
-              tag: 'business-card',
-              key: 'missing',
-              markdown: 'Invalid',
-            ),
-          ]),
-          throwsA(isA<MarklineException>()),
-        );
+        final missing = await stream.updateCustomElements([
+          cardElement(
+            tag: 'business-card',
+            key: 'missing',
+            markdown: 'Invalid',
+          ),
+        ]);
+        documents.add(missing.document!);
+        expect(missing.document!.customElements, isEmpty);
+        final restored = await stream.updateCustomElements([changed]);
+        documents.add(restored.document!);
+        stream.setBuildDemand(true);
         final recovered = await stream
             .append(' Recovered.')
             .timeout(const Duration(seconds: 5));
@@ -148,7 +151,7 @@ void main() {
     () async {
       final engine = await selectionEngine();
       final stream = await engine.createStream(
-        config: const MarklineConfig(width: 240),
+        config: MarklineConfig(width: 240),
         schedulingPolicy: MarklineStreamSchedulingPolicy.coalesced,
         coalescingInterval: const Duration(milliseconds: 100),
       );

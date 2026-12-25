@@ -437,7 +437,7 @@ class _ChatState extends State<DemoChatPage> {
                                     ? const Color(0xffe5e7eb)
                                     : const Color(0xff1f2937),
                                 imageProvider: widget.runtime.image,
-                                customViewBuilder: widget.runtime.badge,
+
                                 playbackEnabled: true,
                                 playbackFinal: message.inputDone,
                                 playbackRate: 100,

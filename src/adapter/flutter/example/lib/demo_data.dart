@@ -1,3 +1,4 @@
+import 'custom_elements.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -91,22 +92,19 @@ class DemoRuntime {
     );
   }
 
-  MarklineContainerDefinition card(bool expanded) {
+  MarklineCustomElementRegistration card(
+    bool expanded,
+    MarklineCustomElementViewFactory factory,
+  ) {
     final source = cardSource(expanded);
     const opening = '<markdown id="description">';
     final start = source.indexOf(opening) + opening.length;
     final end = source.indexOf('</markdown>', start);
-    return MarklineContainerDefinition(
-      tag: 'business-card',
-      key: 'trip',
-      region: 'description',
-      markdown: source.substring(start, end),
-      chromeInsets: const MarklineInsets(
-        top: 156,
-        left: 16,
-        bottom: 76,
-        right: 16,
-      ),
+    return demoCardElement(
+      source.substring(start, end),
+      'description',
+      const MarklineInsets(top: 156, left: 16, bottom: 76, right: 16),
+      factory,
     );
   }
 
@@ -115,25 +113,25 @@ class DemoRuntime {
     bool dark = false,
     bool cardMode = false,
     bool expanded = false,
+    MarklineCustomElementViewFactory? cardBuilder,
   }) => MarklineConfig(
     width: width,
     fontFamily: fontFamily,
     fontSize: 16,
-    customViews: const [
-      MarklineCustomViewDefinition(
-        tag: 'stream-badge',
-        width: 104,
-        height: 18,
-        depth: 6,
+    foregroundColor: dark ? const Color(0xffe5e7eb) : const Color(0xff1f2937),
+    customElements: [
+      demoBadgeElement(
+        'stream-badge',
+        const MarklineCustomElementSize(104, 18, 6),
+        badge,
       ),
-      MarklineCustomViewDefinition(
-        tag: 'chat-status',
-        width: 90,
-        height: 18,
-        depth: 6,
+      demoBadgeElement(
+        'chat-status',
+        const MarklineCustomElementSize(90, 18, 6),
+        badge,
       ),
+      if (cardMode) card(expanded, cardBuilder!),
     ],
-    customContainers: cardMode ? [card(expanded)] : const [],
     layoutStyle: MarklineLayoutStyle(
       codeLanguage: true,
       codeCopyButton: true,
@@ -166,18 +164,19 @@ class DemoRuntime {
     throw UnsupportedError('Supply an image provider for ${uri.scheme} images');
   }
 
-  Widget badge(BuildContext context, MarklineCustomView view) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: const Color(0xffd9f3e8),
-      borderRadius: BorderRadius.circular(4),
-    ),
-    child: Center(
-      child: Text(
-        view.attributes['content'] ?? '原生状态标签',
-        style: const TextStyle(fontSize: 13, color: Color(0xff14634d)),
-      ),
-    ),
-  );
+  Widget badge(BuildContext context, MarklineCustomElementHost view) =>
+      DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xffd9f3e8),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Center(
+          child: Text(
+            view.request.attributes['content'] ?? '原生状态标签',
+            style: const TextStyle(fontSize: 13, color: Color(0xff14634d)),
+          ),
+        ),
+      );
   Future<void> registerFlutterFonts() => _registeredFonts ??= () async {
     for (final font in fonts) {
       final loader = FontLoader(font.family)

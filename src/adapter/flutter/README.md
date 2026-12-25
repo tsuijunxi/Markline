@@ -1,15 +1,15 @@
 # Markline Flutter adapter (in progress)
 
-The integration follows Onetex's direct Dart FFI approach. It does not embed the
+The integration uses direct Dart FFI. It does not embed the
 iOS/Android Markline view. The shared C++ pipeline performs parsing and layout;
 Flutter Canvas consumes native glyph paths and bitmap-color emoji. Hosted tables and
 code blocks have horizontal scrolling, fixed line-number gutters and code copying.
-Published reading nodes also supply Canvas text semantics, including headings and hosted code/table text. Inline and table images mount through Flutter ImageProvider with retry and native resource relayout. Declarative business containers mount host widgets around a Markdown body in the same document; arbitrary foreign layout callbacks remain pending. Selection uses the native resolver with Flutter handle overlays and a copy/select-all menu.
+Published reading nodes also supply Canvas text semantics, including headings and hosted code/table text. Inline and table images mount through Flutter ImageProvider with retry and native resource relayout. CustomElement containers prepare host widgets around a measured Markdown body in the same document. Selection uses the native resolver with Flutter handle overlays and a copy/select-all menu.
 
 Implemented source: owned engine/document/stream wrappers, background construction,
 UTF-8 byte spans, ordered streaming updates, native paint snapshots and explicit
-disposal with native finalizers. Paint resources are prepared off the UI isolate;
-decoded Canvas images stay alive until their drawing is replaced. Dart analysis and 54 real native-library/widget tests pass on the host.
+disposal with runtime-safe finalization. Paint resources are prepared off the UI isolate;
+decoded Canvas images stay alive until their drawing is replaced. Dart analysis and 56 real native-library/widget tests pass on the host.
 The included iOS simulator runner also builds and displays the sample document.
 The native ABI has separate host regression tests under `../common/tests`.
 
@@ -76,6 +76,60 @@ font assets; unsupported system-font creation fails explicitly.
 For explicit asset fonts, register fonts covering the content and generated Markdown markers, including
 U+25CF for bullet lists. Missing glyphs are rejected instead of silently dropping
 content. System fonts used in host tests are not distributed with this package.
+
+## CustomElement providers
+
+Use `MarklineConfig.customElements` for custom tags, images and LaTeX. The old
+fixed-view/container APIs are removed. Native libraries and Dart bindings must
+all use ABI 9; rebuild the Apple pods and Android native library together.
+
+A provider declares handling, prepares a frozen size and artifact on the build
+path, and supplies either owned PNG data or a deferred Widget factory. Factories
+run only when the view mounts. Painting never calls `prepare`.
+
+```dart
+final badge = MarklineCustomElementRegistration.tag(
+  'badge',
+  MarklineCustomElementProvider(
+    prepare: (request, context) => MarklineCustomElementPreparation.ready(
+      MarklinePreparedCustomElement.hostedView(
+        size: const MarklineCustomElementSize(64, 18, 6),
+        viewFactory: (context, host) => Text(host.request.body),
+      ),
+    ),
+  ),
+);
+final document = await engine.build(
+  'Before <badge>Ready</badge> after.',
+  config: MarklineConfig(width: 320, customElements: [badge]),
+);
+```
+
+`Registration.image` overrides the built-in image provider; an explicit
+`Declaration.notHandled()` delegates to it. `Registration.latex` receives the
+formula body when `enableMath` is true. No particular LaTeX engine is bundled or
+required. `PreparedCustomElement.drawable` copies PNG bytes; the Canvas image is
+prepared before frame painting.
+
+A MarkdownContainer registration declares `markdownIdentifier` and
+`markdownSource` before child parsing. During preparation, await
+`context.measureMarkdown(width)` and return the outer size plus `markdownRect`.
+The body remains in the same native document; the SDK clips hosted chrome out of
+that rectangle, including hit testing. See
+[the business-owned sample providers](example/lib/custom_elements.dart).
+
+`stream.updateCustomElements(registrations)` is an ordered replacement barrier.
+It retains accepted source and captures new bindings; old documents and widgets
+keep their own products until released. A preparation failure degrades to readable
+alternate text or the declared Markdown child, rather than delegating silently.
+
+Provider appearance is captured during preparation. Supply optional
+`foregroundColor`, `backgroundColor` and `rasterScale` in the build config when
+artifacts depend on them, and rebuild on changes. Omitted overrides keep the
+existing `MarklineView.foreground` paint behavior. Dispose documents, streams and
+engines explicitly; document/stream GC cleanup uses the Dart event loop so release
+notifications can safely reach provider callbacks.
+
 
 ## Native integration tests
 
@@ -268,13 +322,9 @@ same callback for assistive activation. `document.linkAt(Offset(x, y))` is also
 available for custom hosts; coordinates are logical document/content units.
 The visible view retains its document across asynchronous updates.
 
-The current C ABI is version 8, adding owned business measurement dispatch. Version 7 added fixed-size custom attachments. Version 6 added paragraph alignment. Version 5 added detached selection text, fragments
-and caret positions. Version 4 added native complete/background/foreground layers. Version 3 added native glyph playback geometry.
-Version 2 introduced URL spans in reading-node views. Rebuild
-the native library together with the Dart adapter; older native binaries are
-rejected before reading their structs. Host regressions cover native hit misses,
-text/image links, scrolling table activation, semantic activation and caller
-disposal. Target-runtime link checks are separate from host tests.
+The current C ABI is version 9. It replaces the separate custom-view, container
+and measurement bridges with CustomElement providers. All binaries and bindings
+must be rebuilt together.
 
 The iPhone simulator system UI test activates the `Flutter` link and verifies
 the exact URL received by the example host. Its image/stream/code regression
@@ -431,7 +481,7 @@ ArkTS/HAP builds remain independent checks. Android emulator checks capture a
 nonempty intermediate frame, unchanged paused pixels and resumed final pixels
 matching normal rendering. Two iPhone simulator system-UI tests also pass for streaming final-pixel
 equality, horizontal code scrolling and deep-table search/return. HarmonyOS
-view playback remains a separate, unverified gate. Rebuild all native libraries and adapters together for ABI 8.
+view playback remains a separate, unverified gate. Rebuild all native libraries and adapters together for ABI 9.
 
 The latest Android playback replay was also checked with fresh screenshot-based
 coordinates, real ADB touches and captured frames. Legacy UIAutomator hierarchy
@@ -598,96 +648,6 @@ and glyph pixels, NAPI paint tags, transparent-background behavior and invalid
 numeric color rejection. This does not prove all token languages or dark-mode
 contrast on devices. Hosted widget controls (copy/retry/selection/summary), full
 corpus rendering and target-runtime theme verification remain separate work.
-
-### Business containers (declarative integration)
-
-Declare `MarklineContainerDefinition(tag: 'business-card', key: 'trip',
-markdown: businessMarkdown, chromeInsets: MarklineInsets(top: 100, bottom: 44))`
-in `MarklineConfig.customContainers`. Business supplies Markdown explicitly;
-the original HTML card body stays opaque to the engine. The same configuration
-works for whole and streamed builds and survives resource relayout.
-
-Supply `MarklineView.containerBuilder`, returning `MarklineContainerChrome`
-with optional top/bottom/left/right widgets. Each slot is sized and clipped
-outside the measured Markdown body, so it cannot paint or receive gestures over
-engine text. Region/card keys preserve chrome identity. `document.containers`
-exposes detached mounting geometry. Summary views forward the same builder.
-A missing builder fails explicitly rather than silently dropping chrome.
-
-The native-backed widget regression covers business control taps, body link
-activation and long-press selection, cross-document-visible text, region identity
-and stream/resource rebuild geometry. Live streams support declaration updates as described below. Arbitrary business
-layout callbacks and full target-runtime coverage remain pending.
-
-### Mixed business-card example
-
-The example's Cards entry renders a horizontal three-image gallery, an engine
-Markdown description and two business buttons in the same document, with text
-before and after the card. Example business code extracts its own `<markdown>`
-slot and passes a definition; no engine-side mask/extraction is involved.
-`android_ui_smoke.py --container-only --output /tmp/card-check` exercises this
-entry on an explicitly selected emulator. It checks business button callbacks,
-body link activation, gallery pixel movement, long-press/full-selection pixels
-outside both sides of the card and copy-menu dismissal. System clipboard payload
-is not read by this Android UI check.
-
-On the dedicated iOS 26.5 simulator, `RunnerTests/testBusinessCardChromeAndCrossCardSelection`
-passes with the current native library: business buttons, body link, gallery pixel
-movement and selection pixels before/after the card are checked through XCTest.
-Host `simctl pbpaste` additionally confirms that the copied text contains both
-outside paragraphs and the Markdown body, excluding business images/button labels.
-Refresh local Pods with `cd ios && pod install --no-repo-update` after adding
-native source files; an older generated Pods project omits the container file
-and fails to link. HarmonyOS UI behavior and broader screen-reader coverage remain
-unverified.
-
-The current iOS integration also passes all six RunnerTests UI cases: card
-interaction/selection, heading/literal-query highlights, host link callbacks,
-long-press/select-all/copy, deep hosted-table search navigation, and streaming
-final-pixel equality with decoded images and horizontal code scrolling. The
-linked simulator framework exposes all 58 declared C ABI functions without
-additional public C++ symbols. These checks do not cover summary/theme UI,
-keyboard extension or VoiceOver editing, and are not timing/memory benchmarks.
-
-### Updating business containers during streaming
-
-`await stream.updateContainers(definitions)` replaces the complete declaration
-list and returns an owned `MarklineStreamUpdate` for the current source. Pass
-unchanged cards too. The call captures the list before queueing, uses the same
-serialized worker path as append/replace/finish, and rebuilds the parsing/layout
-baseline only for declaration changes. Regular appends retain normal reuse.
-
-This updates business Markdown and reserved chrome dimensions without resetting
-outer source, captured style or the stream. Existing documents keep their own
-content/geometry. Dispose or publish the returned document as for append. Resource
-rebuilds retain the declarations of that publication. A rejected update keeps the
-previous declarations and permits subsequent operations; build failure may consume
-a revision. Updating after finish is rejected. This is a fixed-inset protocol;
-arbitrary foreign layout callbacks are not implemented yet.
-
-
-The example includes `integration_test/container_stream_test.dart` to exercise
-live declaration updates through the target ABI, retained old documents, view
-replacement, body links, business controls and failed-update recovery. From the
-example directory run:
-
-```sh
-flutter drive --driver test_driver/integration_test.dart --target integration_test/container_stream_test.dart -d emulator-5554 --no-dds
-```
-
-This target run passes on the API 33 ARM64 emulator with the isolated 37.3.10
-emulator component: real C ABI calls, declaration updates, view reuse, width
-relayout and clicks after relayout, retained old publications, failed-update
-recovery and final/full-build parity. It also long-presses the body, selects all, copies through the real toolbar and verifies the system clipboard includes text before, inside and after the card. It is a functional test, not a performance
-measurement. The local Flutter 3.50.3 `flutter test` host still fails its custom
-Golden event-stream initialization without DDS, while its default DDS run stalls
-before running the suite; the validated command above uses the official driver.
-Android builds also require the declared lint-tool artifacts in the Gradle cache
-or an available Maven connection. UI smoke checks
-now record blocking Android ANR/crash dialog titles explicitly. A blocked system
-UI must not be counted as an SDK rendering result. The card-only smoke does not
-require an unrelated code block to enter the viewport before opening Cards.
-
 
 ### Relayout at a new width
 
@@ -857,7 +817,7 @@ stream. Omitting the callback keeps demand enabled. `coalesced` uses the configu
 (default 80 ms), independently of build demand; `adaptive` follows the core's
 ready decisions. Switching policy requires a new stream.
 
-`updateContainers` is an ordered force-build barrier: it retains accepted source
+`updateCustomElements` is an ordered force-build barrier: it retains accepted source
 and commits declarations only on successful publication. A failed declaration
 update rejects its future without poisoning later input. `cancel`/`dispose`
 invalidate pending delivery, settle queued results as stale and safely discard
@@ -869,7 +829,7 @@ merging, declaration barriers/failure recovery, timer wakeups and cancellation.
 The focused iOS simulator test also passes final stream/full-document pixel
 identity and horizontal code scrolling. These are functional gates, not latency
 or memory measurements. Target libraries must include the new scheduling symbols
-(72 C entry points; ABI version 8).
+(ABI version 9; exports are generated from the public C headers).
 
 The view derives refill demand from the native weighted playback query and hosted
 block viewport offsets. Paused/background/offscreen playback blocks ordinary
@@ -896,7 +856,7 @@ geometry tests check text/selection positions, centered/right edge offsets,
 stream/full parity, changed-width parity and RTL-container independence.
 
 This adds a field to `MarklineOptions`: rebuild all C libraries, FFI bindings and
-Native API bridges together for the current ABI 8. Older libraries are rejected
+Native API bridges together for the current ABI 9. Older libraries are rejected
 before reading build options. The current C export count is 72.
 
 ### Programmatic selection
@@ -933,104 +893,6 @@ restores exact pixels and closes the menu. Its separate Cards regression passes
 business buttons/link/gallery scrolling, cross-card selection, built-in copy and
 Review dispatch. Neither check claims to read the system clipboard payload.
 
-### Fixed-size custom attachments
-
-Declare a business attachment before building the document:
-
-```dart
-final document = await engine.build(
-  'An inline <badge id="offer" title="Offer"/> attachment.',
-  config: const MarklineConfig(
-    width: 320,
-    customViews: [
-      MarklineCustomViewDefinition(
-        tag: 'badge', key: 'offer', width: 100, height: 24, depth: 4,
-      ),
-    ],
-  ),
-);
-```
-
-Pass `customViewBuilder` to `MarklineView` (or `MarklineSummaryView`) to return the
-business widget for each `MarklineCustomView`. The host owns its content, actions
-and semantics. The adapter mounts/clips it at the C++ rectangle, including table
-horizontal offsets and playback masks. A missing builder for actual attachments
-is an error. `document.customViews` returns detached metadata with immutable
-attributes; do not derive layout from widget screenshots or measured text.
-
-Dimensions are logical units: total height is `height + depth`, with `height`
-above the text baseline. Definitions match source tag/id; an occurrence identifier
-uniquely identifies each mounted leaf. Attributes follow the shared HTML policy,
-so arbitrary `data-*` attributes are not a separate business transport. Definitions
-are captured for stream creation, image-resource rebuilds and width relayout.
-For width-dependent sizing, supply `measure` as described below.
-
-The Attachments example uses a host-owned clickable badge inline and in a wide
-table. Actual Android Release and iOS simulator UI checks verify callbacks,
-horizontal table scrolling, width changes, final playback pixels and restored
-interaction. Native/widget tests additionally cover immutable old publications,
-source escaping and incomplete-tag suppression. The current ABI is 8 with 72 C
-exports; all native binaries must be rebuilt together with these bindings.
-
-To reproduce the focused iOS UI gate, run from `example/ios` with a bootable
-simulator destination. Use the exact identifier from Xcode's test enumeration,
-including `()`; some Xcode versions otherwise report success with zero tests:
-
-```sh
-xcodebuild test -workspace Runner.xcworkspace -scheme Runner \
-  -destination 'platform=iOS Simulator,id=YOUR_SIMULATOR_ID' \
-  '-only-testing:RunnerTests/RunnerTests/testCustomViewsMountScrollAndRelayout()' \
-  -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
-```
-
-Check the executed-test count, not only `TEST SUCCEEDED`. The verified focused
-run executed one test with zero failures; the existing streaming/final-pixel and
-code-scroll regression passed separately on the same ABI 7 build.
-
-### Constraint-aware custom attachment measurement
-
-For attachments whose dimensions depend on available width or typography, set
-`measure` instead of fixed dimensions:
-
-```dart
-MarklineCustomViewDefinition(
-  tag: 'badge', key: 'offer',
-  measure: (attributes, context) {
-    final width = context.maxWidth > 0 && context.maxWidth < 100
-        ? context.maxWidth : 100.0;
-    return MarklineCustomViewSize(width, context.fontSize + 8, 4);
-  },
-)
-```
-
-`MarklineCustomViewMeasureContext` supplies min/max width/height and resolved
-`fontFamily`, `fontSize`, `fontStyle`. A non-positive maximum is unconstrained,
-including table intrinsic probes; later cell layout supplies its local width.
-`height` is above the baseline, `depth` below it. Width and total height must be
-positive, finite and at most 32768; individual height/depth must be nonnegative.
-Attributes are detached and immutable. A supplied callback takes precedence over
-fixed dimensions and survives stream creation, declaration/resource updates and
-`relayoutToWidth`, even after the stream or original document has been disposed.
-
-Sizing is synchronous on the isolate that submitted the configuration, through a
-native listener; the background layout worker waits. Keep it pure and fast: no
-widget access, async work, recursive builds, or waiting for another build. An
-exception/invalid size fails that build; it does not hang the worker or publish
-placeholder dimensions. Later valid builds can recover. Captured business state
-must remain valid and sizing should be deterministic for the supplied inputs.
-Native ownership closes the listener only after all retained definitions are gone.
-
-The Attachments example now uses this callback. The 54-test Flutter suite covers
-real width/font constraints, table sizing, old snapshot immutability, failures,
-stream disposal and cancellation during a callback. Android Release and iOS
-simulator UI checks pass with the callback actually enabled. Rebuild native
-libraries for ABI 8 (72 exports); an ABI 7 library is rejected before struct reads.
-
-Dispose every returned document and stream when finished. Retained native
-measurement definitions keep their callbacks and captured business state alive
-until the last owning publication/stream is released. These regression results
-verify functionality and ownership, not callback latency or memory performance.
-
 ### Semantic activation verification
 
 Wrapped links activate by published reading-node identity, not by a point in the
@@ -1052,8 +914,7 @@ The explicit `--no-dds` avoids an observed tool-side connection wait before the
 isolate was resumed. The Android check was completed by the standard integration
 driver attached directly to the already-running VM service; iOS passed the above
 command. These checks verify Flutter semantic dispatch, not end-to-end
-VoiceOver/TalkBack behavior. Use a native library containing the additive ABI 8
-reading-node activation function (72 C exports).
+VoiceOver/TalkBack behavior. Use an ABI 9 native library containing the reading-node activation function.
 
 ### Portable stability regression
 

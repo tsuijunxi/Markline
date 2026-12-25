@@ -1,3 +1,4 @@
+import 'element_fixtures.dart';
 //
 //  relayout_test.dart
 //  Markline
@@ -17,7 +18,7 @@ void main() {
       final engine = await selectionEngine();
       const source =
           '# Heading\n\nA long paragraph with several words that wraps at a smaller width.\n\n<business-card id="trip">\nopaque\n</business-card>\n\n![photo](https://example.test/flutter-relayout.png)\n\nAfter.';
-      const card = MarklineContainerDefinition(
+      final card = cardElement(
         tag: 'business-card',
         key: 'trip',
         markdown: '# Body\n\nBody with a [link](https://example.test/page).',
@@ -32,7 +33,7 @@ void main() {
         config: MarklineConfig(
           width: 240,
           layoutStyle: style,
-          customContainers: const [card],
+          customElements: [card],
         ),
       );
       final documents = <MarklineDocument>[];
@@ -49,15 +50,15 @@ void main() {
           config: MarklineConfig(
             width: 120,
             layoutStyle: style,
-            customContainers: const [card],
+            customElements: [card],
           ),
         );
         documents.add(whole);
         expect(narrow.size.width, 120);
         expect(narrow.size.height, whole.size.height);
         expect(narrow.source, source);
-        expect(narrow.containers.single.bodyRect.width, 96);
-        expect(narrow.containers.single.bodyRect.top, 40);
+        expect(narrow.customElements.single.markdownRect.width, 96);
+        expect(narrow.customElements.single.markdownRect.top, 40);
         expect((await narrow.selectAll()).text, (await whole.selectAll()).text);
         final rebuilt = await narrow.rebuildResources();
         documents.add(rebuilt);
@@ -70,7 +71,7 @@ void main() {
           config: MarklineConfig(
             width: 240,
             layoutStyle: style,
-            customContainers: const [card],
+            customElements: [card],
           ),
         );
         final input = source + '\n\nPending [waiting](https://';

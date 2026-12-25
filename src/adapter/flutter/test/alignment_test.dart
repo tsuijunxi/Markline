@@ -1,3 +1,4 @@
+import 'element_fixtures.dart';
 //
 //  alignment_test.dart
 //  Markline
@@ -65,17 +66,17 @@ void main() {
             stream.dispose();
           }
         }
-        const card = MarklineContainerDefinition(
+        final card = cardElement(
           tag: 'business-card',
           key: 'trip',
           markdown: 'Body.',
           chromeInsets: MarklineInsets(left: 12, right: 12),
         );
         final cards = await engine.createStream(
-          config: const MarklineConfig(
+          config: MarklineConfig(
             width: 240,
             alignment: MarklineAlignment.center,
-            customContainers: [card],
+            customElements: [card],
           ),
         );
         try {
@@ -83,8 +84,8 @@ void main() {
             '<business-card id="trip">\nopaque\n</business-card>',
           );
           documents.add(first.document!);
-          final update = await cards.updateContainers(const [
-            MarklineContainerDefinition(
+          final update = await cards.updateCustomElements([
+            cardElement(
               tag: 'business-card',
               key: 'trip',
               markdown: 'Updated body.',
@@ -92,7 +93,7 @@ void main() {
             ),
           ]);
           documents.add(update.document!);
-          final body = update.document!.containers.single;
+          final body = update.document!.customElements.single;
           final line = (await update.document!.findText(
             'Updated body.',
           )).single.fragments.single.rect;
@@ -100,8 +101,8 @@ void main() {
             line.left,
             closeTo(
               body.rect.left +
-                  body.bodyRect.left +
-                  (body.bodyRect.width - line.width) / 2,
+                  body.markdownRect.left +
+                  (body.markdownRect.width - line.width) / 2,
               0.001,
             ),
           );
@@ -110,7 +111,7 @@ void main() {
         }
         final rtl = await engine.build(
           source,
-          config: const MarklineConfig(width: 240, rightToLeft: true),
+          config: MarklineConfig(width: 240, rightToLeft: true),
         );
         documents.add(rtl);
         final bounds = (await rtl.findText(
@@ -121,7 +122,7 @@ void main() {
         expect(bounds.left, closeTo(0, 0.001));
         final right = await engine.build(
           source,
-          config: const MarklineConfig(
+          config: MarklineConfig(
             width: 240,
             rightToLeft: true,
             alignment: MarklineAlignment.right,

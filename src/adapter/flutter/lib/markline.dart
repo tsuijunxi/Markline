@@ -16,6 +16,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+
 import 'package:flutter/widgets.dart' as widgets;
 import 'package:flutter/gestures.dart' as gestures;
 import 'package:flutter/foundation.dart' as foundation;
@@ -23,10 +24,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart' as scheduler;
 import 'package:flutter/rendering.dart' as rendering;
 import 'package:flutter/semantics.dart' as semantics;
+
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
+
 import 'package:ffi/ffi.dart';
 
 part 'src/native_bindings.dart';
@@ -36,9 +39,7 @@ part 'src/markline_view.dart';
 part 'src/image.dart';
 part 'src/document_query.dart';
 part 'src/layout_style.dart';
-part 'src/custom_container.dart';
-part 'src/custom_view.dart';
-part 'src/custom_view_measure.dart';
+part 'src/custom_element.dart';
 part 'src/activation.dart';
 part 'src/summary_view.dart';
 part 'src/search_highlight.dart';
@@ -78,9 +79,29 @@ final class MarklineConfig {
     this.enableMath = false,
     this.alignment = MarklineAlignment.natural,
     this.layoutStyle,
-    this.customContainers = const [],
-    this.customViews = const [],
-  });
+    this.customElements = const [],
+    this.foregroundColor,
+    this.backgroundColor,
+    this.rasterScale = 1,
+  }) : _nativeCustomElements = const [];
+  MarklineConfig._prepared(MarklineConfig c, this._nativeCustomElements)
+    : foregroundColor = c.foregroundColor,
+      backgroundColor = c.backgroundColor,
+      rasterScale = c.rasterScale,
+      width = c.width,
+      fontSize = c.fontSize,
+      lineHeightMultiple = c.lineHeightMultiple,
+      fontFamily = c.fontFamily,
+      fontStyle = c.fontStyle,
+      rightToLeft = c.rightToLeft,
+      enableMath = c.enableMath,
+      alignment = c.alignment,
+      layoutStyle = c.layoutStyle,
+      customElements = const [];
+  final ui.Color? foregroundColor, backgroundColor;
+  final double rasterScale;
+  final List<MarklineCustomElementRegistration> customElements;
+  final List<_ElementRegistrationData> _nativeCustomElements;
   final double width;
   final double fontSize;
   final double lineHeightMultiple;
@@ -90,8 +111,6 @@ final class MarklineConfig {
   final bool enableMath;
   final MarklineAlignment alignment;
   final MarklineLayoutStyle? layoutStyle;
-  final List<MarklineContainerDefinition> customContainers;
-  final List<MarklineCustomViewDefinition> customViews;
 }
 
 final class MarklineSize {
@@ -231,10 +250,10 @@ final class MarklineDocument implements Finalizable {
   Stopwatch? _streamPreparation;
   Pointer<_NativeDocument> _pointer;
 
-  /// Detached mounting geometry. A MarklineView needs customViewBuilder when nonempty.
-  List<MarklineCustomView> get customViews {
+  /// Detached placement of the prepared factories captured by this document.
+  List<MarklineCustomElementHost> get customElements {
     _checkOpen();
-    return _copyCustomViews(_api, _pointer);
+    return _copyCustomElements(_api, _pointer);
   }
 
   void _checkOpen() {
@@ -384,13 +403,6 @@ final class MarklineDocument implements Finalizable {
     ui.Offset.zero,
     mode: MarklineSelectionMode.all,
   );
-
-  /// Container geometry captured by this publication. It stays unchanged when
-  /// later stream updates reuse the underlying syntax nodes.
-  List<MarklineContainer> get containers {
-    _checkOpen();
-    return _copyContainers(_api, _pointer);
-  }
 
   /// Published image rectangles; source offsets use UTF-8 bytes. A first query
   /// prepares native reading metadata; views perform that work on their worker.

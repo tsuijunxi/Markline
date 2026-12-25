@@ -22,8 +22,6 @@ final class MarklineSummaryView extends widgets.StatefulWidget {
     this.onExpandedChanged,
     this.onError,
     this.imageProvider,
-    this.containerBuilder,
-    this.customViewBuilder,
     this.onLink,
     this.selectionActions = const [],
     this.selectionController,
@@ -36,8 +34,6 @@ final class MarklineSummaryView extends widgets.StatefulWidget {
   final void Function(bool)? onExpandedChanged;
   final void Function(Object, StackTrace)? onError;
   final MarklineImageProvider? imageProvider;
-  final MarklineContainerBuilder? containerBuilder;
-  final MarklineCustomViewBuilder? customViewBuilder;
   final void Function(MarklineLink)? onLink;
   final List<MarklineSelectionAction> selectionActions;
   final MarklineSelectionController? selectionController;
@@ -96,8 +92,6 @@ final class _SummaryViewState extends widgets.State<MarklineSummaryView> {
       key: widgets.ValueKey(collapsed),
       document: widget.document,
       imageProvider: widget.imageProvider,
-      containerBuilder: widget.containerBuilder,
-      customViewBuilder: widget.customViewBuilder,
       summaryLineLimit: widget.lineLimit,
       onSummaryChanged: (value) {
         if (!mounted) return;

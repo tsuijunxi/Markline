@@ -80,7 +80,6 @@ void main() {
                               ? const SizedBox.shrink()
                               : MarklineView(
                                   document: document,
-                                  customViewBuilder: runtime.badge,
                                   // Offline fixture makes image decoding deterministic; this test does not validate remote URLs.
                                   imageProvider: (_) => const AssetImage(
                                     'assets/demo/card_forest.jpg',
