@@ -471,8 +471,10 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (BOOL)bindDocument:(MarklineDocument *)document {
-    MarklineParam *nextParam = [document.param copy];
-    if (!NSThread.isMainThread || !nextParam || !document.document) return NO;
+    if (!NSThread.isMainThread) return NO;
+    // The document getter already returns an independent parameter snapshot.
+    MarklineParam *nextParam = document.param;
+    if (!nextParam || !document.document) return NO;
 
     cancelUnusedImageLoads(self, *document.document);
     [self cancelActiveSelectionInteraction];

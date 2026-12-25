@@ -14991,6 +14991,13 @@ static NSString *MLSearchDemoTestSource(void) {
 }
 @end
 
+static NSUInteger MLPlaybackParamCopies = 0;
+@interface MLPlaybackCountingParam : MarklineParam
+@end
+@implementation MLPlaybackCountingParam
+- (id)copyWithZone:(NSZone *)zone { ++MLPlaybackParamCopies; return [super copyWithZone:zone]; }
+@end
+
 @interface MarklinePlaybackXCTest : XCTestCase
 @end
 @implementation MarklinePlaybackXCTest
@@ -15825,7 +15832,38 @@ static NSString *MLSearchDemoTestSource(void) {
     XCTAssertGreaterThan(view.displayHeight, 0);
     [view releaseContent];
 }
-
+- (void)testMountParameterCopiesAndInitializationCosts {
+    MLPlaybackCountingParam *param = [MLPlaybackCountingParam new];
+    NSMutableString *text = [NSMutableString string];
+    for (int i = 0; i < 210; ++i) [text appendString:@"Mixed 中文 and emoji 😀. **Bold text**. "];
+    param.content = text;
+    XCTAssertNotNil([param.content dataUsingEncoding:NSUTF8StringEncoding]);
+    param.maxWidth = 320; param.fontSize = 16;
+    const double started = CACurrentMediaTime();
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+    [document preparePlayback];
+    const double buildMs = (CACurrentMediaTime() - started) * 1000;
+    XCTAssertNotNil(document); XCTAssertGreaterThan(document.height, 0);
+    XCTAssertGreaterThan(document.rawContent.length, 5000u);
+    MLPlaybackParamCopies = 0;
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 320, 480)];
+    view.playbackEnabled = YES;
+    const double mountStarted = CACurrentMediaTime();
+    [view bindDocument:document]; [view layoutIfNeeded];
+    const double firstMountMs = (CACurrentMediaTime() - mountStarted) * 1000;
+    const NSUInteger firstCopies = MLPlaybackParamCopies;
+    MLPlaybackParamCopies = 0;
+    const double rebindStarted = CACurrentMediaTime();
+    for (int i = 0; i < 100; ++i) [view bindDocument:document];
+    const double rebindMs = (CACurrentMediaTime() - rebindStarted) * 10;
+    const NSUInteger rebindCopies = MLPlaybackParamCopies / 100;
+    XCTAssertEqual(firstCopies, 2u); XCTAssertEqual(rebindCopies, 2u);
+    NSLog(@"ML_MOUNT_PROBE buildMs=%.3f firstMountMs=%.3f rebindMeanMs=%.3f firstCopies=%lu rebindCopies=%lu", buildMs, firstMountMs, rebindMs, (unsigned long)firstCopies, (unsigned long)rebindCopies);
+    MarklineParam *bound = [view.contentView valueForKey:@"param"];
+    bound.fontSize = 32;
+    XCTAssertEqual(document.param.fontSize, 16);
+    [view releaseContent];
+}
 
 - (void)testPlaybackCarriesUnusedBudgetIntoPendingPublication {
     MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];

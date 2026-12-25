@@ -269,7 +269,8 @@ static char MarklinePlaybackViewportContext;
     // A completed prefix includes trailing block spacing that is absent from its last row.
     self.minimumPlaybackHeight = source >= 0 && self.currentDocument ? MIN(self.displayHeight, document.height) : 0;
     self.currentDocument = document;
-    self.documentWidth = std::isfinite(document.param.maxWidth) && document.param.maxWidth > 0 ? document.param.maxWidth : document.width;
+    const CGFloat width = document.param.maxWidth;
+    self.documentWidth = std::isfinite(width) && width > 0 ? width : document.width;
     if (self.contentView) [self.contentView bindDocument:document];
     else {
         self.contentView = [[MarklineView alloc] initWithDocument:document];
