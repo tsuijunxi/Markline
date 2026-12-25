@@ -15,19 +15,19 @@ import com.tsuijunxi.markline.api.MarklineEngine
 import com.tsuijunxi.markline.api.MarklineParam
 
 import com.tsuijunxi.markline.native_.utils.Logger
-import com.tsuijunxi.markline.native_.plugin.CustomViewGeneratorManager
+import com.tsuijunxi.markline.native_.plugin.CustomElementProviderManager
 import java.io.Closeable
 
 /** Single-use synchronous builder; build() always releases the builder's native resources. */
 internal class DocumentBuildSession(private val param: MarklineParam) : Closeable {
 
-    private val customViewGenerator: CustomViewGeneratorManager
+    private val customViewGenerator: CustomElementProviderManager
     private var nDocumentBuilder: Long = 0
     private var closed = false
 
     init {
         MarklineEngine.requireInitialized()
-        customViewGenerator = CustomViewGeneratorManager(param.customViews)
+        customViewGenerator = CustomElementProviderManager(param.customElements, param.foregroundColor, param.backgroundColor)
     }
 
     /** Returns a caller-owned document, or null on failure. Run heavy builds off the UI thread. */

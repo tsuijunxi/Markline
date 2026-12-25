@@ -15,7 +15,7 @@ import com.tsuijunxi.markline.BuildConfig
  * @property wireName Stable diagnostic state string. */
 internal enum class MarklineRelayoutState(val wireName: String) {
     IDLE("idle"), SCHEDULED("scheduled"), BUILDING("building"), ADOPTED("adopted"),
-    SUPERSEDED("superseded"), FAILED("failed"), CUSTOM_HANDLER_REQUIRED("custom-handler-required")
+    SUPERSEDED("superseded"), FAILED("failed")
 }
 
 /**
@@ -37,7 +37,7 @@ internal data class MarklineRelayoutTelemetry(
 )
 
 /** Execution route chosen by relayout scheduling; NONE requires host attachment support. */
-internal enum class MarklineRelayoutAction { DEFAULT_BUILD, HOST_HANDLER, NONE }
+internal enum class MarklineRelayoutAction { DEFAULT_BUILD, HOST_HANDLER }
 /**
  * One rebuild request and its selected execution route.
  * @property generation Relayout request identity; independent of document generation.
@@ -54,14 +54,10 @@ internal class MarklineRelayoutCoordinator {
 
     /** Creates a new request in logical dp units; selects a host handler when one is supplied. */
     @Synchronized
-    fun request(logicalWidth: Double, hasCustomViews: Boolean, hasHostHandler: Boolean): MarklineRelayoutRequest {
+    fun request(logicalWidth: Double, hasHostHandler: Boolean): MarklineRelayoutRequest {
         ++generation
-        val action = when {
-            hasHostHandler -> MarklineRelayoutAction.HOST_HANDLER
-            hasCustomViews -> MarklineRelayoutAction.NONE
-            else -> MarklineRelayoutAction.DEFAULT_BUILD
-        }
-        publish(if (action == MarklineRelayoutAction.NONE) MarklineRelayoutState.CUSTOM_HANDLER_REQUIRED else MarklineRelayoutState.SCHEDULED, logicalWidth)
+        val action = if (hasHostHandler) MarklineRelayoutAction.HOST_HANDLER else MarklineRelayoutAction.DEFAULT_BUILD
+        publish(MarklineRelayoutState.SCHEDULED, logicalWidth)
         return MarklineRelayoutRequest(generation, logicalWidth, action)
     }
 

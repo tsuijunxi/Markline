@@ -89,7 +89,7 @@ class MarklineListViewModel : ViewModel() {
             layoutStyle = theme.style(),
             alignment = TexAlignment.NATURAL,
             enableSemanticContentRightToLeft = false,
-            customViews = mapOf("markline-input" to inputCustomView()),
+            customElements = listOf(inputCustomView()),
         )
         return MarklineEngine.buildDocument(param)
     }

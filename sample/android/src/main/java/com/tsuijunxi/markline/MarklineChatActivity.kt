@@ -265,22 +265,19 @@ class MarklineChatActivity : AppCompatActivity() {
         foregroundColor = theme.foreground, backgroundColor = theme.surface,
         layoutStyle = theme.style().copy(showsCodeBlockLanguage = true, showsCodeBlockCopyButton = true,
             codeContentInsets = MarklineInsets(8.0, 8.0, 8.0, 8.0)),
-        customViews = mapOf("chat-status" to CustomViewParam(
-            layoutFunc = {
-                val paint = Paint().apply { textSize = 13f }
-                val metrics = paint.fontMetrics
-                val height = (24.0-ceil((metrics.descent-metrics.ascent).toDouble()))*0.5 - metrics.ascent
-                CustomViewSize(90.0, height, 24.0-height)
-            },
-            renderFunc = { context, attributes, _, _, _ ->
+        customElements = listOf(CustomElementRegistration(CustomElementKey.tag("chat-status"), CustomElementProvider { request, _ ->
+            val paint = Paint().apply { textSize = 13f }
+            val metrics = paint.fontMetrics
+            val height = (24.0-ceil((metrics.descent-metrics.ascent).toDouble()))*0.5 - metrics.ascent
+            PreparedCustomElement.hosted(CustomElementSize(90.0, height, 24.0-height), accessibilityText = request.body) { context, _, _ ->
                 TextView(context).apply {
                     setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f); includeFontPadding = false
-                    gravity = Gravity.CENTER; text = attributes["content"] ?: "等待确认"
+                    gravity = Gravity.CENTER; text = request.body.ifEmpty { "等待确认" }
                     setTextColor(theme.badgeText)
                     background = GradientDrawable().apply { setColor(theme.badgeBackground); cornerRadius = 5*resources.displayMetrics.density }
                 }
             }
-        ))
+        }))
     )
     private fun message(assistant: Boolean, source: String, fixture: Int): Message =
         Message(nextId++, assistant, source, fixture).also { messages.add(it) }

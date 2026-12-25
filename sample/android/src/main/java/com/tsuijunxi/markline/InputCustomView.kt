@@ -10,16 +10,15 @@ package com.tsuijunxi.markline
 
 import android.graphics.Color
 import android.widget.EditText
-import com.tsuijunxi.markline.api.CustomViewParam
-import com.tsuijunxi.markline.api.CustomViewSize
+import com.tsuijunxi.markline.api.*
 
-internal fun inputCustomView() = CustomViewParam(
-    layoutFunc = { CustomViewSize(130.0, 16.0) },
-    renderFunc = { context, _, _, _, _ ->
+internal fun inputCustomView() = CustomElementRegistration(CustomElementKey.tag("markline-input"), CustomElementProvider { request, _ ->
+    PreparedCustomElement.hosted(CustomElementSize(130.0, 16.0)) { context, _, _ ->
         EditText(context).apply {
             textSize = 12F
+            setText(request.attributes["base"].orEmpty())
             setBackgroundColor(Color.YELLOW)
             setPadding(0, 0, 0, 0)
         }
     }
-)
+})

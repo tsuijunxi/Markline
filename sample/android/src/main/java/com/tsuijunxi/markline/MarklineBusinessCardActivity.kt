@@ -58,7 +58,8 @@ class MarklineBusinessCardActivity : AppCompatActivity() {
         val owner = WeakReference(this)
         worker.execute {
             try {
-                val binding = CustomContainerParam({ _, body ->
+                val provider = CustomElementProvider(declaration = { request ->
+                    val body = request.body
                     val opening = "<markdown id=\"description\">"
                     val start = body.indexOf(opening)
                     val source = if (start < 0) "" else {
@@ -66,19 +67,20 @@ class MarklineBusinessCardActivity : AppCompatActivity() {
                         val end = body.indexOf("</markdown>", first).let { if (it < 0) body.length else it }
                         body.substring(first, end)
                     }
-                    CustomMarkdownContent("description", source)
-                }, { _, context ->
-                    val body = context.measureMarkdown(context.maximumWidth - 32.0)
-                    CustomContainerLayout(CustomMarkdownRect(16.0, 156.0, body.width, body.height), 156.0 + body.height + 76.0)
-                }) { context, _, _, _, _ ->
+                    CustomElementDeclaration(markdownIdentifier = "description", markdownSource = source)
+                }) { _, layout ->
+                    val body = layout.measureMarkdown(layout.maximumWidth - 32.0)
+                    PreparedCustomElement.hosted(CustomElementSize(layout.maximumWidth, 156.0 + body.height + 76.0), CustomElementRect(16.0, 156.0, body.width, body.height)) { context, _, _ ->
                     BusinessCardView(context, isExpanded, owner.get()?.favorite ?: false, { selected -> owner.get()?.favorite = selected }) {
                         owner.get()?.let { activity -> activity.expanded = !activity.expanded; activity.rebuild() }
                     }
                 }
+                }
+                val binding = CustomElementRegistration(CustomElementKey.tag("business-card"), provider, CustomElementStructure.MarkdownContainer)
                 val parent = requireNotNull(MarklineEngine.buildDocument(MarklineParam(
                     businessCardSource(isExpanded),
                     MLSize(width.toFloat(), TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP),
-                    foregroundColor = Color.rgb(31, 41, 55), backgroundColor = Color.WHITE, customViews = mapOf("business-card" to binding)
+                    foregroundColor = Color.rgb(31, 41, 55), backgroundColor = Color.WHITE, customElements = listOf(binding)
                 )))
                 runOnUiThread {
                     if (isDestroyed || revision != generation) { parent.close(); return@runOnUiThread }

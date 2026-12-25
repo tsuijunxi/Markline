@@ -28,9 +28,9 @@ class MarklineRelayoutCoordinatorTest {
     @Test
     fun rapidResizeRebindDetachAndFailureAreGenerationFenced() {
         val coordinator = MarklineRelayoutCoordinator()
-        val first = coordinator.request(320.0, false, false)
+        val first = coordinator.request(320.0, false)
         assertTrue(coordinator.markBuilding(first))
-        val second = coordinator.request(480.0, false, false)
+        val second = coordinator.request(480.0, false)
         assertFalse(coordinator.markBuilding(first))
         assertEquals(MarklineRelayoutState.SUPERSEDED, coordinator.complete(first, true, true))
         assertEquals(MarklineRelayoutState.SCHEDULED.wireName, coordinator.snapshot().state)
@@ -39,21 +39,21 @@ class MarklineRelayoutCoordinatorTest {
         assertEquals(MarklineRelayoutState.SUPERSEDED, coordinator.complete(second, false, true))
         assertEquals(MarklineRelayoutState.SUPERSEDED.wireName, coordinator.snapshot().state)
 
-        val failed = coordinator.request(600.0, false, false)
+        val failed = coordinator.request(600.0, false)
         assertEquals(MarklineRelayoutState.FAILED, coordinator.complete(failed, true, false))
-        val detached = coordinator.request(700.0, false, false)
+        val detached = coordinator.request(700.0, false)
         coordinator.detach()
         assertEquals(MarklineRelayoutState.SUPERSEDED, coordinator.complete(detached, true, true))
     }
 
     @Test
-    fun customViewsRequireAHostHandlerAndTelemetryIsBucketed() {
+    fun capturedProvidersUseDefaultBuildAndHostHandlersStillOverride() {
         val coordinator = MarklineRelayoutCoordinator()
-        val blocked = coordinator.request(280.0, true, false)
-        assertEquals(MarklineRelayoutAction.NONE, blocked.action)
-        assertEquals(MarklineRelayoutState.CUSTOM_HANDLER_REQUIRED.wireName, coordinator.snapshot().state)
+        val blocked = coordinator.request(280.0, false)
+        assertEquals(MarklineRelayoutAction.DEFAULT_BUILD, blocked.action)
+        assertEquals(MarklineRelayoutState.SCHEDULED.wireName, coordinator.snapshot().state)
         assertEquals("compact", coordinator.snapshot().widthBucket)
-        val delegated = coordinator.request(1000.0, true, true)
+        val delegated = coordinator.request(1000.0, true)
         assertEquals(MarklineRelayoutAction.HOST_HANDLER, delegated.action)
         assertEquals(MarklineRelayoutState.ADOPTED, coordinator.complete(delegated, true, true))
         assertEquals("extra-wide", coordinator.snapshot().widthBucket)

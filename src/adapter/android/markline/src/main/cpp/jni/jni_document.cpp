@@ -25,6 +25,7 @@
 #include "RenderPlan.h"
 #include "Graphics2D_Android.h"
 #include "View_Android.h"
+#include "CustomElementView.h"
 #include "ActivateEvent.h"
 #include "DefaultAction.h"
 #include "jni_def.h"
@@ -89,7 +90,9 @@ public:
         const auto plan = document->getMainRenderPlan();
         Graphics2D_Android canvas(graphics, apiLevel);
         canvas.setColor(std::make_shared<Color_Android>(foregroundRGBA));
-        return plan && canvas.paint(plan, x, y).publishable;
+        if (!plan) return false;
+        const auto result = canvas.paint(plan, x, y);
+        return result.publishable;
     }
 
     static bool paintHost(const std::shared_ptr<RenderDocument>& document, size_t index, jobject graphics, int apiLevel, uint32_t foregroundRGBA, bool pinned, BlockPaintLayer layer) {
@@ -338,7 +341,8 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
     if (plan) for (const auto& command : plan->commands) {
         const auto* view = command.payload.platformView.get();
         if (!view || !seen.insert(view).second) continue;
-        auto* androidView = dynamic_cast<md::View_Android*>(command.payload.platformView.get());
+        const auto* element = dynamic_cast<const md::CustomElementView*>(view);
+        auto* androidView = dynamic_cast<md::View_Android*>(element ? element->hostedView().get() : command.payload.platformView.get());
         if (!androidView) continue;
         const auto native = static_cast<jobject>(androidView->getNativeView());
         if (!native) continue;

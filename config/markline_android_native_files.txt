@@ -81,9 +81,5 @@ src/adapter/android/markline/src/main/cpp/native/graphic/graphics/GraphicsFactor
 src/adapter/android/markline/src/main/cpp/native/graphic/graphics/GraphicsFactory_Android.h
 src/adapter/android/markline/src/main/cpp/native/plugin/AndroidCustomGeneratorHandleRegistry.cpp
 src/adapter/android/markline/src/main/cpp/native/plugin/AndroidCustomGeneratorHandleRegistry.h
-src/adapter/android/markline/src/main/cpp/native/plugin/CustomSyntaxNode_Android.cpp
-src/adapter/android/markline/src/main/cpp/native/plugin/CustomSyntaxNode_Android.h
 src/adapter/android/markline/src/main/cpp/native/plugin/MLCustomViewGenerator.cpp
 src/adapter/android/markline/src/main/cpp/native/plugin/MLCustomViewGenerator.h
-src/adapter/android/markline/src/main/cpp/native/plugin/ImageSyntaxNode_Android.cpp
-src/adapter/android/markline/src/main/cpp/native/plugin/ImageSyntaxNode_Android.h

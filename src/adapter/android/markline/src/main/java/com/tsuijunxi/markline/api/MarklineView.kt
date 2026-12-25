@@ -560,7 +560,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
      * Completion runs once on the main thread. The view owns accepted documents, including handler results.
      * The host supplies resolved colors; the SDK does not observe system theme changes.
      * Replace active streams using the new parameters and accumulated source before applying further updates.
-     * Nonempty customViews replaces attachment factories; an empty map preserves the current factories.
+     * Nonempty customElements replaces attachment factories; an empty list preserves the current factories.
      * A failed, dropped or superseded request reports false and does not replace the current document.
      */
     fun updateAppearance(param: MarklineParam, completion: ((Boolean) -> Unit)? = null) {
@@ -578,14 +578,14 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
             content = source.sourceContent(),
             maxWidth = MLSize(requestedWidth.toFloat(), TypedValue.COMPLEX_UNIT_DIP),
             layoutStyle = requestedParam.layoutStyle ?: source.param.layoutStyle ?: MarklineConfig.snapshot(),
-            customViews = if (appearance) requestedParam.customViews.ifEmpty { source.param.customViews } else requestedParam.customViews,
+            customElements = if (appearance) requestedParam.customElements.ifEmpty { source.param.customElements } else requestedParam.customElements,
             sourceEnd = source.presentationSourceEnd()
         )
         if (appearance) pendingAppearance = nextParam
         val logicalWidth = nextParam.logicalMaxWidth()
         val interaction = interactionGeneration
         val handler = relayoutHandler
-        val request = relayoutCoordinator.request(logicalWidth, source.requiresCustomRelayoutHandler(), handler != null)
+        val request = relayoutCoordinator.request(logicalWidth, handler != null)
         var completed = false
         val adopt: (MarklineDocument?) -> Unit = { rebuilt ->
             mainHandler.post {
@@ -610,11 +610,6 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
             try {
                 if (appearance) handler.rebuild(source, nextParam, adopt) else handler.rebuild(source, logicalWidth, adopt)
             } catch (_: Exception) { adopt(null) }
-            return
-        }
-        if (request.action == MarklineRelayoutAction.NONE) {
-            pendingAppearance = null
-            completion?.invoke(false)
             return
         }
         val dropped = relayoutExecutor.execute(object : MarklineDroppableTask {

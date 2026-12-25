@@ -34,8 +34,7 @@ import com.tsuijunxi.markline.api.MarklineStream
 import com.tsuijunxi.markline.api.MarklineStreamUpdate
 import com.tsuijunxi.markline.api.MarklinePlaybackView
 import com.tsuijunxi.markline.api.TexAlignment
-import com.tsuijunxi.markline.api.CustomViewParam
-import com.tsuijunxi.markline.api.CustomViewSize
+import com.tsuijunxi.markline.api.*
 import com.tsuijunxi.markline.native_.utils.screenDensity
 import java.text.BreakIterator
 import java.util.Locale
@@ -179,7 +178,7 @@ class MarklineStreamActivity : ComponentActivity() {
         val theme = sampleTheme()
         val param = MarklineParam(content = "流式输出准备中…", maxWidth = MLSize(widthDp, TypedValue.COMPLEX_UNIT_DIP), fontSize = MLSize(16F, TypedValue.COMPLEX_UNIT_SP), alignment = TexAlignment.NATURAL,
             foregroundColor = theme.foreground, backgroundColor = theme.surface, layoutStyle = theme.style(),
-            customViews = mapOf("stream-badge" to streamBadge(theme)))
+            customElements = listOf(streamBadge(theme)))
         stream = MarklineStream(param, renderObjectReuseEnabled = reuseSwitch.isChecked, preparesPlayback = true)
         val document = MarklineEngine.buildDocument(param) ?: return
         if (::marklineView.isInitialized) {
@@ -331,28 +330,20 @@ class MarklineStreamActivity : ComponentActivity() {
     }
 }
 
-private fun streamBadge(theme: SampleTheme) = CustomViewParam(
-    layoutFunc = {
-        val metrics = Paint().apply {
-            textSize = MarklineParam.getSize(MLSize(13F, TypedValue.COMPLEX_UNIT_SP)) * screenDensity
-        }.fontMetricsInt
-        val height = (24F * screenDensity).roundToInt()
-        val baseline = ((height - (metrics.descent - metrics.ascent)) / 2 - metrics.ascent) / screenDensity
-        CustomViewSize(104.0, baseline.toDouble(), (24F - baseline).toDouble())
-    },
-    renderFunc = { context, attribute, _, _, _ ->
+private fun streamBadge(theme: SampleTheme) = CustomElementRegistration(CustomElementKey.tag("stream-badge"), CustomElementProvider { request, _ ->
+    val metrics = Paint().apply {
+        textSize = MarklineParam.getSize(MLSize(13F, TypedValue.COMPLEX_UNIT_SP)) * screenDensity
+    }.fontMetricsInt
+    val height = (24F * screenDensity).roundToInt()
+    val baseline = ((height - (metrics.descent - metrics.ascent)) / 2 - metrics.ascent) / screenDensity
+    PreparedCustomElement.hosted(CustomElementSize(104.0, baseline.toDouble(), (24F-baseline).toDouble()), accessibilityText = request.body) { context, _, _ ->
         TextView(context).apply {
-            text = attribute["content"] ?: "原生状态标签"
-            tag = "stream-demo-badge"
-            textSize = 13F
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            setPadding(0, 0, 0, 0)
-            setTextColor(theme.badgeText)
+            text = request.body.ifEmpty { "原生状态标签" }; tag = "stream-demo-badge"
+            textSize = 13F; gravity = Gravity.CENTER; includeFontPadding = false
+            setPadding(0, 0, 0, 0); setTextColor(theme.badgeText)
             background = GradientDrawable().apply {
-                setColor(theme.badgeBackground)
-                cornerRadius = 4F * resources.displayMetrics.density
+                setColor(theme.badgeBackground); cornerRadius = 4F * resources.displayMetrics.density
             }
         }
     }
-)
+})

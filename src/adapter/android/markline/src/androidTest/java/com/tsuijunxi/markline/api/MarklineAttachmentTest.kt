@@ -131,25 +131,22 @@ class MarklineAttachmentTest {
         MarklineEngine.init(application)
         val layouts = AtomicInteger()
         val renders = AtomicInteger()
-        val custom = CustomViewParam({ attributes ->
+        val custom = testHostedElement({ attributes ->
             assertEquals("sample", attributes["id"])
             layouts.incrementAndGet()
-            CustomViewSize(24.0, 12.0)
+            CustomElementSize(24.0, 12.0)
         }, { context, attributes, width, height, depth ->
             assertEquals("sample", attributes["id"])
             assertEquals(24.0, width, 0.0)
             assertEquals(12.0, height, 0.0)
             assertEquals(0.0, depth, 0.0)
-            assertEquals(width, attributes["width"]?.toDoubleOrNull() ?: Double.NaN, 0.0)
-            assertEquals(height, attributes["height"]?.toDoubleOrNull() ?: Double.NaN, 0.0)
-            assertEquals(depth, attributes["depth"]?.toDoubleOrNull() ?: Double.NaN, 0.0)
             renders.incrementAndGet()
             View(context)
         })
         requireNotNull(MarklineEngine.buildDocument(MarklineParam(
             "before <MARKLINE-WIDGET id=\"sample\" /> after",
             MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP),
-            customViews = mapOf("MARKLINE-WIDGET" to custom)))).use { document ->
+            customElements = elements(mapOf("MARKLINE-WIDGET" to custom))))).use { document ->
             assertEquals(1, layouts.get())
             assertEquals(0, renders.get())
             assertTrue(document.hasCustomViews())
@@ -163,11 +160,11 @@ class MarklineAttachmentTest {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         MarklineEngine.init(application)
         val layoutCalls = AtomicInteger()
-        val custom = CustomViewParam({ layoutCalls.incrementAndGet(); CustomViewSize(24.0, 12.0) },
+        val custom = testHostedElement({ layoutCalls.incrementAndGet(); CustomElementSize(24.0, 12.0) },
             { context, _, _, _, _ -> View(context) })
         requireNotNull(MarklineEngine.buildDocument(MarklineParam(
             "value<sup>2</sup> and H<sub>2</sub>O", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
-            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = mapOf("sup" to custom, "sub" to custom)))).use { document ->
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customElements = elements(mapOf("sup" to custom, "sub" to custom))))).use { document ->
             assertEquals(0, layoutCalls.get())
             assertFalse(document.hasCustomViews())
         }
@@ -180,12 +177,12 @@ class MarklineAttachmentTest {
         MarklineEngine.init(application)
         for (available in listOf(true, false)) {
             val creations = AtomicInteger()
-            val custom = CustomViewParam({ CustomViewSize(24.0, 12.0) },
+            val custom = testHostedElement({ CustomElementSize(24.0, 12.0) },
                 { context, _, _, _, _ -> creations.incrementAndGet(); View(context) })
             val document = requireNotNull(MarklineEngine.buildDocument(MarklineParam(
                 "| Content |\n| --- |\n| before <markline-widget>fallback</markline-widget> after |",
                 MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP),
-                customViews = if (available) mapOf("markline-widget" to custom) else emptyMap())))
+                customElements = elements(if (available) mapOf("markline-widget" to custom) else emptyMap()))))
             try {
                 assertEquals(available, document.hasCustomViews())
                 if (!available) assertTrue(document.getRawContent().orEmpty().contains("fallback"))

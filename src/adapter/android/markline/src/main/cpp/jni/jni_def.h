@@ -52,11 +52,11 @@ struct JNIGraphicsBindings final {
 };
 
 struct JNICustomViewBindings final {
-    jclass type = nullptr;
-    jmethodID create = nullptr;
-    jmethodID layout = nullptr;
-    jmethodID supportsMeasure = nullptr;
-    jmethodID measure = nullptr;
+    jclass type = nullptr, requestType = nullptr, contextType = nullptr, preparedType = nullptr;
+    jmethodID declare = nullptr, prepare = nullptr, builtinImage = nullptr;
+    jmethodID requestConstruct = nullptr, contextConstruct = nullptr;
+    jfieldID dimensions = nullptr, view = nullptr, bitmap = nullptr, accessibilityText = nullptr;
+    jfieldID foreground = nullptr, background = nullptr, rasterScale = nullptr;
 };
 
 struct JNIMapBindings final {

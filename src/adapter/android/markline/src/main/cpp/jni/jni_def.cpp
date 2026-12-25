@@ -117,15 +117,28 @@ bool JNIRuntime::loadBindings(JNIEnv* env, JNIBindings& bindings) {
     }
 
     {
-        LocalClass local(env, "com/tsuijunxi/markline/native_/plugin/CustomViewGeneratorManager");
-        bindings.customView.type = retainClass(env, local);
-        if (!bindings.customView.type) return false;
-        bindings.customView.create = env->GetMethodID(
-            bindings.customView.type, "createView",
-            "(Ljava/lang/String;Ljava/util/Map;)Lcom/tsuijunxi/markline/native_/utils/IView;");
-        bindings.customView.layout = env->GetMethodID(bindings.customView.type, "layoutView", "(Ljava/lang/String;Ljava/util/Map;)[F");
-        bindings.customView.supportsMeasure = env->GetMethodID(bindings.customView.type, "supportsConstrainedMeasurement", "(Ljava/lang/String;)Z");
-        bindings.customView.measure = env->GetMethodID(bindings.customView.type, "measureView", "(Ljava/lang/String;Ljava/util/Map;[DLjava/lang/String;I)[F");
+        LocalClass local(env, "com/tsuijunxi/markline/native_/plugin/CustomElementProviderManager");
+        auto& custom = bindings.customView;
+        custom.type = retainClass(env, local);
+        if (!custom.type) return false;
+        LocalClass request(env, "com/tsuijunxi/markline/api/CustomElementRequest");
+        LocalClass context(env, "com/tsuijunxi/markline/api/CustomElementContext");
+        LocalClass prepared(env, "com/tsuijunxi/markline/native_/plugin/NativePreparedCustomElement");
+        custom.requestType = retainClass(env, request); custom.contextType = retainClass(env, context);
+        custom.preparedType = retainClass(env, prepared);
+        if (!custom.requestType || !custom.contextType || !custom.preparedType) return false;
+        custom.declare = env->GetMethodID(custom.type, "declareElement", "(Lcom/tsuijunxi/markline/api/CustomElementRequest;)[Ljava/lang/String;");
+        custom.prepare = env->GetMethodID(custom.type, "prepareElement", "(Lcom/tsuijunxi/markline/api/CustomElementRequest;Lcom/tsuijunxi/markline/api/CustomElementContext;)Lcom/tsuijunxi/markline/native_/plugin/NativePreparedCustomElement;");
+        custom.builtinImage = env->GetMethodID(custom.type, "builtinImage", "(Ljava/util/Map;DD)Lcom/tsuijunxi/markline/native_/utils/IView;");
+        custom.requestConstruct = env->GetMethodID(custom.requestType, "<init>", "(ILjava/lang/String;ILjava/util/Map;Ljava/lang/String;Ljava/lang/String;IIZ)V");
+        custom.contextConstruct = env->GetMethodID(custom.contextType, "<init>", "([DLjava/lang/String;IIIJ)V");
+        custom.dimensions = env->GetFieldID(custom.preparedType, "dimensions", "[D");
+        custom.view = env->GetFieldID(custom.preparedType, "view", "Lcom/tsuijunxi/markline/native_/utils/IView;");
+        custom.bitmap = env->GetFieldID(custom.preparedType, "bitmap", "Landroid/graphics/Bitmap;");
+        custom.accessibilityText = env->GetFieldID(custom.preparedType, "accessibilityText", "Ljava/lang/String;");
+        custom.foreground = env->GetFieldID(custom.type, "foregroundColor", "I");
+        custom.background = env->GetFieldID(custom.type, "backgroundColor", "I");
+        custom.rasterScale = env->GetFieldID(custom.type, "rasterScale", "D");
     }
 
     {

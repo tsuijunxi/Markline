@@ -100,16 +100,16 @@ class MarklineAppearanceTest {
 
     @Test fun appearanceCanReplaceCustomAttachmentFactories() {
         val context = application()
-        fun callbacks(color: Int) = CustomViewParam({ CustomViewSize(40.0, 20.0) }, { ctx, _, _, _, _ ->
+        fun callbacks(color: Int) = testHostedElement({ CustomElementSize(40.0, 20.0) }, { ctx, _, _, _, _ ->
             android.widget.TextView(ctx).apply { text = "badge"; setTextColor(color); tag = "theme-badge" }
         })
-        val initial = param(content = "<badge>Ready</badge>").withCustomViews(mapOf("badge" to callbacks(Color.BLACK)))
+        val initial = param(content = "<badge>Ready</badge>").withCustomElements(elements(mapOf("badge" to callbacks(Color.BLACK))))
         requireNotNull(MarklineEngine.buildDocument(initial)).use { original ->
             lateinit var host: MarklineView
             val done = CountDownLatch(1)
             main {
                 host = MarklineView(context); host.mountDocument(original)
-                host.updateAppearance(param().withCustomViews(mapOf("badge" to callbacks(Color.WHITE)))) { assertTrue(it); done.countDown() }
+                host.updateAppearance(param().withCustomElements(elements(mapOf("badge" to callbacks(Color.WHITE))))) { assertTrue(it); done.countDown() }
             }
             try {
                 await(done)

@@ -118,10 +118,10 @@ class MarklineStreamTest {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         MarklineEngine.init(application)
         val creations = AtomicInteger()
-        val widget = CustomViewParam({ creations.incrementAndGet(); CustomViewSize(20.0, 10.0) },
+        val widget = testHostedElement({ creations.incrementAndGet(); CustomElementSize(20.0, 10.0) },
             { context, _, _, _, _ -> View(context) })
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
-            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = mapOf("publication-widget" to widget)))
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customElements = elements(mapOf("publication-widget" to widget))))
         fun awaitDocument(submit: (((MarklineStreamUpdate) -> Unit)) -> Unit): MarklineDocument {
             val done = CountDownLatch(1)
             var result: MarklineStreamUpdate? = null
@@ -213,7 +213,7 @@ class MarklineStreamTest {
         val firstDelivered = CountDownLatch(1)
         val layoutCalls = AtomicInteger()
         lateinit var stream: MarklineStream
-        val probe = CustomViewParam({
+        val probe = testHostedElement({
             if (layoutCalls.incrementAndGet() == 1) {
                 stream.appendChunk(" later") {
                     sources.add(it.document?.param?.content.orEmpty())
@@ -221,10 +221,10 @@ class MarklineStreamTest {
                     wrapped.countDown()
                 }
             } else { check(firstDelivered.await(10, TimeUnit.SECONDS)) }
-            CustomViewSize(20.0, 10.0)
+            CustomElementSize(20.0, 10.0)
         }, { context, _, _, _, _ -> View(context) })
         stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
-            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = mapOf("source-probe" to probe)))
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customElements = elements(mapOf("source-probe" to probe))))
         val initial = "before <source-probe /> after\n\n"
         try {
             stream.appendChunk(initial) {
@@ -244,17 +244,17 @@ class MarklineStreamTest {
         MarklineEngine.init(application)
         val originals = AtomicInteger()
         val late = AtomicInteger()
-        val definitions = mutableMapOf("original-widget" to CustomViewParam(
-            { originals.incrementAndGet(); CustomViewSize(20.0, 10.0) }, { context, _, _, _, _ -> View(context) }))
+        val definitions = mutableMapOf("original-widget" to testHostedElement(
+            { originals.incrementAndGet(); CustomElementSize(20.0, 10.0) }, { context, _, _, _, _ -> View(context) }))
         val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
-            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = definitions)
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customElements = elements(definitions))
         val stream = MarklineStream(param)
         val done = CountDownLatch(1)
         var update: MarklineStreamUpdate? = null
         try {
             definitions.clear()
-            definitions["late-widget"] = CustomViewParam(
-                { late.incrementAndGet(); CustomViewSize(20.0, 10.0) }, { context, _, _, _, _ -> View(context) })
+            definitions["late-widget"] = testHostedElement(
+                { late.incrementAndGet(); CustomElementSize(20.0, 10.0) }, { context, _, _, _, _ -> View(context) })
             stream.appendChunk("<original-widget /> <late-widget>fallback</late-widget>\n\n") {
                 update = it; done.countDown()
             }
@@ -528,10 +528,10 @@ class MarklineStreamTest {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         MarklineEngine.init(application)
         val layoutCalls = AtomicInteger()
-        val widget = CustomViewParam({ layoutCalls.incrementAndGet(); CustomViewSize(20.0, 10.0) },
+        val widget = testHostedElement({ layoutCalls.incrementAndGet(); CustomElementSize(20.0, 10.0) },
             { context, _, _, _, _ -> View(context) })
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
-            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = mapOf("stream-widget" to widget)))
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customElements = elements(mapOf("stream-widget" to widget))))
         val completed = CountDownLatch(1)
         var update: MarklineStreamUpdate? = null
         try {

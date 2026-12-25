@@ -33,7 +33,7 @@ import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.native_.utils.IView
-import com.tsuijunxi.markline.native_.plugin.DeferredCustomView
+import com.tsuijunxi.markline.native_.plugin.DeferredCustomElementView
 import com.tsuijunxi.markline.native_.plugin.CustomImageView
 import com.tsuijunxi.markline.native_.utils.RetryImageLayout
 import com.tsuijunxi.markline.native_.utils.screenDensity
@@ -111,7 +111,7 @@ class Graphics2D @JvmOverloads constructor(
     private var retainedGlyphFontResolver: AndroidRetainedGlyphCanvasBackend.FontResolver? = AndroidFontCatalogHost.fontResolver()
     private var rootView: WeakReference<FrameLayout>? = null
     private val mountedViews = linkedSetOf<View>()
-    private val customViewOwners = linkedMapOf<View, DeferredCustomView>()
+    private val customViewOwners = linkedMapOf<View, DeferredCustomElementView>()
 
     internal fun ownsMountedCustomView(view: View): Boolean = view in customViewOwners
 
@@ -485,6 +485,10 @@ class Graphics2D @JvmOverloads constructor(
                 if (args == null) drawView(arg as? IView)
                 else finiteArgs(args, 2)?.let { drawView(arg as? IView, it[0].toDouble(), it[1].toDouble()) }
             }
+            ACTION_DRAW_BITMAP -> finiteArgs(args, 4)?.let { bounds ->
+                val bitmap = arg as? Bitmap ?: return@let
+                getCanvas()?.drawBitmap(bitmap, null, RectF(bounds[0], bounds[1], bounds[0] + bounds[2], bounds[1] + bounds[3]), null)
+            }
         }
     }
 
@@ -501,10 +505,10 @@ class Graphics2D @JvmOverloads constructor(
         val reusableImage = if (platformView is CustomImageView) mountedViews.filterIsInstance<RetryImageLayout>().firstOrNull {
             it.parent === host && it !in pendingViews && platformView.matches(it)
         } else null
-        val reusableCustom = if (platformView is DeferredCustomView) customViewOwners.entries.firstOrNull {
+        val reusableCustom = if (platformView is DeferredCustomElementView) customViewOwners.entries.firstOrNull {
             it.key.parent === host && it.key !in pendingViews && platformView.matches(it.value)
         }?.key else null
-        if (reusableCustom != null) (platformView as DeferredCustomView).positionAndroidView(reusableCustom)
+        if (reusableCustom != null) (platformView as DeferredCustomElementView).positionAndroidView(reusableCustom)
         val nativeView = reusableImage ?: reusableCustom ?: platformView.getAndroidView(context)
         if (reusableImage != null) (platformView as CustomImageView).positionAndroidView(reusableImage)
         val width = max(1, ceil((layoutWidth ?: platformView.getViewWidth()) * screenDensity).toInt())
@@ -563,7 +567,7 @@ class Graphics2D @JvmOverloads constructor(
         }
         customViewOwners.keys.retainAll(pendingViews)
         pendingViewMounts.values.forEach { mount ->
-            (mount.owner as? DeferredCustomView)?.let { customViewOwners[mount.view] = it }
+            (mount.owner as? DeferredCustomElementView)?.let { customViewOwners[mount.view] = it }
         }
         mountedViews.clear()
         mountedViews.addAll(pendingViews)
@@ -587,6 +591,7 @@ class Graphics2D @JvmOverloads constructor(
         private const val ACTION_FILL_RECT = 10
         private const val ACTION_FILL_ROUND_RECT = 11
         private const val ACTION_DRAW_VIEW = 19
+        private const val ACTION_DRAW_BITMAP = 20
 
         const val GLYPH_PATH_DRAWN = 0
         const val GLYPH_PATH_CANVAS_UNAVAILABLE = 1
