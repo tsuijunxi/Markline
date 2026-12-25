@@ -95,6 +95,8 @@ public:
 
     virtual bool requiresTransactionLayout() const { return false; }
 
+    virtual bool hasCustomMeasurement() const { return false; }
+
     virtual const ParagraphLayoutTransactionResult* paragraphTransaction() const { return nullptr; }
 
     static FrameType frameTypeForKind(RenderNodeKind kind);

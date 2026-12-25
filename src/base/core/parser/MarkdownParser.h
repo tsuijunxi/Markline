@@ -16,6 +16,7 @@
 #include "SyntaxNode.h"
 #include "MLBuildParam.h"
 #include "CustomNodeFactory.h"
+#include "CustomElementRegistry.h"
 #include "MarkdownExtensionRegistry.h"
 #include "ParserDiagnostic.h"
 
@@ -59,6 +60,7 @@ public:
 
     // register custom  node generate function
     void setCustomNodeFactory(const CustomNodeFactory& factory);
+    void setCustomElementRegistry(std::shared_ptr<const CustomElementRegistrySnapshot> registry);
     void setCustomHtmlTagPredicate(const CustomHtmlTagPredicate& predicate) { customHtmlTagPredicate_ = predicate; }
 
     // set the max width of rending area
@@ -106,6 +108,7 @@ private:
     
     // parse html embedded in markdown
     void parseHtmlTag(const std::string& html, SourceRange sourceRange);
+    std::shared_ptr<SyntaxNode> createCustomNode(const std::string& name, const std::map<std::string, std::string>& attributes);
     void parseErrorProcess(int ret);
     void reportParseFailure(const std::string& reason);
     void recordDiagnostic(const ParserDiagnostic& diagnostic);
@@ -123,6 +126,7 @@ private:
     std::shared_ptr<SyntaxNode> mCurrentNode;
     std::stack<std::shared_ptr<SyntaxNode>> mNodeStatck;
     CustomNodeFactory customNodeFactory_;
+    std::shared_ptr<const CustomElementRegistrySnapshot> customElements_;
     CustomHtmlTagPredicate customHtmlTagPredicate_;
     std::shared_ptr<MLBuildParam> mBuildParam;
     ParseErrorCallback mParseErrorCallback;
@@ -136,6 +140,7 @@ private:
     ResolvedMarkdownExtensions mExtensionRegistry = MarkdownExtensionCatalog::resolve();
     ParserUrlPolicy mUrlPolicy;
     ParserHtmlAttributePolicy mHtmlAttributePolicy;
+    size_t mCustomRegionDepth = 0;
     size_t mNodeCount = 0;
     bool mBudgetExceeded = false;
     bool mParseFailureReported = false;

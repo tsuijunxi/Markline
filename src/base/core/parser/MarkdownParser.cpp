@@ -7,6 +7,7 @@
 //
 
 #include "MarkdownParser.h"
+#include "CustomElementSyntaxNode.h"
 #include "DiagnosticTrace.h"
 #include "md4c.h"
 extern "C" {
@@ -341,7 +342,7 @@ void MarkdownParser::parse(const std::string& content) {
 MD_OFFSET MarkdownParser::customBlock(MD_OFFSET beg, void* userdata) {
     auto* parser = static_cast<MarkdownParser*>(userdata);
     const auto& input = parser->mSourceContent;
-    if (!parser->customNodeFactory_ || beg >= input.size()) return 0;
+    if ((!parser->customNodeFactory_ && !parser->customElements_) || beg >= input.size()) return 0;
     size_t end = beg; char quote = 0;
     for (; end < input.size(); ++end) {
         const char ch = input[end];
@@ -353,7 +354,7 @@ MD_OFFSET MarkdownParser::customBlock(MD_OFFSET beg, void* userdata) {
     if (end == beg || end > input.size() || input[end - 1] != '>') return 0;
     HtmlTagParser tag(input.substr(beg, end - beg));
     if (tag.isEndTag() || !parser->isCustomHtmlTagAllowed(tag.tagName())) return 0;
-    auto node = parser->customNodeFactory_(tag.tagName(), parser->sanitizeHtmlAttributes(tag.tagName(), tag.attributes(), {static_cast<int>(beg), static_cast<int>(end)}));
+    auto node = parser->createCustomNode(tag.tagName(), parser->sanitizeHtmlAttributes(tag.tagName(), tag.attributes(), {static_cast<int>(beg), static_cast<int>(end)}));
     if (!node || !node->isCustomContainer()) return 0;
     size_t bodyEnd = end, closeEnd = end;
     if (!tag.isSelfClosing()) {
@@ -448,6 +449,15 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
             break;
         }
         case MD_BLOCK_LATEXMATH: {
+            if (parser->customElements_ && parser->customElements_->contains(CustomElementKey::latex())) {
+                CustomElementRequest request; request.key = CustomElementKey::latex();
+                request.structure = CustomElementStructure::Block; request.displayMath = true;
+                node = std::make_shared<CustomElementSyntaxNode>(parser->customElements_, std::move(request));
+                const auto* info = static_cast<const MD_BLOCK_LATEXMATH_DETAIL*>(detail);
+                node->setSourceRange({static_cast<int>(info->source_beg), static_cast<int>(info->source_end)});
+                break;
+            }
+
             const auto* info = static_cast<const MD_BLOCK_LATEXMATH_DETAIL*>(detail);
             node = std::make_shared<ParagraphSyntaxNode>("latex-math-display", std::map<std::string, std::string>{
                 {"extension", "latex-math-display"}, {"fallback", "parse-as-text"}
@@ -467,7 +477,9 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
                 node->setSourceRange({static_cast<int>(html->source_beg), static_cast<int>(html->source_end)});
                 node->prepareCustomContent(parser->mSourceContent.substr(block.bodyStart, block.bodyEnd - block.bodyStart),
                     [parser](const std::string& source) {
+                        if (parser->mCustomRegionDepth >= parser->mLimits.maxNestingDepth) throw std::runtime_error("Custom Markdown region nesting limit exceeded");
                         MarkdownParser nested(parser->mBuildParam);
+                        nested.mCustomRegionDepth = parser->mCustomRegionDepth + 1;
                         nested.setLimits(parser->mLimits);
                         nested.setUrlPolicy(parser->mUrlPolicy);
                         nested.setHtmlAttributePolicy(parser->mHtmlAttributePolicy);
@@ -475,9 +487,11 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
                         options.preset = parser->mExtensionRegistry.preset;
                         options.overrides = parser->mExtensionRegistry.registry.states;
                         options.platformFeatureMask = parser->mExtensionRegistry.platformFeatureMask;
-                        // Business widgets are not recursively intercepted inside an engine-owned region.
+                        // Keep the same extension snapshot inside the single engine-owned body.
+                        options.allowedCustomHtmlTags = parser->mExtensionRegistry.allowedCustomHtmlTags;
                         nested.setExtensionOptions(options);
                         nested.setCustomNodeFactory(parser->customNodeFactory_);
+                        nested.setCustomElementRegistry(parser->customElements_);
                         nested.parse(source);
                         if (!nested.rootNode() || nested.budgetExceeded()) throw std::runtime_error("custom Markdown region parse failed");
                         const size_t count = nested.rootNode()->subtreeNodeCount();
@@ -645,7 +659,7 @@ int MarkdownParser::enterSpan(MD_SPANTYPE type, void* detail, void* userdata) {
                 src.clear();
             }
             std::map<std::string, std::string> attribute = {{"title", title}, {"src", src}, {"blocked_url", allowed ? "false" : "true"}};
-            if (parser->customNodeFactory_) node = parser->customNodeFactory_("img", attribute);
+            node = parser->createCustomNode("img", attribute);
             if (!node) node = std::make_shared<ImageSyntaxNode>("img", attribute, parser->mBuildParam);
             if (node) {
                 node->setSourceRange(sourceRange);
@@ -668,11 +682,25 @@ int MarkdownParser::enterSpan(MD_SPANTYPE type, void* detail, void* userdata) {
             break;
         }
         case MD_SPAN_LATEXMATH: {
+            if (parser->customElements_ && parser->customElements_->contains(CustomElementKey::latex())) {
+                CustomElementRequest request; request.key = CustomElementKey::latex();
+                request.structure = CustomElementStructure::Inline; request.displayMath = false;
+                node = std::make_shared<CustomElementSyntaxNode>(parser->customElements_, std::move(request));
+                break;
+            }
+
             node = std::make_shared<SyntaxNode>("latex-math", std::map<std::string, std::string>{{"extension", "latex-math"}, {"fallback", "parse-as-text"}});
             parser->recordDiagnostic(ParserDiagnostic::create(ParserDiagnosticSeverity::Warning, ParserDiagnosticKind::UnsupportedSpan, "extension preserved with text fallback", "latex-math"));
             break;
         }
         case MD_SPAN_LATEXMATH_DISPLAY: {
+            if (parser->customElements_ && parser->customElements_->contains(CustomElementKey::latex())) {
+                CustomElementRequest request; request.key = CustomElementKey::latex();
+                request.structure = CustomElementStructure::Inline; request.displayMath = true;
+                node = std::make_shared<CustomElementSyntaxNode>(parser->customElements_, std::move(request));
+                break;
+            }
+
             node = std::make_shared<SyntaxNode>("latex-math-display", std::map<std::string, std::string>{
                 {"extension", "latex-math-display"}, {"fallback", "parse-as-text"}
             });
@@ -850,7 +878,7 @@ void MarkdownParser::parseHtmlTag(const std::string& fragment, SourceRange sourc
     recordDiagnostic(ParserDiagnostic::create(ParserDiagnosticSeverity::Info, ParserDiagnosticKind::HtmlInline, "inline HTML tag parsed", tagParser.tagName(), sourceRange));
 #endif
     if (tagParser.tagName() == "img" || isCustomHtmlTagAllowed(tagParser.tagName())) {
-        tagParser.setCustomNodeFactory(customNodeFactory_);
+        tagParser.setCustomNodeFactory([this](const std::string& name, const std::map<std::string, std::string>& attributes) { return createCustomNode(name, attributes); });
     }
     if (tagParser.isSelfClosing()) {
         node = tagParser.getNode();
@@ -1073,6 +1101,24 @@ void MarkdownParser::reportParseFailure(const std::string& reason) {
     if (mParseFailureReported) return;
     mParseFailureReported = true;
     if (mParseErrorCallback) mParseErrorCallback(reason);
+}
+
+
+void MarkdownParser::setCustomElementRegistry(std::shared_ptr<const CustomElementRegistrySnapshot> registry) {
+    customElements_ = std::move(registry);
+}
+
+std::shared_ptr<SyntaxNode> MarkdownParser::createCustomNode(const std::string& name,
+    const std::map<std::string, std::string>& attributes) {
+    if (customElements_) {
+        const auto key = CustomElementKey::customTag(name);
+        if (customElements_->contains(key)) {
+            CustomElementRequest request; request.key = key;
+            request.attributes = attributes; request.structure = customElements_->structure(key);
+            return std::make_shared<CustomElementSyntaxNode>(customElements_, std::move(request));
+        }
+    }
+    return customNodeFactory_ ? customNodeFactory_(name, attributes) : nullptr;
 }
 
 } // namespace md

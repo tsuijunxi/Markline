@@ -21,7 +21,7 @@ namespace md {
 namespace {
 
 const RenderNode* findInlineNode(const RenderNode& node, const std::string& id) {
-    if (node.stableNodeId() == id && node.kind() == RenderNodeKind::CustomView) return &node;
+    if (node.stableNodeId() == id && (node.kind() == RenderNodeKind::CustomView || node.kind() == RenderNodeKind::Text)) return &node;
     for (const auto* child : node.children()) {
         if (child) {
             if (const auto* found = findInlineNode(*child, id)) return found;
@@ -102,12 +102,19 @@ IntrinsicSize ParagraphRenderNode::measure(const MeasureContext& context) {
             if (!item.isAttachment()) continue;
             auto* attachment = inlineAttachment(item.stableNodeId);
             if (!attachment) return intrinsicSize_;
-            if (item.type == InlineItemType::InlineCustomView) {
+            if (item.type == InlineItemType::InlineCustomView || attachment->hasCustomMeasurement()) {
                 auto customContext = resolved;
                 const auto& style = item.style;
                 customContext.fontStyle |= (style.bold ? Font::BOLD : 0) | (style.italic ? Font::ITALIC : 0);
                 customContext.fontSize *= style.fontScale();
                 attachment->measure(customContext);
+            }
+            if (attachment->kind() == RenderNodeKind::Text) {
+                item.type = attachment->text().empty() ? InlineItemType::Glue : InlineItemType::TextRun;
+                item.width = item.height = item.depth = 0;
+                item.text = attachment->text();
+                item.textSourceRanges.assign(item.text.size(), item.sourceRange);
+                continue;
             }
             const IntrinsicSize& size = attachment->intrinsicSize();
             item.width = size.maxContentWidth;

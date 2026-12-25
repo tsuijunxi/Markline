@@ -336,3 +336,14 @@ src/base/thirdparty/mdc4/md4c.h
 src/base/platform/font/FontData.h
 src/base/specs/CustomContainerSpecNode.h
 src/base/specs/CustomContainerSpecNode.cpp
+src/base/core/CustomElement.h
+src/base/core/CustomElement.cpp
+src/base/core/CustomElementRegistry.h
+src/base/core/CustomElementRegistry.cpp
+src/base/core/CustomElementRasterImage.h
+src/base/core/CustomElementRasterImage.cpp
+src/base/core/CustomElementRasterDrawable.h
+src/base/core/CustomElementRasterDrawable.cpp
+src/base/core/CustomElementView.h
+src/base/nodes/CustomElementSyntaxNode.h
+src/base/nodes/CustomElementSyntaxNode.cpp

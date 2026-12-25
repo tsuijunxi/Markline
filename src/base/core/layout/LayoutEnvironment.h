@@ -112,6 +112,7 @@ struct LayoutEnvironment {
     std::string fontName = "Serif";
     double fontSize = 14.0;
     double scale = 1.0;
+    double rasterScale = 1.0;
     double lineHeight = 0.0;
     double codeCharWidth = 8.0;
     int fontStyle = Font::PLAIN;

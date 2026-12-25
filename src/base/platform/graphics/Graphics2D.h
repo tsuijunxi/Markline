@@ -20,6 +20,7 @@
 namespace md { class Color; }
 namespace md { class Font; }
 namespace md { class View; }
+namespace md { class CustomElementRasterImage; }
 namespace md { struct FrameRect; struct GlyphRunPaintRequest; struct RenderPlan; }
 
 namespace md {
@@ -69,7 +70,10 @@ public:
 
     virtual GlyphPaintResult drawGlyphRun(const GlyphRunPaintRequest& request, PaintMode mode = PaintMode::Draw) = 0;
     
-    virtual void draw(const std::shared_ptr<View>& view) = 0;
+    virtual bool draw(const std::shared_ptr<View>& view) = 0;
+
+    /// Consumes an already prepared raster product; it must not decode on paint.
+    virtual bool drawRasterImage(const std::shared_ptr<const CustomElementRasterImage>&, double, double, double, double) { return false; }
 
 };
 }
