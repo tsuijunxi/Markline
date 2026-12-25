@@ -15864,7 +15864,29 @@ static NSUInteger MLPlaybackParamCopies = 0;
     XCTAssertEqual(document.param.fontSize, 16);
     [view releaseContent];
 }
-
+#if MARKLINE_STREAM_PROFILING_ENABLED
+- (void)testRevealDiagnosticsSeparateLastUnitFromFadeCompletion {
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDE")];
+    MarklinePlaybackView *view = [MarklinePlaybackView new];
+    view.playbackEnabled = YES; view.textFadeEnabled = YES; view.playbackRate = 100;
+    NSMutableArray<NSNumber *> *events = [NSMutableArray array];
+    [view ml_setLifecycleObserver:^(MLPlaybackDiagnosticEvent event, uint64_t revision) { [events addObject:@(event)]; }];
+    [view applyStreamUpdate:playbackUpdate(document, 1, YES) replacingContent:YES];
+    NSArray *firstEvents = [events filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self == %d", MLPlaybackDiagnosticFirstUnitRevealed]];
+    XCTAssertEqual(firstEvents.count, 1u);
+    XCTAssertLessThan([events indexOfObject:@(MLPlaybackDiagnosticInstalled)], [events indexOfObject:@(MLPlaybackDiagnosticFirstUnitRevealed)]);
+    [view advancePlayback:0.1];
+    XCTAssertTrue([events containsObject:@(MLPlaybackDiagnosticFinalUnitRevealed)]);
+    XCTAssertFalse([events containsObject:@(MLPlaybackDiagnosticPresentationCompleted)]);
+    [view advancePlayback:0.31];
+    XCTAssertTrue([events containsObject:@(MLPlaybackDiagnosticPresentationCompleted)]);
+    XCTAssertLessThan([events indexOfObject:@(MLPlaybackDiagnosticFinalUnitRevealed)], [events indexOfObject:@(MLPlaybackDiagnosticPresentationCompleted)]);
+    [view bindDocument:document]; [view showAll];
+    NSArray *finalEvents = [events filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self == %lu", (unsigned long)MLPlaybackDiagnosticFinalUnitRevealed]];
+    XCTAssertEqual(finalEvents.count, 2u);
+    [view releaseContent];
+}
+#endif
 - (void)testPlaybackCarriesUnusedBudgetIntoPendingPublication {
     MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
     MarklineDocument *last = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDEFGHIJKLMNOPQRST")];

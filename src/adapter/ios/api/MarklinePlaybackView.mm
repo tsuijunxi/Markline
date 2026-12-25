@@ -61,6 +61,8 @@ static char MarklinePlaybackViewportContext;
 @property (nonatomic) uint64_t installedRevision;
 @property (nonatomic, strong) NSNumber *ml_refillLeadSecondsOverride;
 @property (nonatomic) BOOL observedBufferEmpty;
+@property (nonatomic) BOOL observedFirstUnit;
+@property (nonatomic) BOOL observedFinalUnit;
 @property (nonatomic, copy) void (^lifecycleObserver)(MLPlaybackDiagnosticEvent, uint64_t);
 #endif
 @property (nonatomic) BOOL lastBuildDemand;
@@ -264,7 +266,13 @@ static char MarklinePlaybackViewportContext;
 
 - (void)installDocument:(MarklineDocument *)document resumeSource:(int)source {
     const NSTimeInterval mountStartedAt = CACurrentMediaTime();
-    if (source < 0) _textFade.reset();
+    if (source < 0) {
+        _textFade.reset();
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        self.observedFirstUnit = NO;
+        self.observedFinalUnit = NO;
+#endif
+    }
     // Resume by source position so newly appended revisions do not replay visible rows.
     // A completed prefix includes trailing block spacing that is absent from its last row.
     self.minimumPlaybackHeight = source >= 0 && self.currentDocument ? MIN(self.displayHeight, document.height) : 0;
@@ -294,16 +302,19 @@ static char MarklinePlaybackViewportContext;
     self.contentView.summaryLineLimit = 0;
     self.playbackFrame = document.document->playbackFrame(self.playbackEnabled ? 0 : INFINITY, source, false);
     if (source == INT_MAX) _textFade.reset(_playbackFrame.sourceEnd);
-    [self updatePresentation];
-    _buildBudget.observeMount(CACurrentMediaTime() - mountStartedAt);
 #if MARKLINE_STREAM_PROFILING_ENABLED
     [self observeEvent:MLPlaybackDiagnosticInstalled revision:self.installedRevision];
 #endif
+    [self updatePresentation];
+    _buildBudget.observeMount(CACurrentMediaTime() - mountStartedAt);
 }
 
 - (BOOL)applyStreamUpdate:(MarklineStreamUpdate *)update replacingContent:(BOOL)replacing {
     if (!NSThread.isMainThread || !update.isPublished || !update.document.document || update.revision <= self.lastRevision) return NO;
     self.lastRevision = update.revision;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    self.observedFinalUnit = NO;
+#endif
     self.completionNotified = NO;
     self.sourceFinished = update.isFinal;
     const BOOL append = self.currentDocument && update.document.document->sourceExtends(*self.currentDocument.document);
@@ -439,11 +450,23 @@ static char MarklinePlaybackViewportContext;
     }
 #if MARKLINE_STREAM_PROFILING_ENABLED
     [self observeBuffer];
+    // Logical reveal checkpoints, not GPU/screen-present timestamps.
+    if (!self.observedFirstUnit && _playbackFrame.sourceEnd > 0) {
+        self.observedFirstUnit = YES;
+        [self observeEvent:MLPlaybackDiagnosticFirstUnitRevealed revision:self.installedRevision];
+    }
+    if (!self.observedFinalUnit && self.sourceFinished && _playbackFrame.complete && !self.pendingUpdate) {
+        self.observedFinalUnit = YES;
+        [self observeEvent:MLPlaybackDiagnosticFinalUnitRevealed revision:self.installedRevision];
+    }
 #endif
     if ((heightChanged || stateChanged || loadingChanged) && [self.delegate respondsToSelector:@selector(playbackViewDidChangePresentation:)])
         [self.delegate playbackViewDidChangePresentation:self];
     if (self.isPlaybackComplete && !self.completionNotified) {
         self.completionNotified = YES;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        [self observeEvent:MLPlaybackDiagnosticPresentationCompleted revision:self.installedRevision];
+#endif
         if (self.playbackCompletionHandler) self.playbackCompletionHandler();
         if ([self.delegate respondsToSelector:@selector(playbackViewDidComplete:)]) [self.delegate playbackViewDidComplete:self];
     }

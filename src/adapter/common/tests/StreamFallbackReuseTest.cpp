@@ -214,6 +214,8 @@ void fallbackContracts(const std::shared_ptr<const PortableFontCollection>& font
     auto before = math.prepare(prefix + "$$\nx + y\n\nTail");
     verify(math, before); math.context->commit(before);
     auto closed = math.prepare(prefix + "$$\nx + y\n\nTail\n$$\n\nAfter.");
+    check(closed.profile.parse.mode == StreamParseMode::FullFallback, "math protection was removed");
+    check(closed.profile.reusedRenderObjectBlockCount >= 2, "math fallback lost stable layout");
     verify(math, closed, true);
     // Width/config changes must still invalidate incompatible retained geometry.
     math.context->commit(closed);
@@ -369,6 +371,70 @@ std::string read(const char* path) {
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
+// Deterministic playback-clock experiment. Construction runs synchronously
+// outside the simulated clock: this measures pacing, not build/GPU latency.
+void pacing(const std::shared_ptr<const PortableFontCollection>& fonts, const std::string& source,
+    double rate, int hz, bool carry, double catchupSeconds = 0, double maxMultiplier = 1) {
+    Fixture fixture(fonts, true, true);
+    std::shared_ptr<RenderDocument> current, pending, finalDocument;
+    PlaybackFrame frame;
+    size_t packet = 0;
+    double discarded = 0, queuedUnits = 0, lastInput = 0, completeAt = -1, targetRate = rate;
+    const auto install = [&](const std::shared_ptr<RenderDocument>& document, bool resume) {
+        const int offset = resume ? frame.sourceEnd : -1;
+        current = document;
+        frame = current->playbackFrame(0, offset, false);
+        if (frame.progress == 0 && !frame.complete && std::isfinite(frame.nextProgress))
+            frame = current->playbackFrame(current->advancePlaybackProgress(0, frame.nextProgress), -1, false);
+    };
+    for (int tick = 0; tick <= hz * 120; ++tick) {
+        const double time = double(tick) / hz;
+        while (packet < 200 && packet * 0.05 <= time + 1e-9) {
+            ++packet;
+            size_t end = source.size() * packet / 200;
+            while (end < source.size() && (static_cast<unsigned char>(source[end]) & 0xc0) == 0x80) ++end;
+            auto prepared = fixture.prepare(source.substr(0, end), packet == 200);
+            fixture.context->commit(prepared);
+            if (!current) install(prepared.document, false);
+            else if (!frame.complete) pending = prepared.document;
+            else install(prepared.document, true);
+            if (packet == 200) {
+                finalDocument = prepared.document; lastInput = time;
+                const auto resumed = finalDocument->playbackFrame(0, frame.sourceEnd, false);
+                double remaining = 0;
+                finalDocument->advancePlaybackProgress(resumed.progress, resumed.total, {}, &remaining);
+                queuedUnits = resumed.total - remaining;
+                if (catchupSeconds > 0.3) {
+                    // Include the 0.3-second linear ramp in the target estimate.
+                    const double requested = (queuedUnits - rate * 0.15) / (catchupSeconds - 0.15);
+                    targetRate = std::max(rate, std::min(rate * maxMultiplier, requested));
+                }
+            }
+        }
+        if (tick > 0 && current && !frame.complete) {
+            const double ramp = packet == 200 ? std::max(0.0, std::min(1.0, (time - lastInput) / 0.3)) : 0;
+            double budget = (rate + (targetRate - rate) * ramp) / hz;
+            for (int segment = 0; segment < (carry ? 2 : 1); ++segment) {
+                double remaining = 0;
+                const double progress = current->advancePlaybackProgress(frame.progress, budget, {}, &remaining);
+                frame = current->playbackFrame(progress, -1, false);
+                if (!frame.complete || !pending) break;
+                auto next = std::move(pending);
+                install(next, true);
+                if (!carry) discarded += remaining;
+                if (remaining <= 0 || frame.complete) break;
+                budget = remaining;
+            }
+        }
+        if (packet == 200 && !pending && current == finalDocument && frame.complete) { completeAt = time; break; }
+    }
+    check(completeAt >= 0, "pacing did not complete");
+    std::cout << "{\"rate\":" << rate << ",\"hz\":" << hz << ",\"carry\":" << carry
+        << ",\"catchupTargetSeconds\":" << catchupSeconds << ",\"maxMultiplier\":" << maxMultiplier << ",\"targetRate\":" << targetRate
+        << ",\"lastInputSeconds\":" << lastInput << ",\"tailRevealSeconds\":" << completeAt - lastInput
+        << ",\"queuedVisibleUnits\":" << queuedUnits << ",\"discardedBudget\":" << discarded << "}\n";
+}
+
 void benchmark(const std::shared_ptr<const PortableFontCollection>& fonts, const std::string& gallery, int round) {
     // Fixed byte boundaries; no callback scheduling, UI, sleep or GPU is timed.
     const bool math = std::getenv("MARKLINE_BENCHMARK_NO_MATH") == nullptr;
@@ -426,7 +492,28 @@ int main(int argc, char** argv) {
         }
         check(bool(fonts), "font unavailable");
         PortablePlatformScope scope(fonts);
-        if (argc == 4 && std::string(argv[2]) == "--benchmark") {
+        if (argc == 4 && std::string(argv[2]) == "--pacing") {
+            const auto source = read(argv[3]);
+            for (double rate : {420.0, 4800.0}) for (int hz : {60, 120})
+                for (bool carry : {false, true}) pacing(fonts, source, rate, hz, carry);
+            for (double limit : {2.0, 4.0, 6.0}) pacing(fonts, source, 420, 60, true, 3, limit);
+        } else if (argc == 4 && std::string(argv[2]) == "--verify-gallery") {
+            const auto source = read(argv[3]);
+            Fixture fixture(fonts, true, true);
+            for (size_t i = 1; i <= 200; ++i) {
+                size_t end = source.size() * i / 200;
+                while (end < source.size() && (static_cast<unsigned char>(source[end]) & 0xc0) == 0x80) ++end;
+                auto prepared = fixture.prepare(source.substr(0, end));
+                try { verify(fixture, prepared); }
+                catch (const std::exception& error) {
+                    throw std::runtime_error("gallery packet " + std::to_string(i) + ": " + error.what());
+                }
+                fixture.context->commit(prepared);
+            }
+            auto final = fixture.prepare(source, true);
+            verify(fixture, final, true);
+            std::cout << "Gallery: all 200 packets and finish match full-build geometry and playback\n";
+        } else if (argc == 4 && std::string(argv[2]) == "--benchmark") {
             const auto gallery = read(argv[3]);
             for (int round = 0; round < 5; ++round) benchmark(fonts, gallery, round);
         } else {

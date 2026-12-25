@@ -314,6 +314,9 @@ static double MLStreamArgument(NSString *flag, double fallback) {
                     case MLPlaybackDiagnosticDiscarded: kind = @"discardedPending"; [self add:@"discardedPendingDocuments" value:1]; break;
                     case MLPlaybackDiagnosticBufferEmpty: kind = @"bufferEmpty"; [self add:@"bufferEmptyEvents" value:1]; break;
                     case MLPlaybackDiagnosticBufferResumed: kind = @"bufferResumed"; [self add:@"bufferResumedEvents" value:1]; break;
+                    case MLPlaybackDiagnosticFirstUnitRevealed: kind = @"firstUnitRevealed"; break;
+                    case MLPlaybackDiagnosticFinalUnitRevealed: kind = @"finalUnitRevealed"; break;
+                    case MLPlaybackDiagnosticPresentationCompleted: kind = @"presentationCompleted"; break;
                 }
                 [self record:kind revision:revision fields:@{}];
             }];
@@ -340,13 +343,9 @@ static double MLStreamArgument(NSString *flag, double fallback) {
             self.playbackTotalUnits = core ? core->playbackFrame(0, -1, false).total : 0;
             if (self.calibratedVisibleUnits <= 0 && core) {
                 const auto calibrationStart = CACurrentMediaTime();
-                double low = 0, high = self.playbackTotalUnits;
-                for (int step = 0; step < 26; ++step) {
-                    const double middle = (low + high) * 0.5;
-                    if (core->advancePlaybackProgress(0, middle) >= self.playbackTotalUnits) high = middle;
-                    else low = middle;
-                }
-                self.calibratedVisibleUnits = high;
+                double remaining = 0;
+                core->advancePlaybackProgress(0, self.playbackTotalUnits, {}, &remaining);
+                self.calibratedVisibleUnits = self.playbackTotalUnits - remaining;
                 [self add:@"calibrationMs" value:(CACurrentMediaTime() - calibrationStart) * 1000];
             }
             self.playback.playbackRate = MAX(1, (self.unitsAtStart > 0 ? self.unitsAtStart : self.calibratedVisibleUnits) / MAX(1, MLStreamArgument(@"--stream-profile-playback-seconds", 38)));
