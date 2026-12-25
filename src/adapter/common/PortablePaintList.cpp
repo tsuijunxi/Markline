@@ -8,7 +8,8 @@
 
 #include "PortablePaintList.h"
 #include "PortablePlatform.h"
-#include "PortableCustomContainer.h"
+#include "PortableImageElement.h"
+#include "PortableCustomElementProvider.h"
 #include "Graphics2D.h"
 #include "RenderPlanPainter.h"
 #include "HarfBuzz.h"
@@ -48,6 +49,23 @@ public:
     void fillRect(double x, double y, double width, double height) override {
         fillRoundedRect(x, y, width, height, 0, 0);
     }
+    bool drawRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image, double x, double y, double width, double height) override {
+        if (!image) return false;
+        auto found = rasters_.find(image.get());
+        if (found == rasters_.end()) {
+            if (output_.resources.size() >= UINT32_MAX) return false;
+            PortablePaintResource resource;
+            resource.png = std::shared_ptr<const std::vector<uint8_t>>(image, &image->png());
+            const auto index = static_cast<uint32_t>(output_.resources.size());
+            output_.resources.push_back(std::move(resource));
+            found = rasters_.emplace(image.get(), index).first;
+        }
+        MarklinePaintItem item{};
+        item.kind = MARKLINE_PAINT_PNG; item.argb = 0xffffffff; item.resource_index = found->second;
+        item.x = x; item.y = y; item.width = width; item.height = height;
+        output_.items.push_back(item);
+        return true;
+    }
     void fillRoundedRect(double x, double y, double width, double height, double rx, double ry) override {
         if (width <= 0 || height <= 0) return;
         MarklinePaintItem item{};
@@ -64,7 +82,7 @@ public:
         for (const auto& run : runs) if (drawGlyphRun(run, PaintMode::Draw).status != GlyphPaintStatus::Painted) return false;
         return true;
     }
-    void draw(const std::shared_ptr<View>& view) override { if (std::dynamic_pointer_cast<PortableContainerChrome>(view) || std::dynamic_pointer_cast<PortableCustomView>(view)) return; unsupported_ = true; failure_ = "native attachment requires host mounting"; }
+    bool draw(const std::shared_ptr<View>& view) override { if (std::dynamic_pointer_cast<PortableImageElement>(view) || std::dynamic_pointer_cast<PortablePreparedElementView>(view)) return true; unsupported_ = true; failure_ = "native attachment requires host mounting"; return false; }
     GlyphPaintResult drawGlyphRun(const GlyphRunPaintRequest& request, PaintMode mode) override {
         GlyphPaintResult result;
         result.glyphPathRequired = true;
@@ -91,7 +109,7 @@ public:
                 if (!drawing.ready) { failure_ = "glyph resource unavailable: " + font.familyName + ":" + std::to_string(glyph.glyphId); result.glyphPathFailed = true; return result; }
                 if (output_.resources.size() >= UINT32_MAX) throw std::length_error("too many glyph resources");
                 PortablePaintResource resource;
-                resource.png = std::move(drawing.png);
+                if (!drawing.png.empty()) resource.png = std::make_shared<const std::vector<uint8_t>>(std::move(drawing.png));
                 resource.commands.reserve(drawing.outline.commands.size());
                 for (const auto& command : drawing.outline.commands) resource.commands.push_back({
                     command.x1, command.y1, command.x2, command.y2, command.x3, command.y3, static_cast<uint32_t>(command.verb)});
@@ -103,7 +121,7 @@ public:
             }
             const auto& cached = found->second;
             const auto& resource = output_.resources[cached.index];
-            if (resource.png.empty() && resource.commands.empty()) continue;
+            if (!resource.png && resource.commands.empty()) continue;
             if (mode == PaintMode::Validate) continue;
             MarklinePaintItem item{};
             item.argb = argb(); item.resource_index = cached.index;
@@ -116,7 +134,7 @@ public:
             item.y = item.origin_y + scale * ink.imageY;
             item.width = scale * ink.imageWidth + std::abs(skew * ink.imageHeight);
             item.height = scale * ink.imageHeight;
-            if (!resource.png.empty()) {
+            if (resource.png) {
                 item.kind = MARKLINE_PAINT_PNG;
             } else {
                 item.kind = MARKLINE_PAINT_PATH;
@@ -139,6 +157,7 @@ private:
     std::shared_ptr<Color> color_;
     std::shared_ptr<Font> font_;
     std::map<std::pair<std::string, uint32_t>, CachedGlyph> glyphs_;
+    std::map<const CustomElementRasterImage*, uint32_t> rasters_;
     bool unsupported_ = false;
     std::string failure_;
 };

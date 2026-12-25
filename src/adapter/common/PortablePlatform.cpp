@@ -90,6 +90,7 @@ public:
 
 class PortableGraphicsFactory final : public GraphicsFactory {
 public:
+    bool prepareRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image) override { return bool(image); }
     std::shared_ptr<Color> createColor(int r, int g, int b) override { return createColor(r, g, b, 255); }
     std::shared_ptr<Color> createColor(int r, int g, int b, int a) override {
         const auto byte = [](int value) { return static_cast<uint32_t>(std::max(0, std::min(255, value))); };
