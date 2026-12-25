@@ -15,6 +15,7 @@
 
 
 namespace md { class Color; }
+namespace md { class CustomElementRasterImage; }
 
 
 namespace md {
@@ -23,6 +24,8 @@ namespace md {
 class GraphicsFactory  {
 public:
     virtual ~GraphicsFactory() = default;
+
+    virtual bool prepareRasterImage(const std::shared_ptr<const CustomElementRasterImage>&) { return false; }
 
     virtual std::shared_ptr<Color> createColor(int red, int green, int blue) = 0;
 

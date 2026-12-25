@@ -1,3 +1,4 @@
+import { DemoContainerSlot, demoFactory, demoCardElement } from './DemoCustomElements';
 //
 //  Index.ets
 //  Markline
@@ -7,13 +8,13 @@
 //
 
 import { MarklineEngine, MarklineDocument, MarklineStream, MarklineUpdate, MarklineStreamRenderStatus,
-  BuildOptions, ContainerDefinition, ContainerInfo, ContainerSlot, DocumentImage, LinkInfo, PlaybackFrame, MarklineView, MarklineSelectionScrollHost, MarklineSelectionAction, MarklineSelectionController, CustomViewInfo, CustomViewMeasureContext, CustomViewSize } from 'markline';
+  BuildOptions, CustomElementHost, CustomElementRegistration, CustomElementProvider, CustomElementPreparation, CustomElementContext, CustomElementStatus, PreparedCustomElement, DocumentImage, LinkInfo, PlaybackFrame, MarklineView, MarklineSelectionScrollHost, MarklineSelectionAction, MarklineSelectionController, CustomElementSize, CustomElementRequest } from 'markline';
 import { SearchNavigationSample } from '../components/SearchNavigation';
 import { SAMPLE_SOURCE, BUSINESS_CARD_SOURCE, CUSTOM_VIEW_SOURCE, longSearchSource } from './SampleContent';
 
-function measureBadge(_attributes: Record<string,string>, context: CustomViewMeasureContext): CustomViewSize {
-  const width: number = context.maxWidth > 0 ? Math.min(100,context.maxWidth) : 100;
-  return { width: width, height: context.fontSize + 8, depth: 4 };
+function measureBadge(_attributes: Record<string,string>, context: CustomElementContext): CustomElementSize {
+  const width: number = context.layout.maxWidth > 0 ? Math.min(100,context.layout.maxWidth) : 100;
+  return { width: width, height: context.layout.fontSize + 8, depth: 4 };
 }
 
 enum ExampleMode { Whole, Stream, Search, Playback, Summary, Cards, Attachments }
@@ -96,8 +97,8 @@ struct AdapterValidation {
     this.playbackFinal = mode !== ExampleMode.Stream; this.follow = true;
     const options: BuildOptions = { width: this.contentWidth, fontFamily: 'Body',
       layoutStyle: { codeLanguage: true, codeCopyButton: true } };
-    if (mode === ExampleMode.Cards) options.customContainers = [this.cardDefinition()];
-    if (mode === ExampleMode.Attachments) options.customViews = [{tag:'badge',key:'offer',measure:measureBadge}];
+    if (mode === ExampleMode.Cards) options.customElements = [this.cardDefinition()];
+    if (mode === ExampleMode.Attachments) options.customElements = [CustomElementRegistration.tag('badge',new CustomElementProvider((request:CustomElementRequest,context:CustomElementContext):CustomElementPreparation=>new CustomElementPreparation(CustomElementStatus.Ready,PreparedCustomElement.hostedView(measureBadge(request.attributes,context),demoFactory((info:CustomElementHost):void=>{this.customViewChrome(info);})))))];
     try {
       if (mode === ExampleMode.Stream) {
         const stream: MarklineStream = await engine.createStream(options);
@@ -174,20 +175,26 @@ struct AdapterValidation {
     return info.url;
   }
 
-  private cardDefinition(): ContainerDefinition {
+  private cardDefinition(): CustomElementRegistration {
     const opening: string = '<markdown>'; const closing: string = '</markdown>';
     const index: number = BUSINESS_CARD_SOURCE.indexOf(opening);
     const start: number = index + opening.length;
     const end: number = BUSINESS_CARD_SOURCE.indexOf(closing, start);
     if (index < 0 || end < start) throw new Error('Missing business Markdown slot');
-    return { tag: 'business-card', key: 'trip', region: 'description',
-      markdown: BUSINESS_CARD_SOURCE.substring(start, end),
-      chromeInsets: { top: 140, left: 12, bottom: 56, right: 12 } };
+    return demoCardElement(BUSINESS_CARD_SOURCE.substring(start,end),{top:140,left:12,bottom:56,right:12},demoFactory((info:CustomElementHost):void=>{this.cardElement(info);}));
+  }
+
+  @Builder private cardElement(info:CustomElementHost) {
+    Stack({alignContent:Alignment.TopStart}) {
+      Stack() {this.cardChrome(info,DemoContainerSlot.Top)}.width(info.rect.width).height(info.markdownRect.y)
+      Stack() {this.cardChrome(info,DemoContainerSlot.Bottom)}.width(info.rect.width).height(info.rect.height-info.markdownRect.y-info.markdownRect.height)
+        .position({x:0,y:info.markdownRect.y+info.markdownRect.height})
+    }.width(info.rect.width).height(info.rect.height)
   }
 
   @Builder
-  private cardChrome(_info: ContainerInfo, slot: ContainerSlot) {
-    if (slot === ContainerSlot.Top) {
+  private cardChrome(_info: CustomElementHost, slot: DemoContainerSlot) {
+    if (slot === DemoContainerSlot.Top) {
       Scroll() {
         Row() {
           ForEach([1, 2, 3], (index: number) => {
@@ -199,7 +206,7 @@ struct AdapterValidation {
           }, (index: number): string => index.toString())
         }
       }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').height('100%')
-    } else if (slot === ContainerSlot.Bottom) {
+    } else if (slot === DemoContainerSlot.Bottom) {
       Row({ space: 16 }) {
         Button('Details').onClick((): void => { this.status = 'Card details'; })
         Button('Save').onClick((): void => { this.status = 'Card saved'; })
@@ -208,10 +215,10 @@ struct AdapterValidation {
   }
 
   @Builder
-  private customViewChrome(info: CustomViewInfo) {
-    Button(info.attributes['title'] ?? info.key).fontSize(12).backgroundColor('#ec4899')
+  private customViewChrome(info: CustomElementHost) {
+    Button(info.request.attributes['title'] ?? info.request.tag).fontSize(12).backgroundColor('#ec4899')
       .width('100%').height('100%')
-      .onClick((): void => { this.status = 'Custom view: ' + (info.attributes['title'] ?? info.key); })
+      .onClick((): void => { this.status = 'Custom view: ' + (info.request.attributes['title'] ?? info.request.tag); })
   }
 
   private async selectAllText(): Promise<void> {
@@ -252,8 +259,6 @@ struct AdapterValidation {
             ForEach([this.playbackSession], (_session: number) => {
               MarklineView({ document: this.document, selectionScrollHost: this.selectionScroll,
                 selectionController: this.selectionController,
-                customViewBuilder: (info: CustomViewInfo) => { this.customViewChrome(info); },
-                containerBuilder: (info: ContainerInfo, slot: ContainerSlot) => { this.cardChrome(info, slot); },
                 selectionActions: [new MarklineSelectionAction('review', 'Review')],
                 onSelectionAction: (_identifier: string, text: string): void => { this.status = 'Reviewed selection: ' + text.split('\n')[0]; },
                 summaryLineLimit: this.mode === ExampleMode.Summary ? 3 : 0,

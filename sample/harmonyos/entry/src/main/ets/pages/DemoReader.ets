@@ -1,7 +1,8 @@
+import { DemoContainerSlot, demoFactory } from './DemoCustomElements';
 import { FrameCallback } from '@ohos.arkui.UIContext';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { MarklineDocument, MarklineStream, MarklineUpdate, MarklineStreamRenderStatus, MarklineView,
-  ContainerInfo, ContainerSlot, CustomViewInfo, PlaybackFrame, DocumentImage, LinkInfo, MarklineSelectionController, MarklineSelectionScrollHost } from 'markline';
+  CustomElementHost, PlaybackFrame, DocumentImage, LinkInfo, MarklineSelectionController, MarklineSelectionScrollHost } from 'markline';
 import { DemoRuntime, demoRuntime, ChatTurn } from './DemoData';
 import { SearchNavigationSample } from '../components/SearchNavigation';
 
@@ -63,8 +64,6 @@ struct DemoReader {
   private runtime: DemoRuntime = demoRuntime();
   // Stable callbacks keep diagnostic counter refreshes out of SDK view inputs.
   private imageResolver: (info: DocumentImage) => ResourceStr = (info: DocumentImage): ResourceStr => this.runtime.image(info);
-  private cardBuilder: (info: ContainerInfo, slot: ContainerSlot) => void = (info: ContainerInfo, slot: ContainerSlot): void => { this.cardChrome(info, slot); };
-  private badgeBuilder: (info: CustomViewInfo) => void = (info: CustomViewInfo): void => { this.badge(info); };
 
   private visible: boolean = false;
   private generation: number = 0;
@@ -113,7 +112,7 @@ struct DemoReader {
     const built: DemoMessage[] = [];
     try {
       for (const source of sources) {
-        const document: MarklineDocument = await this.runtime.engine.build(source, this.runtime.options(this.contentWidth, this.entryId === 'card', this.expanded));
+        const document: MarklineDocument = await this.runtime.engine.build(source, this.runtime.options(this.contentWidth, this.entryId === 'card', this.expanded,demoFactory((info:CustomElementHost):void=>{this.cardElement(info);})));
         if (!this.visible || token !== this.generation) { document.dispose(); for (const message of built) message.dispose(); return; }
         const message: DemoMessage = new DemoMessage(++this.nextId, '', source); message.document = document; this.bindScroll(message); built.push(message);
       }
@@ -139,7 +138,7 @@ struct DemoReader {
           if (message.stopRequested || this.sent >= message.answer.length) this.finish(message, token); else this.schedule(message, token);
         } else {
           const source: string = (this.entryId === 'chat' || this.isStream()) ? message.source : message.answer;
-          const document: MarklineDocument = await this.runtime.engine.build(source, this.runtime.options(this.contentWidth, this.entryId === 'card', this.expanded));
+          const document: MarklineDocument = await this.runtime.engine.build(source, this.runtime.options(this.contentWidth, this.entryId === 'card', this.expanded,demoFactory((info:CustomElementHost):void=>{this.cardElement(info);})));
           if (!this.visible || token !== this.generation || message.disposed) { document.dispose(); return; }
           const old = message.document; message.document = document; old?.dispose(); this.refresh();
         }
@@ -296,11 +295,18 @@ struct DemoReader {
     this.scroller.scrollTo({ xOffset: 0, yOffset: next, animation: false });
     this.followLatest();
   }
-  @Builder private badge(info: CustomViewInfo) {
-    Text(info.attributes['content'] ?? '原生状态标签').fontSize(13).fontColor('#14634d').backgroundColor('#d9f3e8').borderRadius(4).width('100%').height('100%').textAlign(TextAlign.Center)
+  @Builder private badge(info: CustomElementHost) {
+    Text(info.request.attributes['content'] ?? '原生状态标签').fontSize(13).fontColor('#14634d').backgroundColor('#d9f3e8').borderRadius(4).width('100%').height('100%').textAlign(TextAlign.Center)
   }
-  @Builder private cardChrome(_info: ContainerInfo, slot: ContainerSlot) {
-    if (slot === ContainerSlot.Top) {
+  @Builder private cardElement(info:CustomElementHost) {
+    Stack({alignContent:Alignment.TopStart}) {
+      Stack() {this.cardChrome(info,DemoContainerSlot.Top)}.width(info.rect.width).height(info.markdownRect.y)
+      Stack() {this.cardChrome(info,DemoContainerSlot.Bottom)}.width(info.rect.width).height(info.rect.height-info.markdownRect.y-info.markdownRect.height)
+        .position({x:0,y:info.markdownRect.y+info.markdownRect.height})
+    }.width(info.rect.width).height(info.rect.height)
+  }
+  @Builder private cardChrome(_info: CustomElementHost, slot: DemoContainerSlot) {
+    if (slot === DemoContainerSlot.Top) {
       Scroll() {
         Row({ space: 10 }) {
           Image($rawfile('demo/card_forest.jpg')).width(208).height(128).objectFit(ImageFit.Cover).borderRadius(8)
@@ -308,7 +314,7 @@ struct DemoReader {
           Image($rawfile('demo/card_mountain.jpg')).width(208).height(128).objectFit(ImageFit.Cover).borderRadius(8)
         }.padding({ left: 16, right: 16 })
       }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').height(156).padding({ top: 16, bottom: 12 })
-    } else if (slot === ContainerSlot.Bottom) {
+    } else if (slot === DemoContainerSlot.Bottom) {
       Row({ space: 8 }) {
         Button(this.favorite ? '已收藏' : '收藏').layoutWeight(1).onClick((): void => { this.favorite = !this.favorite; })
         Button(this.expanded ? '收起正文' : '展开正文').layoutWeight(1).onClick((): void => { this.expanded = !this.expanded; this.load(); })
@@ -354,8 +360,7 @@ struct DemoReader {
                     Button('复制回答').enabled(message.source.length > 0).onClick((): void => { this.copy(message); })
                   }
                 }
-                MarklineView({ document: message.document, containerBuilder: this.cardBuilder,
-                  customViewBuilder: this.badgeBuilder,
+                MarklineView({ document: message.document,
                   selectionController: message.selection, selectionScrollHost: message.scrollHost,
                   onSelectionChanged: (): void => { this.following = false; },
                   imageSource: this.imageResolver,

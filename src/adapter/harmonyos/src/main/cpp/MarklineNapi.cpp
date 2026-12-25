@@ -13,6 +13,7 @@
 #include <napi/native_api.h>
 #endif
 #include "markline.h"
+#include "CustomElementNapi.h"
 #ifndef MARKLINE_NODE_HOST_TEST
 #include "HarmonyGraphics.h"
 #include "HarmonyRenderNode.h"
@@ -146,76 +147,14 @@ struct Font {
     uint32_t index = 0;
     int32_t style = 0;
 };
-enum class Operation { NativePaint, CreateEngine, Build, CreateStream, Append, Replace, Finish, UpdateContainers, Paint, RebuildResources, Relayout, Headings, Search, PreparePlayback, Selection, Summary, RenderRevision };
-struct ContainerInput {
-    std::string tag, key, region, markdown;
-    MarklineInsets insets{};
-};
-// The native worker never touches ArkTS values. A retained thread-safe
-// function dispatches only pure measurement to the owning runtime, and every
-// completion/error/shutdown path signals the waiting build.
-struct MeasureCallback { napi_threadsafe_function function = nullptr; };
-void callMeasure(napi_env env, napi_value function, void*, void* data) {
-    auto* request=static_cast<MarklineCustomMeasureRequest*>(data);
-    MarklineStatus status=MARKLINE_INTERNAL_ERROR;
-    MarklineCustomViewSize size{};
-    if (env && function) {
-        try {
-            auto attributes=object(env), context=object(env);
-            for (size_t i=0;i<request->attribute_count;++i) {
-                const auto& entry=request->attributes[i];
-                check(napi_set_property(env,attributes,string(env,entry.name,entry.name_length),string(env,entry.value,entry.value_length)));
-            }
-            set(env,context,"minWidth",number(env,request->min_width));set(env,context,"maxWidth",number(env,request->max_width));
-            set(env,context,"minHeight",number(env,request->min_height));set(env,context,"maxHeight",number(env,request->max_height));
-            set(env,context,"fontFamily",string(env,request->font_family,request->font_family_length));
-            set(env,context,"fontSize",number(env,request->font_size));set(env,context,"fontStyle",number(env,request->font_style));
-            napi_value args[]={attributes,context}, result;
-            check(napi_call_function(env,undefined(env),function,2,args,&result));
-            size.width=number(env,property(env,result,"width"));size.height=number(env,property(env,result,"height"));
-            if (has(env,result,"depth")) size.depth=number(env,property(env,result,"depth"));
-            status=MARKLINE_OK;
-        } catch (...) {
-            bool pending=false;
-            if (napi_is_exception_pending(env,&pending)==napi_ok && pending) {
-                napi_value exception; napi_get_and_clear_last_exception(env,&exception);
-            }
-        }
-    }
-    markline_custom_measure_complete(request,status,status==MARKLINE_OK ? &size : nullptr);
-}
-void dispatchMeasure(void* data, MarklineCustomMeasureRequest* request) {
-    auto& callback=*static_cast<MeasureCallback*>(data);
-    if (!request) { napi_release_threadsafe_function(callback.function,napi_tsfn_release);return; }
-    if (napi_call_threadsafe_function(callback.function,request,napi_tsfn_nonblocking)!=napi_ok)
-        markline_custom_measure_complete(request,MARKLINE_CLOSED,nullptr);
-}
-std::shared_ptr<MarklineCustomMeasureHandler> createMeasureCallback(napi_env env,napi_value value) {
-    napi_valuetype type;check(napi_typeof(env,value,&type));require(type==napi_function,"measure must be a synchronous function");
-    std::unique_ptr<MeasureCallback> callback(new MeasureCallback);
-    check(napi_create_threadsafe_function(env,value,nullptr,string(env,"Markline custom measure",23),0,1,
-        callback.get(),[](napi_env,void* data,void*) {delete static_cast<MeasureCallback*>(data);},nullptr,callMeasure,&callback->function));
-    auto* captured=callback.release();
-    MarklineCustomMeasureHandler* handler=nullptr;
-    try {
-        check(napi_unref_threadsafe_function(env,captured->function));
-        nativeCheck(markline_custom_measure_handler_create(dispatchMeasure,captured,&handler));
-    } catch (...) {napi_release_threadsafe_function(captured->function,napi_tsfn_release);throw;}
-    return std::shared_ptr<MarklineCustomMeasureHandler>(handler,markline_custom_measure_handler_release);
-}
-struct CustomViewInput {
-    std::string tag, key;
-    double width=0,height=0,depth=0;
-    std::shared_ptr<MarklineCustomMeasureHandler> measure;
-};
+enum class Operation { NativePaint, CreateEngine, Build, CreateStream, Append, Replace, Finish, UpdateCustomElements, Paint, RebuildResources, Relayout, Headings, Search, PreparePlayback, Selection, Summary, RenderRevision };
 struct Job {
     Operation operation;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
     Owner input, result;
     std::vector<Font> fonts;
-    std::vector<ContainerInput> containers;
-    std::vector<CustomViewInput> customViews;
+    std::vector<markline_harmony::CustomElementInput> customElements;
     MarklineOptions options{};
     MarklineLayoutStyle style{};
     bool hasStyle = false;
@@ -234,17 +173,6 @@ struct Job {
     std::vector<char> summaryText;
     ~Job() { if (holdsStream && input) input->busy.store(false); }
 };
-std::vector<MarklineContainerDefinition> containerDefinitions(const Job& job) {
-    std::vector<MarklineContainerDefinition> result; result.reserve(job.containers.size());
-    for (const auto& value : job.containers) result.push_back({value.tag.c_str(),value.key.c_str(),value.region.c_str(),
-        reinterpret_cast<const uint8_t*>(value.markdown.data()),value.markdown.size(),value.insets});
-    return result;
-}
-std::vector<MarklineCustomViewDefinition> customViewDefinitions(Job& job) {
-    std::vector<MarklineCustomViewDefinition> result; result.reserve(job.customViews.size());
-    for (const auto& v : job.customViews) result.push_back({v.tag.c_str(),v.key.c_str(),v.width,v.height,v.depth,v.measure.get()});
-    return result;
-}
 void execute(napi_env, void* context) {
     auto& job = *static_cast<Job*>(context);
     try {
@@ -257,10 +185,9 @@ void execute(napi_env, void* context) {
             }
             case Operation::Build: {
                 MarklineDocument* out = nullptr;
-                const auto containers=containerDefinitions(job);
-                const auto views=customViewDefinitions(job);job.options.custom_views=views.data();job.options.custom_view_count=views.size();
-                nativeCheck(markline_document_build_containers(static_cast<MarklineEngine*>(job.input->pointer), &job.options, job.hasStyle ? &job.style : nullptr,
-                    containers.data(),containers.size(),reinterpret_cast<const uint8_t*>(job.source.data()), job.source.size(), &out));
+                const auto elements=markline_harmony::elementDefinitions(job.customElements);job.options.custom_elements=elements.data();job.options.custom_element_count=elements.size();
+                nativeCheck(markline_document_build_styled(static_cast<MarklineEngine*>(job.input->pointer), &job.options, job.hasStyle ? &job.style : nullptr,
+                    reinterpret_cast<const uint8_t*>(job.source.data()), job.source.size(), &out));
                 job.result = adopt(Kind::Document, out); break;
             }
             case Operation::RebuildResources: case Operation::Relayout: {
@@ -302,18 +229,17 @@ void execute(napi_env, void* context) {
             }
             case Operation::CreateStream: {
                 MarklineStream* out = nullptr;
-                const auto containers=containerDefinitions(job);
-                const auto views=customViewDefinitions(job);job.options.custom_views=views.data();job.options.custom_view_count=views.size();
-                nativeCheck(markline_stream_create_containers(static_cast<MarklineEngine*>(job.input->pointer), &job.options, job.hasStyle ? &job.style : nullptr,
-                    containers.data(),containers.size(),&out));
+                const auto elements=markline_harmony::elementDefinitions(job.customElements);job.options.custom_elements=elements.data();job.options.custom_element_count=elements.size();
+                nativeCheck(markline_stream_create_styled(static_cast<MarklineEngine*>(job.input->pointer), &job.options, job.hasStyle ? &job.style : nullptr,
+                    &out));
                 job.result = adopt(Kind::Stream, out); break;
             }
-            case Operation::Append: case Operation::Replace: case Operation::Finish: case Operation::UpdateContainers: {
+            case Operation::Append: case Operation::Replace: case Operation::Finish: case Operation::UpdateCustomElements: {
                 auto* stream = static_cast<MarklineStream*>(job.input->pointer);
                 MarklineStreamUpdate out{};
+                const auto elements=markline_harmony::elementDefinitions(job.customElements);
                 const auto* data = reinterpret_cast<const uint8_t*>(job.source.data());
-                const auto containers=containerDefinitions(job);
-                nativeCheck(job.operation == Operation::UpdateContainers ? markline_stream_update_containers(stream, containers.data(), containers.size(), &out) :
+                nativeCheck(job.operation == Operation::UpdateCustomElements ? markline_stream_update_custom_elements(stream, elements.data(), elements.size(), &out) :
                     job.operation == Operation::Finish ? markline_stream_finish(stream, &out) :
                     job.operation == Operation::Append ? markline_stream_append(stream, data, job.source.size(), &out) :
                     markline_stream_replace(stream, data, job.source.size(), &out));
@@ -444,7 +370,7 @@ void complete(napi_env env, napi_status status, void* context) {
             job->operation == Operation::Headings ? headingValues(env, job->headings) :
             job->operation == Operation::Selection ? selectionValues(env, static_cast<MarklineSelection*>(job->result->pointer)) :
             job->operation == Operation::Search ? searchValues(env, static_cast<MarklineSearchResults*>(job->result->pointer)) : job->result ? wrap(env, job->result) : undefined(env);
-        if (job->operation == Operation::Append || job->operation == Operation::Replace || job->operation == Operation::Finish || job->operation == Operation::UpdateContainers) {
+        if (job->operation == Operation::Append || job->operation == Operation::Replace || job->operation == Operation::Finish || job->operation == Operation::UpdateCustomElements) {
             auto update = object(env); set(env, update, "document", value);
             set(env, update, "revision", number(env, static_cast<double>(job->revision)));
             set(env, update, "finalUpdate", boolean(env, job->finalUpdate)); value = update;
@@ -530,41 +456,12 @@ void readStyle(napi_env env, napi_value value, Job& job) {
     if (has(env,value,"codeCopyButton")) job.style.code_copy_button=boolean(env,property(env,value,"codeCopyButton"));
     if (has(env,value,"codeWrapLines")) job.style.code_wrap_lines=boolean(env,property(env,value,"codeWrapLines"));
 }
-void readContainers(napi_env env, napi_value values, Job& job) {
-    uint32_t count=0; check(napi_get_array_length(env,values,&count)); require(count<=1024,"Too many custom containers");
-    job.containers.reserve(count);
-    for (uint32_t i=0;i<count;++i) {
-        napi_value value; check(napi_get_element(env,values,i,&value)); ContainerInput input;
-        input.tag=string(env,property(env,value,"tag")); input.key=string(env,property(env,value,"key"));
-        input.region=has(env,value,"region") ? string(env,property(env,value,"region")) : "body";
-        for(const auto* id : {&input.tag,&input.key,&input.region}) require(id->find('\0')==std::string::npos,"Container identity contains a zero byte");
-        input.markdown=string(env,property(env,value,"markdown"));
-        if(has(env,value,"chromeInsets")) readInsets(env,property(env,value,"chromeInsets"),input.insets);
-        job.containers.push_back(std::move(input));
-    }
-}
-void readCustomViews(napi_env env, napi_value values, Job& job) {
-    uint32_t count=0;check(napi_get_array_length(env,values,&count));require(count<=1024,"Too many custom views");
-    job.customViews.reserve(count);
-    for(uint32_t i=0;i<count;++i) {
-        napi_value value;check(napi_get_element(env,values,i,&value));CustomViewInput input;
-        input.tag=string(env,property(env,value,"tag"));if(has(env,value,"key")) input.key=string(env,property(env,value,"key"));
-        require(input.tag.find('\0')==std::string::npos && input.key.find('\0')==std::string::npos,"Custom view identity contains a zero byte");
-        if(has(env,value,"measure")) input.measure=createMeasureCallback(env,property(env,value,"measure"));
-        if(input.measure) {
-            if(has(env,value,"width")) input.width=number(env,property(env,value,"width"));
-            if(has(env,value,"height")) input.height=number(env,property(env,value,"height"));
-        } else {
-            input.width=number(env,property(env,value,"width"));input.height=number(env,property(env,value,"height"));
-        }
-        if(has(env,value,"depth")) input.depth=number(env,property(env,value,"depth"));
-        job.customViews.push_back(std::move(input));
-    }
-}
 void options(napi_env env, napi_value value, Job& job) {
     markline_options_init(&job.options);
-    if(has(env,value,"customViews")) readCustomViews(env,property(env,value,"customViews"),job);
-    if(has(env,value,"customContainers")) readContainers(env,property(env,value,"customContainers"),job);
+    if(has(env,value,"customElements")) job.customElements=markline_harmony::readCustomElements(env,property(env,value,"customElements"));
+    if(has(env,value,"foregroundColor")) {job.options.foreground_argb=integer<uint32_t>(env,property(env,value,"foregroundColor"));job.options.appearance_mask|=1;}
+    if(has(env,value,"backgroundColor")) {job.options.background_argb=integer<uint32_t>(env,property(env,value,"backgroundColor"));job.options.appearance_mask|=2;}
+    if(has(env,value,"rasterScale")) job.options.raster_scale=number(env,property(env,value,"rasterScale"));
     job.options.width = number(env, property(env, value, "width"));
     if (has(env,value,"layoutStyle")) readStyle(env,property(env,value,"layoutStyle"),job);
     if (has(env, value, "fontSize")) job.options.font_size = number(env, property(env, value, "fontSize"));
@@ -614,11 +511,11 @@ napi_value update(napi_env env, napi_callback_info info) { return guarded(env, [
     require(!job->input->busy.exchange(true), "Stream operation already pending; serialize updates");
     job->holdsStream = true; return submit(env, std::move(job));
 }); }
-napi_value updateContainers(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+napi_value updateCustomElements(napi_env env, napi_callback_info info) { return guarded(env, [&] {
     auto args = arguments(env, info, 2); std::unique_ptr<Job> job(new Job);
-    job->operation = Operation::UpdateContainers;
+    job->operation = Operation::UpdateCustomElements;
+    job->customElements=markline_harmony::readCustomElements(env,args[1]);
     job->input = get(env, args[0], Kind::Stream);
-    readContainers(env, args[1], *job);
     require(!job->input->busy.exchange(true), "Stream operation already pending; serialize updates");
     job->holdsStream = true; return submit(env, std::move(job));
 }); }
@@ -836,41 +733,13 @@ napi_value blocks(napi_env env, napi_callback_info info) { return guarded(env, [
     }
     return out;
 }); }
-napi_value customViews(napi_env env, napi_callback_info info) { return guarded(env,[&] {
-    auto args=arguments(env,info,1);auto owner=get(env,args[0],Kind::Document);
-    auto* document=static_cast<MarklineDocument*>(owner->pointer);size_t count=0;
-    nativeCheck(markline_document_custom_view_count(document,&count));napi_value result;check(napi_create_array_with_length(env,count,&result));
-    for(size_t i=0;i<count;++i) {
-        MarklineCustomViewView v{};nativeCheck(markline_document_custom_view(document,i,&v));auto value=object(env);
-        set(env,value,"frame",array(env,napi_float64_array,std::vector<double>{v.x,v.y,v.width,v.height}));
-        set(env,value,"baseline",number(env,v.baseline));set(env,value,"id",string(env,v.identifier,v.identifier_length));
-        set(env,value,"tag",string(env,v.tag,v.tag_length));set(env,value,"key",string(env,v.key,v.key_length));
-        set(env,value,"block",string(env,v.block_identifier,v.block_identifier_length));
-        set(env,value,"sourceStart",number(env,v.source_start));set(env,value,"sourceEnd",number(env,v.source_end));
-        auto attributes=object(env);
-        for(size_t j=0;j<v.attribute_count;++j) {
-            const auto& a=v.attributes[j];const std::string name(a.name,a.name_length);
-            set(env,attributes,name.c_str(),string(env,a.value,a.value_length));
-        }
-        set(env,value,"attributes",attributes);check(napi_set_element(env,result,i,value));
-    }
-    return result;
-}); }
-napi_value containers(napi_env env, napi_callback_info info) { return guarded(env,[&] {
-    auto args=arguments(env,info,1); auto document=get(env,args[0],Kind::Document);
-    auto* doc=static_cast<MarklineDocument*>(document->pointer); size_t count=0;
-    nativeCheck(markline_document_container_count(doc,&count)); napi_value result; check(napi_create_array_with_length(env,count,&result));
-    for(size_t i=0;i<count;++i) {
-        MarklineContainerView c{}; nativeCheck(markline_document_container(doc,i,&c)); auto value=object(env);
-        set(env,value,"frame",array(env,napi_float64_array,std::vector<double>{c.x,c.y,c.width,c.height}));
-        set(env,value,"bodyFrame",array(env,napi_float64_array,std::vector<double>{c.body_x,c.body_y,c.body_width,c.body_height}));
-        set(env,value,"tag",string(env,c.tag,c.tag_length)); set(env,value,"key",string(env,c.key,c.key_length));
-        set(env,value,"region",string(env,c.region,c.region_length));
-        set(env,value,"sourceStart",number(env,c.source_start)); set(env,value,"sourceEnd",number(env,c.source_end));
-        check(napi_set_element(env,result,i,value));
-    }
-    return result;
-}); }
+napi_value customElementHosts(napi_env env,napi_callback_info info) {return guarded(env,[&] {
+    size_t argc=1;napi_value args[1];check(napi_get_cb_info(env,info,&argc,args,nullptr,nullptr));require(argc==1,"Missing document");
+    const auto owner=get(env,args[0],Kind::Document);
+    return markline_harmony::customElementHosts(env,static_cast<const MarklineDocument*>(owner->pointer));
+});}
+napi_value completeCustomElement(napi_env env,napi_callback_info info) {return markline_harmony::completeCustomElement(env,info);}
+napi_value measureCustomElement(napi_env env,napi_callback_info info) {return markline_harmony::measureCustomElement(env,info);}
 napi_value images(napi_env env, napi_callback_info info) { return guarded(env, [&] {
     auto args = arguments(env, info, 1); auto owner = get(env, args[0], Kind::Document);
     auto* document = static_cast<MarklineDocument*>(owner->pointer); size_t count = 0;
@@ -1014,10 +883,10 @@ napi_value sourceExtends(napi_env env, napi_callback_info info) { return guarded
 }); }
 napi_value init(napi_env env, napi_value exports) {
     return guarded(env, [&] {
-        require(markline_abi_version() == 8, "Unsupported Markline ABI");
+        require(markline_abi_version() == 9, "Unsupported Markline ABI");
         const napi_property_descriptor methods[] = {
 #define METHOD(name) {#name, nullptr, name, nullptr, nullptr, nullptr, napi_default, nullptr}
-            METHOD(createEngine), METHOD(build), METHOD(createStream), METHOD(configureScheduling), METHOD(submitInput), METHOD(buildDecision), METHOD(setBuildDemand), METHOD(renderRevision), METHOD(isPublishedRevision), METHOD(cancelStream), METHOD(update), METHOD(updateContainers), METHOD(dispose), METHOD(retain),
+            METHOD(createEngine), METHOD(build), METHOD(createStream), METHOD(configureScheduling), METHOD(submitInput), METHOD(buildDecision), METHOD(setBuildDemand), METHOD(renderRevision), METHOD(isPublishedRevision), METHOD(cancelStream), METHOD(update), METHOD(updateCustomElements), METHOD(dispose), METHOD(retain),
             METHOD(preparePlayback), METHOD(playbackFrame), METHOD(advancePlayback), METHOD(sourceExtends),
             METHOD(prepareNativePaint),
 #ifndef MARKLINE_NODE_HOST_TEST
@@ -1026,7 +895,7 @@ napi_value init(napi_env env, napi_value exports) {
 #ifdef MARKLINE_NODE_HOST_TEST
             METHOD(preparePaint), METHOD(paintData),
 #endif
-            METHOD(documentInfo), METHOD(blocks), METHOD(accessibility), METHOD(hitLink), METHOD(activate), METHOD(activateReadingNode), METHOD(activationInfo), METHOD(completeActivation), METHOD(headings), METHOD(summarize), METHOD(findText), METHOD(select), METHOD(images), METHOD(containers), METHOD(customViews), METHOD(publishImageSize), METHOD(rebuildResources), METHOD(relayout)
+            METHOD(completeCustomElement), METHOD(measureCustomElement), METHOD(customElementHosts), METHOD(documentInfo), METHOD(blocks), METHOD(accessibility), METHOD(hitLink), METHOD(activate), METHOD(activateReadingNode), METHOD(activationInfo), METHOD(completeActivation), METHOD(headings), METHOD(summarize), METHOD(findText), METHOD(select), METHOD(images),  METHOD(publishImageSize), METHOD(rebuildResources), METHOD(relayout)
 #undef METHOD
         };
         check(napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods)); return exports;

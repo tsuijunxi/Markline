@@ -11,10 +11,9 @@ import { window } from '@kit.ArkUI';
 import { KeyCode } from '@ohos.multimodalInput.keyCode';
 import accessibility from '@ohos.accessibility';
 import { PlaybackState, PlaybackBuildBudget, HostedPlaybackFrame, hostedPlaybackFrame } from './PlaybackState';
-import { ContainerSlot, containerSlotFrame } from './ContainerSlots';
 import { DisplayFrameCallback } from './DisplayFrameCallback';
 import { MarklineSelectionScrollHost, SelectionEdgeScroll } from './SelectionEdgeScroll';
-import { MarklineDocument, ContainerInfo, CustomViewInfo, MarklinePaintSnapshot, MarklineBlockPaint, ReadingNode, DocumentImage, LinkInfo, SearchMatch, TextFragment, PlaybackFrame, PlaybackViewport, DocumentSelection, DocumentSummary, MarklineActivation, ActivationInfo, ActionDecision, ActivationKind, EventOrigin, EventDisposition, SelectionPosition, SelectionMode, MarklineSelectionAction, streamPreparationSeconds } from './Markline';
+import { MarklineDocument, MarklinePaintSnapshot, MarklineBlockPaint, ReadingNode, DocumentImage, LinkInfo, SearchMatch, TextFragment, PlaybackFrame, PlaybackViewport, DocumentSelection, DocumentSummary, MarklineActivation, ActivationInfo, ActionDecision, ActivationKind, EventOrigin, EventDisposition, SelectionPosition, SelectionMode, MarklineSelectionAction, streamPreparationSeconds } from './Markline';
 import { NodeContent } from '@kit.ArkUI';
 import { MarklineNativePaint, MarklineNativeSurface, NativePaintFrame } from './NativeDrawing';
 import { MarklineImage, hasImageReadingLabel } from './MarklineImage';
@@ -25,7 +24,8 @@ import { MarklineSelectionOverlay } from './MarklineSelectionOverlay';
 
 import { MarklineSelectionController, SelectionControllerBinding, attachSelectionController, detachSelectionController } from './MarklineSelectionController';
 
-import { MarklineCustomViewHost } from './MarklineCustomViewHost';
+import { MarklineCustomElementHost } from './MarklineCustomElementHost';
+import { CustomElementHost } from './CustomElement';
 
 // A hosted block observes only its own clip state, never the global cursor.
 @ObservedV2
@@ -41,8 +41,6 @@ class HostedPlaybackState {
 export struct MarklineView {
   // Native-owned resources must retain identity across publications.
   @Param document: MarklineDocument | null = null;
-  @BuilderParam containerBuilder?: (container: ContainerInfo, slot: ContainerSlot) => void;
-  @BuilderParam customViewBuilder?: (view: CustomViewInfo) => void;
   @Local private snapshot: MarklinePaintSnapshot | null = null;
   @Param summaryLineLimit: number = 0;
   @Param summaryExpanded: boolean = false;
@@ -309,12 +307,7 @@ export struct MarklineView {
   }
 
   private replaceSnapshot(snapshot: MarklinePaintSnapshot, input: MarklineDocument | null, immediate: boolean = false): void {
-    if (snapshot.containers.length > 0 && this.containerBuilder === undefined) {
-      snapshot.dispose(); throw new Error('Custom containers require containerBuilder');
-    }
-    if (snapshot.customViews.length > 0 && this.customViewBuilder === undefined) {
-      snapshot.dispose(); throw new Error('Custom views require customViewBuilder');
-    }
+
     const previous = this.snapshot;
     const append: boolean = previous !== null && snapshot.source.sourceExtends(previous.source);
     if (!append) this.buildBudget = new PlaybackBuildBudget();
@@ -552,15 +545,6 @@ export struct MarklineView {
     finally { event?.dispose(); }
   }
 
-  @Builder
-  private containerSlot(info: ContainerInfo, slot: ContainerSlot) {
-    if (this.containerBuilder !== undefined && containerSlotFrame(info, slot)[2] > 0 && containerSlotFrame(info, slot)[3] > 0) {
-      Column() { this.containerBuilder(info, slot) }
-        .width(containerSlotFrame(info, slot)[2]).height(containerSlotFrame(info, slot)[3]).clip(true)
-        .position({ x: info.frame[0] + containerSlotFrame(info, slot)[0], y: info.frame[1] + containerSlotFrame(info, slot)[1] })
-    }
-  }
-
   @Monitor('document', 'playbackEnabled')
   private prepareInputsChanged(): void { this.prepare(); }
 
@@ -594,16 +578,9 @@ export struct MarklineView {
           MarklineReadingNode({ node: node, hidden: this.revealing(),
             onActivate: (identifier: number): void => this.activatePoint(0, 0, EventOrigin.Accessibility, identifier) })
         }, (node: ReadingNode) => node.id.toString())
-        ForEach(this.snapshot.containers, (info: ContainerInfo) => {
-          this.containerSlot(info, ContainerSlot.Top)
-          this.containerSlot(info, ContainerSlot.Bottom)
-          this.containerSlot(info, ContainerSlot.Left)
-          this.containerSlot(info, ContainerSlot.Right)
-        }, (info: ContainerInfo): string => info.tag + ':' + info.key + ':' + info.region)
-        ForEach(this.snapshot!.mainCustomViews, (info: CustomViewInfo) => {
-          MarklineCustomViewHost({ info:info,content:this.customViewBuilder,
-            revealEnabled:this.revealing(),revealClips:this.playbackFrame?.clips ?? new Float64Array() })
-        }, (info: CustomViewInfo): string => info.id)
+        ForEach(this.snapshot!.mainCustomElements,(info:CustomElementHost)=> {
+          MarklineCustomElementHost({info:info,revealEnabled:this.revealing(),revealClips:this.playbackFrame?.clips??new Float64Array()})
+        },(info:CustomElementHost):string=>info.request.identifier)
         ForEach(this.snapshot!.mainImages, (info: DocumentImage) => {
           MarklineImage({ info: info, imageSource: this.imageSource, onError: this.onError,
             onActivate: (origin: EventOrigin): void => this.activatePoint(info.frame[0] + info.frame[2] / 2, info.frame[1] + info.frame[3] / 2, origin),
@@ -631,7 +608,6 @@ export struct MarklineView {
             searchMatches: this.searchMatches, activeSearchMatch: this.activeSearchMatch,
             revealActiveSearchMatch: this.revealActiveSearchMatch, onRevealSearchMatch: this.onRevealSearchMatch,
             searchHighlight: this.searchHighlight, activeSearchHighlight: this.activeSearchHighlight,
-            customViewBuilder:this.customViewBuilder,
             imageSource: this.imageSource,
             onImageSize: this.hostedImageSized,
             onError: this.onError })
@@ -708,7 +684,6 @@ struct MarklineHostedBlock {
   @Param activeSearchHighlight: number = 0x99ff9800;
   @Event onActivate: (x: number, y: number, origin: EventOrigin) => void = (): void => {};
   @Event onActivateReadingNode: (identifier: number) => void = (): void => {};
-  @BuilderParam customViewBuilder?: (view: CustomViewInfo) => void;
   @Param imageSource: (info: DocumentImage) => ResourceStr = (info: DocumentImage): ResourceStr => info.url;
   @Event onImageSize: (info: DocumentImage, width: number, height: number) => void = (): void => {};
   @Local private offsetX: number = 0;
@@ -720,7 +695,6 @@ struct MarklineHostedBlock {
   private get block(): MarklineBlockPaint { return this.playbackState.block; }
   private get readingNodes(): ReadingNode[] { return this.block.readingNodes; }
   private get images(): DocumentImage[] { return this.block.images; }
-  private get customViews(): CustomViewInfo[] { return this.block.customViews; }
 
   private revealing(): boolean { return this.playbackState.frame !== null; }
   private chromeClips(): Float64Array {
@@ -754,11 +728,9 @@ struct MarklineHostedBlock {
         originX: this.block.info.frame[0], originY: this.block.info.frame[1], onError: this.onError }).hitTestBehavior(HitTestMode.None)
       Scroll(this.scroller) {
         Stack({ alignContent: Alignment.TopStart }) {
-          ForEach(this.customViews,(info: CustomViewInfo) => {
-            MarklineCustomViewHost({info:info,content:this.customViewBuilder,
-              originX:this.block.info.frame[0],originY:this.block.info.frame[1],
-              revealEnabled:this.revealing(),revealClips:this.playbackState.frame?.clips ?? new Float64Array()})
-          },(info: CustomViewInfo): string => info.id)
+          ForEach(this.block.customElements,(info:CustomElementHost)=> {
+            MarklineCustomElementHost({info:info,originX:this.block.info.frame[0],originY:this.block.info.frame[1],revealEnabled:this.revealing(),revealClips:this.playbackState.frame?.clips??new Float64Array()})
+          },(info:CustomElementHost):string=>info.request.identifier)
           ForEach(this.images, (info: DocumentImage) => {
             MarklineImage({ info: info, imageSource: this.imageSource, onSize: this.onImageSize, onError: this.onError,
               onActivate: (origin: EventOrigin): void => this.onActivate(info.frame[0] + info.frame[2] / 2, info.frame[1] + info.frame[3] / 2, origin),

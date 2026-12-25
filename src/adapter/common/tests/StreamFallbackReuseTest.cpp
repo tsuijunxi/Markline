@@ -19,7 +19,8 @@
 #include "TextGeometry.h"
 #include "SyntaxNode.h"
 #include "MLBuildParam.h"
-#include "PortableCustomView.h"
+#include "CustomElementSyntaxNode.h"
+#include "Graphics2D.h"
 #include "ResourceSizeRegistry.h"
 
 #include <cassert>
@@ -255,12 +256,25 @@ void fallbackContracts(const std::shared_ptr<const PortableFontCollection>& font
 void externalInputContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
     Fixture f(fonts);
     double height = 24;
-    f.customFactory = [&](const std::string& name, const std::map<std::string,std::string>&) -> std::shared_ptr<SyntaxNode> {
-        if (name != "badge") return nullptr;
-        PortableCustomViewDefinition definition;
-        definition.tag = "badge"; definition.key = "dynamic";
-        definition.width = 64; definition.height = height;
-        return std::make_shared<PortableCustomViewSyntax>(definition, std::map<std::string,std::string>{});
+    struct Drawing final : CustomElementDrawable {
+        bool paint(Graphics2D& graphics,double x,double y,double width,double h) const override {graphics.fillRect(x,y,width,h);return true;}
+        size_t memoryCost() const override {return sizeof(*this);}
+    };
+    struct Provider final : CustomElementProvider {
+        double& height;
+        explicit Provider(double& height):height(height){}
+        CustomElementPreparation prepare(const CustomElementRequest&,const CustomElementLayoutContext&) const override {
+            auto product=std::make_shared<PreparedCustomElement>();product->size={64,height,0};
+            product->presentation=CustomElementPresentation::Drawable;product->drawable=std::make_shared<Drawing>();
+            return {CustomElementStatus::Ready,product};
+        }
+    };
+    CustomElementRegistry registry;registry.registerProvider(CustomElementKey::customTag("badge"),std::make_shared<Provider>(height));
+    const auto snapshot=registry.snapshot();
+    f.customFactory = [snapshot](const std::string& name,const std::map<std::string,std::string>& attrs)->std::shared_ptr<SyntaxNode> {
+        if(name!="badge")return nullptr;
+        CustomElementRequest request;request.key=CustomElementKey::customTag(name);request.attributes=attrs;
+        return std::make_shared<CustomElementSyntaxNode>(snapshot,std::move(request));
     };
     f.builder->setCustomNodeFactory(f.customFactory);
     MarkdownExtensionOptions extensions; extensions.allowedCustomHtmlTags = {"badge"};

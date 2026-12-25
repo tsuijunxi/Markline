@@ -1,3 +1,4 @@
+import 'custom_elements.dart';
 import 'dart:async';
 import 'dart:math' as math;
 // Keep compatibility with Flutter releases before Material moved packages.
@@ -125,6 +126,7 @@ class _ReaderState extends State<DemoReaderPage> {
             _width,
             dark: _dark,
             cardMode: _card,
+            cardBuilder: (context, host) => _chrome(context, host).build(host),
             expanded: _expanded,
           ),
         );
@@ -319,10 +321,10 @@ class _ReaderState extends State<DemoReaderPage> {
       ),
     ),
   );
-  MarklineContainerChrome _chrome(
+  DemoChrome _chrome(
     BuildContext context,
-    MarklineContainer info,
-  ) => MarklineContainerChrome(
+    MarklineCustomElementHost info,
+  ) => DemoChrome(
     top: Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
       child: SizedBox(
@@ -373,8 +375,7 @@ class _ReaderState extends State<DemoReaderPage> {
     document: document,
     foreground: _dark ? const Color(0xffe5e7eb) : const Color(0xff1f2937),
     imageProvider: widget.runtime.image,
-    customViewBuilder: widget.runtime.badge,
-    containerBuilder: _card ? _chrome : null,
+
     onLink: _link,
     onError: (error, _) {
       if (mounted) setState(() => _error = '$error');

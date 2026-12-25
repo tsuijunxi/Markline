@@ -104,7 +104,7 @@ def verify_elf(args):
         if 'libmarkline_ffi.so' in dependencies[args.bridge.name]:
             raise RuntimeError('Unpackaged separate engine dependency')
     header = Path(__file__).resolve().parents[2] / 'common/markline.h'
-    expected = set(re.findall(r'MARKLINE_API\s+[^;]*?\b(markline_\w+)\(', header.read_text()))
+    expected = set(re.findall(r'MARKLINE_API\s+[^;]*?\b(markline_\w+)\(', (header.read_text() + header.with_name('markline_custom_element.h').read_text())))
     actual = set(re.findall(r'\b(markline_\w+)\b', read(args.engine or args.bridge, '--dyn-syms')))
     if expected - actual:
         raise RuntimeError(f'Missing C ABI exports: {sorted(expected - actual)}')

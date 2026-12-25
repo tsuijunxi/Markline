@@ -35,8 +35,13 @@ public:
         const std::shared_ptr<MLCustomViewGenerator> customViewGenerator = AndroidCustomGeneratorHandleRegistry::acquire(generatorHandle);
         if (!buildParam || !customViewGenerator || !style) return 0L;
 
-        const std::shared_ptr<RenderDocumentBuilder> builder = AndroidRenderDocumentBuilderFactory::create(buildParam, customViewGenerator, content, style);
-        return AndroidBuilderHandleRegistry::insert(builder);
+        try {
+            const auto builder = AndroidRenderDocumentBuilderFactory::create(buildParam, customViewGenerator, content, style);
+            return AndroidBuilderHandleRegistry::insert(builder);
+        } catch (const std::exception& error) {
+            JNIValueBridge::reportParseError(content, error.what());
+            return 0L;
+        }
     }
 
     static jlong build(jlong builderHandle, JNIEnv* env, jstring content, jlong presentationSourceEnd) {

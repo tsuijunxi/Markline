@@ -1,11 +1,12 @@
 // Tests the real async NAPI bridge; this does not create an ArkUI component.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const api=require(process.env.MARKLINE_TEST_NAPI || '/private/tmp/markline_napi.node');
+const {nativeCard}=require('./custom_element_fixtures.cjs');
 (async()=>{
  const engine=await api.createEngine([{family:'Body',data:fs.readFileSync(path.resolve(__dirname,'../../../../sample/android/src/main/assets/fonts/Roboto-Regular.ttf'))}]);
  const source='# Heading\n\nA long paragraph with several words that wraps at a smaller width.\n\n<business-card id="trip">\nopaque\n</business-card>\n\n![photo](https://example.test/napi-relayout.png)\n\nAfter.';
  const card={tag:'business-card',key:'trip',markdown:'# Body\n\nBody with a [link](https://example.test/page).',chromeInsets:{top:40,left:12,bottom:24,right:12}};
- const options={width:240,customContainers:[card],layoutStyle:{headingFontScales:[2,1.375,1.25,1.125,1,1],paragraphSpacing:2}};
+ const options={width:240,customElements:[nativeCard(api,card)],layoutStyle:{headingFontScales:[2,1.375,1.25,1.125,1,1],paragraphSpacing:2}};
  const owned=[];let original,stream;
  try{
   original=await api.build(engine,source,options);
@@ -17,7 +18,7 @@ const api=require(process.env.MARKLINE_TEST_NAPI || '/private/tmp/markline_napi.
   const whole=await api.build(engine,source,{...options,width:120});owned.push(whole);
   assert.deepEqual(api.documentInfo(narrow,false),api.documentInfo(whole,false));
   assert.equal(api.documentInfo(narrow,true).text,source);
-  assert.equal(api.containers(narrow)[0].bodyFrame[2],96);
+  assert.equal(api.customElementHosts(narrow)[0].markdownRect.width,96);
   const rebuilt=await api.rebuildResources(narrow);owned.push(rebuilt);
   assert.deepEqual(api.documentInfo(rebuilt,false),api.documentInfo(narrow,false));
   for(const width of [0,.5,32769,Infinity,NaN])await assert.rejects(api.relayout(narrow,width),/status/);

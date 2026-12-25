@@ -28,7 +28,8 @@ public:
     }
 
     bool supportsStructuralReuse() const override { return false; }
-    bool hasMeasureCallback() const { return bool(measure_); }
+
+    bool hasCustomMeasurement() const override { return bool(measure_); }
 
     IntrinsicSize measure(const MeasureContext& context) override {
         const auto resolved = resolveEnvironment(context);

@@ -11,6 +11,7 @@
 #include "markline.h"
 #include "PortableFontCollection.h"
 #include "RenderPlan.h"
+#include "CustomElementRasterImage.h"
 #include <memory>
 #include <vector>
 
@@ -18,7 +19,7 @@ namespace md {
 
 struct PortablePaintResource {
     std::vector<MarklinePathCommand> commands;
-    std::vector<uint8_t> png;
+    std::shared_ptr<const std::vector<uint8_t>> png;
 };
 
 // Adapter output, not another rendering tree. The shared RenderPlanPainter

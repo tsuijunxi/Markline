@@ -14,6 +14,7 @@
 #import <UIKit/UIKit.h>
 
 #include "Graphics2D.h"
+#include <vector>
 #include "GlyphRunPaint.h"
 #include "DiagnosticTrace.h"
 #include "Font.h"
@@ -42,6 +43,8 @@ struct RetainedGlyphPaintOptions {
     bool supportsColorGlyphs = true;
 };
 
+class View_iOS;
+
 class Graphics2D_iOS final : public Graphics2D {
 public:
     __weak UIView *parentView;
@@ -54,6 +57,7 @@ private:
     NSMutableArray<UIView *> *_pendingViews;
     NSMutableArray<NSValue *> *_mountedViewFrames;
     NSMutableArray<NSValue *> *_pendingViewFrames;
+    std::vector<std::shared_ptr<View_iOS>> mountedElements_, pendingElements_;
     GlyphFontCreateResolver fontResolver_;
     RetainedGlyphPaintOptions glyphOptions_;
 private:
@@ -94,7 +98,10 @@ public:
 
     bool draw(const GraphicsTextPaint& text) override;
     
-    void draw(const std::shared_ptr<View>& view) override;
+    bool draw(const std::shared_ptr<View>& view) override;
+
+    static bool prepareRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image);
+    bool drawRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image, double x, double y, double width, double height) override;
 private:
     std::vector<GlyphOpacityRange> textOpacity_;
     

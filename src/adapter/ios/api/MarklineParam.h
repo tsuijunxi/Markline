@@ -9,7 +9,7 @@
 #import "ImageDownloaderDelegate.h"
 #import <UIKit/UIKit.h>
 #import "MarklineTypes.h"
-#import "MarklineCustomContent.h"
+#import "MarklineCustomElement.h"
 // Preserve existing clients that obtained document results through this header.
 #import "MarklineDocument.h"
 
@@ -54,10 +54,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// the background color,  default is [UIColor whiteColor] (optional)
 @property (nonatomic, strong) UIColor *backgroundColor;
 
-/// Optional custom-node factory. Called on the build thread, which may be a worker thread.
-@property (nonatomic, copy, nullable) CustomViewParamGenerateFunc generatefunc;
 
-/// Custom HTML tags that may be passed to generatefunc. Tags are matched case-insensitively.
+/// Immutable provider bindings captured by each build or stream session.
+@property (nonatomic, copy) NSArray<MarklineCustomElementRegistration *> *customElements;
+
+/// Additional trusted HTML tag names. Registered CustomElement tags are allowed automatically.
 @property (nonatomic, copy) NSArray<NSString *> *allowedCustomHTMLTags;
 
 /// Nil until an image downloader is registered with MarklineEngine.

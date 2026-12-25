@@ -60,7 +60,7 @@ typedef void (^MarklineRelayoutHandler)(MarklineParam *param, MarklineRelayoutCo
 /// Receives main-thread events and selection-state changes; held weakly.
 @property (nonatomic, weak, nullable) id<MarklineViewDelegate> delegate;
 
-/// Optional host rebuild hook, needed to recreate host-defined attachments. Complete each request once.
+/// Optional host rebuild hook. Otherwise the SDK rebuilds using captured providers. Complete each request once.
 @property (nonatomic, copy, nullable) MarklineRelayoutHandler relayoutHandler;
 
 /// Additional selection-menu items; an empty array leaves only built-in actions.
@@ -146,7 +146,8 @@ typedef void (^MarklineRelayoutHandler)(MarklineParam *param, MarklineRelayoutCo
 /// The host supplies resolved colors; the SDK does not observe system theme changes.
 /// An active stream retains its construction parameters: replace it with a new stream using
 /// the new parameters and accumulated source before applying further updates.
-/// Custom native views require relayoutHandler; a failed or superseded build leaves the document unchanged.
+/// Captured CustomElement providers receive the new layout/appearance context on the build queue.
+/// A failed or superseded build leaves the document unchanged.
 - (void)updateAppearanceWithParam:(MarklineParam *)param completion:(nullable void (^)(BOOL adopted))completion;
 
 @end

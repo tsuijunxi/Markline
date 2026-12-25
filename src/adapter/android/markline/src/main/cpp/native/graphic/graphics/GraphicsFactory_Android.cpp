@@ -8,10 +8,15 @@
 
 #include "GraphicsFactory_Android.h"
 #include "Color_Android.h"
+#include "Graphics2D_Android.h"
 
 #include <memory>
 
 namespace md {
+
+bool GraphicsFactory_Android::prepareRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image) {
+    return Graphics2D_Android::prepareRasterImage(image);
+}
 
 GraphicsFactory_Android::GraphicsFactory_Android() {
     

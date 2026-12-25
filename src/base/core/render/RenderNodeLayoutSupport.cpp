@@ -7,7 +7,6 @@
 //
 
 #include "RenderNodeLayoutSupport.h"
-#include "CustomViewRenderNode.h"
 #include "ParagraphRenderNode.h"
 
 #include "InlineItem.h"
@@ -32,8 +31,7 @@ double RenderNodeLayoutSupport::lineHeight(const MeasureContext& context) {
 }
 
 bool RenderNodeLayoutSupport::hasCustomMeasurement(const RenderNode& node) {
-    const auto* custom = dynamic_cast<const CustomViewRenderNode*>(&node);
-    if (custom && custom->hasMeasureCallback()) return true;
+    if (node.hasCustomMeasurement()) return true;
     for (const auto& child : node.children()) if (child && hasCustomMeasurement(*child)) return true;
     return false;
 }

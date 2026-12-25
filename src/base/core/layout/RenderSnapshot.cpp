@@ -69,11 +69,10 @@ BlockContainerPlacement absoluteBlockContainerPlacement(const RenderNode& object
 }
 
 void inheritEnvironment(FrameRenderItem& item, uint32_t foreground, bool hasForeground, const std::shared_ptr<Color>& foregroundColor) {
-    if (!item.hasForegroundColor && hasForeground) {
-        item.foregroundRGBA = foreground;
-        item.hasForegroundColor = true;
-    }
-    if (!item.foregroundColor && foregroundColor) item.foregroundColor = foregroundColor;
+    if (item.hasForegroundColor || item.foregroundColor) return;
+    item.foregroundRGBA = foreground;
+    item.hasForegroundColor = hasForeground;
+    item.foregroundColor = foregroundColor;
 }
 
 bool canMergeGlyphs(const FrameRenderItem& left, const FrameRenderItem& right) {

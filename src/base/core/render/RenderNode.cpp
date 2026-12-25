@@ -85,7 +85,7 @@ FrameRenderItem RenderNode::renderItem(const FrameRect& absoluteRect, int id, in
     item.hasForegroundColor = hasForegroundColor_;
     item.backgroundRGBA = backgroundRGBA_;
     item.hasBackgroundColor = hasBackgroundColor_;
-    item.foregroundColor = foregroundColor_ ? foregroundColor_ : resolvedEnvironment_.foreground;
+    item.foregroundColor = foregroundColor_ ? foregroundColor_ : hasForegroundColor_ ? nullptr : resolvedEnvironment_.foreground;
     item.backgroundColor = backgroundColor_;
     item.borderWidth = borderWidth_;
     item.borderColor = borderColor_;
@@ -136,7 +136,7 @@ FrameRenderItem RenderNode::renderLocalItem(const FrameRect& objectRect, FrameRe
         item.backgroundRGBA = backgroundRGBA_;
         item.hasBackgroundColor = true;
     }
-    if (!item.foregroundColor) item.foregroundColor = foregroundColor_;
+    if (!item.foregroundColor && !item.hasForegroundColor) item.foregroundColor = foregroundColor_;
     if (!item.backgroundColor) item.backgroundColor = backgroundColor_;
     if (item.borderWidth <= 0.0) item.borderWidth = borderWidth_;
     if (!item.borderColor) item.borderColor = borderColor_;

@@ -1,3 +1,4 @@
+import 'custom_elements.dart';
 // Isolated technical playground retained for adapter regressions.
 import 'dart:async';
 import 'package:flutter/widgets.dart';
@@ -134,8 +135,11 @@ After card.
       '| Product | ${'long_column_' * 18} | <badge id="offer" title="Table offer" alt="Offer"/> |\n\n'
       'End of attachment demo.';
 
-  Widget _customViewChrome(BuildContext context, MarklineCustomView view) {
-    final title = view.attributes['title'] ?? view.key;
+  Widget _customViewChrome(
+    BuildContext context,
+    MarklineCustomElementHost view,
+  ) {
+    final title = view.request.attributes['title'] ?? view.request.tag;
     void activate() => setState(() => _queryResult = 'Custom view: $title');
     return Semantics(
       button: true,
@@ -161,14 +165,14 @@ After card.
     );
   }
 
-  static MarklineCustomViewSize _measureBadge(
+  static MarklineCustomElementSize _measureBadge(
     Map<String, String> attributes,
-    MarklineCustomViewMeasureContext context,
+    MarklineCustomElementContext context,
   ) {
     final width = context.maxWidth > 0 && context.maxWidth < 100
         ? context.maxWidth
         : 100.0;
-    return MarklineCustomViewSize(width, context.fontSize + 8, 4);
+    return MarklineCustomElementSize(width, context.fontSize + 8, 4);
   }
 
   Future<void> _showCustomViews({bool playback = false}) async {
@@ -180,13 +184,20 @@ After card.
     try {
       final document = await engine.build(
         _customViewSource,
-        config: const MarklineConfig(
+        config: MarklineConfig(
           width: _width,
-          customViews: [
-            MarklineCustomViewDefinition(
-              tag: 'badge',
-              key: 'offer',
-              measure: _measureBadge,
+          customElements: [
+            MarklineCustomElementRegistration.tag(
+              'badge',
+              MarklineCustomElementProvider(
+                prepare: (request, context) =>
+                    MarklineCustomElementPreparation.ready(
+                      MarklinePreparedCustomElement.hostedView(
+                        size: _measureBadge(request.attributes, context),
+                        viewFactory: _customViewChrome,
+                      ),
+                    ),
+              ),
             ),
           ],
         ),
@@ -226,22 +237,16 @@ After card.
     const opening = '<markdown>', closing = '</markdown>';
     final start = _cardSource.indexOf(opening) + opening.length;
     final end = _cardSource.indexOf(closing, start);
-    final definition = MarklineContainerDefinition(
-      tag: 'business-card',
-      key: 'trip',
-      markdown: _cardSource.substring(start, end),
-      region: 'description',
-      chromeInsets: const MarklineInsets(
-        top: 140,
-        left: 12,
-        bottom: 56,
-        right: 12,
-      ),
+    final definition = demoCardElement(
+      _cardSource.substring(start, end),
+      'description',
+      const MarklineInsets(top: 140, left: 12, bottom: 56, right: 12),
+      (context, host) => _cardChrome(context, host).build(host),
     );
     try {
       final document = await engine.build(
         _cardSource,
-        config: MarklineConfig(width: _width, customContainers: [definition]),
+        config: MarklineConfig(width: _width, customElements: [definition]),
       );
       if (!mounted || generation != _generation) {
         document.dispose();
@@ -294,11 +299,8 @@ After card.
     }
   }
 
-  MarklineContainerChrome _cardChrome(
-    BuildContext context,
-    MarklineContainer card,
-  ) {
-    return MarklineContainerChrome(
+  DemoChrome _cardChrome(BuildContext context, MarklineCustomElementHost card) {
+    return DemoChrome(
       top: Semantics(
         container: true,
         explicitChildNodes: true,
@@ -612,7 +614,7 @@ After card.
                         _playbackPaused = !_playbackPaused;
                       });
                     } else {
-                      if (_document?.customViews.isNotEmpty ?? false)
+                      if (_document?.customElements.isNotEmpty ?? false)
                         _showCustomViews(playback: true);
                       else
                         _showWhole(playback: true);
@@ -648,7 +650,7 @@ After card.
                             key: ValueKey(_playbackSession),
                             document: _document!,
                             selectionController: _selectionController,
-                            customViewBuilder: _customViewChrome,
+
                             selectionActions: [
                               MarklineSelectionAction(
                                 identifier: 'review',
@@ -659,9 +661,7 @@ After card.
                               _queryResult =
                                   'Reviewed selection: ${text.split('\n').first}';
                             }),
-                            containerBuilder: _businessCard
-                                ? _cardChrome
-                                : null,
+
                             playbackEnabled: _playbackEnabled,
                             playbackPaused: _playbackPaused,
                             playbackFinal: _playbackFinal,

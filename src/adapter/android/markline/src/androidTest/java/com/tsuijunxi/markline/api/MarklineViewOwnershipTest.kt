@@ -127,13 +127,13 @@ class MarklineViewOwnershipTest {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         MarklineEngine.init(application)
         val style = MarklineConfig.snapshot()
-        val custom = CustomViewParam({ CustomViewSize(12.0, 10.0, 2.0) },
+        val custom = testHostedElement({ CustomElementSize(12.0, 10.0, 2.0) },
             { context, _, _, _, _ -> android.view.View(context) })
         val original = MarklineParam("source", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
             MLSize(19f, TypedValue.COMPLEX_UNIT_SP), fontName = "sans", fontStyle = 2,
             lineHeightMultiple = 0.5, alignment = TexAlignment.RIGHT, foregroundColor = 0xff112233.toInt(),
             backgroundColor = 0xffeeeeee.toInt(), enableSemanticContentRightToLeft = true,
-            layoutStyle = style, customViews = mapOf("badge" to custom))
+            layoutStyle = style, customElements = elements(mapOf("badge" to custom)))
         original.presentationSourceEnd = 4L
         val widthCopy = original.withMaxWidth(MLSize(420f, TypedValue.COMPLEX_UNIT_DIP))
         val styleCopy = widthCopy.withLayoutStyle(style)
@@ -146,7 +146,7 @@ class MarklineViewOwnershipTest {
             assertEquals(original.foregroundColor, copy.foregroundColor)
             assertEquals(original.backgroundColor, copy.backgroundColor)
             assertTrue(copy.enableSemanticContentRightToLeft)
-            assertTrue(copy.customViews["badge"] === custom)
+            assertTrue(copy.customProvider("badge") === custom)
             assertTrue(copy.layoutStyle === style)
         }
         assertEquals(420.0, widthCopy.logicalMaxWidth(), 0.0)

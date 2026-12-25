@@ -57,7 +57,7 @@ bool sameGeometryStyle(const MarkdownLayoutStyle& a, const MarkdownLayoutStyle& 
 bool sameLayoutInputs(const LayoutEnvironment& a, const LayoutEnvironment& b) {
     const auto values = [](const LayoutEnvironment& e) {
         return std::tie(e.constraints.minWidth, e.constraints.maxWidth, e.constraints.minHeight, e.constraints.maxHeight,
-            e.fontName, e.fontSize, e.scale, e.lineHeight, e.codeCharWidth, e.fontStyle, e.alignment, e.rtl);
+            e.fontName, e.fontSize, e.scale, e.rasterScale, e.lineHeight, e.codeCharWidth, e.fontStyle, e.alignment, e.rtl);
     };
     if (values(a) != values(b) || !a.markdownStyle || !b.markdownStyle || !sameGeometryStyle(*a.markdownStyle, *b.markdownStyle)) return false;
     if (!a.paragraphLayoutRuntime || !b.paragraphLayoutRuntime) return a.paragraphLayoutRuntime == b.paragraphLayoutRuntime;
@@ -298,6 +298,9 @@ MeasureContext RenderDocumentBuilder::layoutEnvironment(int reusableSourcePrefix
     measureContext.fontName = mBuildParam && !mBuildParam->fontName.empty() ? mBuildParam->fontName : "Serif";
     measureContext.fontSize = mBuildParam ? mBuildParam->fontSize : 14.0;
     measureContext.fontStyle = (mBuildParam ? mBuildParam->style : 0) | Font::PLAIN;
+    measureContext.rasterScale = mBuildParam ? mBuildParam->screenScale : 1.0;
+    measureContext.foreground = foreground_;
+    measureContext.background = background_;
     if (mBuildParam && mBuildParam->lineHeightMultiple > 0.0) {
         measureContext.lineHeight = measureContext.fontSize * (1.0 + mBuildParam->lineHeightMultiple);
     }
@@ -420,5 +423,17 @@ bool RenderDocumentBuilder::preparePresentationInternal(size_t sourceEnd) {
     return true;
 }
 
+
+void RenderDocumentBuilder::setCustomElementRegistry(std::shared_ptr<const CustomElementRegistrySnapshot> registry) {
+    const BuildAccessGuard guard(activeOperation_, "RenderDocumentBuilder");
+    parser->setCustomElementRegistry(std::move(registry));
+    parserGeneration_ = nextParserGeneration();
+}
+
+void RenderDocumentBuilder::setRootColors(std::shared_ptr<Color> foreground, std::shared_ptr<Color> background) {
+    const BuildAccessGuard guard(activeOperation_, "RenderDocumentBuilder");
+    foreground_ = std::move(foreground);
+    background_ = std::move(background);
+}
 
 } // namespace md

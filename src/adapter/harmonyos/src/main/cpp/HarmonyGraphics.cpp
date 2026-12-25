@@ -1,10 +1,14 @@
 #include "HarmonyGraphics.h"
 #include "PortablePlatform.h"
-#include "PortableCustomContainer.h"
-#include "PortableCustomView.h"
+#include "PortableImageElement.h"
+#include "PortableCustomElementProvider.h"
 #include "RenderPlanPainter.h"
 #include "GlyphRunPaint.h"
 #include "Font.h"
+#include "CustomElementRasterImage.h"
+#include <native_drawing/drawing_pixel_map.h>
+#include <multimedia/image_framework/image/image_source_native.h>
+#include <multimedia/image_framework/image/pixelmap_native.h>
 #include <native_drawing/drawing_brush.h>
 #include <native_drawing/drawing_pen.h>
 #include <native_drawing/drawing_canvas.h>
@@ -204,7 +208,50 @@ bool HarmonyGraphics::draw(const GraphicsTextPaint& text) {
     for (const auto& run : runs) if (drawGlyphRun(run, canvas_ ? PaintMode::Draw : PaintMode::Validate).status != GlyphPaintStatus::Painted) return false;
     return true;
 }
-void HarmonyGraphics::draw(const std::shared_ptr<View>& view) {
-    if (!std::dynamic_pointer_cast<PortableContainerChrome>(view) && !std::dynamic_pointer_cast<PortableCustomView>(view)) unsupported_ = true;
+bool HarmonyGraphics::draw(const std::shared_ptr<View>& view) {
+    if (!std::dynamic_pointer_cast<PortableImageElement>(view) && !std::dynamic_pointer_cast<PortablePreparedElementView>(view)) unsupported_ = true;
+    return !unsupported_;
 }
+namespace {
+class HarmonyRasterData final : public CustomElementRasterBackend {
+public:
+    OH_PixelmapNative* pixels=nullptr;
+    OH_Drawing_PixelMap* drawing=nullptr;
+    size_t bytes=0;
+    ~HarmonyRasterData() override {
+        if(drawing) OH_Drawing_PixelMapDissolve(drawing);
+        if(pixels) OH_PixelmapNative_Release(pixels);
+    }
+    size_t memoryCost() const override {return bytes;}
+};
+}
+bool HarmonyGraphics::drawRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image,
+    double x,double y,double width,double height) {
+    if(!image) return false;
+    // This path records once in prepare(); drawTo() only replays the recording.
+    if(!canvas_) return true;
+    const auto resource=image->prepareBackend<HarmonyRasterData>([&]() -> std::shared_ptr<const HarmonyRasterData> {
+        OH_ImageSourceNative* source=nullptr;
+        OH_DecodingOptions* options=nullptr;
+        const auto& bytes=image->png();
+        if(OH_ImageSourceNative_CreateFromData(const_cast<uint8_t*>(bytes.data()),bytes.size(),&source)!=IMAGE_SUCCESS || !source) return {};
+        auto product=std::make_shared<HarmonyRasterData>();
+        const auto optionStatus=OH_DecodingOptions_Create(&options);
+        const auto status=optionStatus==IMAGE_SUCCESS && options ? OH_ImageSourceNative_CreatePixelmap(source,options,&product->pixels) : optionStatus;
+        if(options) OH_DecodingOptions_Release(options);
+        OH_ImageSourceNative_Release(source);
+        if(status!=IMAGE_SUCCESS || !product->pixels) return {};
+        product->drawing=OH_Drawing_PixelMapGetFromOhPixelMapNative(product->pixels);
+        if(!product->drawing) return {};
+        product->bytes=size_t(image->pixelWidth())*image->pixelHeight()*4;
+        return product;
+    });
+    if(!resource) return false;
+    auto* destination=OH_Drawing_RectCreate(x,y,x+width,y+height);
+    if(!destination) return false;
+    OH_Drawing_CanvasDrawPixelMapRect(canvas_,resource->drawing,nullptr,destination,nullptr);
+    OH_Drawing_RectDestroy(destination);
+    return true;
+}
+
 }

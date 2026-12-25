@@ -1,45 +1,32 @@
-//
-//  MLCustomViewGenerator.h
-//  Markline
-//
-//  Created by tsuijunxi on 2026/03/24.
-//  Copyright © 2026 tsuijunxi. All rights reserved.
-//
-
 #pragma once
 
+#include "CustomElementRegistry.h"
+#include "MLBuildParam.h"
 #include <jni.h>
-#include "View_Android.h"
-#include "CustomContentMeasure.h"
-#include "CustomContainerSpecNode.h"
 #include <map>
+#include <memory>
 #include <mutex>
-#include <tuple>
-#include <unordered_set>
 
 namespace md {
-class MLCustomViewGenerator final {
+class RenderDocumentBuilder;
+/// Owns a JNI reference to one immutable provider configuration. Native handle
+/// closure does not invalidate providers retained by an already built document.
+class MLCustomViewGenerator final : public std::enable_shared_from_this<MLCustomViewGenerator> {
 public:
-    explicit MLCustomViewGenerator(jobject globalGenerator);
+    explicit MLCustomViewGenerator(jobject globalManager);
     ~MLCustomViewGenerator();
+    void registerElement(CustomElementKey key, CustomElementStructure structure, bool concurrent);
+    std::shared_ptr<const CustomElementRegistrySnapshot> snapshot(const std::shared_ptr<MLBuildParam>& parameters);
+    CustomElementDeclaration declare(const CustomElementRequest& request) const;
+    CustomElementPreparation prepare(const CustomElementRequest& request, const CustomElementLayoutContext& context) const;
+    std::shared_ptr<View> builtinImage(const std::map<std::string, std::string>& attributes, double width, double height) const;
+    std::vector<std::string> allowedTags() const;
+    void configureAppearance(RenderDocumentBuilder& builder) const;
 
-    bool interceptTag(const std::string& name) const;
-
-    jobject createView(const std::string& name, const std::map<std::string, std::string>& attributes) const;
-
-    std::tuple<double, double, double> layoutView(const std::string& name, const std::map<std::string, std::string>& attributes) const;
-
-    bool supportsConstrainedMeasurement(const std::string& name) const;
-    ResourceSize measureView(const std::string& name, const std::map<std::string, std::string>& attributes, const CustomContentMeasureContext& context) const;
-
-    void registerName(const std::string& name, bool container);
-    bool isContainer(const std::string& name) const;
-    CustomMarkdownContent containerContent(const std::string& name, const std::map<std::string, std::string>& attrs, const std::string& body) const;
-    CustomContainerGeometry layoutContainer(const std::string& name, const std::map<std::string, std::string>& attrs, const CustomContainerLayoutContext& context) const;
 private:
-    jobject generator_ = nullptr;
-    mutable std::mutex namesMutex_;
-    std::unordered_set<std::string> names_;
-    std::unordered_set<std::string> containers_;
+    struct Registration { CustomElementStructure structure; bool concurrent; };
+    jobject manager_ = nullptr;
+    mutable std::mutex mutex_;
+    std::map<CustomElementKey, Registration> registrations_;
 };
-} // namespace md
+}

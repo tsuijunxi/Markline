@@ -6,11 +6,12 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-export { MarklineEngine, MarklineAlignment, MarklineDocument, MarklineStream, MarklineUpdate, MarklineStreamSchedulingPolicy, MarklineStreamRenderStatus, FontAsset, BuildOptions, CustomViewDefinition, CustomViewInfo, CustomViewMeasureContext, CustomViewSize, CustomViewMeasure, LayoutStyle, LayoutInsets, ContainerDefinition, ContainerInfo, DocumentInfo, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, MarklineActivation, ActivationInfo, ActionDecision, ActivationKind, EventOrigin, EventDisposition, ActionStatus, TextFragment, SearchMatch, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition, SelectionMode, MarklineSelectionAction } from './src/main/ets/Markline';
+export { MarklineEngine, MarklineAlignment, MarklineDocument, MarklineStream, MarklineUpdate, MarklineStreamSchedulingPolicy, MarklineStreamRenderStatus, FontAsset, BuildOptions, LayoutStyle, LayoutInsets, DocumentInfo, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, MarklineActivation, ActivationInfo, ActionDecision, ActivationKind, EventOrigin, EventDisposition, ActionStatus, TextFragment, SearchMatch, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition, SelectionMode, MarklineSelectionAction } from './src/main/ets/Markline';
 export { MarklineView } from './src/main/ets/MarklineView';
 
 export { MarklineSelectionScrollHost } from './src/main/ets/SelectionEdgeScroll';
 
-export { ContainerSlot } from './src/main/ets/ContainerSlots';
 
 export { MarklineSelectionController } from './src/main/ets/MarklineSelectionController';
+
+export { CustomElementKind, CustomElementStructure, CustomElementStatus, CustomElementDeclaration, CustomElementContext, CustomElementProvider, CustomElementRegistration, CustomElementPreparation, PreparedCustomElement, CustomElementView, CustomElementViewFactory, CustomElementRequest, CustomElementHost, CustomElementSize, CustomElementRect } from './src/main/ets/CustomElement';

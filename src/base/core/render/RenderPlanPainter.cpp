@@ -15,12 +15,14 @@
 #include "Graphics2D.h"
 #include "GraphicsFactory.h"
 #include "View.h"
+#include "CustomElementView.h"
 #include "CodeTextLayout.h"
 #include "InlineItem.h"
 #include "UnicodePositionMap.h"
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <utility>
 
 namespace md {
@@ -312,14 +314,45 @@ void RenderPlanPainter::paintCommand(const FrameRenderCommand& command) {
             }
             if (mode_ == PaintMode::Draw) {
                 const auto& rect = command.payload.rect;
-                double depth = command.payload.platformView->getDepth();
-                if (command.payload.baseline > rect.y && command.payload.baseline <= rect.y + rect.height)
-                    depth = rect.height - (command.payload.baseline - rect.y);
-                depth = std::max(0.0, std::min(rect.height, depth));
-                command.payload.platformView->setSize(rect.width, rect.height - depth, depth);
-                command.payload.platformView->setX(originX_ + command.payload.rect.x);
-                command.payload.platformView->setY(originY_ + command.payload.rect.y);
-                graphics_->draw(command.payload.platformView);
+                const auto element = std::dynamic_pointer_cast<CustomElementView>(command.payload.platformView);
+                if (element && element->prepared() && element->prepared()->presentation == CustomElementPresentation::Drawable) {
+                    const auto previousColor = graphics_->getColor();
+                    const auto previousFont = graphics_->getFont();
+                    bool painted = false;
+                    try {
+                        painted = element->prepared()->drawable->paint(*graphics_, originX_ + rect.x, originY_ + rect.y, rect.width, rect.height);
+                    } catch (const std::exception&) {
+                        painted = false;
+                    }
+                    if (previousColor) graphics_->setColor(previousColor);
+                    if (previousFont) graphics_->setFont(previousFont);
+                    if (!painted) {
+                        result_.publishable = false;
+                        result_.usedFallback = true;
+                        ++result_.skippedCommands;
+                        break;
+                    }
+                    ++result_.directCustomViewCommands;
+                    break;
+                }
+                bool mounted = false;
+                try {
+                    double depth = command.payload.platformView->getDepth();
+                    if (command.payload.baseline > rect.y && command.payload.baseline <= rect.y + rect.height)
+                        depth = rect.height - (command.payload.baseline - rect.y);
+                    depth = std::max(0.0, std::min(rect.height, depth));
+                    command.payload.platformView->setSize(rect.width, rect.height - depth, depth);
+                    command.payload.platformView->setX(originX_ + rect.x);
+                    command.payload.platformView->setY(originY_ + rect.y);
+                    mounted = graphics_->draw(element ? element->hostedView() : command.payload.platformView);
+                } catch (const std::exception&) { mounted = false; }
+                if (!mounted) {
+                    result_.publishable = false;
+                    result_.usedFallback = true;
+                    result_.stableLineFailureReason = "custom-element-view-mount-failed";
+                    ++result_.skippedCommands;
+                    break;
+                }
             }
             ++result_.directCustomViewCommands;
             break;

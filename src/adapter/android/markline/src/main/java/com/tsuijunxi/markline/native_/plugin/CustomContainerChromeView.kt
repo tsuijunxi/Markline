@@ -14,10 +14,10 @@ import android.graphics.Path
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
-import com.tsuijunxi.markline.api.CustomMarkdownRect
+import com.tsuijunxi.markline.api.CustomElementRect
 
 /** The document owns drawing/hit testing inside its content slot. */
-internal class CustomContainerChromeView(context: Context, private val body: CustomMarkdownRect, child: View) : FrameLayout(context) {
+internal class CustomContainerChromeView(context: Context, private val body: CustomElementRect, child: View) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private val mask = Path()
     init { addView(child, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }

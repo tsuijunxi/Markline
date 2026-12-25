@@ -11,7 +11,7 @@ package com.tsuijunxi.markline.api
 import com.tsuijunxi.markline.BuildConfig
 import com.tsuijunxi.markline.native_.diagnostics.SamplePaintDiagnostics
 
-import com.tsuijunxi.markline.native_.plugin.DeferredCustomView
+import com.tsuijunxi.markline.native_.plugin.DeferredCustomElementView
 import com.tsuijunxi.markline.native_.runtime.MarklinePlaybackFrame
 import com.tsuijunxi.markline.native_.runtime.BlockPaintLayer
 
@@ -210,11 +210,6 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
     fun hasCustomViews(): Boolean = customViewList.isNotEmpty()
 
     internal fun hasHostDefinedCustomViews(): Boolean = customViewList.any { it !is CustomImageView }
-
-    /** Legacy attachments lack parameter-carried factories and still require a host rebuild hook. */
-    internal fun requiresCustomRelayoutHandler(): Boolean = customViewList.any {
-        it !is CustomImageView && it !is DeferredCustomView
-    }
 
     /** Heading geometry is in document logical units; source offsets are UTF-8 bytes. */
     @Synchronized fun getHeadings(): List<MarklineHeading> {

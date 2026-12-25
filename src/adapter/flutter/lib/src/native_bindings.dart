@@ -25,20 +25,6 @@ final class _NativeFont extends Struct {
   external int style;
 }
 
-final class _NativeCustomMeasureHandler extends Opaque {}
-
-final class _NativeCustomViewDefinition extends Struct {
-  external Pointer<Utf8> tag;
-  external Pointer<Utf8> key;
-  @Double()
-  external double width;
-  @Double()
-  external double height;
-  @Double()
-  external double depth;
-  external Pointer<_NativeCustomMeasureHandler> measure;
-}
-
 final class _NativeOptions extends Struct {
   @Double()
   external double width;
@@ -55,9 +41,17 @@ final class _NativeOptions extends Struct {
   external int enableMath;
   @Int32()
   external int alignment;
-  external Pointer<_NativeCustomViewDefinition> customViews;
+  external Pointer<Void> customElements;
   @UintPtr()
-  external int customViewCount;
+  external int customElementCount;
+  @Uint32()
+  external int foreground;
+  @Uint32()
+  external int background;
+  @Uint32()
+  external int appearanceMask;
+  @Double()
+  external double rasterScale;
 }
 
 final class _NativeSize extends Struct {
@@ -237,7 +231,7 @@ final class _Bindings {
     final version = library.lookupFunction<Uint32 Function(), int Function()>(
       'markline_abi_version',
     )();
-    if (version != 8) throw StateError('Unsupported Markline ABI: $version');
+    if (version != 9) throw StateError('Unsupported Markline ABI: $version');
   }
 
   static final _loaded = <String, _Bindings>{};
@@ -424,8 +418,6 @@ final class _Bindings {
           Pointer<_NativeEngine>,
           Pointer<_NativeOptions>,
           Pointer<_NativeLayoutStyle>,
-          Pointer<_NativeContainerDefinition>,
-          UintPtr,
           Pointer<Uint8>,
           UintPtr,
           Pointer<Pointer<_NativeDocument>>,
@@ -434,13 +426,11 @@ final class _Bindings {
           Pointer<_NativeEngine>,
           Pointer<_NativeOptions>,
           Pointer<_NativeLayoutStyle>,
-          Pointer<_NativeContainerDefinition>,
-          int,
           Pointer<Uint8>,
           int,
           Pointer<Pointer<_NativeDocument>>,
         )
-      >('markline_document_build_containers');
+      >('markline_document_build_styled');
   late final documentRetain = library
       .lookupFunction<
         Pointer<_NativeDocument> Function(Pointer<_NativeDocument>),
@@ -451,10 +441,10 @@ final class _Bindings {
         Void Function(Pointer<_NativeDocument>),
         void Function(Pointer<_NativeDocument>)
       >('markline_document_release');
-  late final documentFinalizer = NativeFinalizer(
-    library.lookup<NativeFunction<Void Function(Pointer<Void>)>>(
-      'markline_document_release',
-    ),
+  // Publications can release Dart provider callbacks. A Dart finalizer runs on
+  // the event loop; a native GC finalizer is a leaf callback and cannot reenter Dart.
+  late final documentFinalizer = Finalizer<Pointer<Void>>(
+    (pointer) => documentRelease(pointer.cast()),
   );
   late final documentSize = library
       .lookupFunction<
@@ -573,69 +563,6 @@ final class _Bindings {
       'markline_activation_release',
     ),
   );
-  late final createCustomMeasureHandler = library
-      .lookupFunction<
-        Int32 Function(
-          Pointer<NativeFunction<_NativeMeasureDispatch>>,
-          Pointer<Void>,
-          Pointer<Pointer<_NativeCustomMeasureHandler>>,
-        ),
-        int Function(
-          Pointer<NativeFunction<_NativeMeasureDispatch>>,
-          Pointer<Void>,
-          Pointer<Pointer<_NativeCustomMeasureHandler>>,
-        )
-      >('markline_custom_measure_handler_create');
-  late final releaseCustomMeasureHandler = library
-      .lookupFunction<
-        Void Function(Pointer<_NativeCustomMeasureHandler>),
-        void Function(Pointer<_NativeCustomMeasureHandler>)
-      >('markline_custom_measure_handler_release');
-  late final completeCustomMeasure = library
-      .lookupFunction<
-        Int32 Function(
-          Pointer<_NativeMeasureRequest>,
-          Int32,
-          Pointer<_NativeCustomViewSize>,
-        ),
-        int Function(
-          Pointer<_NativeMeasureRequest>,
-          int,
-          Pointer<_NativeCustomViewSize>,
-        )
-      >('markline_custom_measure_complete');
-  late final customViewCount = library
-      .lookupFunction<
-        Int32 Function(Pointer<_NativeDocument>, Pointer<UintPtr>),
-        int Function(Pointer<_NativeDocument>, Pointer<UintPtr>)
-      >('markline_document_custom_view_count');
-  late final customView = library
-      .lookupFunction<
-        Int32 Function(
-          Pointer<_NativeDocument>,
-          UintPtr,
-          Pointer<_NativeCustomView>,
-        ),
-        int Function(Pointer<_NativeDocument>, int, Pointer<_NativeCustomView>)
-      >('markline_document_custom_view');
-  late final containerCount = library
-      .lookupFunction<
-        Int32 Function(Pointer<_NativeDocument>, Pointer<UintPtr>),
-        int Function(Pointer<_NativeDocument>, Pointer<UintPtr>)
-      >('markline_document_container_count');
-  late final container = library
-      .lookupFunction<
-        Int32 Function(
-          Pointer<_NativeDocument>,
-          UintPtr,
-          Pointer<_NativeContainerView>,
-        ),
-        int Function(
-          Pointer<_NativeDocument>,
-          int,
-          Pointer<_NativeContainerView>,
-        )
-      >('markline_document_container');
   late final headingCount = library
       .lookupFunction<
         Int32 Function(Pointer<_NativeDocument>, Pointer<UintPtr>),
@@ -835,34 +762,30 @@ final class _Bindings {
           Pointer<_NativeEngine>,
           Pointer<_NativeOptions>,
           Pointer<_NativeLayoutStyle>,
-          Pointer<_NativeContainerDefinition>,
-          UintPtr,
           Pointer<Pointer<_NativeStream>>,
         ),
         int Function(
           Pointer<_NativeEngine>,
           Pointer<_NativeOptions>,
           Pointer<_NativeLayoutStyle>,
-          Pointer<_NativeContainerDefinition>,
-          int,
           Pointer<Pointer<_NativeStream>>,
         )
-      >('markline_stream_create_containers');
-  late final streamUpdateContainers = library
+      >('markline_stream_create_styled');
+  late final streamUpdateCustomElements = library
       .lookupFunction<
         Int32 Function(
           Pointer<_NativeStream>,
-          Pointer<_NativeContainerDefinition>,
+          Pointer<_ElementDefinition>,
           UintPtr,
           Pointer<_NativeUpdate>,
         ),
         int Function(
           Pointer<_NativeStream>,
-          Pointer<_NativeContainerDefinition>,
+          Pointer<_ElementDefinition>,
           int,
           Pointer<_NativeUpdate>,
         )
-      >('markline_stream_update_containers');
+      >('markline_stream_update_custom_elements');
   late final streamConfigureScheduling = library
       .lookupFunction<
         Int32 Function(Pointer<_NativeStream>, Int32, Uint32),
@@ -925,10 +848,8 @@ final class _Bindings {
         Void Function(Pointer<_NativeStream>),
         void Function(Pointer<_NativeStream>)
       >('markline_stream_release');
-  late final streamFinalizer = NativeFinalizer(
-    library.lookup<NativeFunction<Void Function(Pointer<Void>)>>(
-      'markline_stream_release',
-    ),
+  late final streamFinalizer = Finalizer<Pointer<Void>>(
+    (pointer) => streamRelease(pointer.cast()),
   );
 }
 
@@ -941,31 +862,38 @@ T _withOptions<T>(
   MarklineConfig config,
   T Function(Pointer<_NativeOptions>, Pointer<_NativeLayoutStyle>) action,
 ) {
-  if (config.customViews.length > 1024)
-    throw ArgumentError('Too many custom views');
   final options = calloc<_NativeOptions>();
-  Pointer<_NativeCustomViewDefinition> views = nullptr;
+  Pointer<_ElementDefinition> elements = nullptr;
   Pointer<_NativeLayoutStyle> style = nullptr;
   Pointer<Utf8> family = nullptr;
   try {
     api.optionsInit(options);
-    if (config.customViews.isNotEmpty)
-      views = calloc<_NativeCustomViewDefinition>(config.customViews.length);
-    for (var i = 0; i < config.customViews.length; i++) {
-      final view = config.customViews[i];
-      if (view.tag.contains('\u0000') || view.key.contains('\u0000'))
-        throw ArgumentError('Custom view identity contains a zero byte');
-      views[i]
-        ..tag = view.tag.toNativeUtf8()
-        ..key = view.key.toNativeUtf8()
-        ..width = view.width
-        ..height = view.height
-        ..depth = view.depth
-        ..measure = Pointer.fromAddress(view._measureAddress);
+    options.ref
+      ..foreground = config.foregroundColor?.toARGB32() ?? 0xff1f2937
+      ..background = config.backgroundColor?.toARGB32() ?? 0
+      ..appearanceMask =
+          (config.foregroundColor == null ? 0 : 1) |
+          (config.backgroundColor == null ? 0 : 2)
+      ..rasterScale = config.rasterScale;
+    if (config._nativeCustomElements.isNotEmpty)
+      elements = calloc<_ElementDefinition>(
+        config._nativeCustomElements.length,
+      );
+    for (var i = 0; i < config._nativeCustomElements.length; i++) {
+      final definition = config._nativeCustomElements[i];
+      final tag = definition.tag.toNativeUtf8();
+      elements[i]
+        ..kind = definition.kind
+        ..structure = definition.structure
+        ..flags = definition.flags
+        ..handler = Pointer.fromAddress(definition.handler);
+      elements[i].tag
+        ..data = tag.cast()
+        ..length = utf8.encode(definition.tag).length;
     }
     options.ref
-      ..customViews = views
-      ..customViewCount = config.customViews.length;
+      ..customElements = elements.cast()
+      ..customElementCount = config._nativeCustomElements.length;
     if (config.fontFamily != null) {
       if (config.fontFamily!.contains('\u0000')) {
         throw ArgumentError.value(config.fontFamily, 'fontFamily');
@@ -1101,12 +1029,10 @@ T _withOptions<T>(
     }
     return action(options, style);
   } finally {
-    if (views != nullptr) {
-      for (var i = 0; i < config.customViews.length; i++) {
-        calloc.free(views[i].tag);
-        calloc.free(views[i].key);
-      }
-      calloc.free(views);
+    if (elements != nullptr) {
+      for (var i = 0; i < config._nativeCustomElements.length; i++)
+        calloc.free(elements[i].tag.data);
+      calloc.free(elements);
     }
     calloc.free(family);
     calloc.free(options);
@@ -1178,25 +1104,20 @@ int _buildNative(
     return _withOptions(
       api,
       config,
-      (options, style) => _withContainers(
-        config.customContainers,
-        (containers, count) => _withUtf8(source, (data, length) {
-          _check(
-            api.build(
-              Pointer.fromAddress(engine),
-              options,
-              style,
-              containers,
-              count,
-              data,
-              length,
-              result,
-            ),
-            'build',
-          );
-          return result.value.address;
-        }),
-      ),
+      (options, style) => _withUtf8(source, (bytes, length) {
+        _check(
+          api.build(
+            Pointer.fromAddress(engine),
+            options,
+            style,
+            bytes,
+            length,
+            result,
+          ),
+          'build',
+        );
+        return result.value.address;
+      }),
     );
   } finally {
     calloc.free(result);
@@ -1226,47 +1147,35 @@ int _createStreamNative(String path, int engine, MarklineConfig config) {
   final api = _Bindings.open(path);
   final result = calloc<Pointer<_NativeStream>>();
   try {
-    return _withOptions(
-      api,
-      config,
-      (options, style) =>
-          _withContainers(config.customContainers, (containers, count) {
-            _check(
-              api.streamCreate(
-                Pointer.fromAddress(engine),
-                options,
-                style,
-                containers,
-                count,
-                result,
-              ),
-              'streamCreate',
-            );
-            return result.value.address;
-          }),
-    );
+    return _withOptions(api, config, (options, style) {
+      _check(
+        api.streamCreate(Pointer.fromAddress(engine), options, style, result),
+        'streamCreate',
+      );
+      return result.value.address;
+    });
   } finally {
     calloc.free(result);
   }
 }
 
-(int, bool, int) _updateContainersNative(
+(int, bool, int) _updateCustomElementsNative(
   String path,
   int stream,
-  List<MarklineContainerDefinition> definitions,
+  MarklineConfig config,
 ) {
   final api = _Bindings.open(path);
   final result = calloc<_NativeUpdate>();
   try {
-    _withContainers(definitions, (values, count) {
+    _withOptions(api, config, (options, style) {
       _check(
-        api.streamUpdateContainers(
+        api.streamUpdateCustomElements(
           Pointer.fromAddress(stream),
-          values,
-          count,
+          options.ref.customElements.cast(),
+          options.ref.customElementCount,
           result,
         ),
-        'streamUpdateContainers',
+        'streamUpdateCustomElements',
       );
     });
     return (
@@ -1288,7 +1197,7 @@ Future<int> _buildWorker(
   int engine,
   MarklineConfig config,
   String source,
-) => _withCustomMeasureHandlers(
+) => _withCustomElementHandlers(
   path,
   config,
   (prepared) => _buildPreparedWorker(path, engine, prepared, source),
@@ -1300,7 +1209,7 @@ Future<int> _buildPreparedWorker(
   String source,
 ) => Isolate.run(() => _buildNative(path, engine, config, source));
 Future<int> _streamWorker(String path, int engine, MarklineConfig config) =>
-    _withCustomMeasureHandlers(
+    _withCustomElementHandlers(
       path,
       config,
       (prepared) => _streamPreparedWorker(path, engine, prepared),
@@ -1310,11 +1219,20 @@ Future<int> _streamPreparedWorker(
   int engine,
   MarklineConfig config,
 ) => Isolate.run(() => _createStreamNative(path, engine, config));
-Future<(int, bool, int)> _updateContainersWorker(
+Future<(int, bool, int)> _updateCustomElementsWorker(
   String path,
   int stream,
-  List<MarklineContainerDefinition> definitions,
-) => Isolate.run(() => _updateContainersNative(path, stream, definitions));
+  List<MarklineCustomElementRegistration> definitions,
+) => _withCustomElementHandlers(
+  path,
+  MarklineConfig(width: 1, customElements: definitions),
+  (prepared) => _updateCustomElementsPreparedWorker(path, stream, prepared),
+);
+Future<(int, bool, int)> _updateCustomElementsPreparedWorker(
+  String path,
+  int stream,
+  MarklineConfig prepared,
+) => Isolate.run(() => _updateCustomElementsNative(path, stream, prepared));
 
 int _submitStreamNative(String path, int stream, int kind, String source) {
   final api = _Bindings.open(path);

@@ -103,6 +103,11 @@ public:
 
     /// Installs build-thread custom-node creation; finish registration before starting a stream.
     void setCustomNodeFactory(const CustomNodeFactory& factory);
+    /// Pins provider bindings for this build/session and all derived AST nodes.
+    void setCustomElementRegistry(std::shared_ptr<const CustomElementRegistrySnapshot> registry);
+
+    /// Resolved root appearance, inherited by text and prepared custom elements.
+    void setRootColors(std::shared_ptr<Color> foreground, std::shared_ptr<Color> background);
     /// Sets which custom HTML names may reach the custom-node factory.
     void setCustomHtmlTagPredicate(const MarkdownParser::CustomHtmlTagPredicate& predicate);
     /// Sets parser extension policy; do not change while building or using an incompatible stream baseline.
@@ -116,6 +121,7 @@ private:
     std::shared_ptr<MLBuildParam> mBuildParam;
     std::shared_ptr<ParagraphLayoutRuntime> paragraphLayoutRuntime_;
     std::shared_ptr<const MarkdownLayoutStyle> layoutStyle_;
+    std::shared_ptr<Color> foreground_, background_;
     size_t presentationSourceEnd_ = std::string::npos;
     size_t reusedBlockRenderObjectCount_ = 0;
     BuildProfile buildProfile_;

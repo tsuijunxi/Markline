@@ -57,12 +57,12 @@ void main() {
           '<stream-badge>状态</stream-badge>\n\n<stream-badge>继续</stream-badge>',
           config: runtime.config(320),
         );
-        expect(anonymous.customViews, hasLength(2));
+        expect(anonymous.customElements, hasLength(2));
         expect(
-          anonymous.customViews[0].identifier,
-          isNot(anonymous.customViews[1].identifier),
+          anonymous.customElements[0].request.identifier,
+          isNot(anonymous.customElements[1].request.identifier),
         );
-        expect(anonymous.customViews.first.attributes['content'], '状态');
+        expect(anonymous.customElements.first.request.body, '状态');
         anonymous.dispose();
         for (final id in [
           'extended',

@@ -17,6 +17,7 @@ async function main(){
     compilerOptions:{target:ts.ScriptTarget.ES2021,module:ts.ModuleKind.CommonJS,esModuleInterop:true}});
    assert(!out.diagnostics.some(d=>d.category===ts.DiagnosticCategory.Error));fs.writeFileSync(path.join(temp,name+'.js'),out.outputText);
   }
+  require('./custom_element_fixtures.cjs').transpileElements(ts,temp);
   const {MarklineEngine,SelectionMode,MarklineSelectionAction,uniqueSelectionActions}=require(path.join(temp,'Markline.js'));
   const {SelectionState,selectionContentPoint,selectionCaretFrame}=require(path.join(temp,'SelectionState.js'));
   engine=await MarklineEngine.create([{family:'Body',data:fs.readFileSync(path.resolve(__dirname,'../../../../sample/android/src/main/assets/fonts/Roboto-Regular.ttf'))}]);

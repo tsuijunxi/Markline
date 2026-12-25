@@ -121,7 +121,7 @@ class MarklineSearchActivity : ComponentActivity() {
                         fontName = "sans", foregroundColor = theme.foreground, backgroundColor = theme.surface,
                         layoutStyle = theme.style(), alignment = TexAlignment.NATURAL,
                         enableSemanticContentRightToLeft = false,
-                        customViews = mapOf("markline-input" to inputCustomView()))
+                        customElements = listOf(inputCustomView()))
                     MarklineEngine.buildDocument(param)
                 }.getOrNull()
                 handler.post {

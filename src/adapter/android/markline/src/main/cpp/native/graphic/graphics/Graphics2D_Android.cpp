@@ -17,6 +17,7 @@
 #include "AndroidGlyphPathSink_Android.h"
 #include "AndroidRetainedGlyphSink_Android.h"
 #include "RenderPlanPainter.h"
+#include "CustomElementRasterImage.h"
 
 #include <algorithm>
 #include <cmath>
@@ -298,6 +299,11 @@ void Graphics2D_Android::fillRect(double x, double y, double width, double heigh
     makeRecord(Action::FillRect, nullptr, p, 4);
 }
 
+bool Graphics2D_Android::drawBitmap(jobject bitmap, double x, double y, double width, double height) {
+    const jfloat bounds[] = {static_cast<jfloat>(x), static_cast<jfloat>(y), static_cast<jfloat>(width), static_cast<jfloat>(height)};
+    return bitmap && makeRecord(Action::DrawBitmap, bitmap, bounds, 4);
+}
+
 void Graphics2D_Android::fillRoundedRect(double x, double y, double width, double height, double radiusX, double radiusY) {
     jfloat p[] = {static_cast<jfloat>(x), static_cast<jfloat>(y),
                   static_cast<jfloat>(width), static_cast<jfloat>(height),
@@ -352,10 +358,50 @@ bool Graphics2D_Android::draw(const GraphicsTextPaint& paint) {
     return succeeded;
 }
 
-void Graphics2D_Android::draw(const std::shared_ptr<View>& view) {
+bool Graphics2D_Android::draw(const std::shared_ptr<View>& view) {
+    if (!view) return false;
     jobject nativeView = static_cast<jobject>(view->getNativeView());
     const jfloat size[] = {static_cast<jfloat>(view->getWidth()), static_cast<jfloat>(view->getHeight() + view->getDepth())};
-    makeRecord(Action::DrawView, nativeView, size, 2);
+    return makeRecord(Action::DrawView, nativeView, size, 2);
+}
+
+
+namespace {
+class AndroidRasterData final : public CustomElementRasterBackend {
+public:
+    AndroidRasterData(jobject bitmap, size_t bytes) : bitmap(bitmap), bytes(bytes) {}
+    ~AndroidRasterData() override { if (auto* env = JNIRuntime::environment()) env->DeleteGlobalRef(bitmap); }
+    size_t memoryCost() const override { return bytes; }
+    const jobject bitmap;
+    const size_t bytes;
+};
+}
+
+bool Graphics2D_Android::prepareRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image) {
+    if (!image) return false;
+    return bool(image->prepareBackend<AndroidRasterData>([&]() -> std::shared_ptr<const AndroidRasterData> {
+        auto* env = JNIRuntime::environment();
+        if (!env) return {};
+        JniScopedLocalRef<jclass> type(env, env->FindClass("android/graphics/BitmapFactory"));
+        const auto decode = type.get() ? env->GetStaticMethodID(type.get(), "decodeByteArray", "([BII)Landroid/graphics/Bitmap;") : nullptr;
+        if (jniExceptionPendingAndClear(env) || !decode) return {};
+        const auto& png = image->png();
+        JniScopedLocalRef<jbyteArray> data(env, env->NewByteArray(static_cast<jsize>(png.size())));
+        if (jniExceptionPendingAndClear(env) || !data.get()) return {};
+        env->SetByteArrayRegion(data.get(), 0, static_cast<jsize>(png.size()), reinterpret_cast<const jbyte*>(png.data()));
+        if (jniExceptionPendingAndClear(env)) return {};
+        JniScopedLocalRef<jobject> bitmap(env, env->CallStaticObjectMethod(type.get(), decode, data.get(), 0, static_cast<jint>(png.size())));
+        if (jniExceptionPendingAndClear(env) || !bitmap.get()) return {};
+        jobject owned = env->NewGlobalRef(bitmap.get());
+        if (jniExceptionPendingAndClear(env) || !owned) return {};
+        return std::make_shared<const AndroidRasterData>(owned, size_t(image->pixelWidth()) * image->pixelHeight() * 4);
+    }));
+}
+
+bool Graphics2D_Android::drawRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image,
+    double x, double y, double width, double height) {
+    const auto resource = image ? image->backend<AndroidRasterData>() : nullptr;
+    return resource && drawBitmap(resource->bitmap, x, y, width, height);
 }
 
 } // namespace md

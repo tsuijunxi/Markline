@@ -13,10 +13,8 @@
 #include "AndroidParagraphLayoutRuntimeFactory.h"
 #include "Font.h"
 #include "SyntaxNode.h"
-#include "CustomSyntaxNode_Android.h"
 #include "MLCustomViewGenerator.h"
 #include "RenderDocumentBuilder.h"
-#include "ImageSyntaxNode_Android.h"
 #include "jni_helper.h"
 #include "MLLayoutConfig.h"
 
@@ -28,18 +26,16 @@ std::shared_ptr<RenderDocumentBuilder> AndroidRenderDocumentBuilderFactory::crea
     if (!buildParam || !customViewGenerator) return {};
     const std::shared_ptr<RenderDocumentBuilder> builder = std::make_shared<RenderDocumentBuilder>();
     builder->callback = [errorContent](const std::string& message) { JNIValueBridge::reportParseError(errorContent, message); };
-    builder->setBuildParam(buildParam);
+    builder->setBuildParam(std::make_shared<MLBuildParam>(*buildParam));
+    customViewGenerator->configureAppearance(*builder);
     builder->setLayoutStyle(style ? *style : MLLayoutConfig::Instance().snapshot());
 
     builder->setParagraphLayoutRuntime(createParagraphLayoutRuntime(buildParam));
-    builder->setCustomHtmlTagPredicate([customViewGenerator](const std::string& name) {
-        return customViewGenerator->interceptTag(name);
-    });
-    builder->setCustomNodeFactory([buildParam, customViewGenerator](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<SyntaxNode> {
-        if (name == "img") return std::make_shared<ImageSyntaxNode_Android>(name, attributes, buildParam, customViewGenerator);
-        if (customViewGenerator->interceptTag(name)) return std::make_shared<CustomSyntaxNode_Android>(name, attributes, customViewGenerator);
-        return nullptr;
-    });
+    MarkdownExtensionOptions extensions;
+    extensions.allowedCustomHtmlTags = customViewGenerator->allowedTags();
+    extensions.overrides.push_back({MarkdownExtensionId::LatexMathSpans, buildParam->enableMath});
+    builder->setExtensionOptions(extensions);
+    builder->setCustomElementRegistry(customViewGenerator->snapshot(builder->buildParam()));
     return builder;
 }
 

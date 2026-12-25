@@ -38,6 +38,7 @@ CGFloat normalizedMetric(CGFloat value, CGFloat fallback, CGFloat minimum, CGFlo
         self.foregroundColor = [UIColor blackColor];
         self.backgroundColor = [UIColor whiteColor];
         self.allowedCustomHTMLTags = @[];
+        self.customElements = @[];
         self.presentationSourceEnd = -1;
     }
     return self;
@@ -73,7 +74,7 @@ CGFloat normalizedMetric(CGFloat value, CGFloat fallback, CGFloat minimum, CGFlo
     copy.align = self.align;
     copy.foregroundColor = self.foregroundColor;
     copy.backgroundColor = self.backgroundColor;
-    copy.generatefunc = self.generatefunc;
+    copy.customElements = self.customElements;
     copy.allowedCustomHTMLTags = self.allowedCustomHTMLTags;
     copy.enableSemanticContentRightToLeft = self.enableSemanticContentRightToLeft;
     copy.presentationSourceEnd = self.presentationSourceEnd;

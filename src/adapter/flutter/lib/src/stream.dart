@@ -75,8 +75,8 @@ final class MarklineStream implements Finalizable {
 
   /// Declarations form an ordered barrier and force a publication. Ordinary
   /// pending revisions become stale, but all their source is retained.
-  Future<MarklineStreamUpdate> updateContainers(
-    List<MarklineContainerDefinition> definitions,
+  Future<MarklineStreamUpdate> updateCustomElements(
+    List<MarklineCustomElementRegistration> definitions,
   ) => _enqueue(3, '', List.unmodifiable(definitions));
 
   void setBuildDemand(bool needed) {
@@ -103,7 +103,7 @@ final class MarklineStream implements Finalizable {
   Future<MarklineStreamUpdate> _enqueue(
     int kind,
     String source, [
-    List<MarklineContainerDefinition>? definitions,
+    List<MarklineCustomElementRegistration>? definitions,
   ]) {
     if (_disposed || _finishing)
       return Future.error(StateError('MarklineStream is closed'));
@@ -153,7 +153,7 @@ final class MarklineStream implements Finalizable {
 
   Future<void> _updateDeclarations(
     _StreamInput input,
-    List<MarklineContainerDefinition> definitions,
+    List<MarklineCustomElementRegistration> definitions,
   ) async {
     _barrier = true;
     _wake?.cancel();
@@ -168,7 +168,11 @@ final class MarklineStream implements Finalizable {
       }
       final preparation = Stopwatch()..start();
       final result = await _native(
-        () => _updateContainersWorker(_api.path, _pointer.address, definitions),
+        () => _updateCustomElementsWorker(
+          _api.path,
+          _pointer.address,
+          definitions,
+        ),
       );
       input.revision = result.$1;
       final pointer = Pointer<_NativeDocument>.fromAddress(result.$3);

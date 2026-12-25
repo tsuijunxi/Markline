@@ -23,8 +23,6 @@ final class MarklineView extends widgets.StatefulWidget {
     this.summaryLineLimit = 0,
     this.onSummaryChanged,
     this.imageProvider,
-    this.containerBuilder,
-    this.customViewBuilder,
     this.onLink,
     this.onActivate,
     this.onDefaultAction,
@@ -107,8 +105,6 @@ final class MarklineView extends widgets.StatefulWidget {
   onDefaultAction;
   final ui.Color foreground;
   final MarklineImageProvider? imageProvider;
-  final MarklineContainerBuilder? containerBuilder;
-  final MarklineCustomViewBuilder? customViewBuilder;
   final void Function(Object, StackTrace)? onError;
 
   @override
@@ -767,12 +763,6 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                   clipBehavior: ui.Clip.hardEdge,
                   children: [
                     ..._selection.targets(),
-                    for (final container in drawing.data.containers)
-                      _mountContainer(
-                        context,
-                        container,
-                        widget.containerBuilder,
-                      ),
                     widgets.Positioned.fill(
                       child: widgets.CustomPaint(
                         painter: _NativePainter(
@@ -798,14 +788,13 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                         ),
                       ),
                     ),
-                    for (final view in drawing.data.customViews.where(
-                      (view) => view.blockIdentifier.isEmpty,
+                    for (final element in drawing.data.customElements.where(
+                      (e) => e.blockIdentifier.isEmpty,
                     ))
-                      _positionCustomView(
+                      _positionCustomElement(
                         context,
-                        view,
+                        element,
                         ui.Offset.zero,
-                        widget.customViewBuilder,
                         frame,
                       ),
                     for (final image in drawing.data.images.where(
@@ -861,14 +850,13 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                           onLink: _selection.value != null
                               ? (_) => _selection.clear()
                               : widget.onLink,
-                          customViews: drawing.data.customViews
+                          customElements: drawing.data.customElements
                               .where(
-                                (view) =>
-                                    view.blockIdentifier ==
+                                (e) =>
+                                    e.blockIdentifier ==
                                     drawing.data.blocks[i].id,
                               )
                               .toList(),
-                          customViewBuilder: widget.customViewBuilder,
                           images: drawing.data.images
                               .where(
                                 (image) =>
@@ -978,8 +966,7 @@ final class _HostedBlock extends widgets.StatelessWidget {
     this.playbackFrame,
     required this.readingNodes,
     required this.images,
-    required this.customViews,
-    required this.customViewBuilder,
+    required this.customElements,
     required this.imageProvider,
     required this.onImageSize,
     required this.onError,
@@ -993,8 +980,7 @@ final class _HostedBlock extends widgets.StatelessWidget {
   final void Function(ui.Offset, MarklineEventOrigin)? onActivate;
   final void Function(int)? onActivateReadingNode;
   final List<MarklineImage> images;
-  final List<MarklineCustomView> customViews;
-  final MarklineCustomViewBuilder? customViewBuilder;
+  final List<MarklineCustomElementHost> customElements;
   final MarklineImageProvider? imageProvider;
   final void Function(MarklineImage, MarklineSize) onImageSize;
   final void Function(Object, StackTrace)? onError;
@@ -1065,12 +1051,11 @@ final class _HostedBlock extends widgets.StatelessWidget {
                           ),
                         ),
                       ),
-                      for (final view in customViews)
-                        _positionCustomView(
+                      for (final element in customElements)
+                        _positionCustomElement(
                           context,
-                          view,
+                          element,
                           ui.Offset(block.frame[0], block.frame[1]),
-                          customViewBuilder,
                           playbackFrame,
                         ),
                       for (final image in images)

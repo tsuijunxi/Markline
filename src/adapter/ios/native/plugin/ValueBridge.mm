@@ -30,6 +30,11 @@ NSString* ValueBridge::string(const std::string& value) {
     return result ?: @"";
 }
 
+std::string ValueBridge::utf8(NSString* value) {
+    const char* bytes = value.UTF8String;
+    return bytes ? std::string(bytes, [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) : std::string();
+}
+
 std::shared_ptr<Color_iOS> ValueBridge::color(UIColor* value) {
     if (!value) return nullptr;
     CGFloat red = 0.0;

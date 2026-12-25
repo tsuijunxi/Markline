@@ -1,5 +1,5 @@
 // Device-only validation host. Normal Demo routes do not enter this page.
-import { MarklineDocument, MarklineStream, MarklineStreamSchedulingPolicy, MarklineView, SearchMatch, DocumentImage, CustomViewInfo } from 'markline';
+import { MarklineDocument, MarklineStream, MarklineStreamSchedulingPolicy, MarklineView, SearchMatch, DocumentImage } from 'markline';
 import { loadDemo, DemoRuntime, StabilityCase } from './DemoData';
 
 interface ValidationCase { id: string; markdown: string; }
@@ -134,7 +134,6 @@ struct ValidationRunner {
       Scroll(this.scroller) {
         if (this.document !== null && this.runtime !== null) {
           MarklineView({ document: this.document, imageSource: this.image,
-            customViewBuilder: (info: CustomViewInfo) => { Text(info.attributes['content'] ?? 'Badge').fontSize(13).backgroundColor('#d9f3e8').width('100%').height('100%'); },
             onSearchResults: (_matches: SearchMatch[]): void => this.painted(),
             onError: (error: Error): void => this.fail(error) })
         }

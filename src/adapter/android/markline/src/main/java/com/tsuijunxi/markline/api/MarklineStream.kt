@@ -15,7 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.BuildConfig
-import com.tsuijunxi.markline.native_.plugin.CustomViewGeneratorManager
+import com.tsuijunxi.markline.native_.plugin.CustomElementProviderManager
 import com.tsuijunxi.markline.native_.bridge.MarklineStreamProfileBridge
 import java.io.Closeable
 
@@ -102,7 +102,7 @@ class MarklineStream @JvmOverloads constructor(
     val preparesPlayback: Boolean = false
 ) : Closeable {
     private val baseParam: MarklineParam
-    private val customViewGenerator: CustomViewGeneratorManager
+    private val customViewGenerator: CustomElementProviderManager
     private val executor = MarklineLatestOnlyExecutor("markline-stream-render")
     private val mainHandler = Handler(Looper.getMainLooper())
     private var nativePtr: Long
@@ -115,7 +115,7 @@ class MarklineStream @JvmOverloads constructor(
         MarklineEngine.requireInitialized()
         val layoutStyle = baseParam.layoutStyle ?: MarklineConfig.snapshot()
         this.baseParam = baseParam.withLayoutStyle(layoutStyle)
-        customViewGenerator = CustomViewGeneratorManager(this.baseParam.customViews)
+        customViewGenerator = CustomElementProviderManager(this.baseParam.customElements, this.baseParam.foregroundColor, this.baseParam.backgroundColor)
         nativePtr = nCreate(this.baseParam, customViewGenerator.nPtr, renderObjectReuseEnabled, schedulingPolicy.ordinal, preparesPlayback)
     }
 

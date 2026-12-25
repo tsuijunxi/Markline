@@ -13,27 +13,18 @@
 @implementation MLTableViewCellModel
 - (MarklineParam *)param {
     if (!_param) {
-        auto func = ^CustomViewParam *(NSString* name, NSDictionary<NSString*, NSString*>* attributes) {
-            if ([name isEqual:@"markline-input"]) {
-                CustomViewParam *param = [[CustomViewParam alloc] init];
-                param.layoutFunc = ^(NSDictionary * _Nonnull attributes, double * _Nonnull width, double * _Nonnull height, double * _Nonnull depth) {
-                    *width = 45;
-                    *height = 16;
-                    *depth = -5;
-                };
-                param.renderFunc = ^UIView *(NSDictionary * _Nonnull attributes, double w, double h, double d) {
-                    UITextField *textField = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, w, h-d)];
-                    textField.font = [UIFont systemFontOfSize:12];
-                    textField.text = attributes[@"base"];
-                    textField.backgroundColor = UIColor.tertiarySystemFillColor;
-                    textField.textColor = UIColor.labelColor;
-                    return textField;
-                };
-                return param;
-            }
-            return nil;
-        };
-        
+        MarklineCustomElementProvider *provider = [[MarklineCustomElementProvider alloc] initWithPrepare:^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+            NSDictionary *attributes = request.attributes;
+            return [[MarklinePreparedCustomElement alloc] initWithWidth:45 height:16 depth:0 markdownRect:CGRectZero accessibilityText:attributes[@"base"] ?: @"" factory:^UIView *(CGSize size, CGRect markdownRect) {
+                UITextField *textField = [[UITextField alloc] initWithFrame:(CGRect){CGPointZero, size}];
+                textField.font = [UIFont systemFontOfSize:12];
+                textField.text = attributes[@"base"];
+                textField.backgroundColor = UIColor.tertiarySystemFillColor;
+                textField.textColor = UIColor.labelColor;
+                return textField;
+            }];
+        }];
+
         MarklineParam *param = [[MarklineParam alloc] init];
         param.fontSize = 14.f;
         param.fontName = @"PingFangSC";
@@ -41,7 +32,7 @@
         param.maxWidth = [UIScreen mainScreen].bounds.size.width - 32.f;
         param.lineSpace = 0.35;
         param.align = MarklineAlignNatural;
-        param.generatefunc = func;
+        param.customElements = @[[MarklineCustomElementRegistration tag:@"markline-input" structure:MarklineCustomElementStructureInline provider:provider]];
         param.allowedCustomHTMLTags = @[@"markline-input"];
         param.enableSemanticContentRightToLeft = NO;
         _param = param;

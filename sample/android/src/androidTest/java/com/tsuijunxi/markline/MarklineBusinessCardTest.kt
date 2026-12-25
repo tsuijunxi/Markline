@@ -48,17 +48,17 @@ class MarklineBusinessCardTest {
     }
     @Test fun containerBodyHasNativeSourceGeometryAndCrossBoundarySelection() {
         main { MarklineEngine.init(instrumentation.targetContext.applicationContext as Application) }
-        var capturedContext: CustomContainerLayoutContext? = null
+        var capturedContext: CustomElementContext? = null
         val document = requireNotNull(MarklineEngine.buildDocument(MarklineParam(
             "Before paragraph.\n\n<card id=\"trip\">\n\n<business-owned-structure />\n\n</card>\n\nAfter paragraph.",
             MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP),
-            customViews = mapOf("card" to CustomContainerParam({ _, _ -> CustomMarkdownContent("body", "## Inside heading\n\n正文 **粗体** &amp; `code`.") }, { _, context ->
+            customElements = listOf(CustomElementRegistration(CustomElementKey.tag("card"), CustomElementProvider(declaration = {
+                CustomElementDeclaration(markdownIdentifier = "body", markdownSource = "## Inside heading\n\n正文 **粗体** &amp; `code`.")
+            }) { _, context ->
                 capturedContext = context
                 val body = context.measureMarkdown(context.maximumWidth - 32)
-                CustomContainerLayout(CustomMarkdownRect(16.0, 40.0, body.width, body.height), 40 + body.height + 50)
-            }) { context, _, _, _, _ ->
-                FrameLayout(context)
-            })
+                PreparedCustomElement.hosted(CustomElementSize(context.maximumWidth, 40 + body.height + 50), CustomElementRect(16.0, 40.0, body.width, body.height)) { host, _, _ -> FrameLayout(host) }
+            }, CustomElementStructure.MarkdownContainer))
         )))
         try {
             val before = document.findText("Before paragraph.").single()

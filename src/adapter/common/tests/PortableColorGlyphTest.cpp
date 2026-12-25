@@ -80,9 +80,9 @@ int main(int argc, char** argv) {
         assert(item.width > 0 && item.height > 0);
         assert(item.resource_index < painted->resources.size());
     }
-    for (const auto& resource : painted->resources) if (!resource.png.empty()) {
+    for (const auto& resource : painted->resources) if (resource.png) {
         ++pngResources;
-        const auto& png = resource.png;
+        const auto& png = *resource.png;
         assert(png.size() > 24 && png[0] == 137 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G');
     }
     assert(bitmapItems >= 4 && pngResources >= 3 && bitmapItems > pngResources);

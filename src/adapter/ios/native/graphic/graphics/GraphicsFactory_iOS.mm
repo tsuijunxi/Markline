@@ -8,11 +8,16 @@
 
 #include "GraphicsFactory_iOS.h"
 #include "Color_iOS.h"
+#include "Graphics2D_iOS.h"
 
 #include <memory>
 
 
 namespace md {
+
+bool GraphicsFactory_iOS::prepareRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image) {
+    return Graphics2D_iOS::prepareRasterImage(image);
+}
 
 GraphicsFactory_iOS::GraphicsFactory_iOS() {
     

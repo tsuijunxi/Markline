@@ -42,8 +42,9 @@ Pod::Spec.new do |s|
   s.ios.deployment_target = '12.0'
   s.osx.deployment_target = '10.15'
   s.source_files = sources
-  s.public_header_files = 'src/adapter/common/markline.h'
-  s.private_header_files = sources.select { |path| %w[.h .hh .hpp].include?(File.extname(path)) } - ['src/adapter/common/markline.h']
+  public_headers = ['src/adapter/common/markline.h', 'src/adapter/common/markline_custom_element.h']
+  s.public_header_files = public_headers
+  s.private_header_files = sources.select { |path| %w[.h .hh .hpp].include?(File.extname(path)) } - public_headers
   s.libraries = 'c++'
   s.frameworks = 'CoreText', 'CoreFoundation', 'CoreGraphics', 'ImageIO'
   s.preserve_paths = ['NOTICE', 'config/*.txt', 'src/base/thirdparty/**/*']
@@ -51,11 +52,11 @@ Pod::Spec.new do |s|
   s.script_phase = {
     :name => 'Generate Markline C ABI exports',
     :execution_position => :before_compile,
-    :input_files => ['${PODS_TARGET_SRCROOT}/src/adapter/common/markline.h'],
+    :input_files => ['${PODS_TARGET_SRCROOT}/src/adapter/common/markline.h', '${PODS_TARGET_SRCROOT}/src/adapter/common/markline_custom_element.h'],
     :output_files => ['${DERIVED_FILE_DIR}/MarklinePortable.exports'],
     :script => <<-'SH'
 set -eu
-/usr/bin/ruby -e 'puts File.read(ARGV[0]).scan(/^MARKLINE_API.*?\b(markline_[a-z_]+)\(/).flatten.map { |name| "_#{name}" }' "$SCRIPT_INPUT_FILE_0" > "$SCRIPT_OUTPUT_FILE_0"
+/usr/bin/ruby -e 'puts ARGV.map { |path| File.read(path) }.join("\n").scan(/^MARKLINE_API.*?\b(markline_[a-z_]+)\(/).flatten.map { |name| "_#{name}" }' "$SCRIPT_INPUT_FILE_0" "$SCRIPT_INPUT_FILE_1" > "$SCRIPT_OUTPUT_FILE_0"
 SH
   }
   s.pod_target_xcconfig = {

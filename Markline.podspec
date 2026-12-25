@@ -29,7 +29,7 @@ public_ios_header_names = %w[
   MarklineEngine.h
   MarklineEvent.h
   MarklineTypes.h
-  MarklineCustomContent.h
+  MarklineCustomElement.h
   MarklineParam.h
   MarklineDocument.h
   MarklineStream.h
@@ -88,6 +88,7 @@ renders it through platform adapters for iOS and Android applications.
   }
   
   s.subspec "Core" do |ss|
+    ss.frameworks = "ImageIO"
     ss.dependency "Markline/TextEngine"
     ss.source_files = ios_production_files + ios_core_files + [
       "src/base/thirdparty/treesitter/runtime/src/lib.c",

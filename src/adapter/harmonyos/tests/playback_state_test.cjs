@@ -22,7 +22,8 @@ async function main() {
       assert(!result.diagnostics.some(d => d.category === ts.DiagnosticCategory.Error));
       fs.writeFileSync(path.join(temp,`${name}.js`),result.outputText);
     }
-    const {MarklineEngine} = require(path.join(temp,'Markline.js'));
+    require('./custom_element_fixtures.cjs').transpileElements(ts,temp);
+  const {MarklineEngine} = require(path.join(temp,'Markline.js'));
     const {PlaybackState,playbackClipPath,hostedPlaybackFrame} = require(path.join(temp,'PlaybackState.js'));
     const font = fs.readFileSync(path.resolve(__dirname,'../../../../sample/android/src/main/assets/fonts/Roboto-Regular.ttf'));
     assert(process.env.MARKLINE_TEST_FALLBACK_FONT, 'Unicode fallback font required');

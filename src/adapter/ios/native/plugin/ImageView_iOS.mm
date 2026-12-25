@@ -7,7 +7,7 @@
 //
 
 #include "ImageView_iOS.h"
-#include "ImageSyntaxNode_iOS.h"
+#include "ImageSyntaxNode.h"
 #include "MarklineParam.h"
 #include "SyntaxNode.h"
 #include "ValueBridge.h"

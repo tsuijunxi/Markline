@@ -38,7 +38,8 @@ private:
         DrawText = 7,
         FillRect = 10,
         FillRoundRect = 11,
-        DrawView = 19
+        DrawView = 19,
+        DrawBitmap = 20
     };
 
     bool makeRecord(Action action, jobject arg, const jfloat* args, int argsLen);
@@ -79,7 +80,12 @@ public:
 
     bool draw(const GraphicsTextPaint& text) override;
 
-    void draw(const std::shared_ptr<View>& view) override;
+    bool draw(const std::shared_ptr<View>& view) override;
+
+    bool drawBitmap(jobject bitmap, double x, double y, double width, double height);
+
+    static bool prepareRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image);
+    bool drawRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image, double x, double y, double width, double height) override;
 
 };
 

@@ -30,7 +30,7 @@ import java.util.Collections
  * @property enableSemanticContentRightToLeft Requests an RTL base direction and container defaults.
  * @property layoutStyle Immutable request-local style; null captures global defaults during construction.
  * @property enableMath Opt-in formula delimiters; false preserves Markdown escapes. Bodies use text fallback.
- * @property customViews Tag-to-callback definitions captured for ordinary builds, streaming and relayout.
+ * @property customElements Tag-to-callback definitions captured for ordinary builds, streaming and relayout.
  * The map is copied; measurement runs on the build thread and native Views are created on main.
  */
 
@@ -47,11 +47,11 @@ open class MarklineParam (
     val backgroundColor: Int = Color.TRANSPARENT,
     var enableSemanticContentRightToLeft : Boolean = false,
     val layoutStyle: MarklineStyle? = null,
-    customViews: Map<String, CustomViewParam> = emptyMap(),
+    customElements: List<CustomElementRegistration> = emptyList(),
     val enableMath: Boolean = false
 ) {
     /** Immutable snapshot of custom attachment callbacks, retained by parameter copies. */
-    val customViews: Map<String, CustomViewParam> = Collections.unmodifiableMap(LinkedHashMap(customViews))
+    val customElements: List<CustomElementRegistration> = Collections.unmodifiableList(ArrayList(customElements))
 
     // Internal UTF-8 boundary carried only by streaming-document rebuilds.
     internal var presentationSourceEnd: Long = -1L
@@ -70,18 +70,18 @@ open class MarklineParam (
     open fun withLayoutStyle(style: MarklineStyle): MarklineParam = copyParam(layoutStyle = style)
 
     /** Appearance requests retain the bound document's attachment factories. */
-    internal fun withCustomViews(value: Map<String, CustomViewParam>): MarklineParam = copyParam(customViews = value)
+    internal fun withCustomElements(value: List<CustomElementRegistration>): MarklineParam = copyParam(customElements = value)
 
     /** Internal multi-field copy; creates one parameter snapshot and preserves the supplied source boundary. */
     internal fun copyParam(
         content: String = this.content,
         maxWidth: MLSize = this.maxWidth,
         layoutStyle: MarklineStyle? = this.layoutStyle,
-        customViews: Map<String, CustomViewParam> = this.customViews,
+        customElements: List<CustomElementRegistration> = this.customElements,
         sourceEnd: Long = presentationSourceEnd
     ): MarklineParam = MarklineParam(
         content, maxWidth, fontSize, fontName, fontStyle, lineHeightMultiple, alignment,
-        foregroundColor, backgroundColor, enableSemanticContentRightToLeft, layoutStyle, customViews, enableMath
+        foregroundColor, backgroundColor, enableSemanticContentRightToLeft, layoutStyle, customElements, enableMath
     ).also { it.presentationSourceEnd = sourceEnd }
 
     /** Returns normalized layout width in logical dp units, clamped to the engine's supported range. */

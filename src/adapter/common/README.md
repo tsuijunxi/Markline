@@ -4,6 +4,60 @@ Flutter and HarmonyOS reuse the existing C++ parser, layout, render plan, stream
 playback and interaction code. This directory contains their shared native support;
 it has no UIKit, JNI, Dart VM or ArkUI dependency.
 
+## CustomElement extensions (ABI 9)
+
+`CustomElement` is the single extension pipeline for custom tags, images and
+LaTeX. Business bindings override engine bindings of the same key. Only an
+explicit `handled=false` declaration delegates to the built-in implementation;
+a preparation failure falls back to readable alternate text, or to the declared
+Markdown body of a container. No LaTeX engine is bundled: enable math syntax and
+register a LaTeX provider to supply one.
+
+Structure and presentation are separate. A registration declares Inline, Block,
+or MarkdownContainer. Preparation returns immutable dimensions and either a
+Drawable or a deferred HostedView factory. Height is above the baseline; depth is
+below it. A MarkdownContainer declares exactly one Markdown child, which stays
+inside the same document for layout, search, selection, links and streaming.
+The host chrome is clipped outside that child's rectangle and cannot consume
+its gestures.
+
+`markline_custom_element.h` exposes owned callback events and preparation results.
+`MarklineOptions.custom_elements` captures registrations for a document/session;
+`markline_stream_update_custom_elements` replaces them through an ordered input
+barrier. Old documents keep their providers, geometry and resources. The old
+fixed-view/container/measurement entry points are removed; rebuild all consumers
+and use ABI 9 bindings together.
+
+The callback contract is explicit:
+
+- Declaration only selects handling and supplies a container's Markdown source.
+- Preparation runs on the build worker. It resolves size, baseline, accessibility
+  text and the immutable paint resource or deferred factory. It creates no UI.
+- Drawing executes prepared data. It does not measure, parse or call business code.
+- Hosted factories create UI only when the platform mounts the publication.
+- C callback events must complete or release exactly once. A nonzero product
+  token is released only after the last publication stops using it. A final NULL
+  event releases the handler itself. Callbacks must not throw across the C ABI.
+
+Flutter/ArkTS container preparation awaits `measureMarkdown(width)` asynchronously.
+The C++ build thread measures that child and can prepare nested providers while
+waiting. Blocking the host runtime would prevent those nested callbacks from
+running. Measurement expires when preparation completes. Native iOS/Android
+providers use the corresponding build-thread measurement access synchronously.
+Nested Markdown regions inherit the extension snapshot and parser depth limits.
+
+The portable Drawable transport owns PNG bytes and shares them with paint lists;
+it does not rasterize the whole document. PNG input is limited to 16 MiB encoded,
+8192 pixels per dimension and 16 million pixels. iOS draws retained CGImage data,
+Android draws a frozen Bitmap snapshot, Flutter prepares Canvas image resources,
+and HarmonyOS records a native PixelMap once before frame replay. A C++ provider
+can implement `CustomElementDrawable` directly with supported Graphics2D calls.
+
+Build-time foreground/background overrides and raster scale belong to the captured
+preparation inputs. Omitted appearance overrides preserve the host's existing
+paint foreground. Rebuild with updated appearance when a custom artifact depends
+on the theme; raster scale changes pixel resolution, not logical layout size.
+
 ## Current implementation
 
 `PortableFontCollection` accepts immutable font assets or native table-backed
@@ -40,9 +94,9 @@ ctest --output-on-failure
 
 ## Integration and parity gates
 
-Flutter follows the existing Onetex integration approach: C ABI / Dart FFI,
+Flutter uses C ABI / Dart FFI,
 `CustomPainter` with Flutter `Canvas`, and native Flutter widgets overlaid using
-`Stack`. The implementation is new; Onetex is not a dependency. Background native
+`Stack`. Background native
 layout must not synchronously call Dart UI text measurement. Painting and
 selection must consume the same published geometry.
 
@@ -182,7 +236,7 @@ Code-row regression checks a filled background with no unrevealed distant glyphs
 Core and NAPI tests also pass with complete-layer preparation. HarmonyOS now
 prepares the same split layers for its frame-driven Canvas and image masks.
 Its strict SDK builds and native/state tests pass; actual ArkUI output still
-requires target verification. All consumers must be rebuilt for ABI 8.
+requires target verification. All consumers must be rebuilt for ABI 9.
 
 ## Native selection queries (ABI 5)
 
@@ -285,47 +339,6 @@ numeric color rejection. This does not prove all token languages or dark-mode
 contrast on devices. Hosted widget controls (copy/retry/selection/summary), full
 corpus rendering and target-runtime theme verification remain separate work.
 
-### Business containers: shared C++ node foundation
-
-`PortableCustomContainer` reuses the existing core custom-container region and
-layout contracts. A business resolver owns the opaque HTML body and returns a
-Markdown region identity/source, a build-thread layout callback and a deferred
-chrome attachment. The engine does not extract `<markdown>` or mask business
-HTML. Layout measures the real child Markdown at a chosen width, then places
-that measured body inside the card. The node preserves concrete clone type and
-region source identity across publications.
-
-The native-backed regression covers a 100-unit gallery area, same-document
-Markdown, a 44-unit action area, selection across outside/card/outside text,
-region-local UTF-8 positions, search, link activation and publication lifetime.
-The test chrome is deferred; this does not prove mounting any Flutter/ArkUI
-widget. C ABI transport, worker-safe Dart/ArkTS business declarations, actual
-chrome mounting/clipping and target-runtime mixed-card examples remain pending.
-The generic portable painter still rejects unsupported native attachments rather
-than silently losing the card chrome.
-
-### Declarative container C ABI (initial transport)
-
-`markline_document_build_containers` and `markline_stream_create_containers`
-accept copied business definitions keyed by allowed lowercase tag and `id`.
-Business supplies the Markdown source and region identity explicitly; the
-engine never extracts `<markdown>` from opaque HTML. The current declarative
-layout reserves top/left/bottom/right chrome and measures the real Markdown
-child inside it. This initial transport does not replace the generic C++
-business layout callback contract or close arbitrary-layout parity.
-
-`markline_document_container_count/container` returns card bounds, relative body
-bounds, tag/key, unique region identity and source range. Host widgets MUST leave
-the body out of chrome painting, hit-testing and accessibility, while the
-engine-owned child continues to supply text, links, selection and search. Known
-portable chrome markers are omitted from engine paint lists for host mounting;
-unrecognized native views still fail explicitly. Definitions survive caller
-memory changes, stream publication and resource rebuild. Duplicate keys,
-invalid insets and source budgets are validated. Native C-ABI regressions cover
-mount geometry, body paint commands, cross-card copy, stream/full/rebuild parity
-and declaration ownership. Dart/ArkTS transport, chrome widget mounting,
-dynamic declaration updates and target mixed-card verification remain pending.
-
 ## Portable package license texts
 
 `scripts/generate_portable_licenses.py` copies 17 original repository/component notice and
@@ -337,7 +350,7 @@ inspected separately from engine tests. No render or layout API is involved.
 
 ### Scheduled streaming C API
 
-Scheduling was introduced as additive ABI 5 functions; the current ABI 8 header declares
+Scheduling was introduced as additive ABI 5 functions; the current ABI 9 header declares
 72 exported functions. Configure scheduling before the first input, submit source
 with `markline_stream_submit`, then consult `markline_stream_next_build_decision`.
 It returns Idle, Ready, Wait (with a delay) or DemandBlocked. Leave workers idle
@@ -367,84 +380,6 @@ The export count stays 66. Native header/default/invalid-value tests and both
 frontend real-engine geometry tests cover the contract. Justified uses the core's
 existing limited implementation, rather than promising full justification.
 
-## Portable custom attachments (ABI 7)
-
-Declare fixed-size leaves through `MarklineOptions.custom_views` and
-`custom_view_count`. A definition matches an allowlisted HTML tag and `id`, e.g.
-`<badge id="offer" title="Offer"/>`. Width, height above the baseline and depth
-below it are logical layout units. The shared core uses its existing custom-view
-SpecNode/render node; the portable painter skips this known host-owned marker.
-Unknown platform-native attachments still fail explicitly.
-
-`markline_document_custom_view_count` and `markline_document_custom_view` expose
-publication-frozen geometry, baseline, source range, occurrence identifier,
-hosted-block identifier and parser-sanitized attributes. The returned spans are
-borrowed until document release; adapters detach them before asynchronous UI use.
-Caller definitions are copied at build/stream submission. Width/resource rebuilds
-and container declaration updates retain these definitions, and cannot mutate
-metadata already published by an older document. Duplicate tag/id declarations
-across container and leaf kinds are rejected.
-
-Incomplete registered HTML tag prefixes are held by the shared stream
-presentation rules until the tag closes, respecting quoted `>` characters.
-Escaped tags, unregistered tags and comparisons remain literal text. This uses
-parser extension tags rather than a second frontend parser. Playback treats a
-leaf as an atomic attachment; hosts clip it to the native reveal geometry and
-keep it noninteractive until playback completes.
-
-ABI 7 extends `MarklineOptions` and adds two query functions (68 C exports).
-Rebuild the engine and both adapters together; ABI 6 binaries are incompatible.
-Five native suites, 52 Flutter native/widget tests and 15 Harmony host suites
-pass. Android Release and iOS simulator attachment UI checks pass. Release
-Harmony HAR/HAP and AArch64 package checks pass; these do not prove ArkUI runtime
-behavior. Constraint-aware leaf measurement is available in ABI 8 as described below.
-
-### Constraint-measurement foundation
-
-The C++ portable definition can also carry `PortableCustomViewMeasure`. This
-reuses `CustomContentMeasure` through the existing custom SpecNode/render node;
-it receives sanitized attributes, actual local layout constraints and resolved
-font family/size/style. Table intrinsic probes may have a non-positive maximum
-(unconstrained); final cell layout supplies its assigned local width. This is not
-an estimate based on the document's root width. No host UI is constructed during
-measurement.
-
-The native portable regression exercises width and font-size rebuilds, table
-cell constraints and unchanged geometry in retained old publications. ABI 8 now
-exposes this protocol to Dart and ArkTS through owned dispatch handlers below.
-
-## Owned business measurement dispatch (ABI 8)
-
-A `MarklineCustomViewDefinition.measure` handler takes precedence over fixed
-sizes. Create it with `markline_custom_measure_handler_create`; the caller owns
-one reference and releases it with `markline_custom_measure_handler_release`.
-Copied native definitions retain it across stream creation, publications,
-resource rebuilds and relayout. A final dispatch with a NULL request means all
-native references are gone; only then may the host close its callback resource.
-
-A non-NULL request contains sanitized attributes and the core's actual local
-constraints/resolved font. Dispatch may occur on a build thread; the host can
-route it to its owning runtime. It must call `markline_custom_measure_complete`
-exactly once, including on exceptions or runtime shutdown. Request fields are
-borrowed until completion. Do not retain them, synchronously reenter a build, or
-wait for a build inside the callback. Invalid/nonfinite dimensions fail the build
-without publishing provisional geometry. The native render node retains its
-existing per-context measurement cache.
-
-Dart uses `NativeCallable.listener`; ArkTS uses a Native API thread-safe function.
-Only pure synchronous business sizing runs on the owning runtime, while the
-native worker waits. Widgets/ArkUI components are still created after publication.
-Callbacks are retained independently of the originating language build-options
-object. Queue and active-runtime shutdown tests unblock the native worker, and
-cancelling a stream during sizing invalidates its result safely.
-
-Rebuild every consumer for ABI 8: the definition struct changed and three handler
-functions and reading-node activation are available (72 C exports). Five native suites, 54 Flutter tests, all 15
-Harmony host suites, and actual Android Release/iOS simulator attachment checks
-pass. The iOS run executed two tests (attachments and original streaming/code
-scrolling), with zero failures. Strict Harmony HAR/HAP builds and package checks
-pass; actual ArkUI runtime validation remains outstanding.
-
 ## Reading-node activation and semantic roles
 
 A multiline link's merged reading rectangle can contain whitespace. For example,
@@ -455,7 +390,7 @@ existing native interaction target, rather than hit-testing that center. Touch
 input continues to use actual document/content coordinates. Existing activation
 origin, disposition, generation checks and ownership remain in use.
 
-This additive ABI 8 function brings the current C export count to 72. No struct
+The reading-node activation function remains available in ABI 9. No additional struct
 layout changed for this fix; consumers of the new path still need the matching
 native library. Native tests demonstrate the missed center and successful mapped
 activation, including image/task targets. Flutter's 54-test suite covers actual

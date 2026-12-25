@@ -37,9 +37,8 @@ class MarklineCustomViewTest {
         MarklineEngine.init(it)
     }
 
-    private fun param(content: String = "before <badge>Ready</badge> after", views: Map<String, CustomViewParam> = emptyMap()) = MarklineParam(
-        content, MLSize(240f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customViews = views
-    )
+    private fun param(content: String = "before <badge>Ready</badge> after", views: Map<String, CustomElementProvider> = emptyMap()) = MarklineParam(
+        content, MLSize(240f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customElements = elements(views))
 
     private fun buildOffMain(param: MarklineParam): MarklineDocument {
         val worker = Executors.newSingleThreadExecutor()
@@ -59,7 +58,7 @@ class MarklineCustomViewTest {
     @Test fun unchangedAttachmentsStayMountedAcrossPublicationsAndChangedOnesAreReplaced() {
         val context = application()
         val created = AtomicInteger()
-        val callbacks = CustomViewParam({ CustomViewSize(48.0, 20.0) }, { ctx, attrs, _, _, _ ->
+        val callbacks = testHostedElement({ CustomElementSize(48.0, 20.0) }, { ctx, attrs, _, _, _ ->
             created.incrementAndGet()
             TextView(ctx).apply { text = attrs.getValue("content"); tag = "stable-badge" }
         })
@@ -107,22 +106,21 @@ class MarklineCustomViewTest {
         val measured = AtomicInteger()
         val rendered = AtomicInteger()
         var measuredWidth = 0.0
-        val callbacks = CustomViewParam.measured(
+        val callbacks = testMeasuredElement(
             measureFunc = { attributes, constraints ->
                 assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
                 assertEquals("Ready", attributes["content"])
-                assertTrue(constraints.maxWidth > 0 && constraints.maxWidth < 240)
+                assertTrue(constraints.maximumWidth > 0 && constraints.maximumWidth < 240)
                 assertTrue(constraints.fontSize > 0)
-                measuredWidth = constraints.maxWidth
+                measuredWidth = constraints.maximumWidth
                 measured.incrementAndGet()
-                CustomViewSize(constraints.maxWidth, 4800 / constraints.maxWidth, 4.0)
+                CustomElementSize(constraints.maximumWidth, 4800 / constraints.maximumWidth, 4.0)
             },
             renderFunc = { nativeContext, attributes, width, height, depth ->
                 assertEquals(Looper.getMainLooper(), Looper.myLooper())
                 assertEquals(measuredWidth, width, 0.01)
                 assertEquals(4800 / width, height, 0.01)
                 assertEquals(4.0, depth, 0.01)
-                assertEquals(width, attributes.getValue("width").toDouble(), 0.01)
                 rendered.incrementAndGet()
                 TextView(nativeContext).apply { text = "adaptive" }
             }
@@ -148,12 +146,12 @@ class MarklineCustomViewTest {
         val context = application()
         val measured = AtomicInteger()
         val rendered = AtomicInteger()
-        val callbacks = CustomViewParam(
+        val callbacks = testHostedElement(
             layoutFunc = { attributes ->
                 assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
                 assertEquals("Ready", attributes["content"])
                 measured.incrementAndGet()
-                CustomViewSize(72.0, 15.0, 5.0)
+                CustomElementSize(72.0, 15.0, 5.0)
             },
             renderFunc = { nativeContext, attributes, width, height, depth ->
                 assertEquals(Looper.getMainLooper(), Looper.myLooper())
@@ -193,26 +191,26 @@ class MarklineCustomViewTest {
 
     @Test fun parameterSnapshotAndEveryCopyRetainCallbacks() {
         application()
-        val callbacks = CustomViewParam({ CustomViewSize(24.0, 12.0) }, { context, _, _, _, _ -> View(context) })
+        val callbacks = testHostedElement({ CustomElementSize(24.0, 12.0) }, { context, _, _, _, _ -> View(context) })
         val source = linkedMapOf("badge" to callbacks)
         val initial = param(views = source)
         initial.presentationSourceEnd = 7L
         source.clear()
-        assertSame(callbacks, initial.customViews["badge"])
+        assertSame(callbacks, initial.customProvider("badge"))
         val copies = listOf(initial.withMaxWidth(MLSize(160f, TypedValue.COMPLEX_UNIT_DIP)), initial.withContent("next"), initial.withLayoutStyle(MarklineStyle()))
-        copies.forEach { assertSame(callbacks, it.customViews["badge"]) }
+        copies.forEach { assertSame(callbacks, it.customProvider("badge")) }
         assertEquals(7L, copies[0].presentationSourceEnd)
         assertEquals(-1L, copies[1].presentationSourceEnd)
         assertEquals(7L, copies[2].presentationSourceEnd)
         var immutable = false
-        try { (initial.customViews as MutableMap).clear() } catch (_: UnsupportedOperationException) { immutable = true }
+        try { (initial.customElements as MutableList).clear() } catch (_: UnsupportedOperationException) { immutable = true }
         assertTrue(immutable)
     }
 
     @Test fun nativeViewAccessOnWorkerIsRejectedBeforeFactoryRuns() {
         val context = application()
         val rendered = AtomicInteger()
-        val callbacks = CustomViewParam({ CustomViewSize(24.0, 12.0) }, { nativeContext, _, _, _, _ ->
+        val callbacks = testHostedElement({ CustomElementSize(24.0, 12.0) }, { nativeContext, _, _, _, _ ->
             rendered.incrementAndGet()
             View(nativeContext)
         })
@@ -224,23 +222,19 @@ class MarklineCustomViewTest {
         }
     }
 
-    @Test fun renderReceivesNormalizedDimensionsWithoutSecondMeasurement() {
-        val context = application()
-        val measured = AtomicInteger()
-        val callbacks = CustomViewParam({
+    @Test fun invalidPreparedDimensionsFallBackWithoutCreatingView() {
+        application()
+        val measured = AtomicInteger(); val rendered = AtomicInteger()
+        val callbacks = CustomElementProvider { _, _ ->
             measured.incrementAndGet()
-            CustomViewSize(40000.0, -2.0, 4.0)
-        }, { nativeContext, _, width, height, depth ->
-            assertEquals(32768.0, width, 0.0)
-            assertEquals(0.0, height, 0.0)
-            assertEquals(4.0, depth, 0.0)
-            View(nativeContext)
-        })
+            PreparedCustomElement.hosted(CustomElementSize(40000.0, -2.0, 4.0)) { context, _, _ ->
+                rendered.incrementAndGet(); View(context)
+            }
+        }
         buildOffMain(param(views = mapOf("badge" to callbacks))).use { document ->
-            val wrapper = document.attachmentViews.single()
-            assertEquals(1, measured.get())
-            instrumentation.runOnMainSync { wrapper.getAndroidView(context) }
-            assertEquals(1, measured.get())
+            assertEquals(1, measured.get()); assertEquals(0, rendered.get())
+            assertFalse(document.hasCustomViews())
+            assertTrue(document.findText("Ready").isNotEmpty())
         }
     }
 
@@ -248,10 +242,10 @@ class MarklineCustomViewTest {
         val context = application()
         val measured = AtomicInteger()
         val rendered = AtomicInteger()
-        val callbacks = CustomViewParam({ attributes ->
+        val callbacks = testHostedElement({ attributes ->
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
             measured.incrementAndGet()
-            CustomViewSize(24.0 + attributes.getValue("id").toInt(), 16.0, 4.0)
+            CustomElementSize(24.0 + attributes.getValue("id").toInt(), 16.0, 4.0)
         }, { nativeContext, attributes, width, _, _ ->
             assertEquals(Looper.getMainLooper(), Looper.myLooper())
             assertEquals(24.0 + attributes.getValue("id").toInt(), width, 0.0)
@@ -285,10 +279,10 @@ class MarklineCustomViewTest {
         val context = application()
         val measured = AtomicInteger()
         val rendered = AtomicInteger()
-        val callbacks = CustomViewParam({
+        val callbacks = testHostedElement({
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
             measured.incrementAndGet()
-            CustomViewSize(72.0, 15.0, 5.0)
+            CustomElementSize(72.0, 15.0, 5.0)
         }, { nativeContext, attributes, _, _, _ ->
             assertEquals(Looper.getMainLooper(), Looper.myLooper())
             rendered.incrementAndGet()
@@ -310,14 +304,13 @@ class MarklineCustomViewTest {
                 stream.close()
                 assertTrue(measured.get() > 0)
                 assertEquals(0, rendered.get())
-                assertSame(callbacks, it.param.customViews["badge"])
-                assertFalse(it.requiresCustomRelayoutHandler())
+                assertSame(callbacks, it.param.customProvider("badge"))
                 instrumentation.runOnMainSync {
                     assertEquals("Stream", (it.attachmentViews.single().getAndroidView(context) as TextView).text.toString())
                 }
                 buildOffMain(it.param.withMaxWidth(MLSize(160f, TypedValue.COMPLEX_UNIT_DIP))).use { rebuilt ->
                     assertEquals(1, rebuilt.attachmentViews.size)
-                    assertSame(callbacks, rebuilt.param.customViews["badge"])
+                    assertSame(callbacks, rebuilt.param.customProvider("badge"))
                 }
             }
         } finally { stream.close() }
@@ -327,10 +320,10 @@ class MarklineCustomViewTest {
         val context = application()
         val measured = AtomicInteger()
         val rendered = AtomicInteger()
-        val callbacks = CustomViewParam({
+        val callbacks = testHostedElement({
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
             measured.incrementAndGet()
-            CustomViewSize(72.0, 15.0, 5.0)
+            CustomElementSize(72.0, 15.0, 5.0)
         }, { nativeContext, _, _, _, _ -> rendered.incrementAndGet(); View(nativeContext) })
         buildOffMain(param(views = mapOf("badge" to callbacks))).use { original ->
             lateinit var view: MarklineView
@@ -352,8 +345,7 @@ class MarklineCustomViewTest {
                 instrumentation.runOnMainSync {
                     val field = MarklineView::class.java.getDeclaredField("document").apply { isAccessible = true }
                     val rebuilt = field.get(view) as MarklineDocument
-                    assertSame(callbacks, rebuilt.param.customViews["badge"])
-                    assertFalse(rebuilt.requiresCustomRelayoutHandler())
+                    assertSame(callbacks, rebuilt.param.customProvider("badge"))
                 }
             } finally { instrumentation.runOnMainSync { view.release() } }
         }
@@ -363,10 +355,10 @@ class MarklineCustomViewTest {
         val context = application()
         val measured = AtomicInteger()
         val rendered = AtomicInteger()
-        val callbacks = CustomViewParam({
+        val callbacks = testHostedElement({
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
             measured.incrementAndGet()
-            CustomViewSize(72.0, 15.0, 5.0)
+            CustomElementSize(72.0, 15.0, 5.0)
         }, { nativeContext, _, _, _, _ ->
             assertEquals(Looper.getMainLooper(), Looper.myLooper())
             rendered.incrementAndGet()
@@ -401,7 +393,7 @@ class MarklineCustomViewTest {
                     finally { main.removeCallbacks(checkAdoption) }
                     instrumentation.runOnMainSync {
                         val current = field.get(view) as MarklineDocument
-                        assertSame(callbacks, current.param.customViews["badge"])
+                        assertSame(callbacks, current.param.customProvider("badge"))
                         assertEquals(1, current.attachmentViews.size)
                     }
                 }
@@ -415,9 +407,9 @@ class MarklineCustomViewTest {
 
     @Test fun invalidTagRegistrationDoesNotLeakNativeGeneratorHandle() {
         application()
-        val callbacks = CustomViewParam({ CustomViewSize(24.0, 12.0) }, { context, _, _, _, _ -> View(context) })
+        val callbacks = testHostedElement({ CustomElementSize(24.0, 12.0) }, { context, _, _, _, _ -> View(context) })
         val initial = MarklineEngine.nativeHandleTelemetry().customGenerator.live
-        for (name in listOf("not a tag", "img")) {
+        for (name in listOf("not a tag", "bad.")) {
             var rejected = false
             try { DocumentBuildSession(param(views = mapOf(name to callbacks))).close() } catch (_: IllegalArgumentException) { rejected = true }
             assertTrue(rejected)
