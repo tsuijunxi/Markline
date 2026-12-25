@@ -247,7 +247,8 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
     return plan;
 }
 
-double PlaybackPlan::advance(double progress, double budget, const std::vector<PlaybackViewport>& overrides) const {
+double PlaybackPlan::advance(double progress, double budget, const std::vector<PlaybackViewport>& overrides, double* remainingBudget) const {
+    if (remainingBudget) *remainingBudget = 0;
     const double total = rows_.empty() ? 0.0 : rows_.back().end;
     if (!std::isfinite(progress)) progress = progress > 0 ? total : 0.0;
     double cursor = std::max(0.0, std::min(progress, total));
@@ -279,6 +280,7 @@ double PlaybackPlan::advance(double progress, double budget, const std::vector<P
             cursor = base + next->end;
         }
     }
+    if (remainingBudget) *remainingBudget = budget;
     return cursor;
 }
 

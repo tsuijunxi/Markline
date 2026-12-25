@@ -76,7 +76,8 @@ public:
     PlaybackFrame frame(double progress, int resumeSource = -1, bool includeText = true, int visualSourceStart = std::numeric_limits<int>::max()) const;
     // Spends budget only on visible units; hidden ready units advance for free.
     // Overrides reflect user scrolling; absent entries use the layout viewport.
-    double advance(double progress, double budget, const std::vector<PlaybackViewport>& overrides = {}) const;
+    // Optional unspent budget can continue into the next publication in this tick.
+    double advance(double progress, double budget, const std::vector<PlaybackViewport>& overrides = {}, double* remainingBudget = nullptr) const;
 private:
     struct Unit {
         FrameRect rect;

@@ -15827,9 +15827,45 @@ static NSString *MLSearchDemoTestSource(void) {
 }
 
 
-
-
-
+- (void)testPlaybackCarriesUnusedBudgetIntoPendingPublication {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+    MarklineDocument *last = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDEFGHIJKLMNOPQRST")];
+    MarklinePlaybackView *view = [MarklinePlaybackView new];
+    view.playbackEnabled = YES; view.playbackRate = 60;
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    [view applyStreamUpdate:playbackUpdate(last, 2, YES) replacingContent:NO];
+    [view advancePlayback:0.1];
+    XCTAssertEqualObjects(view.accessibilityLabel, @"ABCDEFG");
+    XCTAssertTrue(view.isPlaying);
+    [view releaseContent];
+}
+- (void)testPlaybackHandoffDoesNotSpendBudgetAfterCallbackPauses {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+    MarklineDocument *last = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDEFGHIJKLMNOPQRST")];
+    MarklinePlaybackView *view = [MarklinePlaybackView new]; view.playbackEnabled = YES; view.textFadeEnabled = YES;
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    [view applyStreamUpdate:playbackUpdate(last, 2, YES) replacingContent:NO];
+    view.playbackChangeHandler = ^(BOOL playing, CGFloat height) { if (playing) view.playbackPaused = YES; };
+    [view advancePlayback:0.1];
+    XCTAssertTrue(view.playbackPaused);
+    XCTAssertEqualObjects(view.accessibilityLabel, @"AB");
+    view.playbackChangeHandler = nil;
+    [view releaseContent];
+}
+- (void)testPlaybackHandoffDoesNotAdvanceAReboundIdenticalDocument {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+    MarklineDocument *last = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDEFGHIJKLMNOPQRST")];
+    MarklinePlaybackView *view = [MarklinePlaybackView new]; view.playbackEnabled = YES; view.textFadeEnabled = YES;
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    [view applyStreamUpdate:playbackUpdate(last, 2, YES) replacingContent:NO];
+    __block BOOL rebound = NO;
+    view.playbackChangeHandler = ^(BOOL playing, CGFloat height) {
+        if (playing && !rebound) { rebound = YES; [view bindDocument:last]; }
+    };
+    [view advancePlayback:0.1];
+    XCTAssertTrue(rebound); XCTAssertEqualObjects(view.accessibilityLabel, @"A");
+    view.playbackChangeHandler = nil; [view releaseContent];
+}
 - (void)testPlaybackPrimesOneClusterBeforeAnyClockTick {
     for (NSString *source in @[@"éxyz", @"👨‍👩‍👧‍👦xyz", @"```text\nalpha\n```", @"| alpha | beta |\n|---|---|\n| x | y |\n"]) {
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];

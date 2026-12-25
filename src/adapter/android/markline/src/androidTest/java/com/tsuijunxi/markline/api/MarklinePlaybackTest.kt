@@ -551,9 +551,40 @@ class MarklinePlaybackTest {
         }
         build("![Image](https://example.com/row-pacing.png)").use { assertEquals(4.0, it.playbackFrame(Double.POSITIVE_INFINITY).total, 0.0) }
     }
-
-
-
+    @Test fun unusedBudgetContinuesIntoPendingPublication() {
+        build("AB").use { first -> build("ABCDEFGHIJKLMNOPQRST").use { last -> main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.playbackRate = 60.0
+            view.applyStreamUpdate(update(first.retain(), 1))
+            view.applyStreamUpdate(update(last.retain(), 2, true))
+            view.advancePlayback(0.1)
+            assertEquals("ABCDEFG", view.contentDescription); assertTrue(view.isPlaying)
+            view.release()
+        } } }
+    }
+    @Test fun handoffCallbackCanPauseBeforeUnspentBudgetIsApplied() {
+        build("AB").use { first -> build("ABCDEFGHIJKLMNOPQRST").use { last -> main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.textFadeEnabled = true
+            view.applyStreamUpdate(update(first.retain(), 1))
+            view.applyStreamUpdate(update(last.retain(), 2, true))
+            view.playbackChangeHandler = { playing, _ -> if (playing) view.playbackPaused = true }
+            view.advancePlayback(0.1)
+            assertTrue(view.playbackPaused); assertEquals("AB", view.contentDescription)
+            view.playbackChangeHandler = null; view.release()
+        } } }
+    }
+    @Test fun handoffDoesNotAdvanceAReboundIdenticalDocument() {
+        build("AB").use { first -> build("ABCDEFGHIJKLMNOPQRST").use { last -> main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.textFadeEnabled = true
+            view.applyStreamUpdate(update(first, 1)); view.applyStreamUpdate(update(last, 2, true))
+            var rebound = false
+            view.playbackChangeHandler = { playing, _ ->
+                if (playing && !rebound) { rebound = true; assertTrue(view.adoptDocument(last)) }
+            }
+            view.advancePlayback(0.1)
+            assertTrue(rebound); assertEquals("A", view.contentDescription)
+            view.playbackChangeHandler = null; view.release()
+        } } }
+    }
     @Test fun firstClusterIsVisibleBeforeAnyClockTickAndPauseStillHolds() {
         for (source in listOf("éxyz", "👨‍👩‍👧‍👦xyz", "```text\nalpha\n```", "| alpha | beta |\n|---|---|\n| x | y |\n")) {
             build(source).use { document -> main {

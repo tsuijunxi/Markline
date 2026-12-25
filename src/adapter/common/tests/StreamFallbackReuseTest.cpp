@@ -11,6 +11,7 @@
 #include "PortablePaintList.h"
 #include "RenderDocumentBuilder.h"
 #include "RenderDocument.h"
+#include "BlockContainerMountSpec.h"
 #include "RenderNode.h"
 #include "ParagraphRenderNode.h"
 #include "StreamDocumentBuildContext.h"
@@ -163,6 +164,34 @@ void verify(Fixture& f, const StreamPreparedDocument& prepared, bool paint = fal
     auto full = f.full(prepared.parsedDocument.content, prepared.document->getPresentationSourceEnd());
     sameDocument(prepared.document, full);
     if (paint) samePaint(prepared.document, full, f.fonts);
+}
+
+void playbackBudgetContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    Fixture fixture(fonts);
+    auto text = fixture.full("abcdefghij", -1);
+    double remaining = -1;
+    check(close(text->advancePlaybackProgress(1, 12, {}, &remaining), 10) && close(remaining, 3), "handoff budget was lost");
+    check(close(text->advancePlaybackProgress(1.25, 0.5, {}, &remaining), 1.75) && remaining == 0, "fractional budget was duplicated");
+    check(close(text->advancePlaybackProgress(10, 2, {}, &remaining), 10) && remaining == 2, "complete document consumed budget");
+    check(close(text->advancePlaybackProgress(1, -1, {}, &remaining), 1) && remaining == 0, "invalid budget escaped");
+    auto code = fixture.full("```text\nabcdefghijklmnop\n```", -1);
+    const auto split = code->getBlockContainerRenderPlanSplit();
+    check(split && split->containers.size() == 1, "missing code viewport");
+    const auto& spec = split->containers.front().spec;
+    const std::vector<PlaybackViewport> hidden = {{spec.identifier, 1000000, 1000320}};
+    const auto end = code->advancePlaybackProgress(0, 3, hidden, &remaining);
+    check(close(end, code->playbackFrame(INFINITY).total) && close(remaining, 3), "hidden units consumed visible budget");
+    for (const auto& document : {text, code, fixture.full("| abc | def |\n|---|---|\n| tail | row |\n", -1)}) {
+        const double total = document->playbackFrame(INFINITY).total;
+        document->advancePlaybackProgress(0, total, {}, &remaining);
+        const double exact = total - remaining;
+        double low = 0, high = total;
+        for (int step = 0; step < 26; ++step) {
+            const double middle = (low + high) / 2;
+            if (document->advancePlaybackProgress(0, middle) >= total) high = middle; else low = middle;
+        }
+        check(std::abs(exact - high) <= std::max(0.0001, total / 67108864.0), "one-pass calibration changed visible cost");
+    }
 }
 
 void fallbackContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
@@ -401,6 +430,7 @@ int main(int argc, char** argv) {
             const auto gallery = read(argv[3]);
             for (int round = 0; round < 5; ++round) benchmark(fonts, gallery, round);
         } else {
+            playbackBudgetContracts(fonts);
             fallbackContracts(fonts);
             everyPrefixMatchesFull(fonts);
             externalInputContracts(fonts);

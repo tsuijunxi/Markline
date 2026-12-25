@@ -28,6 +28,7 @@ static char MarklinePlaybackViewportContext;
 - (void)applyPlaybackFrame:(const md::PlaybackFrame *)frame;
 - (void)applyPlaybackTextFade:(const md::PlaybackTextFade&)fade;
 - (double)advancePlaybackProgress:(double)progress budget:(double)budget;
+- (double)advancePlaybackProgress:(double)progress budget:(double)budget remainingBudget:(double *)remaining;
 @property (nonatomic, copy) void (^documentBoundHandler)(MarklineDocument *);
 @property (nonatomic, copy) void (^playbackGeometryDidChangeHandler)(void);
 - (CGRect)playbackOverlayRect:(CGRect)rect blockIdentifier:(NSString *)identifier;
@@ -340,18 +341,28 @@ static char MarklinePlaybackViewportContext;
     if (!NSThread.isMainThread || !self.playbackEnabled || self.playbackPaused || (!self.isPlaying && !self.isFading) || !std::isfinite(elapsed) || elapsed <= 0) return;
     _textFade.advance(elapsed);
     if (!self.isPlaying) { [self updatePresentation]; return; }
-    const double progress = [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:MIN(elapsed, 0.15) * self.playbackRate];
-    if (progress < _playbackFrame.nextProgress) { _playbackFrame.progress = progress; if (self.isFading) [self updatePresentation]; else [self updateBuildDemand]; return; }
-    self.playbackFrame = self.currentDocument.document->playbackFrame(progress, -1, false);
-    if (_playbackFrame.complete && self.pendingUpdate) {
+    double budget = MIN(elapsed, 0.15) * self.playbackRate;
+    // At most two segments per tick; callbacks may enqueue further publications.
+    for (int segment = 0; segment < 2; ++segment) {
+        double remaining = 0;
+        const double progress = [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:budget
+            remainingBudget:self.pendingUpdate ? &remaining : nullptr];
+        if (progress < _playbackFrame.nextProgress) { _playbackFrame.progress = progress; if (self.isFading) [self updatePresentation]; else [self updateBuildDemand]; return; }
+        self.playbackFrame = self.currentDocument.document->playbackFrame(progress, -1, false);
+        if (!_playbackFrame.complete || !self.pendingUpdate) { [self updatePresentation]; return; }
 #if MARKLINE_STREAM_PROFILING_ENABLED
         self.installedRevision = self.pendingUpdate.revision;
 #endif
         MarklineDocument *next = self.pendingUpdate.document;
         const int offset = _playbackFrame.sourceEnd;
+        const uint64_t revision = self.lastRevision;
         self.pendingUpdate = nil;
         [self installDocument:next resumeSource:offset];
-    } else [self updatePresentation];
+        // Never spend old-content budget after a callback pauses or replaces it.
+        if (remaining <= 0 || self.currentDocument != next || self.lastRevision != revision ||
+            _playbackFrame.sourceEnd < offset || !self.playbackEnabled || self.playbackPaused || !self.isPlaying) return;
+        budget = remaining;
+    }
 }
 
 - (void)showAll {

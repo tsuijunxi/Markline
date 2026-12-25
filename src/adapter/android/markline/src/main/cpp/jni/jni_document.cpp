@@ -424,7 +424,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
     return md::AndroidEventBridge::findText(env, handle, query, caseSensitive == JNI_TRUE, limit);
 }
 
-extern "C" JNIEXPORT jdouble JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nAdvancePlaybackProgress(JNIEnv* env, jobject, jlong handle, jdouble progress, jdouble budget, jdoubleArray scrollOverrides) {
+extern "C" JNIEXPORT jdouble JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nAdvancePlaybackProgress(JNIEnv* env, jobject, jlong handle, jdouble progress, jdouble budget, jdoubleArray scrollOverrides, jdoubleArray remainingBudget) {
     const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
     if (!document) return 0.0;
     std::vector<md::PlaybackViewport> overrides;
@@ -444,7 +444,12 @@ extern "C" JNIEXPORT jdouble JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
             }
         }
     }
-    return document->advancePlaybackProgress(progress, budget, overrides);
+    jdouble remaining = 0;
+    const double advanced = document->advancePlaybackProgress(progress, budget, overrides, remainingBudget ? &remaining : nullptr);
+    // Kotlin resets its retained output slot. Touch the array only on a handoff.
+    if (remainingBudget && remaining > 0 && env->GetArrayLength(remainingBudget) == 1)
+        env->SetDoubleArrayRegion(remainingBudget, 0, 1, &remaining);
+    return advanced;
 }
 
 extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPlaybackFrame(JNIEnv* env, jobject, jlong handle, jdouble progress, jint resumeSource, jboolean includeText, jint visualSourceStart) {
