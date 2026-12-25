@@ -472,9 +472,10 @@ std::shared_ptr<const PlaybackPlan> RenderDocument::playbackPlanFor(const std::s
     return playbackPlan_;
 }
 
-double RenderDocument::advancePlaybackProgress(double progress, double budget, const std::vector<PlaybackViewport>& overrides) const {
+double RenderDocument::advancePlaybackProgress(double progress, double budget, const std::vector<PlaybackViewport>& overrides, double* remainingBudget) const {
+    if (remainingBudget) *remainingBudget = 0;
     const auto plan = playbackPlanFor(publicationSnapshot());
-    return plan ? plan->advance(progress, budget, overrides) : 0.0;
+    return plan ? plan->advance(progress, budget, overrides, remainingBudget) : 0.0;
 }
 
 PlaybackFrame RenderDocument::playbackFrame(double progress, int resumeSource, bool includeText, int visualSourceStart) const {

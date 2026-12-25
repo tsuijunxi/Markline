@@ -114,7 +114,7 @@ public:
     /// Queries immutable reveal geometry; resumeSource is a UTF-8 byte offset, includeText=false skips prefix copying.
     PlaybackFrame playbackFrame(double progress, int resumeSource = -1, bool includeText = true, int visualSourceStart = std::numeric_limits<int>::max()) const;
     /// Advances ready playback units against native horizontal viewport overrides; no parsing/layout.
-    double advancePlaybackProgress(double progress, double budget, const std::vector<PlaybackViewport>& overrides = {}) const;
+    double advancePlaybackProgress(double progress, double budget, const std::vector<PlaybackViewport>& overrides = {}, double* remainingBudget = nullptr) const;
 
     // Stage text for the next commit; existing publications remain unchanged.
     // Temporary text transfers its storage; lvalue text remains independent.

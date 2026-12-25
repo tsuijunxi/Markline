@@ -88,6 +88,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     private var currentOwned = false
     private var pending: MarklineStreamUpdate? = null
     private var frame = MarklinePlaybackFrame()
+    private val remainingPlaybackBudget = DoubleArray(1)
     private val textFade = PlaybackTextFade()
     private var notifiedFading = false
     /** Optional glyph-only fade; images and custom regions keep their existing appearance. */
@@ -113,6 +114,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     private var paintedRowTop = 0f
     private var minimumPlaybackHeight = 0f
     private val revealPath = Path()
+    private val viewportRect = Rect()
     private val scrollListener = ViewTreeObserver.OnScrollChangedListener { updateClock() }
     private val tick = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -159,7 +161,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     internal var sampleRefillLeadSeconds: Double? = null
     private fun updateBuildDemand() {
         if (buildDemandHandler == null) return
-        val visible = Rect()
+        val visible = viewportRect
         val active = !playbackPaused && isAttachedToWindow && isShown && windowVisibility == VISIBLE && (height == 0 || getGlobalVisibleRect(visible))
         val leadSeconds = if (BuildConfig.DEBUG) sampleRefillLeadSeconds ?: buildBudget.leadSeconds else buildBudget.leadSeconds
         val needed = !playbackEnabled || (active && pending == null &&
@@ -271,15 +273,24 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         if (!playbackEnabled || playbackPaused || (!isPlaying && !isFading) || !elapsed.isFinite() || elapsed <= 0) { updateClock(); return }
         textFade.advance(elapsed)
         if (!isPlaying) { updatePresentation(); return }
-        val progress = current?.advancePlaybackProgress(frame.progress, min(elapsed, 0.15) * playbackRate, contentView.playbackScrollOverrides()) ?: 0.0
-        if (progress < frame.nextProgress) { frame.progress = progress; updateBuildDemand(); if (isFading) updatePresentation() else updateClock(); return }
-        frame = current?.playbackFrame(progress, includeText = false) ?: MarklinePlaybackFrame()
-        val next = pending?.document
-        if (frame.complete && next != null) {
+        var budget = min(elapsed, 0.15) * playbackRate
+        // Reuse the one-value output buffer; no extra allocation per tick.
+        repeat(2) {
+            val remaining = remainingPlaybackBudget.takeIf { pending != null }
+            val progress = current?.advancePlaybackProgress(frame.progress, budget, contentView.playbackScrollOverrides(), remaining) ?: 0.0
+            val unspent = remaining?.get(0) ?: 0.0
+            if (progress < frame.nextProgress) { frame.progress = progress; if (isFading) updatePresentation() else updateClock(); return }
+            frame = current?.playbackFrame(progress, includeText = false) ?: MarklinePlaybackFrame()
+            val next = pending?.document
+            if (!frame.complete || next == null) { updatePresentation(); return }
             val offset = frame.sourceEnd
+            val revision = lastRevision
             pending = null
             installDocument(next, offset)
-        } else updatePresentation()
+            if (unspent <= 0 || current !== next || lastRevision != revision || frame.sourceEnd < offset ||
+                !playbackEnabled || playbackPaused || !isPlaying) return
+            budget = unspent
+        }
     }
 
     /** Reveals the latest accepted document immediately; parser state is unchanged. */
@@ -296,6 +307,15 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         if (playbackEnabled && (isPlaying || isFading)) current?.playbackFrame(frame.progress)?.text else null
 
     private fun updatePresentation() {
+        // Reveal one ordered unit immediately; preserve pause and subsequent pacing.
+        if (playbackEnabled && !playbackPaused && frame.progress == 0.0 && !frame.complete &&
+            frame.nextProgress.isFinite() && frame.nextProgress > 0.0) {
+            current?.let { document ->
+                val progress = document.advancePlaybackProgress(0.0, frame.nextProgress, contentView.playbackScrollOverrides())
+                frame = document.playbackFrame(progress, includeText = false)
+                textFade.reset(frame.sourceEnd)
+            }
+        }
         val fade = textFadeEnabled && playbackEnabled && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
         current?.let { document ->
             val visual = document.playbackFrame(frame.progress, includeText = false, visualSourceStart = if (fade) textFade.querySource else Int.MAX_VALUE)
@@ -339,7 +359,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
     private fun updateLoadingIndicator() {
         if (!ready) return
         val rect = loadingIndicatorRect
-        val visible = Rect()
+        val visible = viewportRect
         val active = rect != null && isAttachedToWindow && isShown && windowVisibility == VISIBLE && (height == 0 || getGlobalVisibleRect(visible))
         loadingView.visibility = if (active) VISIBLE else INVISIBLE
         if (rect != null) {
@@ -366,7 +386,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         updateLoadingIndicator()
         updateBuildDemand()
         if ((isPlaying || isFading) && Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) { showAll(); return }
-        val visible = Rect()
+        val visible = viewportRect
         val inViewport = height == 0 || getGlobalVisibleRect(visible)
         if (!playbackEnabled || (!isPlaying && !isFading) || playbackPaused || !isAttachedToWindow || !isShown || windowVisibility != VISIBLE || !inViewport) { stopClock(); return }
         if (scheduled) return

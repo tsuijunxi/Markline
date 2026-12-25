@@ -28,6 +28,7 @@ static char MarklinePlaybackViewportContext;
 - (void)applyPlaybackFrame:(const md::PlaybackFrame *)frame;
 - (void)applyPlaybackTextFade:(const md::PlaybackTextFade&)fade;
 - (double)advancePlaybackProgress:(double)progress budget:(double)budget;
+- (double)advancePlaybackProgress:(double)progress budget:(double)budget remainingBudget:(double *)remaining;
 @property (nonatomic, copy) void (^documentBoundHandler)(MarklineDocument *);
 @property (nonatomic, copy) void (^playbackGeometryDidChangeHandler)(void);
 - (CGRect)playbackOverlayRect:(CGRect)rect blockIdentifier:(NSString *)identifier;
@@ -60,6 +61,8 @@ static char MarklinePlaybackViewportContext;
 @property (nonatomic) uint64_t installedRevision;
 @property (nonatomic, strong) NSNumber *ml_refillLeadSecondsOverride;
 @property (nonatomic) BOOL observedBufferEmpty;
+@property (nonatomic) BOOL observedFirstUnit;
+@property (nonatomic) BOOL observedFinalUnit;
 @property (nonatomic, copy) void (^lifecycleObserver)(MLPlaybackDiagnosticEvent, uint64_t);
 #endif
 @property (nonatomic) BOOL lastBuildDemand;
@@ -263,12 +266,19 @@ static char MarklinePlaybackViewportContext;
 
 - (void)installDocument:(MarklineDocument *)document resumeSource:(int)source {
     const NSTimeInterval mountStartedAt = CACurrentMediaTime();
-    if (source < 0) _textFade.reset();
+    if (source < 0) {
+        _textFade.reset();
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        self.observedFirstUnit = NO;
+        self.observedFinalUnit = NO;
+#endif
+    }
     // Resume by source position so newly appended revisions do not replay visible rows.
     // A completed prefix includes trailing block spacing that is absent from its last row.
     self.minimumPlaybackHeight = source >= 0 && self.currentDocument ? MIN(self.displayHeight, document.height) : 0;
     self.currentDocument = document;
-    self.documentWidth = std::isfinite(document.param.maxWidth) && document.param.maxWidth > 0 ? document.param.maxWidth : document.width;
+    const CGFloat width = document.param.maxWidth;
+    self.documentWidth = std::isfinite(width) && width > 0 ? width : document.width;
     if (self.contentView) [self.contentView bindDocument:document];
     else {
         self.contentView = [[MarklineView alloc] initWithDocument:document];
@@ -292,16 +302,19 @@ static char MarklinePlaybackViewportContext;
     self.contentView.summaryLineLimit = 0;
     self.playbackFrame = document.document->playbackFrame(self.playbackEnabled ? 0 : INFINITY, source, false);
     if (source == INT_MAX) _textFade.reset(_playbackFrame.sourceEnd);
-    [self updatePresentation];
-    _buildBudget.observeMount(CACurrentMediaTime() - mountStartedAt);
 #if MARKLINE_STREAM_PROFILING_ENABLED
     [self observeEvent:MLPlaybackDiagnosticInstalled revision:self.installedRevision];
 #endif
+    [self updatePresentation];
+    _buildBudget.observeMount(CACurrentMediaTime() - mountStartedAt);
 }
 
 - (BOOL)applyStreamUpdate:(MarklineStreamUpdate *)update replacingContent:(BOOL)replacing {
     if (!NSThread.isMainThread || !update.isPublished || !update.document.document || update.revision <= self.lastRevision) return NO;
     self.lastRevision = update.revision;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+    self.observedFinalUnit = NO;
+#endif
     self.completionNotified = NO;
     self.sourceFinished = update.isFinal;
     const BOOL append = self.currentDocument && update.document.document->sourceExtends(*self.currentDocument.document);
@@ -340,18 +353,28 @@ static char MarklinePlaybackViewportContext;
     if (!NSThread.isMainThread || !self.playbackEnabled || self.playbackPaused || (!self.isPlaying && !self.isFading) || !std::isfinite(elapsed) || elapsed <= 0) return;
     _textFade.advance(elapsed);
     if (!self.isPlaying) { [self updatePresentation]; return; }
-    const double progress = [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:MIN(elapsed, 0.15) * self.playbackRate];
-    if (progress < _playbackFrame.nextProgress) { _playbackFrame.progress = progress; if (self.isFading) [self updatePresentation]; else [self updateBuildDemand]; return; }
-    self.playbackFrame = self.currentDocument.document->playbackFrame(progress, -1, false);
-    if (_playbackFrame.complete && self.pendingUpdate) {
+    double budget = MIN(elapsed, 0.15) * self.playbackRate;
+    // At most two segments per tick; callbacks may enqueue further publications.
+    for (int segment = 0; segment < 2; ++segment) {
+        double remaining = 0;
+        const double progress = [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:budget
+            remainingBudget:self.pendingUpdate ? &remaining : nullptr];
+        if (progress < _playbackFrame.nextProgress) { _playbackFrame.progress = progress; if (self.isFading) [self updatePresentation]; else [self updateBuildDemand]; return; }
+        self.playbackFrame = self.currentDocument.document->playbackFrame(progress, -1, false);
+        if (!_playbackFrame.complete || !self.pendingUpdate) { [self updatePresentation]; return; }
 #if MARKLINE_STREAM_PROFILING_ENABLED
         self.installedRevision = self.pendingUpdate.revision;
 #endif
         MarklineDocument *next = self.pendingUpdate.document;
         const int offset = _playbackFrame.sourceEnd;
+        const uint64_t revision = self.lastRevision;
         self.pendingUpdate = nil;
         [self installDocument:next resumeSource:offset];
-    } else [self updatePresentation];
+        // Never spend old-content budget after a callback pauses or replaces it.
+        if (remaining <= 0 || self.currentDocument != next || self.lastRevision != revision ||
+            _playbackFrame.sourceEnd < offset || !self.playbackEnabled || self.playbackPaused || !self.isPlaying) return;
+        budget = remaining;
+    }
 }
 
 - (void)showAll {
@@ -378,6 +401,16 @@ static char MarklinePlaybackViewportContext;
 }
 
 - (void)updatePresentation {
+    // Prime one ordered content unit without waiting for the first display tick.
+    // frame(0) remains a zero-progress query; paused views still reveal nothing.
+    if (self.currentDocument && self.playbackEnabled && !self.playbackPaused &&
+        _playbackFrame.progress == 0 && !_playbackFrame.complete &&
+        std::isfinite(_playbackFrame.nextProgress) && _playbackFrame.nextProgress > 0) {
+        const double progress = [self.contentView advancePlaybackProgress:0 budget:_playbackFrame.nextProgress];
+        self.playbackFrame = self.currentDocument.document->playbackFrame(progress, -1, false);
+        // The primed unit must be visible now, rather than start a zero-alpha fade.
+        _textFade.reset(_playbackFrame.sourceEnd);
+    }
     if (self.currentDocument) {
         const BOOL enabled = self.textFadeEnabled && self.playbackEnabled && !UIAccessibilityIsReduceMotionEnabled();
         const auto visual = self.currentDocument.document->playbackFrame(_playbackFrame.progress, -1, false,
@@ -417,11 +450,23 @@ static char MarklinePlaybackViewportContext;
     }
 #if MARKLINE_STREAM_PROFILING_ENABLED
     [self observeBuffer];
+    // Logical reveal checkpoints, not GPU/screen-present timestamps.
+    if (!self.observedFirstUnit && _playbackFrame.sourceEnd > 0) {
+        self.observedFirstUnit = YES;
+        [self observeEvent:MLPlaybackDiagnosticFirstUnitRevealed revision:self.installedRevision];
+    }
+    if (!self.observedFinalUnit && self.sourceFinished && _playbackFrame.complete && !self.pendingUpdate) {
+        self.observedFinalUnit = YES;
+        [self observeEvent:MLPlaybackDiagnosticFinalUnitRevealed revision:self.installedRevision];
+    }
 #endif
     if ((heightChanged || stateChanged || loadingChanged) && [self.delegate respondsToSelector:@selector(playbackViewDidChangePresentation:)])
         [self.delegate playbackViewDidChangePresentation:self];
     if (self.isPlaybackComplete && !self.completionNotified) {
         self.completionNotified = YES;
+#if MARKLINE_STREAM_PROFILING_ENABLED
+        [self observeEvent:MLPlaybackDiagnosticPresentationCompleted revision:self.installedRevision];
+#endif
         if (self.playbackCompletionHandler) self.playbackCompletionHandler();
         if ([self.delegate respondsToSelector:@selector(playbackViewDidComplete:)]) [self.delegate playbackViewDidComplete:self];
     }

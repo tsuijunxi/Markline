@@ -471,8 +471,10 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (BOOL)bindDocument:(MarklineDocument *)document {
-    MarklineParam *nextParam = [document.param copy];
-    if (!NSThread.isMainThread || !nextParam || !document.document) return NO;
+    if (!NSThread.isMainThread) return NO;
+    // The document getter already returns an independent parameter snapshot.
+    MarklineParam *nextParam = document.param;
+    if (!nextParam || !document.document) return NO;
 
     cancelUnusedImageLoads(self, *document.document);
     [self cancelActiveSelectionInteraction];
@@ -978,6 +980,11 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 // Only scroll overrides cross into the playback query. Unscrolled hosts use
 // the immutable layout's initial viewport, including RTL and pinned gutters.
 - (double)advancePlaybackProgress:(double)progress budget:(double)budget {
+    return [self advancePlaybackProgress:progress budget:budget remainingBudget:nullptr];
+}
+
+- (double)advancePlaybackProgress:(double)progress budget:(double)budget remainingBudget:(double *)remaining {
+    if (remaining) *remaining = 0;
     if (!_document) return 0;
     std::vector<md::PlaybackViewport> overrides;
     const auto split = _document->getBlockContainerRenderPlanSplit();
@@ -989,7 +996,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         overrides.push_back({spec.identifier, spec.frame.x + offset + spec.pinnedLeadingWidth,
             spec.frame.x + offset + spec.viewport.viewportRect.width});
     }
-    return _document->advancePlaybackProgress(progress, budget, overrides);
+    return _document->advancePlaybackProgress(progress, budget, overrides, remaining);
 }
 
 // Internal playback presentation; never changes the published layout or source.

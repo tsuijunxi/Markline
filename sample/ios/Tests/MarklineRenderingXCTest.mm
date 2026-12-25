@@ -14991,6 +14991,13 @@ static NSString *MLSearchDemoTestSource(void) {
 }
 @end
 
+static NSUInteger MLPlaybackParamCopies = 0;
+@interface MLPlaybackCountingParam : MarklineParam
+@end
+@implementation MLPlaybackCountingParam
+- (id)copyWithZone:(NSZone *)zone { ++MLPlaybackParamCopies; return [super copyWithZone:zone]; }
+@end
+
 @interface MarklinePlaybackXCTest : XCTestCase
 @end
 @implementation MarklinePlaybackXCTest
@@ -15467,7 +15474,7 @@ static NSString *MLSearchDemoTestSource(void) {
     a.playbackEnabled = YES; b.playbackEnabled = YES; [a bindDocument:document]; [b bindDocument:document];
     a.playbackRate = 10; b.playbackRate = 10;
     [a advancePlayback:0.1]; [b advancePlayback:0.15]; [b advancePlayback:0.1];
-    XCTAssertEqualObjects(a.accessibilityLabel, @"A"); XCTAssertEqualObjects(b.accessibilityLabel, @"AB");
+    XCTAssertEqualObjects(a.accessibilityLabel, @"AB"); XCTAssertEqualObjects(b.accessibilityLabel, @"ABC");
     XCTAssertEqual(a.contentView.document, b.contentView.document);
 }
 - (void)testRowPlaybackRestoresCodeAndTablePixelsAtCompletion {
@@ -15736,12 +15743,12 @@ static NSString *MLSearchDemoTestSource(void) {
         XCTAssertEqual(view.playbackRate, 60.0);
         [view advancePlayback:0.05];
         XCTAssertGreaterThan(view.displayHeight, 0.0);
-        XCTAssertEqualObjects(view.accessibilityLabel, @"abc");
+        XCTAssertEqualObjects(view.accessibilityLabel, @"abcd");
         [view advancePlayback:0.05];
-        XCTAssertEqualObjects(view.accessibilityLabel, @"abcdef");
+        XCTAssertEqualObjects(view.accessibilityLabel, @"abcdefg");
         [view bindDocument:document]; view.playbackRate = 120.0;
         [view advancePlayback:0.05];
-        XCTAssertEqualObjects(view.accessibilityLabel, @"abcdef");
+        XCTAssertEqualObjects(view.accessibilityLabel, @"abcdefg");
     }
     MarklineDocument *image = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"![Image](https://example.com/row-pacing.png)")];
     XCTAssertEqual(image.document->playbackFrame(INFINITY).total, 4.0);
@@ -15818,12 +15825,126 @@ static NSString *MLSearchDemoTestSource(void) {
     view.playbackChangeHandler = nil;
     MarklineDocument *replacement = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"Replacement")];
     [view applyStreamUpdate:playbackUpdate(replacement, 3) replacingContent:YES];
-    XCTAssertEqualWithAccuracy(view.displayHeight, 0, 0.01);
+    XCTAssertGreaterThan(view.displayHeight, 0);
     [view showAll];
     view.playbackEnabled = NO;
     view.playbackEnabled = YES;
-    XCTAssertEqualWithAccuracy(view.displayHeight, 0, 0.01);
+    XCTAssertGreaterThan(view.displayHeight, 0);
     [view releaseContent];
+}
+- (void)testMountParameterCopiesAndInitializationCosts {
+    MLPlaybackCountingParam *param = [MLPlaybackCountingParam new];
+    NSMutableString *text = [NSMutableString string];
+    for (int i = 0; i < 210; ++i) [text appendString:@"Mixed 中文 and emoji 😀. **Bold text**. "];
+    param.content = text;
+    XCTAssertNotNil([param.content dataUsingEncoding:NSUTF8StringEncoding]);
+    param.maxWidth = 320; param.fontSize = 16;
+    const double started = CACurrentMediaTime();
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+    [document preparePlayback];
+    const double buildMs = (CACurrentMediaTime() - started) * 1000;
+    XCTAssertNotNil(document); XCTAssertGreaterThan(document.height, 0);
+    XCTAssertGreaterThan(document.rawContent.length, 5000u);
+    MLPlaybackParamCopies = 0;
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 320, 480)];
+    view.playbackEnabled = YES;
+    const double mountStarted = CACurrentMediaTime();
+    [view bindDocument:document]; [view layoutIfNeeded];
+    const double firstMountMs = (CACurrentMediaTime() - mountStarted) * 1000;
+    const NSUInteger firstCopies = MLPlaybackParamCopies;
+    MLPlaybackParamCopies = 0;
+    const double rebindStarted = CACurrentMediaTime();
+    for (int i = 0; i < 100; ++i) [view bindDocument:document];
+    const double rebindMs = (CACurrentMediaTime() - rebindStarted) * 10;
+    const NSUInteger rebindCopies = MLPlaybackParamCopies / 100;
+    XCTAssertEqual(firstCopies, 2u); XCTAssertEqual(rebindCopies, 2u);
+    NSLog(@"ML_MOUNT_PROBE buildMs=%.3f firstMountMs=%.3f rebindMeanMs=%.3f firstCopies=%lu rebindCopies=%lu", buildMs, firstMountMs, rebindMs, (unsigned long)firstCopies, (unsigned long)rebindCopies);
+    MarklineParam *bound = [view.contentView valueForKey:@"param"];
+    bound.fontSize = 32;
+    XCTAssertEqual(document.param.fontSize, 16);
+    [view releaseContent];
+}
+#if MARKLINE_STREAM_PROFILING_ENABLED
+- (void)testRevealDiagnosticsSeparateLastUnitFromFadeCompletion {
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDE")];
+    MarklinePlaybackView *view = [MarklinePlaybackView new];
+    view.playbackEnabled = YES; view.textFadeEnabled = YES; view.playbackRate = 100;
+    NSMutableArray<NSNumber *> *events = [NSMutableArray array];
+    [view ml_setLifecycleObserver:^(MLPlaybackDiagnosticEvent event, uint64_t revision) { [events addObject:@(event)]; }];
+    [view applyStreamUpdate:playbackUpdate(document, 1, YES) replacingContent:YES];
+    NSArray *firstEvents = [events filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self == %d", MLPlaybackDiagnosticFirstUnitRevealed]];
+    XCTAssertEqual(firstEvents.count, 1u);
+    XCTAssertLessThan([events indexOfObject:@(MLPlaybackDiagnosticInstalled)], [events indexOfObject:@(MLPlaybackDiagnosticFirstUnitRevealed)]);
+    [view advancePlayback:0.1];
+    XCTAssertTrue([events containsObject:@(MLPlaybackDiagnosticFinalUnitRevealed)]);
+    XCTAssertFalse([events containsObject:@(MLPlaybackDiagnosticPresentationCompleted)]);
+    [view advancePlayback:0.31];
+    XCTAssertTrue([events containsObject:@(MLPlaybackDiagnosticPresentationCompleted)]);
+    XCTAssertLessThan([events indexOfObject:@(MLPlaybackDiagnosticFinalUnitRevealed)], [events indexOfObject:@(MLPlaybackDiagnosticPresentationCompleted)]);
+    [view bindDocument:document]; [view showAll];
+    NSArray *finalEvents = [events filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self == %lu", (unsigned long)MLPlaybackDiagnosticFinalUnitRevealed]];
+    XCTAssertEqual(finalEvents.count, 2u);
+    [view releaseContent];
+}
+#endif
+- (void)testPlaybackCarriesUnusedBudgetIntoPendingPublication {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+    MarklineDocument *last = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDEFGHIJKLMNOPQRST")];
+    MarklinePlaybackView *view = [MarklinePlaybackView new];
+    view.playbackEnabled = YES; view.playbackRate = 60;
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    [view applyStreamUpdate:playbackUpdate(last, 2, YES) replacingContent:NO];
+    [view advancePlayback:0.1];
+    XCTAssertEqualObjects(view.accessibilityLabel, @"ABCDEFG");
+    XCTAssertTrue(view.isPlaying);
+    [view releaseContent];
+}
+- (void)testPlaybackHandoffDoesNotSpendBudgetAfterCallbackPauses {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+    MarklineDocument *last = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDEFGHIJKLMNOPQRST")];
+    MarklinePlaybackView *view = [MarklinePlaybackView new]; view.playbackEnabled = YES; view.textFadeEnabled = YES;
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    [view applyStreamUpdate:playbackUpdate(last, 2, YES) replacingContent:NO];
+    view.playbackChangeHandler = ^(BOOL playing, CGFloat height) { if (playing) view.playbackPaused = YES; };
+    [view advancePlayback:0.1];
+    XCTAssertTrue(view.playbackPaused);
+    XCTAssertEqualObjects(view.accessibilityLabel, @"AB");
+    view.playbackChangeHandler = nil;
+    [view releaseContent];
+}
+- (void)testPlaybackHandoffDoesNotAdvanceAReboundIdenticalDocument {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+    MarklineDocument *last = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDEFGHIJKLMNOPQRST")];
+    MarklinePlaybackView *view = [MarklinePlaybackView new]; view.playbackEnabled = YES; view.textFadeEnabled = YES;
+    [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
+    [view applyStreamUpdate:playbackUpdate(last, 2, YES) replacingContent:NO];
+    __block BOOL rebound = NO;
+    view.playbackChangeHandler = ^(BOOL playing, CGFloat height) {
+        if (playing && !rebound) { rebound = YES; [view bindDocument:last]; }
+    };
+    [view advancePlayback:0.1];
+    XCTAssertTrue(rebound); XCTAssertEqualObjects(view.accessibilityLabel, @"A");
+    view.playbackChangeHandler = nil; [view releaseContent];
+}
+- (void)testPlaybackPrimesOneClusterBeforeAnyClockTick {
+    for (NSString *source in @[@"éxyz", @"👨‍👩‍👧‍👦xyz", @"```text\nalpha\n```", @"| alpha | beta |\n|---|---|\n| x | y |\n"]) {
+        MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
+        const auto zero = document.document->playbackFrame(0);
+        XCTAssertEqual(zero.progress, 0); XCTAssertTrue(zero.text.empty());
+        const auto first = document.document->playbackFrame(zero.nextProgress);
+        NSString *expected = [[NSString alloc] initWithBytes:first.text.data() length:first.text.size() encoding:NSUTF8StringEncoding];
+        MarklinePlaybackView *view = [MarklinePlaybackView new];
+        view.playbackEnabled = YES; view.textFadeEnabled = YES; view.playbackPaused = YES;
+        [view bindDocument:document];
+        XCTAssertEqualObjects(view.accessibilityLabel, @"");
+        view.playbackPaused = NO;
+        XCTAssertEqualObjects(view.accessibilityLabel, expected);
+        XCTAssertFalse(view.isFading); XCTAssertTrue(view.isPlaying);
+        view.playbackPaused = YES;
+        [view advancePlayback:1];
+        XCTAssertEqualObjects(view.accessibilityLabel, expected);
+        [view releaseContent];
+    }
 }
 - (void)testDefaultIsImmediateAndEnablingIsExplicit {
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First\n\nSecond")];
@@ -15831,7 +15952,7 @@ static NSString *MLSearchDemoTestSource(void) {
     [view bindDocument:document];
     XCTAssertFalse(view.isPlaying); XCTAssertEqualWithAccuracy(view.displayHeight, document.height, 0.01);
     view.playbackEnabled = YES;
-    XCTAssertTrue(view.isPlaying); XCTAssertEqual(view.displayHeight, 0);
+    XCTAssertTrue(view.isPlaying); XCTAssertEqualObjects(view.accessibilityLabel, @"F");
     [view showAll]; XCTAssertFalse(view.isPlaying); XCTAssertNil(view.contentView.layer.mask);
 }
 - (void)testLatestPendingReplacesIntermediateResultsWithoutLosingText {
@@ -15851,11 +15972,11 @@ static NSString *MLSearchDemoTestSource(void) {
 }
 - (void)testPauseAndDelayedTicksDoNotCreateUnboundedCatchup {
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDEFGHIJKLMNO")];
-    MarklinePlaybackView *view = [MarklinePlaybackView new]; view.playbackEnabled = YES; [view bindDocument:document];
-    view.playbackRate = 10; view.playbackPaused = YES;
+    MarklinePlaybackView *view = [MarklinePlaybackView new]; view.playbackEnabled = YES; view.playbackPaused = YES; [view bindDocument:document];
+    view.playbackRate = 10;
     [view advancePlayback:30]; XCTAssertEqual(view.displayHeight, 0);
     view.playbackPaused = NO; [view advancePlayback:30];
-    XCTAssertEqualObjects(view.accessibilityLabel, @"A"); XCTAssertTrue(view.isPlaying);
+    XCTAssertEqualObjects(view.accessibilityLabel, @"AB"); XCTAssertTrue(view.isPlaying);
     view.playbackRate = NAN; XCTAssertEqual(view.playbackRate, 60);
 }
 - (void)testHeightNotificationsAreNotSentForEveryCharacter {
@@ -15866,7 +15987,7 @@ static NSString *MLSearchDemoTestSource(void) {
     view.playbackChangeHandler = ^(BOOL playing, CGFloat height) { ++notifications; };
     [view advancePlayback:0.1]; CGFloat height = view.displayHeight;
     [view advancePlayback:0.1];
-    XCTAssertEqualWithAccuracy(view.displayHeight, height, 0.01); XCTAssertEqual(notifications, 1);
+    XCTAssertEqualWithAccuracy(view.displayHeight, height, 0.01); XCTAssertEqual(notifications, 0);
 }
 - (void)testReplaceAndStaleResultsCannotResumeAnOldPendingDocument {
     MarklinePlaybackView *view = [MarklinePlaybackView new]; view.playbackEnabled = YES;
@@ -15891,7 +16012,7 @@ static NSString *MLSearchDemoTestSource(void) {
     XCTAssertEqual(view.contentView.layer.mask, mask);
     XCTAssertEqual(mask.path, initialPath);
     if (initialPath) CGPathRelease(initialPath);
-    XCTAssertEqualObjects(view.accessibilityLabel, @"");
+    XCTAssertEqualObjects(view.accessibilityLabel, @"V");
     for (int i = 0; i < 10; ++i) [view advancePlayback:0.1];
     XCTAssertGreaterThan(view.accessibilityLabel.length, 0u);
     XCTAssertLessThan(view.accessibilityLabel.length, 40u);
@@ -17417,9 +17538,9 @@ static NSString *MLSearchDemoTestSource(void) {
     MarklineDocument *second = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
     MarklineDocument *third = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABC")];
     [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO];
-    XCTAssertTrue(view.isPlaying); XCTAssertFalse(view.loadingIndicatorVisible);
+    XCTAssertFalse(view.isPlaying); XCTAssertFalse(view.isFading); XCTAssertTrue(view.loadingIndicatorVisible);
     [view advancePlayback:0.15];
-    XCTAssertFalse(view.isPlaying); XCTAssertTrue(view.isFading);
+    XCTAssertFalse(view.isPlaying); XCTAssertFalse(view.isFading);
     XCTAssertTrue(view.loadingIndicatorVisible); // Fading is not buffered content.
     const NSUInteger changes = probe.changes;
     view.playbackPaused = YES;

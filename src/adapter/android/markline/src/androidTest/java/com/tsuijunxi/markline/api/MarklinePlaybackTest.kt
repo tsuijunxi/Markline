@@ -231,7 +231,7 @@ class MarklinePlaybackTest {
             val field = MarklineView::class.java.getDeclaredField("document").apply { isAccessible = true }
             val rebuilt = field.get(view.contentView) as MarklineDocument
             assertEquals("First", rebuilt.sourceContent())
-            assertEquals("F", view.contentDescription.toString())
+            assertEquals("Fi", view.contentDescription.toString())
             repeat(200) { view.advancePlayback(0.15) }
             assertTrue(view.isPlaybackComplete)
             assertEquals(latest.getHeight().toFloat(), view.displayHeight, 0.01f)
@@ -301,9 +301,9 @@ class MarklinePlaybackTest {
             view.loadingIndicatorEnabled = true; view.textFadeEnabled = true
             assertFalse(view.loadingIndicatorVisible)
             view.applyStreamUpdate(update(first.retain(), 1), false)
-            assertTrue(view.isPlaying); assertFalse(view.loadingIndicatorVisible)
+            assertFalse(view.isPlaying); assertFalse(view.isFading); assertTrue(view.loadingIndicatorVisible)
             view.advancePlayback(0.15)
-            assertFalse(view.isPlaying); assertTrue(view.isFading); assertTrue(view.loadingIndicatorVisible)
+            assertFalse(view.isPlaying); assertFalse(view.isFading); assertTrue(view.loadingIndicatorVisible)
             view.playbackPaused = true
             assertFalse(view.loadingIndicatorVisible); assertNull(view.loadingIndicatorRect)
             view.playbackPaused = false
@@ -420,7 +420,7 @@ class MarklinePlaybackTest {
             a.playbackEnabled = true; b.playbackEnabled = true; a.adoptDocument(document.retain()); b.adoptDocument(document.retain())
             a.playbackRate = 10.0; b.playbackRate = 10.0
             a.advancePlayback(0.1); b.advancePlayback(0.15); b.advancePlayback(0.1)
-            assertEquals("A", a.contentDescription); assertEquals("AB", b.contentDescription)
+            assertEquals("AB", a.contentDescription); assertEquals("ABC", b.contentDescription)
             a.release(); b.release()
         }
         document.close(); assertFalse(document.preparePlayback()); assertTrue(document.playbackFrame(10.0).complete)
@@ -542,21 +542,74 @@ class MarklinePlaybackTest {
                 view.playbackEnabled = true; view.adoptDocument(document.retain())
                 assertEquals(60.0, view.playbackRate, 0.0)
                 view.advancePlayback(0.05)
-                assertTrue(view.displayHeight > 0f); assertEquals("abc", view.contentDescription)
-                view.advancePlayback(0.05); assertEquals("abcdef", view.contentDescription)
+                assertTrue(view.displayHeight > 0f); assertEquals("abcd", view.contentDescription)
+                view.advancePlayback(0.05); assertEquals("abcdefg", view.contentDescription)
                 view.adoptDocument(document.retain()); view.playbackRate = 120.0
-                view.advancePlayback(0.05); assertEquals("abcdef", view.contentDescription)
+                view.advancePlayback(0.05); assertEquals("abcdefg", view.contentDescription)
                 view.release()
             } }
         }
         build("![Image](https://example.com/row-pacing.png)").use { assertEquals(4.0, it.playbackFrame(Double.POSITIVE_INFINITY).total, 0.0) }
+    }
+    @Test fun unusedBudgetContinuesIntoPendingPublication() {
+        build("AB").use { first -> build("ABCDEFGHIJKLMNOPQRST").use { last -> main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.playbackRate = 60.0
+            view.applyStreamUpdate(update(first.retain(), 1))
+            view.applyStreamUpdate(update(last.retain(), 2, true))
+            view.advancePlayback(0.1)
+            assertEquals("ABCDEFG", view.contentDescription); assertTrue(view.isPlaying)
+            view.release()
+        } } }
+    }
+    @Test fun handoffCallbackCanPauseBeforeUnspentBudgetIsApplied() {
+        build("AB").use { first -> build("ABCDEFGHIJKLMNOPQRST").use { last -> main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.textFadeEnabled = true
+            view.applyStreamUpdate(update(first.retain(), 1))
+            view.applyStreamUpdate(update(last.retain(), 2, true))
+            view.playbackChangeHandler = { playing, _ -> if (playing) view.playbackPaused = true }
+            view.advancePlayback(0.1)
+            assertTrue(view.playbackPaused); assertEquals("AB", view.contentDescription)
+            view.playbackChangeHandler = null; view.release()
+        } } }
+    }
+    @Test fun handoffDoesNotAdvanceAReboundIdenticalDocument() {
+        build("AB").use { first -> build("ABCDEFGHIJKLMNOPQRST").use { last -> main {
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.textFadeEnabled = true
+            view.applyStreamUpdate(update(first, 1)); view.applyStreamUpdate(update(last, 2, true))
+            var rebound = false
+            view.playbackChangeHandler = { playing, _ ->
+                if (playing && !rebound) { rebound = true; assertTrue(view.adoptDocument(last)) }
+            }
+            view.advancePlayback(0.1)
+            assertTrue(rebound); assertEquals("A", view.contentDescription)
+            view.playbackChangeHandler = null; view.release()
+        } } }
+    }
+    @Test fun firstClusterIsVisibleBeforeAnyClockTickAndPauseStillHolds() {
+        for (source in listOf("éxyz", "👨‍👩‍👧‍👦xyz", "```text\nalpha\n```", "| alpha | beta |\n|---|---|\n| x | y |\n")) {
+            build(source).use { document -> main {
+                val zero = document.playbackFrame(0.0)
+                assertEquals("", zero.text)
+                val expected = document.playbackFrame(zero.nextProgress).text
+                val view = MarklinePlaybackView(context)
+                view.playbackEnabled = true; view.textFadeEnabled = true; view.playbackPaused = true
+                view.adoptDocument(document.retain())
+                assertEquals("", view.contentDescription)
+                view.playbackPaused = false
+                assertEquals(expected, view.contentDescription)
+                assertFalse(view.isFading); assertTrue(view.isPlaying)
+                view.playbackPaused = true; view.advancePlayback(1.0)
+                assertEquals(expected, view.contentDescription)
+                view.release()
+            } }
+        }
     }
     @Test fun disabledByDefaultAndHostOwnedDocumentsRemainOpen() {
         build("First\n\nSecond").use { document -> main {
             val view = MarklinePlaybackView(context)
             view.adoptDocument(document.retain())
             assertFalse(view.isPlaying); assertEquals(document.getHeight().toFloat(), view.displayHeight, 0.01f)
-            view.playbackEnabled = true; assertTrue(view.isPlaying); assertEquals(0f, view.displayHeight, 0.01f)
+            view.playbackEnabled = true; assertTrue(view.isPlaying); assertTrue(view.displayHeight > 0f)
             view.release(); assertTrue(document.getDocumentGeneration() != 0L)
         } }
     }
@@ -586,11 +639,11 @@ class MarklinePlaybackTest {
             assertEquals(next.getHeight().toFloat(), view.displayHeight, 0.01f)
             view.playbackChangeHandler = null
             view.applyStreamUpdate(update(build("Replacement"), 3), replacingContent = true)
-            assertEquals(0f, view.displayHeight, 0.01f)
+            assertTrue(view.displayHeight > 0f)
             view.showAll()
             view.playbackEnabled = false
             view.playbackEnabled = true
-            assertEquals(0f, view.displayHeight, 0.01f)
+            assertTrue(view.displayHeight > 0f)
             view.release()
         }
     }
@@ -611,11 +664,11 @@ class MarklinePlaybackTest {
     }
     @Test fun pausedAndDelayedTicksDoNotAdvanceUnboundedText() {
         build("ABCDEFGHIJKLMNO").use { document -> main {
-            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.adoptDocument(document.retain())
+            val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.playbackPaused = true; view.adoptDocument(document.retain())
             view.playbackRate = 10.0; view.playbackPaused = true
             view.advancePlayback(30.0); assertEquals(0f, view.displayHeight, 0.01f)
             view.playbackPaused = false; view.advancePlayback(30.0)
-            assertEquals("A", view.contentDescription); assertTrue(view.isPlaying)
+            assertEquals("AB", view.contentDescription); assertTrue(view.isPlaying)
             view.playbackRate = Double.NaN; assertEquals(60.0, view.playbackRate, 0.01)
             view.release()
         } }
@@ -626,7 +679,7 @@ class MarklinePlaybackTest {
             view.playbackRate = 10.0
             var calls = 0; view.playbackChangeHandler = { _, _ -> calls++ }
             view.advancePlayback(0.1); val height = view.displayHeight
-            view.advancePlayback(0.1); assertEquals(height, view.displayHeight, 0.01f); assertEquals(1, calls)
+            view.advancePlayback(0.1); assertEquals(height, view.displayHeight, 0.01f); assertEquals(0, calls)
             view.release()
         } }
     }

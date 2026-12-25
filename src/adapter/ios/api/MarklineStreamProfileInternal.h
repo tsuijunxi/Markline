@@ -24,12 +24,16 @@ FOUNDATION_EXPORT MarklineStreamProfile * _Nonnull MLMakeStreamProfile(const md:
 
 #if MARKLINE_STREAM_PROFILING_ENABLED
 // Private diagnostic events, independent of accepted-update counts.
+// Reveal checkpoints are logical state changes, not GPU/screen presentation.
 typedef NS_ENUM(NSUInteger, MLPlaybackDiagnosticEvent) {
     MLPlaybackDiagnosticInstalled,
     MLPlaybackDiagnosticBuffered,
     MLPlaybackDiagnosticDiscarded,
     MLPlaybackDiagnosticBufferEmpty,
-    MLPlaybackDiagnosticBufferResumed
+    MLPlaybackDiagnosticBufferResumed,
+    MLPlaybackDiagnosticFirstUnitRevealed,
+    MLPlaybackDiagnosticFinalUnitRevealed,
+    MLPlaybackDiagnosticPresentationCompleted
 };
 @interface MarklinePlaybackView (SampleProfiling)
 - (void)ml_setLifecycleObserver:(void (^ _Nullable)(MLPlaybackDiagnosticEvent event, uint64_t revision))observer;

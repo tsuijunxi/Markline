@@ -248,8 +248,12 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
 
     @Synchronized internal fun presentationSourceEnd(): Long = if (nativePtr != 0L) nGetPresentationSourceEnd(nativePtr) else -1L
 
-    @Synchronized internal fun advancePlaybackProgress(progress: Double, budget: Double, scrollOverrides: DoubleArray?): Double =
-        if (nativePtr != 0L) nAdvancePlaybackProgress(nativePtr, progress, budget, scrollOverrides) else 0.0
+    @Synchronized internal fun advancePlaybackProgress(progress: Double, budget: Double, scrollOverrides: DoubleArray?, remainingBudget: DoubleArray? = null): Double {
+        require(remainingBudget == null || remainingBudget.size == 1)
+        remainingBudget?.set(0, 0.0)
+        if (nativePtr != 0L) return nAdvancePlaybackProgress(nativePtr, progress, budget, scrollOverrides, remainingBudget)
+        return 0.0
+    }
 
     @Synchronized internal fun playbackFrame(progress: Double, resumeSource: Int = -1, includeText: Boolean = true, visualSourceStart: Int = Int.MAX_VALUE): MarklinePlaybackFrame {
         val map = if (nativePtr != 0L) nGetPlaybackFrame(nativePtr, progress, resumeSource, includeText, visualSourceStart) else null
@@ -520,7 +524,7 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
         private external fun nGetSummary(ptr: Long, lineLimit: Int): HashMap<String, Any>?
 
         private external fun nSourceExtends(ptr: Long, previous: Long): Boolean
-        private external fun nAdvancePlaybackProgress(ptr: Long, progress: Double, budget: Double, scrollOverrides: DoubleArray?): Double
+        private external fun nAdvancePlaybackProgress(ptr: Long, progress: Double, budget: Double, scrollOverrides: DoubleArray?, remainingBudget: DoubleArray?): Double
 
         private external fun nGetPlaybackFrame(ptr: Long, progress: Double, resumeSource: Int, includeText: Boolean, visualSourceStart: Int): HashMap<String, Any>?
 
