@@ -124,7 +124,8 @@
     __weak typeof(self) weakSelf = self;
     dispatch_async(_worker, ^{
         @autoreleasepool {
-            CustomContainerParam *binding = [[CustomContainerParam alloc] initWithContent:^MarklineMarkdownContent *(NSDictionary *attributes, NSString *body) {
+            MarklineCustomElementProvider *binding = [[MarklineCustomElementProvider alloc] initWithDeclaration:^MarklineCustomElementDeclaration *(MarklineCustomElementRequest *request) {
+                NSString *body = request.body;
                 NSString *opening = @"<markdown id=\"description\">";
                 NSRange start = [body rangeOfString:opening];
                 NSString *source = @"";
@@ -133,11 +134,11 @@
                     NSRange close = [body rangeOfString:@"</markdown>" options:0 range:NSMakeRange(first, body.length - first)];
                     source = [body substringWithRange:NSMakeRange(first, (close.location == NSNotFound ? body.length : close.location) - first)];
                 }
-                return [[MarklineMarkdownContent alloc] initWithIdentifier:@"description" source:source];
-            } layout:^MarklineCustomContainerLayout *(NSDictionary *attributes, MarklineCustomContainerLayoutContext *context) {
-                CGSize body = [context measureMarkdownWithWidth:context.maximumWidth - 32];
-                return [[MarklineCustomContainerLayout alloc] initWithMarkdownRect:CGRectMake(16, 156, body.width, body.height) height:156 + body.height + 76];
-            } render:^UIView *(NSDictionary *attributes, double w, double h, CGRect markdownRect) {
+                return [[MarklineCustomElementDeclaration alloc] initWithMarkdownIdentifier:@"description" source:source];
+            } prepare:^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+                CGSize body = [context measureMarkdownWithWidth:context.maximumSize.width - 32];
+                return [[MarklinePreparedCustomElement alloc] initWithWidth:context.maximumSize.width height:156 + body.height + 76 depth:0 markdownRect:CGRectMake(16, 156, body.width, body.height) accessibilityText:@"" factory:^UIView *(CGSize size, CGRect markdownRect) {
+                double w = size.width, h = size.height;
                 MLBusinessCardView *card = [[MLBusinessCardView alloc] initWithWidth:w height:h expanded:expanded onExpand:^{
                     MLBusinessCardViewController *owner = weakSelf;
                     if (owner) { owner->_expanded = !owner->_expanded; [owner rebuild]; }
@@ -149,7 +150,8 @@
                     if (current) current->_favorite = selected;
                 };
                 return card;
-            }];
+                }];
+            } concurrent:NO];
 
             MarklineParam *param = [MarklineParam new];
             NSString *extra = expanded ? @"\n\n### 出发前的准备\n\n1. 带上饮用水、雨衣和充电宝。\n2. 林间小路注意防滑，与同伴保持联系。\n3. 日落前返回集合点，带走沿途产生的垃圾。" : @"";
@@ -160,7 +162,7 @@
             param.backgroundColor = appearance.backgroundColor;
             param.layoutStyle = appearance.layoutStyle;
             param.allowedCustomHTMLTags = @[@"business-card"];
-            param.generatefunc = ^CustomViewParam *(NSString *name, NSDictionary *attributes) { return [name isEqualToString:@"business-card"] ? binding : nil; };
+            param.customElements = @[[MarklineCustomElementRegistration tag:@"business-card" structure:MarklineCustomElementStructureMarkdownContainer provider:binding]];
             MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
 
             dispatch_async(dispatch_get_main_queue(), ^{

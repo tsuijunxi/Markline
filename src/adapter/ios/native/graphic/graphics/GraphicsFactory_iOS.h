@@ -18,6 +18,8 @@ class GraphicsFactory_iOS : public GraphicsFactory {
 public:
     GraphicsFactory_iOS();
 
+    bool prepareRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image) override;
+
     virtual std::shared_ptr<Color> createColor(int red, int green, int blue) override;
     std::shared_ptr<Color> createColor(int red, int green, int blue, int alpha) override;
 };

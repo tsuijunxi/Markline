@@ -12,8 +12,7 @@
 #import "MarklineConfig.h"
 
 #include "RenderDocumentBuilder.h"
-#include "ImageSyntaxNode_iOS.h"
-#include "CustomSyntaxNode_iOS.h"
+#include "MarklineCustomElementInternal.h"
 #include "ValueBridge.h"
 #include "RenderDocument.h"
 #include "ParagraphLayoutRuntime.h"
@@ -144,49 +143,13 @@ public:
     std::shared_ptr<md::MLBuildParam> buildParam = [self transBuildParam:param];
     std::shared_ptr<md::RenderDocumentBuilder> builder = std::make_shared<md::RenderDocumentBuilder>(buildParam);
     builder->setLayoutStyle([(param.layoutStyle ?: [MarklineConfig snapshot]) coreStyle]);
+    builder->setRootColors(md::ValueBridge::color(param.foregroundColor), md::ValueBridge::color(param.backgroundColor));
     NSString *content = [param.content copy] ?: @"";
     builder->callback = [content](const std::string& message) {
         [MarklineEngine handleErrorWithContent:content message:MarklineParamBridge::string(message)];
     };
 
-    CustomViewParamGenerateFunc generate = [param.generatefunc copy];
-    if (generate) {
-        md::MarkdownExtensionOptions extensionOptions;
-        extensionOptions.overrides.push_back({md::MarkdownExtensionId::LatexMathSpans, param.enableMath != NO});
-        for (NSString *tag in param.allowedCustomHTMLTags ?: @[]) {
-            NSString *normalized = [tag.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-            if (normalized.length > 0) extensionOptions.allowedCustomHtmlTags.push_back(MarklineParamBridge::string(normalized));
-        }
-        builder->setExtensionOptions(extensionOptions);
-        auto customGenerator = [generate, buildParam](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-            if (name == "img") {
-                return std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, buildParam);
-            }
-            NSDictionary *nativeAttributes = md::ValueBridge::dictionary(attributes);
-            CustomViewParam *custom = generate(MarklineParamBridge::string(name), nativeAttributes);
-            if (!custom || !custom.renderFunc || (![custom isKindOfClass:CustomContainerParam.class] && !custom.layoutFunc && !custom.measureFunc)) return nullptr;
-            md::CustomLayoutRender render{[custom.renderFunc copy], [custom.layoutFunc copy], [custom.measureFunc copy]};
-            std::shared_ptr<md::CustomSyntaxNode_iOS> node = std::make_shared<md::CustomSyntaxNode_iOS>(name, attributes);
-            if ([custom isKindOfClass:CustomContainerParam.class]) {
-                CustomContainerParam *container = (CustomContainerParam *)custom;
-                render.container = true;
-                render.contentBlock = container.content;
-                render.containerLayout = container.containerLayout;
-                render.containerRender = container.containerRender;
-            }
-            node->mLayoutRender = render;
-            return node;
-        };
-        builder->setCustomNodeFactory(customGenerator);
-    } else {
-        auto imageAndCustomGenerator = [buildParam](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-            if (name == "img") {
-                return std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, buildParam);
-            }
-            return nullptr;
-        };
-        builder->setCustomNodeFactory(imageAndCustomGenerator);
-    }
+    md::configureCustomElements_iOS(*builder, param);
     return builder;
 }
 

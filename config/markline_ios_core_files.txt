@@ -10,8 +10,10 @@ src/adapter/ios/api/MarklineEvent.m
 src/adapter/ios/api/MarklineMagnifierView.h
 src/adapter/ios/api/MarklineMagnifierView.m
 src/adapter/ios/api/MarklineTypes.h
-src/adapter/ios/api/MarklineCustomContent.h
-src/adapter/ios/api/MarklineCustomContent.m
+src/adapter/ios/api/MarklineCustomElement.h
+src/adapter/ios/api/MarklineCustomElement.mm
+src/adapter/ios/api/MarklineCustomElementInternal.h
+src/adapter/ios/native/plugin/CustomElementProvider_iOS.mm
 src/adapter/ios/api/MarklineParam.h
 src/adapter/ios/api/MarklineParam.mm
 src/adapter/ios/api/MarklineDocument.h
@@ -56,10 +58,6 @@ src/adapter/ios/native/block_container/BlockContainerView.h
 src/adapter/ios/native/block_container/BlockContainerView.mm
 src/adapter/ios/native/block_container/BlockContainerRenderView.h
 src/adapter/ios/native/block_container/BlockContainerRenderView.mm
-src/adapter/ios/native/plugin/CustomSyntaxNode_iOS.h
-src/adapter/ios/native/plugin/CustomSyntaxNode_iOS.mm
-src/adapter/ios/native/plugin/ImageSyntaxNode_iOS.h
-src/adapter/ios/native/plugin/ImageSyntaxNode_iOS.mm
 src/adapter/ios/native/plugin/ImageView_iOS.h
 src/adapter/ios/native/plugin/ImageView_iOS.mm
 src/adapter/ios/native/plugin/ValueBridge.h

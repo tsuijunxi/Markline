@@ -12,7 +12,7 @@
 #import "MarklineConfig.h"
 #import "MarklineEvent.h"
 #import "MarklineTypes.h"
-#import "MarklineCustomContent.h"
+#import "MarklineCustomElement.h"
 #import "MarklineParam.h"
 #import "MarklineDocument.h"
 #import "MarklineView.h"

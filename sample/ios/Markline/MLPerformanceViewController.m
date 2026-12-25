@@ -180,33 +180,23 @@
     self.param.align = MarklineAlignNatural;
     self.param.enableSemanticContentRightToLeft = NO;
     self.param.allowedCustomHTMLTags = @[@"stream-badge"];
-    self.param.generatefunc = ^CustomViewParam *(NSString *name, NSDictionary<NSString *, NSString *> *attributes) {
-        if (![name isEqualToString:@"stream-badge"]) return nil;
-        CustomViewParam *custom = [[CustomViewParam alloc] init];
-        custom.layoutFunc = ^(NSDictionary *info, double *width, double *height, double *depth) {
-            UIFont *font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
-            *width = 104.0;
-            *height = (24.0 - ceil(font.lineHeight)) * 0.5 + font.ascender;
-            *depth = 24.0 - *height;
-        };
-        custom.renderFunc = ^UIView *(NSDictionary *info, double width, double height, double depth) {
-            UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, height + depth)];
-            UIFont *font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
+    MarklineCustomElementProvider *provider = [[MarklineCustomElementProvider alloc] initWithPrepare:^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+        UIFont *font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
+        double ascent = (24.0 - ceil(font.lineHeight)) * 0.5 + font.ascender;
+        NSString *text = request.body.length ? request.body : @"原生状态标签";
+        return [[MarklinePreparedCustomElement alloc] initWithWidth:104 height:ascent depth:24-ascent markdownRect:CGRectZero accessibilityText:text factory:^UIView *(CGSize size, CGRect markdownRect) {
+            UIView *badge = [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
             CGFloat textHeight = ceil(font.lineHeight);
-            UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, (height + depth - textHeight) * 0.5, width, textHeight)];
-            label.text = info[@"content"] ?: @"原生状态标签";
-            label.font = font;
-            label.textAlignment = NSTextAlignmentCenter;
-            label.textColor = [UIColor colorWithRed:0.08 green:0.40 blue:0.31 alpha:1.0];
+            UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, (size.height-textHeight)*0.5, size.width, textHeight)];
+            label.text = text; label.font = font; label.textAlignment = NSTextAlignmentCenter;
+            label.textColor = MLSampleBadgeForeground();
             badge.backgroundColor = MLSampleBadgeBackground();
-            badge.layer.cornerRadius = 4.0;
-            badge.layer.masksToBounds = YES;
+            badge.layer.cornerRadius = 4; badge.layer.masksToBounds = YES;
             badge.accessibilityIdentifier = @"stream-demo-badge";
-            [badge addSubview:label];
-            return badge;
-        };
-        return custom;
-    };
+            [badge addSubview:label]; return badge;
+        }];
+    }];
+    self.param.customElements = @[[MarklineCustomElementRegistration tag:@"stream-badge" structure:MarklineCustomElementStructureInline provider:provider]];
     MLSampleApplyTheme(self.param, self.traitCollection);
     self.stream = [[MarklineStream alloc] initWithParam:self.param renderObjectReuseEnabled:self.reuseSwitch.isOn schedulingPolicy:MarklineStreamSchedulingPolicyAdaptive preparesPlayback:YES];
 

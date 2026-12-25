@@ -10,6 +10,7 @@
 #import <XCTest/XCTest.h>
 #import "MarklineEngine.h"
 #import "MarklineEngineInternal.h"
+#import "MarklineCustomElementInternal.h"
 #import "MarklineParam.h"
 #import "MarklineStream.h"
 #import "MarklineView.h"
@@ -75,7 +76,9 @@
 #include "StreamDocumentSnapshot.h"
 #include "StreamMarkdownDocument.h"
 #include "StreamRenderSession.h"
-#include "ImageSyntaxNode_iOS.h"
+#include "ImageSyntaxNode.h"
+#include "CustomElementView.h"
+#include "View_iOS.h"
 #include "PlatformFontProvider_iOS.h"
 #include "HarfBuzzTextShaper.h"
 #include "HarfBuzzShapingRequest.h"
@@ -111,6 +114,17 @@
 typedef void (^MarklineImageTestCompletion)(UIImage *, NSError *);
 @interface MarklineSceneLifecycleXCTest : XCTestCase
 @end
+
+static void installIOSImageProvider(md::RenderDocumentBuilder& builder) {
+    md::CustomElementRegistry registry;
+    registry.registerBuiltin(md::CustomElementKey::image(), md::builtinImageProvider_iOS(builder.buildParam()));
+    builder.setCustomElementRegistry(registry.snapshot());
+}
+
+static NSArray<MarklineCustomElementRegistration *> *customTag(NSString *tag, MarklineCustomElementPrepare prepare) {
+    MarklineCustomElementProvider *provider = [[MarklineCustomElementProvider alloc] initWithPrepare:prepare];
+    return @[[MarklineCustomElementRegistration tag:tag structure:MarklineCustomElementStructureInline provider:provider]];
+}
 
 @implementation MarklineSceneLifecycleXCTest
 
@@ -345,7 +359,7 @@ public:
     void fillRect(double x, double y, double width, double height) override { ++shapePaintCount; paintedRects.push_back({x, y, width, height}); }
     void fillRoundedRect(double, double, double, double, double, double) override { ++shapePaintCount; }
     bool draw(const md::GraphicsTextPaint& paint) override { ++textPaintCount; lastTextPaint = paint; return true; }
-    void draw(const std::shared_ptr<md::View>&) override { ++viewPaintCount; }
+    bool draw(const std::shared_ptr<md::View>&) override { ++viewPaintCount; return true; }
 
     md::GlyphPaintResult drawGlyphRun(const md::GlyphRunPaintRequest&, md::PaintMode mode) override {
         if (mode == md::PaintMode::Draw) ++glyphPaintCount;
@@ -858,22 +872,14 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
                 NSString *expectedContent = [NSString stringWithUTF8String:marker.c_str()];
                 const double expectedWidth = 30.0 + worker * 10.0;
                 param.allowedCustomHTMLTags = @[@"badge"];
-                param.generatefunc = ^CustomViewParam *(NSString *name, NSDictionary<NSString *, NSString *> *attributes) {
-                    if (![name isEqualToString:@"badge"]) return nil;
-                    CustomViewParam *custom = [[CustomViewParam alloc] init];
-                    custom.layoutFunc = ^(NSDictionary *info, double *width, double *height, double *depth) {
-                        if (NSThread.isMainThread || ![info[@"content"] isEqualToString:expectedContent]) throw std::runtime_error("custom layout ran on wrong thread or received another request's content");
-                        ++(*layoutCount);
-                        *width = expectedWidth;
-                        *height = 24.0;
-                        *depth = 4.0;
-                    };
-                    custom.renderFunc = ^UIView *(NSDictionary *, double, double, double) {
+                param.customElements = customTag(@"badge", ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+                    if (NSThread.isMainThread || ![request.body isEqualToString:expectedContent]) throw std::runtime_error("custom preparation ran on wrong thread or received another request's content");
+                    ++(*layoutCount);
+                    return [[MarklinePreparedCustomElement alloc] initWithWidth:expectedWidth height:24 depth:4 markdownRect:CGRectZero accessibilityText:request.body factory:^UIView *(CGSize, CGRect) {
                         ++(*renderCount);
                         throw std::runtime_error("public background build created a UI view");
-                    };
-                    return custom;
-                };
+                    }];
+                });
                 MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
                 if (!document || !document.document) throw std::runtime_error("public custom layout build failed");
                 bool found = false;
@@ -4404,9 +4410,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         param->fontSize = 14.0;
         md::RenderDocumentBuilder builder(param);
         configureIOSBuilder(builder, param);
-        builder.setCustomNodeFactory([param](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-            return name == "img" ? std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, param) : nullptr;
-        });
+        installIOSImageProvider(builder);
         const auto document = builder.build("before <img src=\"https://example.com/mixed.png\" alt=\"image\" width=\"40\" height=\"48\"> after");
         XCTAssertTrue(document != nullptr);
         if (!document || !document->renderPlan()) continue;
@@ -4443,9 +4447,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     param->align = md::Align::Natural;
     md::RenderDocumentBuilder builder(param);
     configureIOSBuilder(builder, param);
-    builder.setCustomNodeFactory([param](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-        return name == "img" ? std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, param) : nullptr;
-    });
+    installIOSImageProvider(builder);
     const std::string source = "אב <img src=\"https://example.com/rtl.png\" width=\"40\" height=\"32\"> גד";
     const auto document = builder.build(source);
     XCTAssertTrue(document != nullptr);
@@ -4478,7 +4480,6 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         param.content = source;
         param.maxWidth = 320.0;
         param.allowedCustomHTMLTags = @[@"markline-widget"];
-        param.generatefunc = ^CustomViewParam *(NSString *, NSDictionary<NSString *, NSString *> *) { return nil; };
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
         XCTAssertNotNil(document);
         if (!document.document || !document.document->renderPlan()) continue;
@@ -4492,6 +4493,77 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     }
 }
 
+- (void)testCustomElementReusesMountedViewAcrossPublicationsAndKeepsHostsIndependent {
+    __block NSUInteger factories = 0;
+    __block uint64_t revision = 0;
+    MarklineCustomElementProvider *provider = [[MarklineCustomElementProvider alloc] initWithPrepare:^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+        return [[[MarklinePreparedCustomElement alloc] initWithWidth:64 height:18 depth:6 markdownRect:CGRectZero accessibilityText:@"Badge" factory:^UIView *(CGSize size, CGRect body) {
+            ++factories;
+            return [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+        }] withRevision:revision];
+    }];
+    MarklineParam *param = [MarklineParam new]; param.maxWidth = 240;
+    param.customElements = @[[MarklineCustomElementRegistration tag:@"badge" structure:MarklineCustomElementStructureInline provider:provider]];
+    param.content = @"Before <badge>Ready</badge> after.\n\nTail.";
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:param];
+    param.content = [param.content stringByAppendingString:@"\nMore."];
+    MarklineDocument *next = [MarklineEngine buildDocumentWithParam:param];
+    XCTAssertNotNil(first); XCTAssertNotNil(next); XCTAssertEqual(factories, 0u);
+    UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0,0,240,200)];
+    UIView *otherHost = [[UIView alloc] initWithFrame:host.frame];
+    md::Graphics2D_iOS graphics, other; graphics.parentView = host; other.parentView = otherHost;
+    UIGraphicsBeginImageContextWithOptions(host.bounds.size, NO, 1);
+    CGContextRef context = UIGraphicsGetCurrentContext(); graphics.setContext(context); other.setContext(context);
+    XCTAssertTrue(graphics.paint(first.document->renderPlan()).publishable);
+    UIView *original = host.subviews.firstObject;
+    XCTAssertEqual(factories, 1u);
+    XCTAssertTrue(graphics.paint(next.document->renderPlan()).publishable);
+    XCTAssertEqual(host.subviews.firstObject, original); XCTAssertEqual(factories, 1u);
+    XCTAssertTrue(other.paint(next.document->renderPlan()).publishable);
+    XCTAssertEqual(factories, 2u); XCTAssertNotEqual(otherHost.subviews.firstObject, original);
+    XCTAssertEqual(original.superview, host);
+    XCTAssertTrue(other.paint(next.document->renderPlan()).publishable);
+    XCTAssertEqual(factories, 2u);
+    revision = 1;
+    MarklineDocument *changed = [MarklineEngine buildDocumentWithParam:param];
+    XCTAssertNotNil(changed);
+    XCTAssertTrue(graphics.paint(changed.document->renderPlan()).publishable);
+    XCTAssertEqual(factories, 3u);
+    XCTAssertNotEqual(host.subviews.firstObject, original);
+    graphics.setContext(nullptr); other.setContext(nullptr); UIGraphicsEndImageContext();
+}
+
+- (void)testCustomElementDrawableUsesPreparedImageWithoutSubview {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(4, 4), NO, 1);
+    [UIColor.greenColor setFill]; UIRectFill(CGRectMake(0, 0, 4, 4));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    __block NSUInteger preparations = 0;
+    MarklineParam *param = [MarklineParam new];
+    param.content = @"Before <badge alt=\"Badge\"/> after"; param.maxWidth = 240;
+    param.customElements = customTag(@"badge", ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+        ++preparations;
+        XCTAssertGreaterThan(context.rasterScale, 0);
+        return [[MarklinePreparedCustomElement alloc] initWithImage:image.CGImage width:32 height:16 depth:4 accessibilityText:@"Badge"];
+    });
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+    XCTAssertNotNil(document); XCTAssertGreaterThan(preparations, 0u);
+    UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 240, 100)];
+    auto graphics = std::make_shared<md::Graphics2D_iOS>(); graphics->parentView = host;
+    std::vector<uint8_t> pixels(240 * 100 * 4);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels.data(), 240, 100, 8, 240 * 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space); XCTAssertNotEqual(context, nullptr);
+    graphics->setContext(context);
+    const auto before = preparations;
+    XCTAssertTrue(graphics->paint(document.document->renderPlan()).publishable);
+    graphics->setContext(nullptr); CGContextRelease(context);
+    XCTAssertEqual(preparations, before); XCTAssertEqual(host.subviews.count, 0u);
+    size_t green = 0;
+    for (size_t i = 0; i < pixels.size(); i += 4) if (pixels[i + 1] > 200 && pixels[i] < 20 && pixels[i + 2] < 20) ++green;
+    XCTAssertGreaterThan(green, 100u);
+}
+
 - (void)testCustomMeasurementUsesQuoteWidthAndDefersNativeView {
     __block NSUInteger mounts = 0;
     __block NSUInteger measurements = 0;
@@ -4500,26 +4572,19 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     param.content = @"> <adaptive-widget />";
     param.maxWidth = 240;
     param.allowedCustomHTMLTags = @[@"adaptive-widget"];
-    param.generatefunc = ^CustomViewParam *(NSString *, NSDictionary<NSString *, NSString *> *) {
-        CustomViewParam *custom = [[CustomViewParam alloc] init];
-        custom.measureFunc = ^(NSDictionary *, MarklineCustomViewMeasureContext *context, double *width, double *height, double *depth) {
-            ++measurements;
-            measuredWidth = context.maximumSize.width;
-            XCTAssertGreaterThan(context.fontSize, 0.0);
-            *width = context.maximumSize.width;
-            *height = 4800 / *width;
-            *depth = 4;
-        };
-        custom.renderFunc = ^UIView *(NSDictionary *, double width, double height, double depth) {
+    param.customElements = customTag(@"adaptive-widget", ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+        ++measurements;
+        measuredWidth = context.maximumSize.width;
+        XCTAssertGreaterThan(context.fontSize, 0.0);
+        double width = context.maximumSize.width, height = 4800 / width;
+        return [[MarklinePreparedCustomElement alloc] initWithWidth:width height:height depth:4 markdownRect:CGRectZero accessibilityText:@"" factory:^UIView *(CGSize size, CGRect rect) {
             ++mounts;
             XCTAssertTrue(NSThread.isMainThread);
-            XCTAssertEqualWithAccuracy(width, measuredWidth, 0.01);
-            XCTAssertEqualWithAccuracy(height, 4800 / width, 0.01);
-            XCTAssertEqualWithAccuracy(depth, 4, 0.01);
-            return [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, height + depth)];
-        };
-        return custom;
-    };
+            XCTAssertEqualWithAccuracy(size.width, measuredWidth, 0.01);
+            XCTAssertEqualWithAccuracy(size.height, 4800 / size.width + 4, 0.01);
+            return [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+        }];
+    });
     for (NSNumber *width in @[@240, @120]) {
         param.maxWidth = width.doubleValue;
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
@@ -4555,19 +4620,12 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     param.content = @"before <markline-widget /> after";
     param.maxWidth = 320.0;
     param.allowedCustomHTMLTags = @[@"markline-widget"];
-    param.generatefunc = ^CustomViewParam *(NSString *, NSDictionary<NSString *, NSString *> *) {
-        CustomViewParam *custom = [[CustomViewParam alloc] init];
-        custom.layoutFunc = ^(NSDictionary *, double *width, double *height, double *depth) {
-            *width = 24.0;
-            *height = 40.0;
-            *depth = 8.0;
-        };
-        custom.renderFunc = ^UIView *(NSDictionary *, double width, double height, double) {
+    param.customElements = customTag(@"markline-widget", ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+        return [[MarklinePreparedCustomElement alloc] initWithWidth:24 height:40 depth:8 markdownRect:CGRectZero accessibilityText:@"" factory:^UIView *(CGSize size, CGRect rect) {
             ++mounts;
-            return [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, height)];
-        };
-        return custom;
-    };
+            return [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+        }];
+    });
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
     XCTAssertNotNil(document);
     XCTAssertEqual(mounts, 0u);
@@ -4598,10 +4656,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
     md::RenderDocumentBuilder builder(param);
     configureIOSBuilder(builder, param);
-    builder.setCustomNodeFactory([param](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-            if (name != "img") return nullptr;
-            return std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, param);
-        });
+    installIOSImageProvider(builder);
     builder.parse("![Sample image](https://example.com/sample.jpg \"Title\")");
     const std::shared_ptr<md::RenderDocument> publication = builder.buildParsed();
     const std::shared_ptr<const md::RenderTree> tree = publication ? publication->getRenderTree() : nullptr;
@@ -4629,8 +4684,14 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     {
         const auto imageData = std::make_shared<md::MLImageData>(md::MLImageData{"", "Shared image", "Title", 123.0, 45.0});
         imageDataLifetime = imageData;
-        md::ImageSpecNode_iOS spec("img", {{"alt", "Shared image"}}, imageData, std::make_shared<md::MLBuildParam>());
-        renderNode = spec.buildRenderNode();
+        auto param = std::make_shared<md::MLBuildParam>();
+        ViewRenderBlock create = ^UIView *(NSDictionary *, double, double, double) {
+            return [[ImageView_iOS alloc] initWithImageData:imageData buildParam:param deferLoading:YES];
+        };
+        auto product = std::make_shared<md::PreparedCustomElement>(); product->size = {123, 45, 0};
+        product->hostedView = std::make_shared<md::View_iOS>(123, 45, 0, create, @{});
+        renderNode = std::make_unique<md::LeafRenderNode>(md::IntrinsicSize{123, 123, 45}, md::RenderNodeKind::CustomView);
+        renderNode->setPlatformView(std::make_shared<md::CustomElementView>(product));
     }
     XCTAssertFalse(imageDataLifetime.expired());
 
@@ -4653,10 +4714,6 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     MarklineParam *blockedParam = [[MarklineParam alloc] init];
     blockedParam.content = @"before <markline-widget id=\"blocked\" /> after";
     blockedParam.maxWidth = 320.0;
-    blockedParam.generatefunc = ^CustomViewParam *(NSString *, NSDictionary<NSString *, NSString *> *) {
-        ++blockedGenerationCount;
-        return nil;
-    };
     MarklineDocument *blockedDocument = [MarklineEngine buildDocumentWithParam:blockedParam];
     XCTAssertNotNil(blockedDocument);
     XCTAssertEqual(blockedGenerationCount, 0u);
@@ -4664,21 +4721,14 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     __block NSUInteger allowedGenerationCount = 0;
     MarklineParam *allowedParam = [blockedParam copy];
     allowedParam.allowedCustomHTMLTags = @[@"MARKLINE-WIDGET"];
-    allowedParam.generatefunc = ^CustomViewParam *(NSString *name, NSDictionary<NSString *, NSString *> *attributes) {
+    allowedParam.customElements = customTag(@"MARKLINE-WIDGET", ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
         ++allowedGenerationCount;
-        XCTAssertEqualObjects(name, @"markline-widget");
-        XCTAssertEqualObjects(attributes[@"id"], @"blocked");
-        CustomViewParam *custom = [[CustomViewParam alloc] init];
-        custom.layoutFunc = ^(NSDictionary *, double *width, double *height, double *depth) {
-            *width = 24.0;
-            *height = 12.0;
-            *depth = 0.0;
-        };
-        custom.renderFunc = ^UIView *(NSDictionary *, double width, double height, double depth) {
-            return [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, height - depth)];
-        };
-        return custom;
-    };
+        XCTAssertEqualObjects(request.tag, @"markline-widget");
+        XCTAssertEqualObjects(request.attributes[@"id"], @"blocked");
+        return [[MarklinePreparedCustomElement alloc] initWithWidth:24 height:12 depth:0 markdownRect:CGRectZero accessibilityText:@"" factory:^UIView *(CGSize size, CGRect rect) {
+            return [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+        }];
+    });
     MarklineDocument *allowedDocument = [MarklineEngine buildDocumentWithParam:allowedParam];
     XCTAssertNotNil(allowedDocument);
     XCTAssertEqual(allowedGenerationCount, 1u);
@@ -4700,10 +4750,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     param.content = @"value<sup>2</sup> and H<sub>2</sub>O";
     param.maxWidth = 320.0;
     param.allowedCustomHTMLTags = @[@"sup", @"sub"];
-    param.generatefunc = ^CustomViewParam *(NSString *, NSDictionary<NSString *, NSString *> *) {
-        ++generationCount;
-        return nil;
-    };
+    param.customElements = customTag(@"sup", ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) { ++generationCount; return nil; });
 
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
     XCTAssertNotNil(document);
@@ -4752,10 +4799,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
     md::RenderDocumentBuilder builder(param);
     configureIOSBuilder(builder, param);
-    builder.setCustomNodeFactory([param](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-        if (name != "img") return nullptr;
-        return std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, param);
-    });
+    installIOSImageProvider(builder);
     const auto document = builder.build("<img src=\"https://example.com/raw.png\" alt=\"raw image\" width=\"40\" height=\"20\"> and <img src=\"javascript:bad\" alt=\"blocked raw image\">");
     XCTAssertTrue(document != nullptr);
     if (!document || !document->renderPlan()) return;
@@ -4783,10 +4827,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
     md::RenderDocumentBuilder builder(param);
     configureIOSBuilder(builder, param);
-    builder.setCustomNodeFactory([param](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-        if (name != "img") return nullptr;
-        return std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, param);
-    });
+    installIOSImageProvider(builder);
     const auto document = builder.build("Before ![blocked image](javascript:alert) after");
     XCTAssertTrue(document != nullptr);
     if (!document || !document->renderPlan()) return;
@@ -6253,24 +6294,21 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     param.content = @"Before paragraph.\n\n<card>\n\n<business-owned-structure />\n\n</card>\n\nAfter paragraph.";
     param.allowedCustomHTMLTags = @[@"card"];
     __block UIView *chrome = nil;
-    __block MarklineCustomContainerLayoutContext *capturedContext = nil;
-    param.generatefunc = ^CustomViewParam *(NSString *name, NSDictionary *attributes) {
-        if (![name isEqualToString:@"card"]) return nil;
-        return [[CustomContainerParam alloc] initWithContent:^MarklineMarkdownContent *(NSDictionary *attrs, NSString *body) {
-            return [[MarklineMarkdownContent alloc] initWithIdentifier:@"body" source:@"## Inside heading\n\nBody **bold** &amp; `code`."];
-        } layout:^MarklineCustomContainerLayout *(NSDictionary *attrs, MarklineCustomContainerLayoutContext *context) {
-            capturedContext = context;
-            CGSize body = [context measureMarkdownWithWidth:context.maximumWidth - 32];
-            return [[MarklineCustomContainerLayout alloc] initWithMarkdownRect:CGRectMake(16, 40, body.width, body.height) height:40 + body.height + 50];
-        } render:^UIView *(NSDictionary *attrs, double width, double height, CGRect markdownRect) {
-            chrome = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, height)];
-            chrome.backgroundColor = UIColor.redColor; // SDK must mask this out of the body.
+    __block MarklineCustomElementContext *capturedContext = nil;
+    MarklineCustomElementProvider *provider = [[MarklineCustomElementProvider alloc] initWithDeclaration:^MarklineCustomElementDeclaration *(MarklineCustomElementRequest *request) {
+        return [[MarklineCustomElementDeclaration alloc] initWithMarkdownIdentifier:@"body" source:@"## Inside heading\n\nBody **bold** &amp; `code`."];
+    } prepare:^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+        capturedContext = context;
+        CGSize body = [context measureMarkdownWithWidth:context.maximumSize.width - 32];
+        return [[MarklinePreparedCustomElement alloc] initWithWidth:context.maximumSize.width height:40 + body.height + 50 depth:0 markdownRect:CGRectMake(16, 40, body.width, body.height) accessibilityText:@"" factory:^UIView *(CGSize size, CGRect markdownRect) {
+            chrome = [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+            chrome.backgroundColor = UIColor.redColor;
             UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-            button.frame = CGRectMake(0, 0, width, 40); [button setTitle:@"Action" forState:UIControlStateNormal];
-            [chrome addSubview:button];
-            return chrome;
+            button.frame = CGRectMake(0, 0, size.width, 40); [button setTitle:@"Action" forState:UIControlStateNormal];
+            [chrome addSubview:button]; return chrome;
         }];
-    };
+    } concurrent:NO];
+    param.customElements = @[[MarklineCustomElementRegistration tag:@"card" structure:MarklineCustomElementStructureMarkdownContainer provider:provider]];
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
     XCTAssertNotNil(document);
     if (!document) return;
@@ -7599,9 +7637,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         auto param = std::make_shared<md::MLBuildParam>(); param->maxWidth = 320; param->fontSize = 16;
         auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
         configureIOSBuilder(*builder, param);
-        builder->setCustomNodeFactory([param](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-            return name == "img" ? std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, param) : nullptr;
-        });
+        installIOSImageProvider(*builder);
         md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime("System", 16));
         md::StreamRenderSession session;
         std::string source = "# Stable\n\nBefore image.\n\n";
@@ -8074,9 +8110,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     auto param = std::make_shared<md::MLBuildParam>();
     param->maxWidth = 200.0;
     auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
-    builder->setCustomNodeFactory([param](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-        return name == "img" ? std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, param) : nullptr;
-    });
+    installIOSImageProvider(*builder);
     md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime());
     md::StreamRenderSession session;
     auto request = session.replace("Stable text.\n\n![image](https://example.com/cache-scope.png)\n\nTail");
@@ -9127,8 +9161,11 @@ public:
 #include "LiSyntaxNode.h"
 #include "OlSyntaxNode.h"
 #include "TextSyntaxNode.h"
-#include "CustomSyntaxNode_iOS.h"
-#include "ImageSyntaxNode_iOS.h"
+#include "CustomElementSyntaxNode.h"
+#include "View_iOS.h"
+#include "ImageSyntaxNode.h"
+#include "CustomElementView.h"
+#include "View_iOS.h"
 #include <functional>
 #include <new>
 #include <typeinfo>
@@ -9295,55 +9332,70 @@ public:
 }
 
 - (void)testIOSClonesKeepConcreteTypeAndOwnConfiguration {
-    auto image = std::make_shared<md::ImageSyntaxNode_iOS>("img", std::map<std::string, std::string>{}, std::make_shared<md::MLBuildParam>());
+    auto image = std::make_shared<md::ImageSyntaxNode>("img", std::map<std::string, std::string>{}, std::make_shared<md::MLBuildParam>());
     image->mBuildParam->maxWidth = 100.0;
-    const auto clonedImage = std::dynamic_pointer_cast<md::ImageSyntaxNode_iOS>(image->clone());
+    const auto clonedImage = std::dynamic_pointer_cast<md::ImageSyntaxNode>(image->clone());
     XCTAssertTrue(clonedImage != nullptr);
     XCTAssertNotEqual(clonedImage->mBuildParam.get(), image->mBuildParam.get());
     clonedImage->mBuildParam->maxWidth = 12.0;
     XCTAssertEqual(image->mBuildParam->maxWidth, 100.0);
-    auto custom = std::make_shared<md::CustomSyntaxNode_iOS>("custom", std::map<std::string, std::string>{});
+    md::CustomElementRequest request; request.key = md::CustomElementKey::customTag("custom");
+    md::CustomElementRegistry registry;
+    auto custom = std::make_shared<md::CustomElementSyntaxNode>(registry.snapshot(), request);
     custom->mAttributes["key"] = "before";
-    const auto copiedCustom = std::dynamic_pointer_cast<md::CustomSyntaxNode_iOS>(custom->clone());
+    const auto copiedCustom = std::dynamic_pointer_cast<md::CustomElementSyntaxNode>(custom->clone());
     XCTAssertTrue(copiedCustom != nullptr);
     copiedCustom->mAttributes["key"] = "after";
     XCTAssertEqual(custom->mAttributes["key"], std::string("before"));
 }
 
 - (void)testCustomAttachmentBuildKeepsMeasurementsOutOfSemanticNodes {
-    auto custom = std::make_shared<md::CustomSyntaxNode_iOS>("custom", std::map<std::string, std::string>{{"id", "first"}});
+    class Provider final : public md::CustomElementProvider {
+    public:
+        std::function<md::CustomElementPreparation(const md::CustomElementRequest&)> prepareBlock;
+        md::CustomElementPreparation prepare(const md::CustomElementRequest& request, const md::CustomElementLayoutContext&) const override { return prepareBlock(request); }
+    };
+    auto provider = std::make_shared<Provider>();
+    NSUInteger layouts = 0, mounts = 0;
+    auto *mountCount = &mounts;
+    NSMutableArray<NSDictionary *> *layoutInfo = [NSMutableArray array];
+    provider->prepareBlock = [&](const md::CustomElementRequest& request) {
+        ++layouts;
+        NSDictionary *info = @{@"id": @"first", @"content": [NSString stringWithUTF8String:request.body.c_str()]};
+        [layoutInfo addObject:info];
+        ViewRenderBlock factory = ^UIView *(NSDictionary *attributes, double width, double height, double depth) {
+            XCTAssertEqualObjects(attributes[@"content"], @"body");
+            ++(*mountCount);
+            return [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, height + depth)];
+        };
+        auto product = std::make_shared<md::PreparedCustomElement>();
+        product->size = {24, 12, 3};
+        product->hostedView = std::make_shared<md::View_iOS>(24, 12, 3, factory, info);
+        return md::CustomElementPreparation{md::CustomElementStatus::Ready, product};
+    };
+    md::CustomElementRegistry registry;
+    registry.registerProvider(md::CustomElementKey::customTag("custom"), provider);
+    md::CustomElementRequest request; request.key = md::CustomElementKey::customTag("custom"); request.attributes = {{"id", "first"}};
+    auto custom = std::make_shared<md::CustomElementSyntaxNode>(registry.snapshot(), request);
     custom->addChild(std::make_shared<md::TextSyntaxNode>("body", std::map<std::string, std::string>{}));
     custom->finalizeSubtreeIdentity();
     const auto identity = custom->stableNodeId();
     const auto attributes = custom->mAttributes;
-    __block NSUInteger layouts = 0;
-    __block NSUInteger mounts = 0;
-    NSMutableArray<NSDictionary *> *layoutInfo = [NSMutableArray array];
-    custom->mLayoutRender.layoutBlock = ^(NSDictionary *info, double *width, double *height, double *depth) {
-        ++layouts;
-        [layoutInfo addObject:info];
-        *width += 24.0;
-        *height += 12.0;
-        *depth += 3.0;
-    };
-    custom->mLayoutRender.renderBlock = ^UIView *(NSDictionary *info, double width, double height, double depth) {
-        XCTAssertEqual(info, layoutInfo[mounts]);
-        ++mounts;
-        XCTAssertEqualObjects(info[@"content"], @"body");
-        return [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, height + depth)];
-    };
     const auto before = md::buildInlineItems(*custom);
     auto first = custom->buildSpecNode()->buildRenderNode();
     auto second = custom->buildSpecNode()->buildRenderNode();
+    XCTAssertEqual(layouts, 0u);
+    md::MeasureContext context; context.constraints.maxWidth = 240;
+    first->measure(context); second->measure(context);
     XCTAssertEqual(layouts, 2u);
     XCTAssertEqual(mounts, 0u);
     XCTAssertTrue(custom->mAttributes == attributes);
     XCTAssertEqual(custom->stableNodeId(), identity);
     XCTAssertNotEqual(layoutInfo[0], layoutInfo[1]);
     for (const auto* node : {first.get(), second.get()}) {
-        XCTAssertEqualWithAccuracy(node->intrinsicSize().maxContentWidth, 24.0, 0.001);
-        XCTAssertEqualWithAccuracy(node->intrinsicSize().height, 15.0, 0.001);
-        XCTAssertEqualWithAccuracy(node->intrinsicSize().descent, 3.0, 0.001);
+        XCTAssertEqualWithAccuracy(node->intrinsicSize().maxContentWidth, 24, 0.001);
+        XCTAssertEqualWithAccuracy(node->intrinsicSize().height, 15, 0.001);
+        XCTAssertEqualWithAccuracy(node->intrinsicSize().descent, 3, 0.001);
     }
     const auto after = md::buildInlineItems(*custom);
     XCTAssertEqual(before.size(), size_t(1));
@@ -9359,114 +9411,6 @@ public:
     XCTAssertEqual(mounts, 2u);
 }
 
-- (void)testTableAttachmentUsesCurrentBuildAvailability {
-    class BuildOrderedAttachment final : public md::SyntaxNode {
-    public:
-        using md::SyntaxNode::SyntaxNode;
-        bool available = true;
-        bool built = false;
-        std::shared_ptr<md::SpecNode> buildSpecNode() override {
-            built = available;
-            if (!built) return md::SyntaxNode::buildSpecNode();
-            auto view = std::make_shared<md::View_iOS>(24.0, 12.0, 0.0, ^UIView *(NSDictionary *, double, double, double) { return [[UIView alloc] init]; }, @{});
-            return bindSpecNode(std::make_shared<md::CustomSpecNode>(getName(), mAttributes, std::move(view)));
-        }
-        bool isCustomInline() const override {
-            return built;
-        }
-    };
-    auto param = std::make_shared<md::MLBuildParam>();
-    param->maxWidth = 320.0;
-    md::RenderDocumentBuilder builder(param);
-    configureIOSBuilder(builder, param);
-    md::MarkdownExtensionOptions options;
-    options.allowedCustomHtmlTags = {"probe"};
-    builder.setExtensionOptions(options);
-    std::shared_ptr<BuildOrderedAttachment> attachment;
-    builder.setCustomNodeFactory([&](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-        if (name != "probe") return {};
-        attachment = std::make_shared<BuildOrderedAttachment>(name, attributes);
-        return attachment;
-    });
-    builder.parse("| Content |\n| --- |\n| before <probe>fallback</probe> after |");
-    XCTAssertTrue(attachment != nullptr);
-    if (!attachment) return;
-    for (bool available : {true, false, true}) {
-        attachment->available = available;
-        const auto document = builder.buildParsed();
-        XCTAssertTrue(document != nullptr);
-        if (!document || !document->renderPlan()) continue;
-        size_t views = 0;
-        std::string text;
-        for (const auto& command : document->renderPlan()->commands) {
-            if (command.type == md::FrameRenderCommandType::DrawCustomView) ++views;
-            if (command.type == md::FrameRenderCommandType::DrawText) text += command.payload.textData().text;
-        }
-        XCTAssertEqual(views, available ? size_t(1) : size_t(0));
-        XCTAssertEqual(text.find("fallback") != std::string::npos, !available);
-        XCTAssertTrue(document->renderPlan()->validate().ready());
-    }
-}
-
-- (void)testIncrementalPrefixValidationRejectsChangedExtensionClones {
-    class ChangedCloneNode final : public md::SyntaxNode {
-    public:
-        ChangedCloneNode(const std::string& name, std::shared_ptr<bool> change) : md::SyntaxNode(name, {{"a", "bc"}}), change_(std::move(change)) {}
-    protected:
-        std::shared_ptr<md::SyntaxNode> cloneShallow() const override {
-            auto node = std::make_shared<ChangedCloneNode>(*this);
-            if (*change_) node->mAttributes = {{"ab", "c"}};
-            return node;
-        }
-    private:
-        std::shared_ptr<bool> change_;
-    };
-    auto change = std::make_shared<bool>(false);
-    md::RenderDocumentBuilder builder;
-    md::MarkdownExtensionOptions options;
-    options.allowedCustomHtmlTags = {"probe"};
-    builder.setExtensionOptions(options);
-    builder.setCustomNodeFactory([change](const std::string& name, const std::map<std::string, std::string>&) -> std::shared_ptr<md::SyntaxNode> {
-        return name == "probe" ? std::make_shared<ChangedCloneNode>(name, change) : nullptr;
-    });
-    md::StreamMarkdownDocument stream;
-    const std::string source = "<probe>stable</probe>\n\nTail";
-    const auto first = stream.prepare(source, builder);
-    XCTAssertTrue(first.ready());
-    XCTAssertTrue(stream.commit(first));
-    *change = true;
-    const auto appended = stream.prepare(source + " grows", builder);
-    XCTAssertTrue(appended.ready());
-    XCTAssertEqual(appended.profile.mode, md::StreamParseMode::FullFallback);
-    XCTAssertEqual(appended.profile.fallbackReason, std::string("stable-prefix-validation-failed"));
-    XCTAssertEqual(appended.profile.reusedAstBlockCount, size_t(0));
-}
-
-- (void)testUnsupportedCloneDisablesBaselineWithoutBlockingFreshParsing {
-    class ExternalNode : public md::SyntaxNode {
-    public:
-        using md::SyntaxNode::SyntaxNode;
-    };
-    md::RenderDocumentBuilder builder(std::make_shared<md::MLBuildParam>());
-    md::StreamMarkdownDocument stream;
-    auto prepared = stream.prepare("Stable\n\nTail", builder);
-    prepared.root->mChildren[0]->addChild(std::make_shared<ExternalNode>("custom"));
-    XCTAssertTrue(prepared.root->buildSpecNode() != nullptr);
-    XCTAssertFalse(stream.commit(prepared));
-    const auto next = stream.prepare("Stable\n\nTail grows", builder);
-    XCTAssertTrue(next.ready());
-    XCTAssertEqual(next.profile.mode, md::StreamParseMode::Full);
-    class AllocationFailureNode : public md::SyntaxNode {
-    public:
-        using md::SyntaxNode::SyntaxNode;
-        std::shared_ptr<md::SyntaxNode> cloneShallow() const override { throw std::bad_alloc(); }
-    };
-    auto failure = stream.prepare("Stable\n\nTail", builder);
-    failure.root->mChildren[0]->addChild(std::make_shared<AllocationFailureNode>("custom"));
-    bool propagated = false;
-    try { stream.commit(failure); } catch (const std::bad_alloc&) { propagated = true; }
-    XCTAssertTrue(propagated);
-}
 @end
 
 #import <XCTest/XCTest.h>
@@ -12764,9 +12708,7 @@ ML_LONG_PROFILE(ManyBlocks, 11)
             param->maxWidth = 320.0;
             param->fontSize = 16.0;
             auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
-            builder->setCustomNodeFactory([param](const std::string& name, const std::map<std::string, std::string>& attributes) -> std::shared_ptr<md::SyntaxNode> {
-                return name == "img" ? std::make_shared<md::ImageSyntaxNode_iOS>(name, attributes, param) : nullptr;
-            });
+            installIOSImageProvider(*builder);
             auto style = md::MLLayoutConfig::Instance().snapshot();
             style.linkForegroundColor = colors[0];
             builder->setLayoutStyle(style);
@@ -14414,24 +14356,32 @@ static std::vector<md::AccessibilityNode> readingNodes(MarklineDocument *documen
     [stream cancel];
 }
 
-- (void)testCustomGeneratorRequiresHostRebuildAndFailureLeavesCurrentAppearance {
-    MarklineParam *param = instanceStyleParam(nil, @"Custom generator contract");
-    param.generatefunc = ^CustomViewParam *(NSString *, NSDictionary<NSString *, NSString *> *) { return nil; };
+- (void)testCustomElementAppearanceRebuildsWithCapturedProviderAndPreservesFailedUpdates {
+    MarklineParam *param = instanceStyleParam(nil, @"Custom <badge>element</badge> contract");
+    param.customElements = customTag(@"badge", ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+        return [[MarklinePreparedCustomElement alloc] initWithWidth:40 height:context.fontSize depth:4 markdownRect:CGRectZero accessibilityText:request.body factory:^UIView *(CGSize size, CGRect rect) {
+            return [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+        }];
+    });
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
     MarklineView *view = [[MarklineView alloc] initWithDocument:document];
-    MarklineParam *updated = document.param;
-    updated.fontSize = 30;
-    XCTestExpectation *missing = [self expectationWithDescription:@"host handler required"];
-    [view updateAppearanceWithParam:updated completion:^(BOOL adopted) { XCTAssertFalse(adopted); [missing fulfill]; }];
-    [self waitForExpectations:@[missing] timeout:20];
-    XCTAssertEqual([[view valueForKey:@"param"] fontSize], 16);
+    MarklineParam *updated = document.param; updated.fontSize = 30;
+    XCTestExpectation *rebuilt = [self expectationWithDescription:@"captured providers rebuild automatically"];
+    [view updateAppearanceWithParam:updated completion:^(BOOL adopted) { XCTAssertTrue(adopted); [rebuilt fulfill]; }];
+    [self waitForExpectations:@[rebuilt] timeout:20];
+    XCTAssertEqual([[view valueForKey:@"param"] fontSize], 30);
+    XCTAssertEqual(document.param.fontSize, 16);
+    const CGFloat height = view.intrinsicContentSize.height;
     view.relayoutHandler = ^(MarklineParam *, MarklineRelayoutCompletion completion) { completion(nil); };
+    updated.fontSize = 40;
     XCTestExpectation *failed = [self expectationWithDescription:@"failed rebuild preserves document"];
     [view updateAppearanceWithParam:updated completion:^(BOOL adopted) { XCTAssertFalse(adopted); [failed fulfill]; }];
     [self waitForExpectations:@[failed] timeout:20];
-    XCTAssertEqual(view.intrinsicContentSize.height, document.height);
+    XCTAssertEqual([[view valueForKey:@"param"] fontSize], 30);
+    XCTAssertEqual(view.intrinsicContentSize.height, height);
     XCTAssertNil([view valueForKey:@"pendingAppearance"]);
 }
+
 @end
 
 @implementation MarklineStreamBaselineFailureXCTest
@@ -14983,7 +14933,7 @@ static NSString *MLSearchDemoTestSource(void) {
     XCTAssertEqual(source.fontSize, models.firstObject.param.fontSize);
     XCTAssertEqualObjects(source.fontName, models.firstObject.param.fontName);
     XCTAssertEqualObjects(source.allowedCustomHTMLTags, models.firstObject.param.allowedCustomHTMLTags);
-    XCTAssertNotNil(source.generatefunc);
+    XCTAssertGreaterThan(source.customElements.count, 0u);
     NSPredicate *shown = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
         return [object transitionCoordinator] == nil;
     }];
@@ -15352,9 +15302,13 @@ static NSUInteger MLPlaybackParamCopies = 0;
         XCTAssertEqualWithAccuracy(badge.bounds.size.width, 104.0, 0.01);
         XCTAssertEqualWithAccuracy(badge.bounds.size.height, 24.0, 0.01);
         MarklineParam *param = [controller valueForKey:@"param"];
-        CustomViewParam *custom = param.generatefunc(@"stream-badge", @{});
-        double width = 0, ascent = 0, descent = 0;
-        custom.layoutFunc(@{}, &width, &ascent, &descent);
+        MarklineCustomElementProvider *provider = param.customElements.firstObject.provider;
+        md::CustomElementRequest rawRequest;
+        auto request = [[MarklineCustomElementRequest alloc] initWithCoreRequest:rawRequest];
+        md::CustomElementLayoutContext rawContext;
+        auto context = [[MarklineCustomElementContext alloc] initWithCoreContext:rawContext];
+        MarklinePreparedCustomElement *product = provider.prepare(request, context);
+        double width = product.width, ascent = product.height, descent = product.depth;
         UIView *baselineHost = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 200)];
         UILabel *probe = [UILabel new];
         probe.font = badgeLabel.font;
@@ -16038,7 +15992,6 @@ static NSUInteger MLPlaybackParamCopies = 0;
     NSString *url = @"https://example.com/playback-cold-image.png";
     NSString *source = [NSString stringWithFormat:@"First paragraph still typing.\n\n![Image](%@)\n\nHidden tail", url];
     MarklineParam *param = instanceStyleParam(nil, source);
-    param.generatefunc = ^CustomViewParam *(NSString *, NSDictionary<NSString *, NSString *> *) { return nil; };
     MarklineDocument *first = [MarklineEngine buildDocumentWithParam:param];
     param.content = [source stringByAppendingString:@"\n\nLatest pending paragraph"];
     MarklineDocument *latest = [MarklineEngine buildDocumentWithParam:param];

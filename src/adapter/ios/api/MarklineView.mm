@@ -615,11 +615,6 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         return;
     }
 
-    if (self.param.generatefunc || nextParam.generatefunc) {
-        adopt(nil);
-        return;
-    }
-
     dispatch_async(self.relayoutQueue, ^{
         adopt([MarklineEngine buildDocumentWithParam:nextParam]);
     });

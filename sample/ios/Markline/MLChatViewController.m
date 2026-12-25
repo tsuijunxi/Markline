@@ -223,21 +223,20 @@
     MarklineStyle *style = [MarklineConfig snapshot]; style.showsCodeBlockLanguage = YES;
     style.showsCodeBlockCopyButton = YES; style.codeContentInsets = UIEdgeInsetsMake(8, 8, 8, 8); param.layoutStyle = style;
     param.allowedCustomHTMLTags = @[@"chat-status"];
-    param.generatefunc = ^CustomViewParam *(NSString *tag, NSDictionary *attributes) {
-        if (![tag isEqualToString:@"chat-status"]) return nil;
-        CustomViewParam *custom = [CustomViewParam new];
-        custom.layoutFunc = ^(NSDictionary *info, double *w, double *h, double *d) {
-            UIFont *font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-            *w = 90; *h = (24 - ceil(font.lineHeight)) * 0.5 + font.ascender; *d = 24 - *h;
-        };
-        custom.renderFunc = ^UIView *(NSDictionary *info, double w, double h, double d) {
-            UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, h+d)];
-            label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium]; label.textAlignment = NSTextAlignmentCenter;
-            label.text = info[@"content"] ?: @"等待确认"; label.textColor = MLSampleBadgeForeground();
+    MarklineCustomElementProvider *provider = [[MarklineCustomElementProvider alloc] initWithPrepare:^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+        UIFont *font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        double ascent = (24 - ceil(font.lineHeight)) * 0.5 + font.ascender;
+        NSString *text = request.body.length ? request.body : @"等待确认";
+        return [[MarklinePreparedCustomElement alloc] initWithWidth:90 height:ascent depth:24-ascent markdownRect:CGRectZero accessibilityText:text factory:^UIView *(CGSize size, CGRect markdownRect) {
+            UILabel *label = [[UILabel alloc] initWithFrame:(CGRect){CGPointZero, size}];
+            label.font = font; label.textAlignment = NSTextAlignmentCenter;
+            label.text = text; label.textColor = MLSampleBadgeForeground();
             label.backgroundColor = MLSampleBadgeBackground();
             label.layer.cornerRadius = 5; label.clipsToBounds = YES; return label;
-        }; return custom;
-    }; MLSampleApplyTheme(param, self.traitCollection); return param;
+        }];
+    }];
+    param.customElements = @[[MarklineCustomElementRegistration tag:@"chat-status" structure:MarklineCustomElementStructureInline provider:provider]];
+    MLSampleApplyTheme(param, self.traitCollection); return param;
 }
 - (MLChatMessage *)message:(BOOL)assistant source:(NSString *)source fixture:(NSInteger)fixture {
     MLChatMessage *message = [MLChatMessage new]; message.identifier = NSUUID.UUID.UUIDString;

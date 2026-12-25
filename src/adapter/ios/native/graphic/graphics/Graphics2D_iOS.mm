@@ -7,8 +7,11 @@
 //
 
 #include "Graphics2D_iOS.h"
+#include "View_iOS.h"
 #include "Font_iOS.h"
 #include "ImageView_iOS.h"
+#include "CustomElementRasterImage.h"
+#import <ImageIO/ImageIO.h>
 #include "RenderPlanPainter.h"
 
 #include <algorithm>
@@ -272,6 +275,7 @@ void Graphics2D_iOS::fillRoundedRect(double x, double y, double width, double he
 }
 
 void Graphics2D_iOS::beginViewMountTransaction() {
+    pendingElements_.clear();
     [_pendingViews removeAllObjects];
     [_pendingViewFrames removeAllObjects];
     [_mountedViewFrames removeAllObjects];
@@ -280,6 +284,7 @@ void Graphics2D_iOS::beginViewMountTransaction() {
 
 void Graphics2D_iOS::finishViewMountTransaction(bool publishable) {
     if (!publishable) {
+        pendingElements_.clear();
         for (NSUInteger index = 0; index < _mountedViews.count; ++index) _mountedViews[index].frame = _mountedViewFrames[index].CGRectValue;
         [_pendingViews removeAllObjects];
         [_pendingViewFrames removeAllObjects];
@@ -304,6 +309,7 @@ void Graphics2D_iOS::finishViewMountTransaction(bool publishable) {
         }
         [parentView bringSubviewToFront:view];
     }
+    mountedElements_=std::move(pendingElements_);
     [_mountedViews setArray:_pendingViews];
     [_mountedViewFrames removeAllObjects];
     [_pendingViewFrames removeAllObjects];
@@ -354,9 +360,26 @@ CGColorRef Graphics2D_iOS::createColor(uint32_t rgba) {
 }
 
 
-void Graphics2D_iOS::draw(const std::shared_ptr<View>& view) {
-    if (!view) return;
-    UIView *nativeView = (__bridge UIView *)view->getNativeView();
+bool Graphics2D_iOS::draw(const std::shared_ptr<View>& view) {
+    if (!view) return false;
+    std::shared_ptr<View> mounted=view;
+    auto element=std::dynamic_pointer_cast<View_iOS>(view);
+    if(element) {
+        UIView* existing=element->mountedView();
+        if(existing.superview && existing.superview!=parentView) {
+            element=element->copyForMount();mounted=element;
+        }
+        if(element->hasReuseIdentity() && !element->mountedView()) {
+            for(const auto& previous:mountedElements_) {
+                UIView* candidate=previous->mountedView();
+                if(candidate.superview==parentView && ![_pendingViews containsObject:candidate] && element->canReuse(*previous)) {
+                    element->adoptMountedView(*previous);break;
+                }
+            }
+        }
+    }
+    UIView *nativeView = (__bridge UIView *)mounted->getNativeView();
+    if(element && element->hasReuseIdentity()) pendingElements_.push_back(element);
     const CGRect frame = nativeView.frame;
     if ([nativeView isKindOfClass:ImageView_iOS.class]) {
         // Keep requests and decoded images alive across immutable document revisions.
@@ -371,6 +394,47 @@ void Graphics2D_iOS::draw(const std::shared_ptr<View>& view) {
         [_pendingViews addObject:nativeView];
         [_pendingViewFrames addObject:[NSValue valueWithCGRect:frame]];
     }
+    return nativeView != nil;
+}
+
+
+namespace {
+class IOSRasterData final : public CustomElementRasterBackend {
+public:
+    explicit IOSRasterData(CGImageRef image) : image(image) {}
+    ~IOSRasterData() override { CGImageRelease(image); }
+    size_t memoryCost() const override { return CGImageGetBytesPerRow(image) * CGImageGetHeight(image); }
+    const CGImageRef image;
+};
+}
+
+bool Graphics2D_iOS::prepareRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image) {
+    if (!image) return false;
+    return bool(image->prepareBackend<IOSRasterData>([&]() -> std::shared_ptr<const IOSRasterData> {
+        const auto& png = image->png();
+        CFDataRef data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, png.data(), png.size(), kCFAllocatorNull);
+        if (!data) return {};
+        CGImageSourceRef source = CGImageSourceCreateWithData(data, nullptr);
+        CFRelease(data);
+        if (!source) return {};
+        NSDictionary *options = @{(__bridge NSString *)kCGImageSourceShouldCache: @YES,
+                                  (__bridge NSString *)kCGImageSourceShouldCacheImmediately: @YES};
+        CGImageRef decoded = CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+        CFRelease(source);
+        return decoded ? std::make_shared<const IOSRasterData>(decoded) : nullptr;
+    }));
+}
+
+bool Graphics2D_iOS::drawRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image,
+    double x, double y, double width, double height) {
+    const auto resource = image ? image->backend<IOSRasterData>() : nullptr;
+    if (!_context || !resource) return false;
+    CGContextSaveGState(_context);
+    CGContextTranslateCTM(_context, x, y + height);
+    CGContextScaleCTM(_context, 1, -1);
+    CGContextDrawImage(_context, CGRectMake(0, 0, width, height), resource->image);
+    CGContextRestoreGState(_context);
+    return true;
 }
 
 } // namespace md
