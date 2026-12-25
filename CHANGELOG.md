@@ -6,6 +6,17 @@ All notable Markline changes are documented here.
 
 ### Changed
 
+- Full-parser streaming fallbacks can retain a semantically unchanged source
+  prefix for render objects, paragraph transactions and prepared playback.
+  Parser configuration, source bytes, custom content and pending reference
+  definitions still bound reuse; AST clone counts remain parser diagnostics.
+- Empty headings and code blocks retain source anchors. Incremental fenced-code
+  parsing uses the parser-confirmed opening position, including leading blank
+  lines and CRLF. Incomplete opening headers still wait for newline or finish.
+- The streaming display-math fallback now follows the effective math extension
+  setting; ordinary Markdown with math disabled no longer falls back merely
+  because it contains `$$` or `\[`.
+
 - Streams now default to PlaybackBuffered scheduling on iOS and Android. Paced
   samples connect playback demand so buffered input can coalesce while content
   is still revealing. First content, replacement and finish bypass demand;

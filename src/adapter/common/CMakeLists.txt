@@ -102,12 +102,21 @@ elseif(UNIX AND NOT MARKLINE_FFI_STATIC)
 endif()
 if(MARKLINE_BUILD_PORTABLE_TESTS)
     enable_testing()
+    add_executable(markline_stream_fallback_test tests/StreamFallbackReuseTest.cpp)
+    target_link_libraries(markline_stream_fallback_test PRIVATE markline_portable)
+    if(NOT MSVC)
+        target_compile_options(markline_stream_fallback_test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME portable_stream_fallback COMMAND markline_stream_fallback_test
+        "${MARKLINE_ROOT}/sample/android/src/main/assets/fonts/Roboto-Regular.ttf")
     find_file(MARKLINE_TEST_FALLBACK_FONT NAMES DejaVuSans.ttf Arial.ttf
         PATHS /usr/share/fonts/truetype/dejavu /usr/share/fonts/truetype/msttcorefonts /System/Library/Fonts/Supplemental
         DOC "Local Unicode fallback font for list/decoration regression fixtures")
     if(NOT MARKLINE_TEST_FALLBACK_FONT)
         message(FATAL_ERROR "Set MARKLINE_TEST_FALLBACK_FONT to a font covering U+25CF for the portable regression tests")
     endif()
+    target_compile_definitions(markline_stream_fallback_test PRIVATE
+        MARKLINE_STREAM_TEST_FALLBACK_FONT="${MARKLINE_TEST_FALLBACK_FONT}")
     add_executable(markline_portable_font_test tests/PortableFontCollectionTest.cpp)
     target_link_libraries(markline_portable_font_test PRIVATE markline_portable)
     if(NOT MSVC)

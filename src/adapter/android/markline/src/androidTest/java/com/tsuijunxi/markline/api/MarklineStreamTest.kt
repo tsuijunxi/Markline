@@ -26,6 +26,71 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class MarklineStreamTest {
+    private fun awaitUpdate(stream: MarklineStream, content: String, replace: Boolean): MarklineStreamUpdate {
+        val done = CountDownLatch(1)
+        var result: MarklineStreamUpdate? = null
+        val completion: (MarklineStreamUpdate) -> Unit = { result = it; done.countDown() }
+        if (replace) stream.replaceContent(content, completion) else stream.appendChunk(content, completion)
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+        return requireNotNull(result).also { assertTrue(it.published) }
+    }
+
+    @Test fun fullFallbackReusesSemanticPrefixAndKeepsOldPublication() {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        MarklineEngine.init(application)
+        val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
+        val stream = MarklineStream(param, preparesPlayback = true)
+        val source = "# Stable\n\n中文 **加粗**，emoji 👩🏽‍💻.\n\n[link][ref]\n\n[ref]: https://example.test/one\n\nTail."
+        try {
+            requireNotNull(awaitUpdate(stream, source, true).document).use { old ->
+                val oldText = old.getRawContent()
+                val oldHeight = old.getHeight()
+                val next = awaitUpdate(stream, " More.", false)
+                val profile = requireNotNull(next.profile)
+                assertEquals(MarklineStreamParseMode.FULL_FALLBACK, profile.parseMode)
+                assertEquals(0L, profile.reusedAstBlockCount)
+                assertTrue(profile.reusedRenderObjectBlockCount > 0L)
+                requireNotNull(next.document).use { actual ->
+                    requireNotNull(MarklineEngine.buildDocument(param.withContent(source + " More."))).use { full ->
+                        assertEquals(full.getRawContent(), actual.getRawContent())
+                        assertEquals(full.getWidth(), actual.getWidth())
+                        assertEquals(full.getHeight(), actual.getHeight())
+                        val a = actual.playbackFrame(Double.POSITIVE_INFINITY)
+                        val b = full.playbackFrame(Double.POSITIVE_INFINITY)
+                        assertEquals(b.text, a.text)
+                        assertEquals(b.total, a.total, 0.0001)
+                    }
+                }
+                assertEquals(oldText, old.getRawContent())
+                assertEquals(oldHeight, old.getHeight())
+            }
+        } finally { stream.close() }
+    }
+
+    @Test fun mathFallbackHonorsCapturedExtensionPolicy() {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        MarklineEngine.init(application)
+        val source = "First.\n\nSecond.\n\n$$\nx+y\n$$\n\nTail."
+        for (enabled in listOf(false, true)) {
+            val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), enableMath = enabled)
+            val stream = MarklineStream(param, preparesPlayback = true)
+            try {
+                awaitUpdate(stream, source, true).document?.close()
+                val next = awaitUpdate(stream, " More.", false)
+                assertEquals(if (enabled) MarklineStreamParseMode.FULL_FALLBACK else MarklineStreamParseMode.INCREMENTAL,
+                    requireNotNull(next.profile).parseMode)
+                requireNotNull(next.document).use { actual ->
+                    requireNotNull(MarklineEngine.buildDocument(param.withContent(source + " More."))).use { full ->
+                        assertEquals(full.getRawContent(), actual.getRawContent())
+                        assertEquals(full.getHeight(), actual.getHeight())
+                        assertEquals(full.playbackFrame(Double.POSITIVE_INFINITY).text,
+                            actual.playbackFrame(Double.POSITIVE_INFINITY).text)
+                    }
+                }
+            } finally { stream.close() }
+        }
+    }
+
     @Test fun playbackPreparationOptionPreservesFinalContent() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         MarklineEngine.init(application)
@@ -266,7 +331,10 @@ class MarklineStreamTest {
             assertEquals(MarklineStreamParseMode.INCREMENTAL, measured.parseMode)
             assertEquals(1L, measured.reusedAstBlockCount)
             assertEquals(0L, measured.reusedRenderObjectBlockCount)
-            assertEquals(0.0, measured.reuseCheckDurationMillis, 0.0)
+            // Semantic prefix validation also protects paragraph-cache reuse
+            // when render-object cloning is disabled.
+            assertTrue(measured.reuseCheckDurationMillis > 0.0)
+            assertTrue(measured.reuseCheckDurationMillis <= measured.prepareDurationMillis)
             assertEquals(0.0, measured.cloneDurationMillis, 0.0)
             assertTrue(measured.parserDurationMillis > 0.0)
             assertTrue(measured.astCloneDurationMillis > 0.0)
