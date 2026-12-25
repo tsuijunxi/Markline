@@ -369,12 +369,23 @@ void testIncompleteFencePresentation() {
             auto build = builder();
             build->parse(source);
             const auto original = build->parsedRootNode();
-            require(fenceCount(original) == previousFences + 1, "incomplete-fence fixture must create an unmapped fence");
+            require(fenceCount(original) == previousFences + 1, "incomplete-fence fixture must create an empty fence");
+            std::function<void(const std::shared_ptr<md::SyntaxNode>&)> checkAnchor;
+            checkAnchor = [&](const std::shared_ptr<md::SyntaxNode>& node) {
+                if (!node) return;
+                if (const auto* fence = dynamic_cast<const md::FenceCodeSyntaxNode*>(node.get())) {
+                    require(fence->getSourceRange().isValid(), "empty fence must retain a syntax anchor");
+                    if (fence->openingFenceStart() != 0 || previousFences == 0)
+                        require(fence->openingFenceStart() == static_cast<int>(prefix.size()), "parser opening fence position differs from source");
+                }
+                for (const auto& child : node->mChildren) checkAnchor(child);
+            };
+            checkAnchor(original);
             const auto boundary = md::StreamPresentation::analyze(source, original);
             require(boundary.pending(), "incomplete fence header must wait for its newline");
             require(boundary.sourceEnd <= prefix.size(), "incomplete fence header was exposed");
             require(build->preparePresentation(boundary.sourceEnd), "fence presentation preparation failed");
-            require(fenceCount(build->parsedRootNode()) == previousFences, "unmapped empty fence survived prefix clipping");
+            require(fenceCount(build->parsedRootNode()) == previousFences, "empty fence survived prefix clipping");
             require(fenceCount(original) == previousFences + 1, "presentation mutated the original AST");
             const auto visible = build->buildParsed();
             require(visible != nullptr, "stable content before an incomplete fence must remain publishable");

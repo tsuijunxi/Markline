@@ -323,6 +323,8 @@ typedef struct MD_BLOCK_LI_DETAIL {
 /* Detailed info for MD_BLOCK_H. */
 typedef struct MD_BLOCK_H_DETAIL {
     unsigned level;             /* Header level (1 - 6) */
+    MD_OFFSET source_beg;       /* Markline: source anchor even when the heading is empty. */
+    MD_OFFSET source_end;
 } MD_BLOCK_H_DETAIL;
 
 /* Detailed info for MD_BLOCK_CODE. */
@@ -330,6 +332,8 @@ typedef struct MD_BLOCK_CODE_DETAIL {
     MD_ATTRIBUTE info;
     MD_ATTRIBUTE lang;
     MD_CHAR fence_char;         /* The character used for fenced code block; or zero for indented code block. */
+    MD_OFFSET source_beg;       /* Markline: opening line, independent of body/blank lines. */
+    MD_OFFSET source_end;
 } MD_BLOCK_CODE_DETAIL;
 
 /* Detailed info for MD_BLOCK_TABLE. */
