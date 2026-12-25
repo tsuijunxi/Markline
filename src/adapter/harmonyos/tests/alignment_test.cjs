@@ -16,6 +16,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), os = requ
    compilerOptions:{target:ts.ScriptTarget.ES2021, module:ts.ModuleKind.CommonJS, esModuleInterop:true}});
   assert(!result.diagnostics.some(d => d.category === ts.DiagnosticCategory.Error));
   fs.writeFileSync(path.join(temp, 'Markline.js'), result.outputText);
+  require('./custom_element_fixtures.cjs').transpileElements(ts,temp);
   const {MarklineEngine, MarklineAlignment} = require(path.join(temp, 'Markline.js'));
   engine = await MarklineEngine.create([{family:'Body',data:fs.readFileSync(path.resolve(__dirname, '../../../../sample/android/src/main/assets/fonts/Roboto-Regular.ttf'))}]);
   const bounds = async doc => (await doc.findText('Short.'))[0].fragments[0].frame;
@@ -34,14 +35,15 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), os = requ
     const final=await stream.finish();documents.push(final.document);assert.deepEqual(await bounds(final.document),frame);
    } finally {stream.dispose();}
   }
+  const C=require(path.join(temp,'CustomElement.js')),card=require('./custom_element_fixtures.cjs').publicCard;
   const cards = await engine.createStream({width:240, alignment:MarklineAlignment.Center,
-   customContainers:[{tag:'business-card',key:'trip',markdown:'Body.',chromeInsets:{left:12,right:12}}]});
+   customElements:[card(C,{tag:'business-card',key:'trip',markdown:'Body.',chromeInsets:{left:12,right:12}})]});
   try {
    const first = await cards.append('<business-card id="trip">\nopaque\n</business-card>');documents.push(first.document);
-   const changed = await cards.updateContainers([{tag:'business-card',key:'trip',markdown:'Updated body.',chromeInsets:{left:12,right:12}}]);documents.push(changed.document);
-   const body = changed.document.containers()[0];
+   const changed = await cards.updateCustomElements([card(C,{tag:'business-card',key:'trip',markdown:'Updated body.',chromeInsets:{left:12,right:12}})]);documents.push(changed.document);
+   const body = changed.document.customElements()[0];
    const line = (await changed.document.findText('Updated body.'))[0].fragments[0].frame;
-   assert(Math.abs(line[0]-(body.frame[0]+body.bodyFrame[0]+(body.bodyFrame[2]-line[2])/2))<0.001);
+   assert(Math.abs(line[0]-(body.rect.x+body.markdownRect.x+(body.markdownRect.width-line[2])/2))<0.001);
   } finally {cards.dispose();}
   for (const alignment of [-1,5,1.5,NaN]) await assert.rejects(engine.build('Short.',{width:240,alignment}));
   const natural = await engine.build('Short.',{width:240,rightToLeft:true});documents.push(natural);

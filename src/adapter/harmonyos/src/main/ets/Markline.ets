@@ -6,11 +6,13 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-import native, { NativeHandle, FontAsset, BuildOptions, CustomViewDefinition, CustomViewInfo, CustomViewMeasureContext, CustomViewSize, CustomViewMeasure, LayoutStyle, LayoutInsets, ContainerDefinition, ContainerInfo, DocumentInfo, BlockInfo, ReadingNode, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, ActivationInfo, ActionDecision, TextFragment, SearchMatch, StreamUpdate, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition } from 'libmarkline.so';
+import native, { NativeHandle, FontAsset, LayoutStyle, LayoutInsets, DocumentInfo, BlockInfo, ReadingNode, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, ActivationInfo, ActionDecision, TextFragment, SearchMatch, StreamUpdate, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition } from 'libmarkline.so';
 
 import { MarklineNativePaint } from './NativeDrawing';
+import { BuildOptions, CustomElementHost, CustomElementRegistration, customElementDefinitions, customElementOptions } from './CustomElement';
+export { BuildOptions } from './CustomElement';
 
-export { FontAsset, BuildOptions, CustomViewDefinition, CustomViewInfo, CustomViewMeasureContext, CustomViewSize, CustomViewMeasure, LayoutStyle, LayoutInsets, ContainerDefinition, ContainerInfo, DocumentInfo, BlockInfo, ReadingNode, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, ActivationInfo, ActionDecision, TextFragment, SearchMatch, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition };
+export { FontAsset, LayoutStyle, LayoutInsets, DocumentInfo, BlockInfo, ReadingNode, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, ActivationInfo, ActionDecision, TextFragment, SearchMatch, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition };
 
 /** Natural follows base direction; justified expansion retains native limitations. */
 export enum MarklineAlignment { Natural = 0, Left = 1, Right = 2, Center = 3, Justified = 4 }
@@ -66,12 +68,12 @@ export class MarklineEngine {
   }
 
   async build(source: string, options: BuildOptions): Promise<MarklineDocument> {
-    return new MarklineDocument(await native.build(this.requireOpen(), source, options));
+    return new MarklineDocument(await native.build(this.requireOpen(), source, customElementOptions(options)));
   }
 
   async createStream(options: BuildOptions, policy: MarklineStreamSchedulingPolicy = MarklineStreamSchedulingPolicy.PlaybackBuffered,
     intervalMilliseconds: number = 80): Promise<MarklineStream> {
-    const handle = await native.createStream(this.requireOpen(), options);
+    const handle = await native.createStream(this.requireOpen(), customElementOptions(options));
     return new MarklineStream(handle, policy, intervalMilliseconds);
   }
 
@@ -89,7 +91,7 @@ export class MarklineBlockPaint {
   // Partition immutable overlay metadata once per publication, not per reveal.
   readingNodes: ReadingNode[] = [];
   images: DocumentImage[] = [];
-  customViews: CustomViewInfo[] = [];
+  customElements: CustomElementHost[] = [];
   info: BlockInfo;
   body: MarklineNativePaint;
   pinned: MarklineNativePaint;
@@ -104,21 +106,18 @@ export class MarklineBlockPaint {
 export class MarklinePaintSnapshot {
   mainReadingNodes: ReadingNode[] = [];
   mainImages: DocumentImage[] = [];
-  mainCustomViews: CustomViewInfo[] = [];
+  mainCustomElements: CustomElementHost[] = [];
   width: number;
   height: number;
   main: MarklineNativePaint;
   blocks: MarklineBlockPaint[];
   readingNodes: ReadingNode[];
   images: DocumentImage[];
-  containers: ContainerInfo[];
-  customViews: CustomViewInfo[];
   readonly source: MarklineDocument;
   readonly playbackPrepared: boolean;
-  constructor(info: DocumentInfo, main: MarklineNativePaint, blocks: MarklineBlockPaint[], readingNodes: ReadingNode[], images: DocumentImage[], source: MarklineDocument, playbackPrepared: boolean, containers: ContainerInfo[] = [], customViews: CustomViewInfo[] = []) {
+  constructor(info: DocumentInfo, main: MarklineNativePaint, blocks: MarklineBlockPaint[], readingNodes: ReadingNode[], images: DocumentImage[], source: MarklineDocument, playbackPrepared: boolean, customElements: CustomElementHost[] = []) {
     this.width = info.width; this.height = info.height;
     this.main = main; this.blocks = blocks; this.readingNodes = readingNodes;
-    this.containers = containers; this.customViews = customViews;
     this.images = images; this.source = source; this.playbackPrepared = playbackPrepared;
     const byBlock = new Map<string, MarklineBlockPaint>();
     for (const block of blocks) byBlock.set(block.info.id, block);
@@ -131,10 +130,11 @@ export class MarklinePaintSnapshot {
       if (image.block.length === 0) this.mainImages.push(image);
       else byBlock.get(image.block)?.images.push(image);
     }
-    for (const view of customViews) {
-      if (view.block.length === 0) this.mainCustomViews.push(view);
-      else byBlock.get(view.block)?.customViews.push(view);
+    for(const element of customElements) {
+      if(element.blockIdentifier.length===0)this.mainCustomElements.push(element);
+      else byBlock.get(element.blockIdentifier)?.customElements.push(element);
     }
+
   }
   dispose(): void {
     this.main.dispose();
@@ -212,9 +212,8 @@ export class MarklineDocument {
     return event.complete(this.requireOpen(), disposition);
   }
 
-  containers(): ContainerInfo[] { return native.containers(this.requireOpen()); }
 
-  customViews(): CustomViewInfo[] { return native.customViews(this.requireOpen()); }
+  customElements():CustomElementHost[] {return native.customElementHosts(this.requireOpen());}
 
   linkAt(x: number, y: number): LinkInfo | null { return native.hitLink(this.requireOpen(), x, y); }
 
@@ -261,7 +260,7 @@ export class MarklineDocument {
         const pinnedBackground = playback ? await read(i, true, 1) : null;
         paints.push(new MarklineBlockPaint(blocks[i], body, pinned, background, pinnedBackground));
       }
-      return new MarklinePaintSnapshot(info, main, paints, native.accessibility(handle), native.images(handle), retained, playback, native.containers(handle), native.customViews(handle));
+      return new MarklinePaintSnapshot(info, main, paints, native.accessibility(handle), native.images(handle), retained, playback, native.customElementHosts(handle));
     } catch (error) {
       for (const paint of owned) paint.dispose();
       retained.dispose(); throw error as Error;
@@ -334,13 +333,8 @@ export class MarklineStream {
   replace(source: string): Promise<MarklineUpdate> { return this.enqueue(1, source); }
   finish(): Promise<MarklineUpdate> { return this.enqueue(2, ''); }
 
-  updateContainers(definitions: ContainerDefinition[]): Promise<MarklineUpdate> {
-    const captured: ContainerDefinition[] = definitions.map((value: ContainerDefinition): ContainerDefinition => {
-      const insets = value.chromeInsets;
-      return { tag: value.tag, key: value.key, region: value.region, markdown: value.markdown,
-        chromeInsets: insets ? { top: insets.top, left: insets.left, bottom: insets.bottom, right: insets.right } : undefined };
-    });
-    return this.enqueue(3, '', captured);
+  updateCustomElements(definitions:CustomElementRegistration[]):Promise<MarklineUpdate> {
+    return this.enqueue(3,'',definitions.slice());
   }
 
   setBuildDemand(needed: boolean): void {
@@ -348,7 +342,7 @@ export class MarklineStream {
     native.setBuildDemand(this.handle, needed); this.clearWake(); this.drain();
   }
 
-  private enqueue(kind: number, source: string, definitions: ContainerDefinition[] = []): Promise<MarklineUpdate> {
+  private enqueue(kind: number, source: string, definitions: CustomElementRegistration[] = []): Promise<MarklineUpdate> {
     if (this.handle === null || this.finishing) return Promise.reject(new Error('MarklineStream is closed'));
     if (kind === 2) this.finishing = true;
     const input = new StreamInput(kind);
@@ -362,13 +356,13 @@ export class MarklineStream {
     return input.result;
   }
 
-  private async updateDeclarations(input: StreamInput, definitions: ContainerDefinition[]): Promise<void> {
+  private async updateDeclarations(input: StreamInput, definitions: CustomElementRegistration[]): Promise<void> {
     this.barrier = true; this.clearWake(); this.pending?.stale(); this.pending = null;
     try {
       await this.rendering;
       if (this.handle === null) { input.stale(); return; }
       const started = Date.now();
-      const result: StreamUpdate = await native.updateContainers(this.handle, definitions);
+      const result: StreamUpdate = await native.updateCustomElements(this.handle,customElementDefinitions(definitions));
       input.revision = result.revision;
       if (this.handle === null) { native.dispose(result.document); input.stale(); return; }
       const document = new MarklineDocument(result.document);

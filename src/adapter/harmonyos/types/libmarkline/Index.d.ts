@@ -49,35 +49,36 @@ export interface LayoutStyle {
   codeLineNumbers?: boolean; codeLanguage?: boolean;
   codeCopyButton?: boolean; codeWrapLines?: boolean;
 }
-export interface ContainerDefinition {
-  tag: string; key: string; markdown: string; region?: string; chromeInsets?: LayoutInsets;
+export interface CustomElementRect {x:number;y:number;width:number;height:number;}
+export interface CustomElementSize {width:number;height:number;depth:number;}
+export interface CustomElementRequest {
+  kind:number;structure:number;tag:string;body:string;identifier:string;sourceStart:number;sourceEnd:number;
+  displayMath:boolean;attributes:Record<string,string>;
 }
-export interface ContainerInfo {
-  frame: Float64Array; bodyFrame: Float64Array;
-  tag: string; key: string; region: string; sourceStart: number; sourceEnd: number;
+export interface CustomElementLayout {
+  minWidth:number;maxWidth:number;minHeight:number;maxHeight:number;
+  fontFamily:string;fontSize:number;fontStyle:number;rasterScale:number;foreground:number;background:number;canMeasure:number;
 }
-export interface CustomViewMeasureContext {
-  minWidth: number; maxWidth: number; minHeight: number; maxHeight: number;
-  fontFamily: string; fontSize: number; fontStyle: number;
+export interface CustomElementEvent {
+  operation:number;request:CustomElementRequest;context:CustomElementLayout;
+  measureId:number;measureStatus:number;measureHeight:number;productToken:number;
 }
-export interface CustomViewSize { width: number; height: number; depth?: number; }
-/** Pure synchronous sizing; no UI access, async work or recursive engine calls.
- * Runs on the owning ArkTS runtime while the native build worker waits. A
- * non-positive maximum is unconstrained. Throwing fails that build only. */
-export type CustomViewMeasure = (attributes: Record<string,string>, context: CustomViewMeasureContext) => CustomViewSize;
-export interface CustomViewDefinition {
-  tag: string; key?: string; width?: number; height?: number; depth?: number;
-  /** Takes precedence over fixed dimensions and survives stream/rebuild ownership. */
-  measure?: CustomViewMeasure;
+export interface CustomElementResult {
+  handled?:number;markdownIdentifier?:string;markdownSource?:string;status?:number;
+  presentation?:number;size?:CustomElementSize;markdownRect?:CustomElementRect;accessibilityText?:string;
+  productToken?:number;revision?:number;png?:ArrayBuffer;
 }
-/** Detached logical document/content rectangle, including space below the baseline. */
-export interface CustomViewInfo {
-  id: string; tag: string; key: string; frame: Float64Array; baseline: number;
-  block: string; sourceStart: number; sourceEnd: number; attributes: Record<string,string>;
+export interface NativeCustomElementDefinition {
+  kind:number;structure:number;tag:string;flags:number;
+  dispatch:(event:NativeHandle|undefined,view:CustomElementEvent)=>void;
+}
+export interface CustomElementHost {
+  request:CustomElementRequest;rect:CustomElementRect;markdownRect:CustomElementRect;size:CustomElementSize;
+  baseline:number;productToken:number;revision:number;blockIdentifier:string;
 }
 export interface BuildOptions {
-  customViews?: CustomViewDefinition[];
-  customContainers?: ContainerDefinition[];
+  customElements?:NativeCustomElementDefinition[];
+  foregroundColor?:number;backgroundColor?:number;rasterScale?:number;
   layoutStyle?: LayoutStyle;
   width: number;
   fontSize?: number;
@@ -195,14 +196,15 @@ interface NativeApi {
   isPublishedRevision(stream: NativeHandle, revision: number): boolean;
   cancelStream(stream: NativeHandle): void;
   update(stream: NativeHandle, operation: number, source: string): Promise<StreamUpdate>;
-  updateContainers(stream: NativeHandle, definitions: ContainerDefinition[]): Promise<StreamUpdate>;
+  updateCustomElements(stream: NativeHandle, definitions: NativeCustomElementDefinition[]): Promise<StreamUpdate>;
   retain(handle: NativeHandle): NativeHandle;
   dispose(handle: NativeHandle): void;
   documentInfo(document: NativeHandle, originalSource: boolean): DocumentInfo;
   blocks(document: NativeHandle): BlockInfo[];
   images(document: NativeHandle): DocumentImage[];
-  containers(document: NativeHandle): ContainerInfo[];
-  customViews(document: NativeHandle): CustomViewInfo[];
+  completeCustomElement(event:NativeHandle,status:number,result?:CustomElementResult):void;
+  measureCustomElement(event:NativeHandle,id:number,width:number):void;
+  customElementHosts(document:NativeHandle):CustomElementHost[];
   summarize(document: NativeHandle, lineLimit: number): Promise<DocumentSummary>;
   headings(document: NativeHandle): Promise<DocumentHeading[]>;
   findText(document: NativeHandle, query: string, caseSensitive: boolean, limit: number): Promise<SearchMatch[]>;

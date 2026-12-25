@@ -1,5 +1,6 @@
+import { demoCardElement, demoBadgeElement } from './DemoCustomElements';
 import { util } from '@kit.ArkTS';
-import { MarklineEngine, BuildOptions, FontAsset, DocumentImage, ContainerDefinition } from 'markline';
+import { MarklineEngine, BuildOptions, FontAsset, DocumentImage, CustomElementRegistration, CustomElementViewFactory } from 'markline';
 
 export interface DemoEntry { id: string; title: string; }
 export interface ChatTurn { question: string; answer: string; }
@@ -47,19 +48,17 @@ export class DemoRuntime {
     return [];
   }
   cardSource(expanded: boolean): string { return this.catalog.card.template.replace('{{extra}}', expanded ? this.catalog.card.extra : ''); }
-  card(expanded: boolean): ContainerDefinition {
+  card(expanded: boolean,factory:CustomElementViewFactory): CustomElementRegistration {
     const source: string = this.cardSource(expanded);
     const opening: string = '<markdown id="description">';
     const start: number = source.indexOf(opening) + opening.length;
-    return { tag: 'business-card', key: 'trip', region: 'description',
-      markdown: source.substring(start, source.indexOf('</markdown>', start)),
-      chromeInsets: { top: 156, left: 16, bottom: 76, right: 16 } };
+    return demoCardElement(source.substring(start,source.indexOf('</markdown>',start)),{top:156,left:16,bottom:76,right:16},factory);
   }
-  options(width: number, card: boolean = false, expanded: boolean = false): BuildOptions {
+
+  options(width: number, card: boolean = false, expanded: boolean = false,cardFactory?:CustomElementViewFactory): BuildOptions {
     return { width: width, fontFamily: this.fonts[0].family, fontSize: 16, lineHeightMultiple: 0.35,
-      customViews: [{ tag: 'stream-badge', width: 104, height: 18, depth: 6 },
-        { tag: 'chat-status', width: 90, height: 18, depth: 6 }],
-      customContainers: card ? [this.card(expanded)] : [],
+      customElements:[demoBadgeElement('stream-badge',{width:104,height:18,depth:6}),demoBadgeElement('chat-status',{width:90,height:18,depth:6}),
+        ...(card&&cardFactory!==undefined?[this.card(expanded,cardFactory)]:[])],
       layoutStyle: { codeFontScale: 0.9, codeLanguage: true, codeCopyButton: true } };
   }
   image(info: DocumentImage): ResourceStr {

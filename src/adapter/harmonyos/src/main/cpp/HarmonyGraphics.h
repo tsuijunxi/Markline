@@ -27,7 +27,8 @@ public:
     void fillRoundedRect(double x, double y, double width, double height, double rx, double ry) override;
     bool draw(const GraphicsTextPaint& text) override;
     GlyphPaintResult drawGlyphRun(const GlyphRunPaintRequest& request, PaintMode mode) override;
-    void draw(const std::shared_ptr<View>& view) override;
+    bool draw(const std::shared_ptr<View>& view) override;
+    bool drawRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image, double x, double y, double width, double height) override;
 
 private:
     struct Face;

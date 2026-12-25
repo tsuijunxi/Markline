@@ -15,6 +15,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
   const output=ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,reportDiagnostics:true,
    compilerOptions:{target:ts.ScriptTarget.ES2021,module:ts.ModuleKind.CommonJS,esModuleInterop:true}});
   assert(!output.diagnostics.some(d=>d.category===ts.DiagnosticCategory.Error));fs.writeFileSync(path.join(temp,'Markline.js'),output.outputText);
+  require('./custom_element_fixtures.cjs').transpileElements(ts,temp);
   const {MarklineEngine,MarklineStreamSchedulingPolicy,MarklineStreamRenderStatus}=require(path.join(temp,'Markline.js'));
   engine=await MarklineEngine.create([{family:'Body',data:fs.readFileSync(path.resolve(__dirname,'../../../../sample/android/src/main/assets/fonts/Roboto-Regular.ttf'))}]);
   stream=await engine.createStream({width:240});assert.equal(stream.schedulingPolicy,MarklineStreamSchedulingPolicy.PlaybackBuffered);
@@ -36,18 +37,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
   const stale=await pending;assert.equal(stale.status,MarklineStreamRenderStatus.Stale);assert.equal(stale.document,null);
   assert.equal(original.document.info.text,'First.');
   assert.throws(()=>cancelled.setBuildDemand(true),/disposed/);
+  const C=require(path.join(temp,'CustomElement.js')),card=require('./custom_element_fixtures.cjs').publicCard;
   const cardSource='Before.\n\n<business-card id="trip">\nopaque\n</business-card>\n\nAfter.';
   const initial={tag:'business-card',key:'trip',markdown:'Original body.'};
   const changed={tag:'business-card',key:'trip',markdown:'Changed body.'};
-  const cards=await engine.createStream({width:240,customContainers:[initial]});
+  const cards=await engine.createStream({width:240,customElements:[card(C,initial)]});
   try {
    const original=await cards.append(cardSource);documents.push(original.document);
    cards.setBuildDemand(false);const held=cards.append('\n\nHeld source.');
-   const updated=await cards.updateContainers([changed]);documents.push(updated.document);
+   const updated=await cards.updateCustomElements([card(C,changed)]);documents.push(updated.document);
    assert.equal((await held).status,MarklineStreamRenderStatus.Stale);assert(updated.published);
    assert.equal(updated.document.source,cardSource+'\n\nHeld source.');
    assert(updated.document.info.text.includes('Changed body.'));assert(original.document.info.text.includes('Original body.'));
-   await assert.rejects(cards.updateContainers([{...changed,key:'missing'}]),/status/);
+   const missing=await cards.updateCustomElements([card(C,{...changed,key:'missing'})]);documents.push(missing.document);assert.equal(missing.document.customElements().length,0);
+   const restored=await cards.updateCustomElements([card(C,changed)]);documents.push(restored.document);cards.setBuildDemand(true);
    const recovered=await cards.append(' Recovered.');assert(recovered.published);documents.push(recovered.document);
    assert(recovered.document.info.text.includes('Changed body.'));
    const finished=await cards.finish();assert(finished.published);documents.push(finished.document);

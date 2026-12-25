@@ -24,6 +24,53 @@ View inputs use ArkUI V2 reference parameters: native resource wrappers and
 TypedArray buffers must not be deep-copied by V1 `@Prop`. The shared C++ layout,
 render plan and native ownership model remain unchanged by this view fix.
 
+## CustomElement providers
+
+`BuildOptions.customElements` is the extension entry point for custom tags,
+images and LaTeX. The old fixed-view/container declarations and builders are
+removed. The native library, Native API declarations and ArkTS wrapper must all
+use ABI 9.
+
+A provider returns `CustomElementPreparation` with a `PreparedCustomElement`.
+`PreparedCustomElement.drawable` owns PNG data recorded by Native Drawing;
+`PreparedCustomElement.hostedView` stores a factory that is called only when
+ArkUI mounts the publication. A factory returns `CustomElementView`, which owns
+its FrameNode and a release callback (for example, disposing its BuilderNode).
+The SDK does not create business UI on the native build worker.
+
+```typescript
+function badgeProvider(factory: CustomElementViewFactory): CustomElementRegistration {
+  return CustomElementRegistration.tag('badge', new CustomElementProvider(
+    (_request: CustomElementRequest, _context: CustomElementContext): CustomElementPreparation =>
+      new CustomElementPreparation(CustomElementStatus.Ready,
+        PreparedCustomElement.hostedView({ width: 64, height: 18, depth: 6 }, factory))
+  ));
+}
+```
+
+Use `CustomElementRegistration.image` to override the built-in image handler,
+and `.latex` for an injected formula engine with `enableMath` enabled. Only a
+not-handled declaration delegates to a built-in implementation. Failures retain
+readable alternate text, or the declared Markdown body of a container.
+
+A MarkdownContainer declaration supplies one Markdown source/identifier. Its
+preparation awaits `context.measureMarkdown(width)` and returns a `markdownRect`
+inside the outer dimensions. Child parsing, search, selection and links remain
+in the same C++ document. The host clips chrome and excludes the child rectangle
+from its response region. See the sample's `DemoCustomElements.ets` for a
+BuilderNode-based factory and a mixed business card.
+
+`stream.updateCustomElements(registrations)` replaces the captured bindings as an
+ordered input barrier. Old documents keep immutable geometry and product leases.
+Native completion and release events retain host callbacks until the last
+publication releases its artifacts. Await body measurement asynchronously so
+nested providers can run on the same ArkTS runtime.
+
+Optional `foregroundColor`, `backgroundColor` and `rasterScale` are build-time
+preparation inputs. Rebuild when an artifact depends on a changed appearance;
+omitted overrides preserve the existing paint foreground.
+
+
 ## Build the HAR
 
 The module follows the standard `src/main/ets` and `src/main/cpp` layout.
@@ -133,7 +180,7 @@ cache-generation convergence. They do not validate ArkUI loading or callbacks.
 `MarklineDocument.linkAt(x, y)` queries the existing native interaction index in
 logical document coordinates. Hosted table taps are converted from scroll
 content coordinates before querying. Reading nodes also carry their link URLs.
-The bridge requires C ABI version 8 and rejects mismatched libraries at startup.
+The bridge requires C ABI version 9 and rejects mismatched libraries at startup.
 Host NAPI tests verify link hits/misses and disposed-handle rejection. ArkUI
 gesture routing and assistive activation remain target verification gates.
 The [ClickEvent coordinate contract](https://developer.huawei.com/consumer/en/doc/doccenter-references/api/ts-universal-events-click/)
@@ -264,7 +311,7 @@ MARKLINE_TEST_FALLBACK_FONT=/path/to/unicode-font.ttf \
 
 Strict ArkTS compilation and Release HAR/HAP builds pass. Actual ArkUI drawing,
 frame cadence, touch/scroll interactions and accessibility remain target gates.
-All native libraries and bridges must use ABI 8 together, including the
+All native libraries and bridges must use ABI 9 together, including the
 five-argument Native API paint preparation with explicit layer selection.
 
 ## Selection and copy (target verification pending)
@@ -436,58 +483,6 @@ numeric color rejection. This does not prove all token languages or dark-mode
 contrast on devices. Hosted widget controls (copy/retry/selection/summary), full
 corpus rendering and target-runtime theme verification remain separate work.
 
-### Business container transport (native/ArkTS foundation)
-
-`BuildOptions.customContainers` accepts typed `ContainerDefinition` values keyed
-by allowed tag and HTML `id`: business supplies Markdown source, a region name
-and reserved chrome insets. NAPI copies the complete declaration before worker
-submission. `document.containers()` and prepared snapshots expose detached
-`ContainerInfo` with card frame, relative body frame, tag/key, unique region ID
-and source range. Definitions are retained for stream publication and resource
-rebuilds. The engine never extracts `<markdown>` from business HTML.
-
-Native-backed tests cover immediate caller mutation, mount geometry, text/copy
-across outside/card/outside content, body link activation, body paint commands,
-stream/full/rebuild agreement and invalid definitions. Strict Release HAR builds
-and device library verification pass. ArkUI mounting and the mixed-card sample are implemented below; target runtime
-verification remains pending. The transport API itself does not create widgets.
-
-### ArkUI business container builder
-
-Pass `containerBuilder: this.businessChrome` to `MarklineView`, using an ArkUI
-`@Builder` taking `(info: ContainerInfo, slot: ContainerSlot)`. Top/Bottom/Left/Right
-builders receive constraints outside the measured engine body. Each region is
-positioned and clipped independently; the host never embeds another Markdown
-document. Missing builders fail explicitly for documents containing cards.
-Collapsed summaries and incomplete playback retain their existing interaction
-and accessibility gating around all child content.
-
-The Cards sample extracts its own `<markdown>` slot and provides a horizontal
-three-image gallery plus Details/Save buttons, with engine Markdown and outside
-paragraphs sharing the publication. Strict HAR and sample HAP integration builds
-pass. SDK-transpiled geometric tests prove the slot partition does not intersect
-the body and covers the remaining card rectangle. Native transport/selection
-regressions remain green. Actual ArkUI painting, horizontal gestures, business
-callbacks, cross-card selection and screen-reader behavior remain target-runtime
-gates. Dynamic declarations are supported below; arbitrary layout callback transport remains pending.
-
-### Updating streaming declarations
-
-`await stream.updateContainers(definitions)` captures all declaration fields,
-including nested insets, before enqueueing. It replaces the complete list and
-returns a new `MarklineUpdate` for unchanged outer source. Like append, the returned
-document is owned by the caller. Use the same declaration list for a subsequent
-full build when comparing final output.
-
-Declaration changes rebuild the parsing/layout baseline; normal source appends
-continue to reuse it. Existing publications, style, source and presentation
-boundary stay independent. Rejected updates retain previous declarations and do
-not poison the queue; build failures may consume a revision. Closed streams reject
-updates. Host NAPI regressions cover caller mutation, failed-update recovery,
-source retention and old geometry. Strict HAR/HAP compilation and ELF checks are
-build evidence, not proof of live ArkUI interaction.
-
-
 ### Relayout at a new width
 
 `await document.relayoutToWidth(width)` returns another owned `MarklineDocument`;
@@ -563,7 +558,7 @@ replacement, declaration updates and finish bypass demand blocking. Connect
 the sample does; do not retain a disposed stream in a late callback. Coalesced policy wakes on the core's
 deadline and does not use demand; Adaptive follows the core's ready decisions.
 
-`updateContainers` is an ordered barrier with copied declarations, preserving
+`updateCustomElements` is an ordered barrier with copied declarations, preserving
 accepted source and previous declarations on failure. Explicit `undefined`
 optional properties are treated like omitted fields, while null/wrong types
 remain invalid. Cancellation invalidates queued delivery and safely releases
@@ -595,7 +590,7 @@ defaults; justified expansion retains the same limitations as the native SDKs.
 Alignment is copied at submission and survives streaming, resource rebuilds,
 container updates and width relayout. The SDK-transpiled public API test verifies
 these geometry paths and rejects unknown/nonintegral values through the actual
-Native API bridge. The current build options require ABI 8 everywhere; rebuild
+Native API bridge. The current build options require ABI 9 everywhere; rebuild
 the engine and bridge together. There are 72 exported C functions. This
 geometry evidence is separate from ArkUI target rendering verification.
 
@@ -622,74 +617,6 @@ supersession, replacement, duplicate binding, stale detach and disposal. Strict
 HAR/HAP builds pass. Actual ArkUI controller/menu/pixel interaction remains a
 target-runtime gate; host state tests do not substitute for it.
 
-### Fixed-size custom attachments
-
-Supply `customViews` in `BuildOptions`, for example
-`[{ tag: 'badge', key: 'offer', width: 100, height: 24, depth: 4 }]`, and reference
-it as `<badge id="offer" title="Offer"/>` in Markdown. Pass a
-`customViewBuilder` accepting `CustomViewInfo` to `MarklineView` to build the actual
-business UI. The sample's Attachments mode shows inline and table badges.
-
-The shared native engine lays out each leaf using width, height above baseline
-and depth below baseline. `document.customViews()` and prepared snapshots expose
-detached rectangles, baseline, stable occurrence id, hosted-block id, source range
-and sanitized attributes. ArkUI owns the child UI and actions; the adapter mounts
-and clips it using those coordinates, table scroll offsets and native playback
-masks. During incomplete playback attachments do not expose interaction or child
-accessibility. Missing builders fail explicitly. Supplied dimensions are fixed unless `measure` is provided, as described below.
-
-Definitions are copied before worker dispatch and retained by streaming,
-container updates, resource rebuilds and width relayout. Native publication data
-stays unchanged when later layouts reuse nodes. Incomplete registered tag prefixes
-are held by the core stream rules; escaped/unregistered text remains literal.
-
-ABI 7 extends build options and adds two queries (68 C exports). Rebuild both
-native libraries and bridge together. All 15 host suites and strict Release
-HAR/HAP builds pass; package verification confirms the AArch64 libraries, public
-exports and complete licenses. These are host/build results. Actual ArkUI
-attachment mounting, gestures, playback pixels and accessibility are still
-unverified without a HarmonyOS target.
-
-### Constraint-aware custom attachment measurement (ABI 8)
-
-A `CustomViewDefinition` can supply `measure(attributes, context): CustomViewSize`
-instead of fixed `width`/`height`. For example:
-
-```ts
-function measureBadge(_attributes: Record<string,string>, context: CustomViewMeasureContext): CustomViewSize {
-  const width: number = context.maxWidth > 0 ? Math.min(100,context.maxWidth) : 100;
-  return { width: width, height: context.fontSize + 8, depth: 4 };
-}
-// BuildOptions.customViews:
-// [{ tag: 'badge', key: 'offer', measure: measureBadge }]
-```
-
-The context contains min/max width/height and resolved font family, size and
-style. Non-positive maxima mean unconstrained, including initial table probes;
-cell layout supplies the actual local width. Height/depth are above/below the
-baseline. Dimensions must be finite, nonnegative, with positive width/total
-height at most 32768. Callback exceptions, promises or invalid dimensions fail
-the build and unblock the worker; later valid work can recover.
-
-Native API thread-safe dispatch runs pure synchronous sizing on the owning
-ArkTS runtime while layout waits on its native worker. No UI access, async
-measurement, recursive builds or waiting for another build is allowed. Host UI
-creation remains after publication. Native definitions retain the callback for
-streaming, declaration/resource updates, relayout and retained old publications;
-the original build-options object need not be retained by business code.
-
-The sample Attachments mode uses this callback. Real Native API tests cover local
-table/inline constraints, errors, concurrent builds, cancellation during sizing,
-and closing a host runtime with queued or active sizing. All 15 host suites and
-strict Release HAR/HAP builds pass. Package checks confirm 72 C exports, licenses
-and AArch64 dependencies. This is ABI 8; rebuild the engine and bridge together.
-Actual ArkUI interaction/rendering remains a separate target-runtime gate.
-
-Dispose every returned document and stream when finished. Retained native
-measurement definitions keep their callbacks and captured business state alive
-until the last owning publication/stream is released. These regression results
-verify functionality and ownership, not callback latency or memory performance.
-
 ### Reading semantics and mapped activation
 
 Reading-node activation now resolves its published node id to the native
@@ -706,7 +633,7 @@ screen-reader announcement and navigation still require target validation.
 
 The native/host regression contains a wrapped link whose center misses the link
 and whose reading-id activation succeeds. Image/task activation is also checked.
-The additive C function keeps ABI 8 and makes 72 exports. Rebuild the native
+Reading-node activation is included in ABI 9. Rebuild the native
 engine/bridge together before using the updated SDK.
 
 ### Native Drawing backend validation
