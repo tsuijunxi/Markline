@@ -442,7 +442,9 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
             if (info && info->fence_char != 0) {
                 attributes["fence-char"] = std::string(1, info->fence_char);
             }
-            node = std::make_shared<FenceCodeSyntaxNode>("fence_code", attributes);
+            auto code = std::make_shared<FenceCodeSyntaxNode>("fence_code", attributes);
+            if (info && info->fence_char != 0) code->setOpeningFenceStart(static_cast<int>(info->source_beg));
+            node = std::move(code);
             break;
         }
         case MD_BLOCK_LATEXMATH: {
@@ -536,6 +538,25 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
 
 int MarkdownParser::leaveBlock(MD_BLOCKTYPE type, void* detail, void* userdata) {
     auto* owner = static_cast<MarkdownParser*>(userdata);
+    if ((type == MD_BLOCK_H || type == MD_BLOCK_CODE) && owner->mCurrentNode) {
+        const auto& children = owner->mCurrentNode->mChildren;
+        const bool missingBodyRange = children.empty() || (type == MD_BLOCK_CODE &&
+            std::none_of(children.begin(), children.end(),
+                [](const std::shared_ptr<SyntaxNode>& child) { return child && child->getSourceRange().isValid(); }));
+        if (missingBodyRange) {
+            // Empty blocks (and synthesized blank code lines) have no mapped text.
+            // Preserve body ranges for nonempty blocks; seed only the missing anchor.
+            SourceRange syntax;
+            if (type == MD_BLOCK_H) {
+                const auto* info = static_cast<const MD_BLOCK_H_DETAIL*>(detail);
+                syntax = {static_cast<int>(info->source_beg), static_cast<int>(info->source_end)};
+            } else {
+                const auto* info = static_cast<const MD_BLOCK_CODE_DETAIL*>(detail);
+                syntax = {static_cast<int>(info->source_beg), static_cast<int>(info->source_end)};
+            }
+            owner->mCurrentNode->setSourceRange(syntax);
+        }
+    }
     if (type == MD_BLOCK_HTML && owner->readingOpaqueBlock_) {
         owner->readingOpaqueBlock_ = false;
         owner->popNode(owner->mCurrentNode->getName());

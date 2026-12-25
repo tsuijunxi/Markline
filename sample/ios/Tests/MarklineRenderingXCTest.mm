@@ -8457,17 +8457,18 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         XCTAssertTrue(first.document != nullptr);
         context.commit(first);
         const auto secondRequest = session.append(" grows with `code` and [link](https://example.com).\n\n");
-        const auto second = context.prepare(session.content(), secondRequest.revision(), session);
+        auto second = context.prepare(session.content(), secondRequest.revision(), session);
         XCTAssertTrue(second.document != nullptr);
         XCTAssertEqual(second.profile.renderObjectReuseEnabled, enabled);
         XCTAssertEqual(second.profile.parse.mode, md::StreamParseMode::Incremental);
         XCTAssertEqual(second.profile.parse.reusedAstBlockCount, static_cast<size_t>(2));
         if (enabled) {
-            XCTAssertEqual(second.profile.reusedRenderObjectBlockCount, static_cast<size_t>(1));
+            XCTAssertEqual(second.profile.reusedRenderObjectBlockCount, static_cast<size_t>(2));
         } else {
             XCTAssertEqual(second.profile.reusedRenderObjectBlockCount, static_cast<size_t>(0));
 #if defined(DEBUG) && DEBUG
-            XCTAssertEqual(second.profile.reuseCheckNanoseconds, static_cast<uint64_t>(0));
+            XCTAssertGreaterThan(second.profile.reuseCheckNanoseconds, uint64_t(0));
+            XCTAssertLessThanOrEqual(second.profile.reuseCheckNanoseconds, second.profile.prepareNanoseconds);
 #endif
 #if defined(DEBUG) && DEBUG
             XCTAssertEqual(second.profile.cloneNanoseconds, static_cast<uint64_t>(0));
@@ -8477,12 +8478,26 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
                 XCTAssertEqual(blocks.size(), static_cast<size_t>(3));
                 if (blocks.size() > 1) {
                     const auto* paragraph = dynamic_cast<const md::ParagraphRenderNode*>(blocks[1]);
-                    XCTAssertTrue(paragraph && paragraph->transactionResult() && paragraph->transactionResult()->cacheHit);
+                    XCTAssertTrue(paragraph && paragraph->transactionResult() && paragraph->transactionResult()->ready());
                 }
             }
         }
         profiles[index] = second.profile;
         documents[index] = second.document;
+        XCTAssertTrue(context.commit(second));
+        const auto thirdRequest = session.append("Another paragraph.");
+        const auto third = context.prepare(session.content(), thirdRequest.revision(), session);
+        XCTAssertTrue(third.document != nullptr);
+        if (!enabled && third.document && third.document->getRenderTree()) {
+            const auto& blocks = third.document->getRenderTree()->layoutRoot()->children();
+            XCTAssertGreaterThan(blocks.size(), size_t(1));
+            if (blocks.size() > 1) {
+                const auto* paragraph = dynamic_cast<const md::ParagraphRenderNode*>(blocks[1]);
+                // The first eligible layout populates the cache; the next build
+                // must hit it even while render-object cloning stays disabled.
+                XCTAssertTrue(paragraph && paragraph->transactionResult() && paragraph->transactionResult()->cacheHit);
+            }
+        }
     }
     XCTAssertEqual(profiles[0].parse.parsedBytes, profiles[1].parse.parsedBytes);
     if (!documents[0] || !documents[1]) return;
@@ -8649,8 +8664,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
             XCTAssertEqual(prepared.profile.parse.mode, md::StreamParseMode::Incremental);
         }
         XCTAssertGreaterThanOrEqual(prepared.profile.parse.reusedAstBlockCount, index);
-        // The reparsed terminal block is already excluded from the reusable AST prefix.
-        XCTAssertEqual(prepared.profile.reusedRenderObjectBlockCount, index);
+        // The initial full fallback can retain the unchanged heading too.
+        // Later terminal paragraphs still rebuild when trailing spacing changes.
+        XCTAssertEqual(prepared.profile.reusedRenderObjectBlockCount, std::max(size_t(1), index));
         if (index > 0) XCTAssertLessThan(prepared.profile.parse.parsedBytes, prepared.profile.parse.inputBytes);
         context.commit(prepared);
     }
@@ -17517,6 +17533,123 @@ static NSString *MLSearchDemoTestSource(void) {
         }];
         [self waitForExpectationsWithTimeout:10 handler:nil];
         [stream cancel];
+    }
+}
+@end
+
+// Compare observable native output across a full-parser fallback. Fragment
+// grouping and independent font-instance identifiers are not rendering contracts.
+static NSData *streamFallbackNativePixels(const std::shared_ptr<md::RenderDocument>& document) {
+    const size_t width = document->getDocumentWidth(), height = document->getDocumentHeight();
+    if (!width || !height) return nil;
+    NSMutableData *pixels = [NSMutableData dataWithLength:width * height * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels.mutableBytes, width, height, 8, width * 4, space,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!context) return nil;
+    CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+    CGContextFillRect(context, CGRectMake(0, 0, width, height));
+    CGContextTranslateCTM(context, 0, height);
+    CGContextScaleCTM(context, 1, -1);
+    bool painted = false;
+    {
+        md::Graphics2D_iOS graphics(context);
+        graphics.setColor(md::FactoryProvider::getInstance()->getGraphicsFactory()->createColor(0xff17202a, true));
+        painted = graphics.paint(document->renderPlan()).publishable;
+    }
+    CGContextRelease(context);
+    return painted ? pixels : nil;
+}
+
+@interface MarklineStreamFallbackXCTest : XCTestCase
+@end
+@implementation MarklineStreamFallbackXCTest
+
+- (void)assertDocument:(const std::shared_ptr<md::RenderDocument>&)actual matches:(const std::shared_ptr<md::RenderDocument>&)expected {
+    XCTAssertTrue(actual && expected);
+    if (!actual || !expected) return;
+    XCTAssertEqual(actual->getRawContent(), expected->getRawContent());
+    XCTAssertEqual(actual->getSourceContent(), expected->getSourceContent());
+    XCTAssertEqual(actual->getDocumentWidth(), expected->getDocumentWidth());
+    XCTAssertEqual(actual->getDocumentHeight(), expected->getDocumentHeight());
+    const auto a = md::textgeometry::collectUnits(*actual->getRenderTree()->renderSnapshot(), INFINITY, true);
+    const auto b = md::textgeometry::collectUnits(*expected->getRenderTree()->renderSnapshot(), INFINITY, true);
+    XCTAssertEqual(a.size(), b.size());
+    for (size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+        XCTAssertEqual(a[i].text, b[i].text);
+        XCTAssertEqual(a[i].sourceRange.start, b[i].sourceRange.start);
+        XCTAssertEqual(a[i].sourceRange.end, b[i].sourceRange.end);
+        XCTAssertEqualWithAccuracy(a[i].rect.x, b[i].rect.x, 0.0001);
+        XCTAssertEqualWithAccuracy(a[i].rect.y, b[i].rect.y, 0.0001);
+        XCTAssertEqualWithAccuracy(a[i].rect.width, b[i].rect.width, 0.0001);
+        XCTAssertEqualWithAccuracy(a[i].rect.height, b[i].rect.height, 0.0001);
+    }
+    const auto total = expected->playbackFrame(INFINITY).total;
+    for (double progress : {0.0, total / 3, total / 2, total}) {
+        const auto x = actual->playbackFrame(progress), y = expected->playbackFrame(progress);
+        XCTAssertEqual(x.text, y.text); XCTAssertEqual(x.sourceEnd, y.sourceEnd);
+        XCTAssertEqual(x.complete, y.complete); XCTAssertEqual(x.clips.size(), y.clips.size());
+    }
+    NSData *actualPixels = streamFallbackNativePixels(actual), *expectedPixels = streamFallbackNativePixels(expected);
+    XCTAssertNotNil(actualPixels); XCTAssertNotNil(expectedPixels);
+    XCTAssertEqual(actualPixels.length, expectedPixels.length);
+    if (!actualPixels || !expectedPixels || actualPixels.length != expectedPixels.length) return;
+    const uint8_t *x = static_cast<const uint8_t *>(actualPixels.bytes), *y = static_cast<const uint8_t *>(expectedPixels.bytes);
+    size_t changed = 0;
+    for (size_t i = 0; i < actualPixels.length; ++i) if (std::abs(int(x[i]) - int(y[i])) > 1) ++changed;
+    XCTAssertEqual(changed, size_t(0), @"native rendered pixels differ");
+}
+
+- (void)testFullFallbackReusesStableNativeTextAndPreservesPixels {
+    auto param = std::make_shared<md::MLBuildParam>();
+    param->maxWidth = 320; param->fontSize = 16; param->fontName = "System";
+    auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
+    auto runtime = createIOSParagraphRuntime("System", 16);
+    md::StreamDocumentBuildContext context(builder, runtime, {}, {}, true, true);
+    md::StreamRenderSession session;
+    const std::string prefix = "# 标题\n\n中文 **加粗**，emoji 👩🏽‍💻 🇨🇳，العربية.\n\n[目标][ref]\n\n[ref]: https://example.test/one\n\n";
+    std::shared_ptr<md::RenderDocument> first;
+    NSData *firstPixels = nil;
+    for (const auto& suffix : {"Tail.", "Tail. More.", "Tail. More.\n\nAnother paragraph."}) {
+        const auto request = session.replace(prefix + suffix);
+        auto prepared = context.prepare(session.content(), request.revision(), session);
+        XCTAssertTrue(prepared.document != nullptr);
+        if (!prepared.document) return;
+        if (first) {
+            XCTAssertEqual(prepared.profile.parse.mode, md::StreamParseMode::FullFallback);
+            XCTAssertEqual(prepared.profile.parse.reusedAstBlockCount, size_t(0));
+            XCTAssertGreaterThan(prepared.profile.reusedRenderObjectBlockCount, size_t(0));
+        }
+        md::RenderDocumentBuilder fullBuilder(param); configureIOSBuilder(fullBuilder, param);
+        auto full = fullBuilder.build(session.content(), prepared.document->getPresentationSourceEnd() < 0
+            ? std::string::npos : size_t(prepared.document->getPresentationSourceEnd()));
+        [self assertDocument:prepared.document matches:full];
+        XCTAssertTrue(context.commit(prepared));
+        if (!first) { first = prepared.document; firstPixels = streamFallbackNativePixels(first); }
+    }
+    XCTAssertEqualObjects(firstPixels, streamFallbackNativePixels(first));
+}
+
+- (void)testEveryPrefixPreservesNativeGeometryForFencesAndReferenceReveal {
+    auto param = std::make_shared<md::MLBuildParam>();
+    param->maxWidth = 240; param->fontSize = 16; param->fontName = "System";
+    auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
+    md::StreamDocumentBuildContext context(builder, createIOSParagraphRuntime("System", 16), {}, {}, true, true);
+    md::StreamRenderSession session;
+    const std::string source = "# Heading\n\n[link][ref]\n\n## \n\n```cpp\n\n\nint value = 1;\n```\n\n[ref]: https://example.test/one\n\nEnd.";
+    for (size_t end = 1; end <= source.size(); ++end) {
+        const auto request = session.replace(source.substr(0, end));
+        auto prepared = context.prepare(session.content(), request.revision(), session);
+        XCTAssertTrue(prepared.document != nullptr, @"prefix %zu", end);
+        if (!prepared.document) continue;
+        md::RenderDocumentBuilder fullBuilder(param); configureIOSBuilder(fullBuilder, param);
+        auto full = fullBuilder.build(session.content(), prepared.document->getPresentationSourceEnd() < 0
+            ? std::string::npos : size_t(prepared.document->getPresentationSourceEnd()));
+        // Empty pending prefixes have no raster surface.
+        if (prepared.document->getDocumentHeight() > 0) [self assertDocument:prepared.document matches:full];
+        else XCTAssertEqual(prepared.document->getRawContent(), full->getRawContent());
+        XCTAssertTrue(context.commit(prepared), @"prefix %zu", end);
     }
 }
 @end

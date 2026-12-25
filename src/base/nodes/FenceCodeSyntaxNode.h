@@ -15,12 +15,21 @@ namespace md { class SpecNode; }
 
 namespace md {
 class FenceCodeSyntaxNode : public SyntaxNode {
+    int openingFenceStart_ = -1;
 protected:
     std::shared_ptr<SyntaxNode> cloneShallow() const override {
         return std::make_shared<FenceCodeSyntaxNode>(*this);
     }
 public:
     FenceCodeSyntaxNode(const std::string &name, const std::map<std::string, std::string> &attributes = {}) : SyntaxNode(name, attributes) {}
+
+    // Syntax position is separate from the body's range used by selection/copy.
+    void setOpeningFenceStart(int offset) { openingFenceStart_ = offset; }
+    int openingFenceStart() const { return openingFenceStart_; }
+    void shiftSourceRanges(int offset) override {
+        SyntaxNode::shiftSourceRanges(offset);
+        if (openingFenceStart_ >= 0) openingFenceStart_ += offset;
+    }
 
     virtual std::shared_ptr<SpecNode> buildSpecNode() override;
     virtual std::string getRawContent() override;

@@ -11,6 +11,7 @@
 #include "DiagnosticTrace.h"
 
 #include "SyntaxNode.h"
+#include "FenceCodeSyntaxNode.h"
 #include "RenderDocumentBuilder.h"
 
 #include <algorithm>
@@ -69,27 +70,9 @@ size_t sourceLineStart(const std::string& content, size_t offset) {
 }
 
 size_t fencedBlockStart(const std::string& content, const std::shared_ptr<SyntaxNode>& block, size_t contentStart) {
-    if (!block || block->getName() != "fence_code" || contentStart == 0) return contentStart;
-    const auto fence = block->mAttributes.find("fence-char");
-    if (fence == block->mAttributes.end() || fence->second.empty()) return contentStart;
-    size_t openingEnd = contentStart;
-    if (openingEnd > 0 && content[openingEnd - 1] == '\n') --openingEnd;
-    if (openingEnd > 0 && content[openingEnd - 1] == '\r') --openingEnd;
-    const size_t openingStart = sourceLineStart(content, openingEnd);
-    size_t cursor = openingStart;
-    size_t indentation = 0;
-    while (cursor < openingEnd && content[cursor] == ' ' && indentation < 4) {
-        ++cursor;
-        ++indentation;
-    }
-    if (indentation > 3) return contentStart;
-    const char marker = fence->second.front();
-    size_t markerCount = 0;
-    while (cursor < openingEnd && content[cursor] == marker) {
-        ++cursor;
-        ++markerCount;
-    }
-    return markerCount >= 3 ? openingStart : contentStart;
+    const auto* code = dynamic_cast<const FenceCodeSyntaxNode*>(block.get());
+    if (!code || code->openingFenceStart() < 0) return contentStart;
+    return sourceLineStart(content, static_cast<size_t>(code->openingFenceStart()));
 }
 
 } // namespace
@@ -284,7 +267,8 @@ bool StreamMarkdownDocument::canParseIncrementally(const std::string& content, c
     // A newly arrived display-math closer can absorb preceding Markdown
     // blocks, including lists and blank lines. Reparse these documents until
     // parser-confirmed unresolved delimiter ranges can bound the mutable tail.
-    if (content.find("$$") != std::string::npos || content.find("\\[") != std::string::npos) {
+    if (builder.parserExtensions().isFeatureGateEnabled(MarkdownExtensionId::LatexMathSpans) &&
+        (content.find("$$") != std::string::npos || content.find("\\[") != std::string::npos)) {
         reason = "cross-block-math-delimiter";
         return false;
     }

@@ -38,6 +38,11 @@ size_t blocksBefore(const StreamDocumentSnapshot& snapshot, int sourceEnd) {
     return count;
 }
 
+bool containsCustomSyntax(const std::shared_ptr<SyntaxNode>& node) {
+    if (!node || node->isCustomInline() || node->isCustomContainer()) return true;
+    return std::any_of(node->mChildren.begin(), node->mChildren.end(), containsCustomSyntax);
+}
+
 } // namespace
 
 // The UI must consume a ready index rather than perform a full first-use build.
@@ -111,18 +116,41 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     const StreamDocumentSnapshot& baseline = document_.baselineSnapshot();
     prepared.difference.previousBlockCount = baseline.blocks().size();
     prepared.difference.currentBlockCount = snapshot.blocks().size();
-    if (renderObjectReuseEnabled_) {
-        const DiagnosticTimer checkTimer;
-        prepared.difference = snapshot.differenceFrom(baseline);
+    const DiagnosticTimer checkTimer;
+    const auto difference = snapshot.differenceFrom(baseline);
+    if (renderObjectReuseEnabled_) prepared.difference = difference;
 #if defined(DEBUG) && DEBUG
-        prepared.profile.reuseCheckNanoseconds = checkTimer.elapsedNanoseconds();
+    prepared.profile.reuseCheckNanoseconds = checkTimer.elapsedNanoseconds();
 #endif
+    // Parsing a block again does not invalidate its committed layout. Validate
+    // semantic/source equivalence independently of the parser's AST clone count.
+    const auto previousPublication = publishedDocument_ ? publishedDocument_->publicationSnapshot() : nullptr;
+    size_t reusableSourceBlocks = previousPublication && publishedParserGeneration_ == prepared.parsedDocument.parserGeneration
+        ? difference.unchangedPrefixBlockCount : 0;
+    // A hidden definition can already resolve links in the full parse baseline,
+    // while the displayed prefix still has the old meaning. Do not reuse that
+    // presentation across the definition's reveal boundary.
+    if ((prepared.presentation.pending() && content.find("]:", prepared.presentation.sourceEnd) != std::string::npos) ||
+        (publishedPresentationEnd_ >= 0 && previousPublication &&
+            previousPublication->sourceContent.find("]:", static_cast<size_t>(publishedPresentationEnd_)) != std::string::npos))
+        reusableSourceBlocks = 0;
+    for (size_t index = 0; index < reusableSourceBlocks; ++index) {
+        const auto& block = snapshot.blocks()[index];
+        // Business callbacks may produce different content for identical source.
+        if (!block.sourceRange.isValid() || containsCustomSyntax(prepared.parsedDocument.root->mChildren[index])) {
+            reusableSourceBlocks = index;
+            break;
+        }
     }
-    size_t reusableSourceBlocks = prepared.parsedDocument.profile.reusedAstBlockCount;
+    if (reusableSourceBlocks) {
+        const size_t end = static_cast<size_t>(snapshot.sourceEndForPrefix(reusableSourceBlocks));
+        if (end > previousPublication->sourceContent.size() || end > content.size() ||
+            content.compare(0, end, previousPublication->sourceContent, 0, end) != 0) reusableSourceBlocks = 0;
+    }
     if (prepared.presentation.pending()) reusableSourceBlocks = std::min(reusableSourceBlocks, blocksBefore(snapshot, static_cast<int>(prepared.presentation.sourceEnd)));
     // An unchanged source can still reveal a previously hidden tail when finish() arrives.
     if (publishedPresentationEnd_ >= 0) reusableSourceBlocks = std::min(reusableSourceBlocks, blocksBefore(baseline, publishedPresentationEnd_));
-    const size_t reusableBlockCount = std::min(prepared.difference.unchangedPrefixBlockCount, reusableSourceBlocks);
+    const size_t reusableBlockCount = renderObjectReuseEnabled_ ? reusableSourceBlocks : 0;
     // Keep paragraph-transaction cache eligibility identical in both comparison modes.
     RenderBuildInputs inputs;
     inputs.previousRoot = renderObjectReuseEnabled_ ? publishedRenderRoot_ : nullptr;

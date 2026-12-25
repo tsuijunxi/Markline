@@ -28,8 +28,7 @@
 +
 @@ -3262,0 +3279 @@
 +    int math_missing_closer[2] = { false, false };
-@@ -3290,0 +3308,36 @@
-+
+@@ -3291,0 +3309,36 @@
 +            /* LaTeX delimiters take precedence over punctuation escapes only
 +             * when a matching end exists in this paragraph. Code and HTML
 +             * already consumed by earlier iterations remain opaque. */
@@ -65,6 +64,7 @@
 +                    math_missing_closer[display] = true;
 +                }
 +            }
++
 @@ -3661 +3714,6 @@
 -                    if(off > line->beg  &&  !ISUNICODEWHITESPACEBEFORE(off)  &&  !ISUNICODEPUNCTBEFORE(off))
 +                    int before_space = (off == line->beg || ISUNICODEWHITESPACEBEFORE(off));
@@ -197,17 +197,33 @@
 +        MD_BLOCK_LATEXMATH_DETAIL math;
 @@ -5531,0 +5645 @@
 +        MD_BLOCK_HTML_DETAIL html;
-@@ -5582,0 +5697,7 @@
-+            break;
-+
+@@ -5572 +5686,2 @@
+-        case MD_BLOCK_H:
++        case MD_BLOCK_H: {
++            const MD_LINE* lines = (const MD_LINE*)(block + 1);
+@@ -5573,0 +5689,5 @@
++            det.header.source_beg = lines[0].beg;
++            /* ATX markers have already been removed from the body bounds. */
++            while(det.header.source_beg > 0 && !ISNEWLINE(det.header.source_beg - 1))
++                det.header.source_beg--;
++            det.header.source_end = lines[block->n_lines - 1].end;
+@@ -5574,0 +5695 @@
++        }
+@@ -5582,0 +5704,5 @@
++            {
++                const MD_VERBATIMLINE* lines = (const MD_VERBATIMLINE*)(block + 1);
++                det.code.source_beg = lines[0].beg;
++                det.code.source_end = lines[block->n_lines - 1].end;
++            }
+@@ -5584,0 +5711,17 @@
 +        case MD_BLOCK_HTML: {
 +            const MD_VERBATIMLINE* lines = (const MD_VERBATIMLINE*)(block + 1);
 +            det.html.source_beg = lines[0].beg;
 +            det.html.source_end = lines[block->n_lines-1].end;
 +            det.html.custom = block->data == 8;
-@@ -5583,0 +5705 @@
++            break;
 +        }
-@@ -5584,0 +5707,9 @@
++
 +        case MD_BLOCK_LATEXMATH: {
 +            const MD_VERBATIMLINE* lines = (const MD_VERBATIMLINE*)(block + 1);
 +            det.math.source_beg = lines[0].beg;
@@ -217,7 +233,7 @@
 +            break;
 +        }
 +
-@@ -5609,0 +5741,18 @@
+@@ -5609,0 +5753,18 @@
 +        case MD_BLOCK_LATEXMATH: {
 +            const MD_VERBATIMLINE* lines = (const MD_VERBATIMLINE*)(block + 1);
 +            unsigned i;
@@ -236,27 +252,27 @@
 +            break;
 +        }
 +
-@@ -5726 +5875 @@
+@@ -5726 +5887 @@
 -            if(block->type == MD_BLOCK_CODE || block->type == MD_BLOCK_HTML)
 +            if(block->type == MD_BLOCK_CODE || block->type == MD_BLOCK_HTML || block->type == MD_BLOCK_LATEXMATH)
-@@ -5802,0 +5952,4 @@
+@@ -5802,0 +5964,4 @@
 +        case MD_LINE_LATEXMATH:
 +            block->type = MD_BLOCK_LATEXMATH;
 +            break;
 +
-@@ -5966 +6119 @@
+@@ -5966 +6131 @@
 -    if(ctx->current_block->type == MD_BLOCK_CODE || ctx->current_block->type == MD_BLOCK_HTML) {
 +    if(ctx->current_block->type == MD_BLOCK_CODE || ctx->current_block->type == MD_BLOCK_HTML || ctx->current_block->type == MD_BLOCK_LATEXMATH) {
-@@ -6389,0 +6543,4 @@
+@@ -6389,0 +6555,4 @@
 +        case 8:
 +            *p_end = beg;
 +            while(*p_end < ctx->size && !ISNEWLINE(*p_end)) (*p_end)++;
 +            return *p_end >= ctx->custom_block_end ? 8 : false;
-@@ -6651,0 +6809,3 @@
+@@ -6651,0 +6821,3 @@
 +/* Strip only enclosing container prefixes, retaining the formula's own
 + * whitespace. A closer in a sibling list item or outside a quote cannot close
 + * a formula in this container. */
-@@ -6652,0 +6813,82 @@
+@@ -6652,0 +6825,82 @@
 +md_math_line_start(MD_CTX* ctx, int depth, OFF beg, OFF* p_start)
 +{
 +    OFF off = beg;
@@ -339,17 +355,17 @@
 +}
 +
 +static int
-@@ -6668,0 +6911,2 @@
+@@ -6668,0 +6923,2 @@
 +    /* A reused line must not retain the custom-HTML marker from an earlier block. */
 +    line->data = 0;
-@@ -6710,0 +6955,6 @@
+@@ -6710,0 +6967,6 @@
 +        if(pivot_line->type == MD_LINE_LATEXMATH) {
 +            line->type = MD_LINE_LATEXMATH;
 +            md_math_line_start(ctx, ctx->n_containers, beg, &line->beg);
 +            break;
 +        }
 +
-@@ -6951,0 +7202,24 @@
+@@ -6951,0 +7214,24 @@
 +        if((ctx->parser.flags & MD_FLAG_LATEXMATHSPANS) &&
 +           line->indent < ctx->code_indent_offset && off+1 < ctx->size &&
 +           ((CH(off) == _T('$') && CH(off+1) == _T('$')) ||
@@ -374,10 +390,10 @@
 +            }
 +        }
 +
-@@ -7046 +7320 @@
+@@ -7046 +7332 @@
 -    if(line->type != MD_LINE_INDENTEDCODE  &&  line->type != MD_LINE_FENCEDCODE  && line->type != MD_LINE_HTML) {
 +    if(line->type != MD_LINE_INDENTEDCODE  &&  line->type != MD_LINE_FENCEDCODE  && line->type != MD_LINE_HTML && line->type != MD_LINE_LATEXMATH) {
-@@ -7195,0 +7470,4 @@
+@@ -7195,0 +7482,4 @@
 +    if(line->type == MD_LINE_LATEXMATH && line->end >= ctx->math_end) {
 +        MD_CHECK(md_end_current_block(ctx));
 +        *p_pivot_line = &md_dummy_blank_line;
@@ -390,30 +406,36 @@
 +
 +    /* Markline: closed display math; detail MD_BLOCK_LATEXMATH_DETAIL. */
 +    MD_BLOCK_LATEXMATH
-@@ -127,0 +131,6 @@
-+
+@@ -128,0 +132,6 @@
 +/* Source offsets include both delimiters; body callbacks exclude them. */
 +typedef struct MD_BLOCK_LATEXMATH_DETAIL {
 +    MD_OFFSET source_beg;
 +    MD_OFFSET source_end;
 +} MD_BLOCK_LATEXMATH_DETAIL;
++
 @@ -245,2 +254 @@
 -    /* Text is inside an equation. This is processed the same way as inlined code
 -     * spans (`code`). */
 +    /* Raw equation text. Markline preserves original math line endings. */
-@@ -348,0 +357,5 @@
+@@ -317,0 +326,2 @@
++    MD_OFFSET source_beg;       /* Markline: source anchor even when the heading is empty. */
++    MD_OFFSET source_end;
+@@ -324,0 +335,2 @@
++    MD_OFFSET source_beg;       /* Markline: opening line, independent of body/blank lines. */
++    MD_OFFSET source_end;
+@@ -348,0 +361,5 @@
 +    /* Markline: original-input byte offsets, including/excluding delimiters. */
 +    MD_OFFSET start;
 +    MD_OFFSET end;
 +    MD_OFFSET content_start;
 +    MD_OFFSET content_end;
-@@ -354,0 +368,5 @@
+@@ -354,0 +372,5 @@
 +    /* Markline: original-input byte offsets, including/excluding delimiters. */
 +    MD_OFFSET start;
 +    MD_OFFSET end;
 +    MD_OFFSET content_start;
 +    MD_OFFSET content_end;
-@@ -356,0 +375,8 @@
+@@ -356,0 +379,8 @@
 +/* Detailed info for MD_SPAN_CODE. Markline extension. */
 +typedef struct MD_SPAN_CODE_DETAIL {
 +    MD_OFFSET start;
@@ -422,10 +444,10 @@
 +    MD_OFFSET content_end;
 +} MD_SPAN_CODE_DETAIL;
 +
-@@ -397 +423 @@
+@@ -397 +427 @@
 -#define MD_FLAG_LATEXMATHSPANS              0x1000   /* Enable $ and $$ containing LaTeX equations. */
 +#define MD_FLAG_LATEXMATHSPANS              0x1000   /* Enable $, $$, \( ... \), and \[ ... \] equations (Markline). */
-@@ -426,0 +453,7 @@
+@@ -426,0 +457,7 @@
 +/* Markline extension: an opaque business block, preserving the original input bytes. */
 +typedef struct MD_BLOCK_HTML_DETAIL {
 +    MD_OFFSET source_beg;
@@ -433,7 +455,7 @@
 +    int custom;
 +} MD_BLOCK_HTML_DETAIL;
 +
-@@ -470,0 +504,4 @@
+@@ -470,0 +508,4 @@
 +
 +    /* Optional Markline business-block lexer. Return exclusive block end or 0 to decline.
 +     * Called only at a potential block start, outside fenced/indented code. */

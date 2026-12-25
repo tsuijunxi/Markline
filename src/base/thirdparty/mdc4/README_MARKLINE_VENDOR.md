@@ -16,6 +16,9 @@ from this release. The HTML renderer and command-line tool are not bundled.
 
 - Registered business-block callbacks that preserve opaque body bytes, with
   custom line markers reset before each line analysis.
+- Source anchors on heading/code callbacks, including empty blocks, and the
+  parser-confirmed opening fence position independent of leading blank code lines.
+  Nonempty body ranges used by selection and copy remain unchanged.
 - Original-input ranges on link, image and inline-code callbacks. Link and image
   callback details use their distinct upstream layouts, including is_autolink.
 - Original input addresses for NUL replacement callbacks, without duplicating

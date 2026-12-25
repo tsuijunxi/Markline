@@ -53,15 +53,15 @@ void defer(StreamPresentationBoundary& boundary, size_t offset, StreamPresentati
     }
 }
 
-// MD4C can emit a trailing empty fence before any body text has a source span.
-// Such a node cannot be safely kept or removed by range-based AST clipping.
-const SyntaxNode* trailingUnmappedFence(const SyntaxNode& node) {
-    if (dynamic_cast<const FenceCodeSyntaxNode*>(&node) && !node.getSourceRange().isValid() &&
-        node.mAttributes.find("fence-char") != node.mAttributes.end()) return &node;
+// The opening line remains pending until newline, even though an empty block
+// now has a valid syntax anchor. Nested quotes/lists have prefixes before it.
+bool trailingFenceHeader(const SyntaxNode& node, size_t tail) {
+    if (const auto* code = dynamic_cast<const FenceCodeSyntaxNode*>(&node))
+        return code->openingFenceStart() >= 0 && static_cast<size_t>(code->openingFenceStart()) >= tail;
     for (auto child = node.mChildren.rbegin(); child != node.mChildren.rend(); ++child) {
-        if (*child) return trailingUnmappedFence(**child);
+        if (*child) return trailingFenceHeader(**child, tail);
     }
-    return nullptr;
+    return false;
 }
 
 bool verbatim(SyntaxNode& node) {
@@ -234,11 +234,7 @@ StreamPresentationBoundary StreamPresentation::analyze(const std::string& source
     const size_t marker = source.find_first_not_of(" \t", tail);
     if (marker != std::string::npos && (source.compare(marker, 3, "```") == 0 || source.compare(marker, 3, "~~~") == 0))
         defer(boundary, tail, StreamPresentationWait::Line);
-    if (const auto* fence = trailingUnmappedFence(*root)) {
-        const auto markerChar = fence->mAttributes.find("fence-char");
-        if (!markerChar->second.empty() && source.find(std::string(3, markerChar->second.front()), tail) != std::string::npos)
-            defer(boundary, tail, StreamPresentationWait::Line);
-    }
+    if (trailingFenceHeader(*root, tail)) defer(boundary, tail, StreamPresentationWait::Line);
     if (tail < source.size() && referenceDefinitionTail(source, tail) && !literalTail(*root, source.size() - 1))
         defer(boundary, tail, StreamPresentationWait::Line);
     pendingBlockContent(source, *root, boundary);
@@ -248,11 +244,11 @@ StreamPresentationBoundary StreamPresentation::analyze(const std::string& source
 
 std::shared_ptr<SyntaxNode> StreamPresentation::prefixRoot(const std::shared_ptr<SyntaxNode>& root, size_t end, const std::shared_ptr<MLBuildParam>& param, const std::string& source) {
     const size_t tail = lineStart(source, source.size());
-    if (!root || trailingUnmappedFence(*root) || (end <= tail && referenceDefinitionTail(source, tail))) return {};
+    if (!root || trailingFenceHeader(*root, tail) || (end <= tail && referenceDefinitionTail(source, tail))) return {};
     // Reference definitions affect earlier nodes; clipping the resolved AST is
     // insufficient. Reparse the prefix without the unfinished definition.
-    // The builder reparses the prefix with the same configured parser when the
-    // trailing fence has no range; never publish a clipped AST containing its shell.
+    // Reparse an unfinished opening line with the same configured parser so
+    // no empty code shell leaks into the visible prefix.
     try {
         auto prefix = root->cloneWithBuildParam(param);
         if (!trimPrefix(*prefix, static_cast<int>(end))) return {};

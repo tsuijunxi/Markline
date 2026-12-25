@@ -5683,9 +5683,16 @@ md_process_leaf_block(MD_CTX* ctx, MD_BLOCK* block)
         is_in_tight_list = !ctx->containers[ctx->n_containers-1].is_loose;
 
     switch(block->type) {
-        case MD_BLOCK_H:
+        case MD_BLOCK_H: {
+            const MD_LINE* lines = (const MD_LINE*)(block + 1);
             det.header.level = block->data;
+            det.header.source_beg = lines[0].beg;
+            /* ATX markers have already been removed from the body bounds. */
+            while(det.header.source_beg > 0 && !ISNEWLINE(det.header.source_beg - 1))
+                det.header.source_beg--;
+            det.header.source_end = lines[block->n_lines - 1].end;
             break;
+        }
 
         case MD_BLOCK_CODE:
             /* For fenced code block, we may need to set the info string. */
@@ -5693,6 +5700,11 @@ md_process_leaf_block(MD_CTX* ctx, MD_BLOCK* block)
                 memset(&det.code, 0, sizeof(MD_BLOCK_CODE_DETAIL));
                 clean_fence_code_detail = true;
                 MD_CHECK(md_setup_fenced_code_detail(ctx, block, &det.code, &info_build, &lang_build));
+            }
+            {
+                const MD_VERBATIMLINE* lines = (const MD_VERBATIMLINE*)(block + 1);
+                det.code.source_beg = lines[0].beg;
+                det.code.source_end = lines[block->n_lines - 1].end;
             }
             break;
 
