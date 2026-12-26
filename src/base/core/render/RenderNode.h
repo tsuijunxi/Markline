@@ -249,6 +249,9 @@ public:
     FrameRenderItem renderItem(const FrameRect& absoluteRect, int id, int paintOrder, const std::string& inheritedStyle = {}, RenderSemantic inheritedSemantic = RenderSemantic::None) const;
 
     FrameRenderItem renderLocalItem(const FrameRect& objectRect, FrameRenderItem item, int id, int paintOrder, const std::string& inheritedStyle = {}, bool inheritTextRuns = true, RenderSemantic inheritedSemantic = RenderSemantic::None) const;
+    // Resolve an already-owned projection without moving the complete item in and out.
+    void resolveLocalItem(const FrameRect& objectRect, FrameRenderItem& item, int id, int paintOrder,
+                          const std::string& inheritedStyle, bool inheritTextRuns, RenderSemantic inheritedSemantic) const;
 
     virtual IntrinsicSize measure(const MeasureContext&) = 0;
 

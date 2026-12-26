@@ -96,6 +96,11 @@ FrameRenderItem RenderNode::renderItem(const FrameRect& absoluteRect, int id, in
 }
 
 FrameRenderItem RenderNode::renderLocalItem(const FrameRect& objectRect, FrameRenderItem item, int id, int paintOrder, const std::string& inheritedStyle, bool inheritTextRuns, RenderSemantic inheritedSemantic) const {
+    resolveLocalItem(objectRect, item, id, paintOrder, inheritedStyle, inheritTextRuns, inheritedSemantic);
+    return item;
+}
+
+void RenderNode::resolveLocalItem(const FrameRect& objectRect, FrameRenderItem& item, int id, int paintOrder, const std::string& inheritedStyle, bool inheritTextRuns, RenderSemantic inheritedSemantic) const {
     item.nodeId = nodeId_;
     if (item.stableNodeId.empty()) item.stableNodeId = stableNodeId_;
     if (item.id < 0) item.id = id;
@@ -144,7 +149,6 @@ FrameRenderItem RenderNode::renderLocalItem(const FrameRect& objectRect, FrameRe
     if (!item.platformView) item.platformView = platformView_;
     if (item.baseline <= 0.0) item.baseline = baseline_ > 0.0 ? baseline_ : objectRect.height * 0.8;
     item.baseline += objectRect.y;
-    return item;
 }
 
 LayoutEnvironment RenderNode::resolveEnvironment(const LayoutEnvironment& inherited) {

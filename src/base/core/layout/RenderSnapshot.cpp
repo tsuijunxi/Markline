@@ -123,34 +123,29 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
         projection.publicationReceipt = paragraphProjection.publicationReceipt;
     }
     const bool codeLine = object.kind() == RenderNodeKind::Text && semantic == RenderSemantic::CodeBlock;
-    FrameRenderItem pending;
+    bool previousCanMerge = false;
     std::shared_ptr<GlyphRunPaintContract> pendingGlyphs;
-    const auto flushText = [&] {
-        if (!pending.retainedGlyphRun) return;
-        if (pendingGlyphs) pending.retainedGlyphRun = std::move(pendingGlyphs);
-        projection.fragments.push_back(std::move(pending));
-    };
     for (size_t index = 0; index < paragraphProjection.fragments.size(); ++index) {
-        FrameRenderItem local = cached ? paragraphProjection.fragments[index] : std::move(generated.fragments[index]);
+        FrameRenderItem item = cached ? paragraphProjection.fragments[index] : std::move(generated.fragments[index]);
         const RenderNode* owner = &object;
-        if (local.type == FrameTypeCustomView) {
-            owner = paragraph ? paragraph->inlineAttachment(local.stableNodeId) : nullptr;
+        if (item.type == FrameTypeCustomView) {
+            owner = paragraph ? paragraph->inlineAttachment(item.stableNodeId) : nullptr;
             if (!owner) {
                 projection.publicationOutcome = TextPublicationOutcome::Fallback;
                 projection.publicationReceipt.outcome = projection.publicationOutcome;
                 return ParagraphProjectionResult::Rejected;
             }
         }
-        local.id = -1;
-        local.parentId = -1;
-        local.paintOrder = 0;
-        const FrameRect localRect = local.rect;
+        item.id = -1;
+        item.parentId = -1;
+        item.paintOrder = 0;
+        const FrameRect localRect = item.rect;
         const bool resolvesParagraphRun = !object.textRuns().empty();
 #if defined(DEBUG) && DEBUG
-        if (projection.metrics && resolvesParagraphRun && local.textData().textRuns.empty()) projection.metrics->avoidedTextRunCount += owner->textRuns().size();
+        if (projection.metrics && resolvesParagraphRun && item.textData().textRuns.empty()) projection.metrics->avoidedTextRunCount += owner->textRuns().size();
 #endif
         // Do not copy a whole run list that the offset-based resolver immediately discards.
-        FrameRenderItem item = owner->renderLocalItem(absoluteRect, std::move(local), nextId++, nextPaintOrder++, inheritedStyle, !resolvesParagraphRun, semantic);
+        owner->resolveLocalItem(absoluteRect, item, nextId++, nextPaintOrder++, inheritedStyle, !resolvesParagraphRun, semantic);
         // Uncaptured code (including unsupported languages) uses the host's plain-code color.
         // Highlighted ranges below override it without creating synthetic gap runs.
         if (codeLine && object.resolvedEnvironment().markdownStyle) {
@@ -184,24 +179,24 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
         item.blockContainerId = blockContainerId;
         if (!item.hasForegroundColor) inheritEnvironment(item, foreground, hasForeground, foregroundColor);
         const bool mergeText = codeLine || (paragraph && item.semantic != RenderSemantic::InlineCode);
-        if (mergeText && item.retainedGlyphRun && item.retainedGlyphRun->direction == TextDirection::LeftToRight && !item.retainedGlyphRun->clusters.empty()) {
-            if (pending.retainedGlyphRun && canMergeGlyphs(pending, item)) {
-                if (!pendingGlyphs) pendingGlyphs = std::make_shared<GlyphRunPaintContract>(*pending.retainedGlyphRun);
-                pendingGlyphs->append(*item.retainedGlyphRun);
-                pending.retainedGlyphRun = pendingGlyphs;
-                pending.setTextData(std::shared_ptr<const FrameTextPaintData>(pendingGlyphs, &pendingGlyphs->textPaint));
-                pending.rect.width += item.rect.width;
-                pending.sourceRange.end = item.sourceRange.end;
-            } else {
-                flushText();
-                pending = std::move(item);
-            }
-        } else {
-            flushText();
-            projection.fragments.push_back(std::move(item));
+        const bool canMerge = mergeText && item.retainedGlyphRun &&
+            item.retainedGlyphRun->direction == TextDirection::LeftToRight && !item.retainedGlyphRun->clusters.empty();
+        // The previous item is already in its final slot. Never retain a reference
+        // across push_back, and never merge across paragraph boundaries.
+        if (canMerge && previousCanMerge && canMergeGlyphs(projection.fragments.back(), item)) {
+            auto& pending = projection.fragments.back();
+            if (!pendingGlyphs) pendingGlyphs = std::make_shared<GlyphRunPaintContract>(*pending.retainedGlyphRun);
+            pendingGlyphs->append(*item.retainedGlyphRun);
+            pending.retainedGlyphRun = pendingGlyphs;
+            pending.setTextData(std::shared_ptr<const FrameTextPaintData>(pendingGlyphs, &pendingGlyphs->textPaint));
+            pending.rect.width += item.rect.width;
+            pending.sourceRange.end = item.sourceRange.end;
+            continue;
         }
+        pendingGlyphs.reset();
+        previousCanMerge = canMerge;
+        projection.fragments.push_back(std::move(item));
     }
-    flushText();
     return ParagraphProjectionResult::Projected;
 }
 
