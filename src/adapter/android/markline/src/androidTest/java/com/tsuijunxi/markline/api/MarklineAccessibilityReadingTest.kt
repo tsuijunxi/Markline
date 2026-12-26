@@ -80,9 +80,9 @@ class MarklineAccessibilityReadingTest {
                 var reads = 0
                 val helper = MarklineAccessibilityHelper(View(context), { reads++; projected }, { _, _, _ -> false })
                 val ids = mutableListOf<Int>()
-                helper.javaClass.getDeclaredMethod("getVisibleVirtualViews", MutableList::class.java).invoke(helper, ids)
+                helper.javaClass.getDeclaredMethod("getVisibleVirtualViews", MutableList::class.java).apply { isAccessible = true }.invoke(helper, ids)
                 assertEquals(2, ids.size)
-                val populate = helper.javaClass.getDeclaredMethod("onPopulateNodeForVirtualView", Integer.TYPE, AccessibilityNodeInfoCompat::class.java)
+                val populate = helper.javaClass.getDeclaredMethod("onPopulateNodeForVirtualView", Integer.TYPE, AccessibilityNodeInfoCompat::class.java).apply { isAccessible = true }
                 val info = AccessibilityNodeInfoCompat.obtain()
                 try {
                     reads = 0
@@ -98,7 +98,7 @@ class MarklineAccessibilityReadingTest {
 
                     reads = 0
                     val hit = helper.javaClass.getDeclaredMethod("getVirtualViewAt", java.lang.Float.TYPE, java.lang.Float.TYPE)
-                        .invoke(helper, 10 * screenDensity, 10 * screenDensity)
+                        .apply { isAccessible = true }.invoke(helper, 10 * screenDensity, 10 * screenDensity)
                     assertEquals(ids[1], hit)
                     assertEquals(1, reads)
                 } finally { info.recycle() }

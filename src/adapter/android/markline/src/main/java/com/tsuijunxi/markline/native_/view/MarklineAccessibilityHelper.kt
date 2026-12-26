@@ -12,11 +12,13 @@ import com.tsuijunxi.markline.api.MarklineAccessibilityAction
 import com.tsuijunxi.markline.api.MarklineAccessibilityNode
 import com.tsuijunxi.markline.api.MarklineAccessibilityRole
 
+import android.content.Context
 import android.graphics.Rect
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
@@ -31,6 +33,8 @@ internal class MarklineAccessibilityHelper(
     private val publication: () -> Long = { 0L }
 ) : ExploreByTouchHelper(host) {
     private val hostView = host
+    private val accessibilityManager =
+        host.context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
     private var actionSequence = 0L
     private var lastNotificationKey: String? = null
     private var publicationId = Long.MIN_VALUE
@@ -47,7 +51,18 @@ internal class MarklineAccessibilityHelper(
         return true
     }
 
-    fun refresh() { readEntries(); invalidateRoot() }
+    fun refresh() {
+        // Queries read the current nodes on demand. Keep eager reconciliation for either focus.
+        if (accessibilityManager?.isEnabled == false &&
+            keyboardFocusedVirtualViewId == INVALID_ID &&
+            accessibilityFocusedVirtualViewId == INVALID_ID
+        ) {
+            syncPublication()
+            return
+        }
+        readEntries()
+        invalidateRoot()
+    }
 
     override fun getVirtualViewAt(x: Float, y: Float): Int {
         var target = INVALID_ID
@@ -142,10 +157,17 @@ internal class MarklineAccessibilityHelper(
 
     private fun readNodes(): List<MarklineAccessibilityNode> = if (Looper.myLooper() == Looper.getMainLooper()) nodes().filter { !it.label.isNullOrBlank() && it.width > 0f && it.height > 0f } else emptyList()
 
+    private fun syncPublication() {
+        val current = publication()
+        if (current == publicationId) return
+        ids.clear()
+        entries.clear()
+        publicationId = current
+    }
+
     private fun readEntries(): Map<Int, MarklineAccessibilityNode> {
         if (Looper.myLooper() != Looper.getMainLooper()) return emptyMap()
-        val current = publication()
-        if (current != publicationId) { ids.clear(); entries.clear(); publicationId = current }
+        syncPublication()
         val result = linkedMapOf<Int, MarklineAccessibilityNode>()
         for (node in readNodes()) {
             val key = NodeIdentity(node.nodeId, node.targetIdentifier, node.hostId, node.stableId, node.role, node.sourceStart, node.sourceEnd, node.actions.toList())

@@ -563,7 +563,11 @@ class Graphics2D @JvmOverloads constructor(
             view.translationY = mount.y
             mount.owner.paintAndroidView(this)
             view.visibility = View.VISIBLE
-            host.bringChildToFront(view)
+        }
+        // Preserve the final mount order without moving every attached view on every frame.
+        var index = host.childCount - pendingViewMounts.size
+        if (pendingViewMounts.keys.any { host.getChildAt(index++) !== it }) {
+            pendingViewMounts.keys.forEach { host.bringChildToFront(it) }
         }
         customViewOwners.keys.retainAll(pendingViews)
         pendingViewMounts.values.forEach { mount ->
