@@ -4533,6 +4533,60 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     graphics.setContext(nullptr); other.setContext(nullptr); UIGraphicsEndImageContext();
 }
 
+- (void)testCachedImagePreparationReusesOnlyReadyProductsAndKeepsViewsLazy {
+    __block NSUInteger preparations = 0, factories = 0;
+    MarklineCustomElementRegistration *registration = [MarklineCustomElementRegistration cachedImageWithPrepare:
+        ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+            ++preparations;
+            return [[MarklinePreparedCustomElement alloc] initWithWidth:32 height:16 depth:0
+                markdownRect:CGRectZero accessibilityText:request.body factory:^UIView *(CGSize size, CGRect body) {
+                    ++factories;
+                    return [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+                }];
+        }];
+    md::CustomElementRequest input;
+    input.key = md::CustomElementKey::image(); input.stableNodeId = "image-one";
+    input.body = "Alt"; input.attributes["src"] = "https://example.test/image.png";
+    input.sourceRange = {0, 32};
+    md::CustomElementLayoutContext layout; layout.constraints.maxWidth = 240;
+    auto *request = [[MarklineCustomElementRequest alloc] initWithCoreRequest:input];
+    auto *context = [[MarklineCustomElementContext alloc] initWithCoreContext:layout];
+    auto *first = registration.provider.prepare(request, context);
+    auto *second = registration.provider.prepare(request, context);
+    XCTAssertEqual(first, second); XCTAssertEqual(preparations, 1u); XCTAssertEqual(factories, 0u);
+    auto a = [first coreElement], b = [second coreElement];
+    XCTAssertNotEqual(a->hostedView.get(), b->hostedView.get());
+    layout.constraints.maxWidth = 180;
+    registration.provider.prepare(request, [[MarklineCustomElementContext alloc] initWithCoreContext:layout]);
+    XCTAssertEqual(preparations, 2u);
+    input.attributes["src"] = "https://example.test/other.png";
+    registration.provider.prepare([[MarklineCustomElementRequest alloc] initWithCoreRequest:input], context);
+    XCTAssertEqual(preparations, 3u); XCTAssertEqual(factories, 0u);
+}
+
+- (void)testCachedImageRetriesFailedAndPendingPreparations {
+    __block NSUInteger calls = 0;
+    MarklineCustomElementRegistration *registration = [MarklineCustomElementRegistration cachedImageWithPrepare:
+        ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+            if (++calls == 1) return nil;
+            MarklinePreparedCustomElement *product = [[MarklinePreparedCustomElement alloc] initWithWidth:32 height:16
+                depth:0 markdownRect:CGRectZero accessibilityText:@"Image" factory:^UIView *(CGSize size, CGRect body) {
+                    return [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+                }];
+            return calls == 2 ? [product pending] : product;
+        }];
+    md::CustomElementRequest input; input.key = md::CustomElementKey::image(); input.stableNodeId = "retry-image";
+    md::CustomElementLayoutContext layout; layout.constraints.maxWidth = 240;
+    auto *request = [[MarklineCustomElementRequest alloc] initWithCoreRequest:input];
+    auto *context = [[MarklineCustomElementContext alloc] initWithCoreContext:layout];
+    XCTAssertNil(registration.provider.prepare(request, context));
+    XCTAssertEqual(registration.provider.prepare(request, context).status, MarklineCustomElementStatusPending);
+    auto *ready = registration.provider.prepare(request, context);
+    XCTAssertEqual(ready.status, MarklineCustomElementStatusReady);
+    XCTAssertEqual(registration.provider.prepare(request, context), ready);
+    XCTAssertEqual(calls, 3u);
+}
+
 - (void)testCustomElementDrawableUsesPreparedImageWithoutSubview {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(4, 4), NO, 1);
     [UIColor.greenColor setFill]; UIRectFill(CGRectMake(0, 0, 4, 4));

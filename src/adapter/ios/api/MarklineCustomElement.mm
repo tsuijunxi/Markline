@@ -252,6 +252,29 @@ class ImageProduct final : public md::CustomElementDrawable {
                             structure:MarklineCustomElementStructureInline
                              provider:provider];
 }
++ (instancetype)cachedImageWithPrepare:(MarklineCustomElementPrepare)prepare {
+    if (!prepare) [NSException raise:NSInvalidArgumentException format:@"Cached image requires prepare"];
+    NSCache<NSArray *, MarklinePreparedCustomElement *> *cache = [NSCache new];
+    cache.countLimit = 32;
+    // Keep only the immutable ObjC product. coreElement still creates a
+    // publication-local View_iOS wrapper, and each host owns its own UIView.
+    MarklineCustomElementProvider *provider = [[MarklineCustomElementProvider alloc]
+        initWithPrepare:^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request,
+                                                         MarklineCustomElementContext *context) {
+            NSArray *key = @[
+                request.identifier, [NSValue valueWithRange:request.sourceRange], request.attributes, request.body,
+                [NSValue valueWithCGSize:context.minimumSize], [NSValue valueWithCGSize:context.maximumSize],
+                context.fontName, @(context.fontSize), @(context.fontStyle), @(context.rasterScale),
+                context.foregroundColor ?: NSNull.null, context.backgroundColor ?: NSNull.null
+            ];
+            MarklinePreparedCustomElement *product = [cache objectForKey:key];
+            if (product) return product;
+            product = prepare(request, context);
+            if (product && product.status == MarklineCustomElementStatusReady) [cache setObject:product forKey:key];
+            return product;
+        }];
+    return [self image:provider];
+}
 + (instancetype)latex:(MarklineCustomElementProvider *)provider {
     return [[self alloc] initWithKind:MarklineCustomElementKindLaTeX
                                   tag:@""

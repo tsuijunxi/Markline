@@ -154,6 +154,11 @@ typedef MarklinePreparedCustomElement *_Nullable (^MarklineCustomElementPrepare)
           structure:(MarklineCustomElementStructure)structure
            provider:(MarklineCustomElementProvider *)provider;
 + (instancetype)image:(MarklineCustomElementProvider *)provider;
+/// Opt in only for pure image preparation. Scope this registration to one
+/// stream. Identical inputs may share a ready product, never a mounted UIView.
+/// Pending and failed results are retried. Recreate the registration when
+/// external inputs (for example the host theme) change.
++ (instancetype)cachedImageWithPrepare:(MarklineCustomElementPrepare)prepare NS_SWIFT_NAME(cachedImage(prepare:));
 + (instancetype)latex:(MarklineCustomElementProvider *)provider;
 
 - (instancetype)init NS_UNAVAILABLE;
