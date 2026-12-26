@@ -442,6 +442,7 @@ static char MarklinePlaybackViewportContext;
     if (heightChanged) { [self invalidateIntrinsicContentSize]; [self setNeedsLayout]; }
     if (self.displayHeight > self.paintedHeight) [self.contentView setNeedsDisplayInRect:CGRectMake(0, MAX(0, self.paintedHeight - 1), self.bounds.size.width, self.displayHeight - self.paintedHeight + 2)];
     self.paintedHeight = self.displayHeight;
+    if (self.replayCursorHandler) self.replayCursorHandler(_playbackFrame.sourceEnd, _playbackFrame.complete);
     [self updateClock];
     if (heightChanged || stateChanged) {
         self.notifiedHeight = self.displayHeight;
@@ -489,12 +490,15 @@ static char MarklinePlaybackViewportContext;
     clock.tick = ^(CADisplayLink *link) {
         MarklinePlaybackView *view = weakSelf;
         if (!view) { [link invalidate]; return; }
-        NSTimeInterval elapsed = view.lastTick > 0 ? link.timestamp - view.lastTick : link.duration;
+        NSTimeInterval elapsed = view.lastTick > 0 ? link.timestamp - view.lastTick :
+            MAX(link.duration, link.targetTimestamp - link.timestamp);
+        if (view.playbackTickHandler) view.playbackTickHandler(elapsed);
         view.lastTick = link.timestamp;
         [view advancePlayback:elapsed];
     };
     self.playbackDisplayLink = [CADisplayLink displayLinkWithTarget:clock selector:@selector(displayLinkDidFire:)];
-    self.playbackDisplayLink.preferredFramesPerSecond = 60;
+    self.playbackDisplayLink.preferredFramesPerSecond =
+        self.playbackFramesPerSecond == 20 || self.playbackFramesPerSecond == 30 ? self.playbackFramesPerSecond : 60;
     [self.playbackDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 

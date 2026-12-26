@@ -48,6 +48,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Weighted units per second, default 60. Text/grapheme clusters cost 1, attachments 4; hidden block units do not consume time.
 @property (nonatomic) double playbackRate;
+/// Set before playback begins. Zero selects 60 Hz.
+@property (nonatomic) NSInteger playbackFramesPerSecond;
+@property (nonatomic, copy, nullable) void (^replayCursorHandler)(NSInteger, BOOL);
+@property (nonatomic, copy, nullable) void (^playbackTickHandler)(NSTimeInterval);
 
 /// YES while the current document is not fully revealed, including while playback is paused.
 @property (nonatomic, readonly, getter=isPlaying) BOOL playing;

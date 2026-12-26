@@ -31,6 +31,7 @@
 @end
 
 @interface MarklineStreamUpdate ()
+@property (nonatomic) NSTimeInterval replayReadyAt;
 @property (nonatomic, assign, readwrite) uint64_t revision;
 @property (nonatomic, assign, readwrite) MarklineStreamRenderStatus status;
 @property (nonatomic, assign, readwrite, getter=isFinal) BOOL final;
@@ -282,6 +283,7 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
                 document.param = param;
                 update.document = document;
                 update.profile = MLMakeStreamProfile(prepared.profile);
+                update.replayReadyAt = CACurrentMediaTime();
             }
             if (completion) {
                 dispatch_async(dispatch_get_main_queue(), ^{

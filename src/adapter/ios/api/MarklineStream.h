@@ -126,6 +126,7 @@ typedef NS_ENUM(NSInteger, MarklineStreamParseMode) {
 @end
 
 @interface MarklineStreamUpdate : NSObject
+@property (nonatomic, readonly) NSTimeInterval replayReadyAt;
 
 /// Monotonically increasing stream revision; independent of the document's layout generation.
 @property (nonatomic, assign, readonly) uint64_t revision;
