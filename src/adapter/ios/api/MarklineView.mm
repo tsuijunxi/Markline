@@ -1026,13 +1026,15 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         const auto& spec = split->containers[index].spec;
         BlockContainerView *host = self.blockContainers[md::ValueBridge::string(spec.identifier)];
         const bool active = frame && frame->activeBlockContainerId == spec.identifier;
-        for (NSNumber *pinned in @[@NO, @YES]) {
-            UIView *view = pinned.boolValue ? host.pinnedContentView : host.contentView;
+        const std::vector<md::FrameRect> empty;
+        const auto& clips = active ? frame->clips : empty;
+        for (bool pinned : {false, true}) {
+            UIView *view = pinned ? host.pinnedContentView : host.contentView;
             if (![view isKindOfClass:BlockContainerRenderView.class]) continue;
-            auto background = active ? _document->getBlockContainerPlaybackPlan(index, pinned.boolValue, md::BlockPaintLayer::Background) : nullptr;
-            auto foreground = active ? _document->getBlockContainerPlaybackPlan(index, pinned.boolValue, md::BlockPaintLayer::Foreground) : nullptr;
+            auto background = active ? _document->getBlockContainerPlaybackPlan(index, pinned, md::BlockPaintLayer::Background) : nullptr;
+            auto foreground = active ? _document->getBlockContainerPlaybackPlan(index, pinned, md::BlockPaintLayer::Foreground) : nullptr;
             [(BlockContainerRenderView *)view setPlaybackBackground:background foreground:foreground
-                clips:frame ? frame->clips : std::vector<md::FrameRect>{} origin:CGPointMake(spec.frame.x, spec.frame.y)];
+                clips:clips origin:CGPointMake(spec.frame.x, spec.frame.y)];
         }
     }
 }

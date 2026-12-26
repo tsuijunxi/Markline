@@ -5445,6 +5445,25 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqualWithAccuracy(host.scrollView.contentSize.width, 960.0, 0.01);
 }
 
+- (void)testNativeBlockContainerReconfigurationRefreshesChangedViewportAndInsets {
+    BlockContainerView *host = [[BlockContainerView alloc] initWithFrame:CGRectMake(0, 0, 320, 40)];
+    [host configureWithContentSize:CGSizeMake(960, 40) viewportSize:CGSizeMake(320, 40)
+        allowsHorizontalScrolling:YES allowsVerticalScrolling:NO contentOffset:CGPointZero];
+    host.scrollView.contentOffset = CGPointMake(600, 0);
+    host.codeHeaderHeight = 12; host.pinnedLeadingWidth = 24;
+    [host configureWithContentSize:CGSizeMake(960, 40) viewportSize:CGSizeMake(320, 40)
+        allowsHorizontalScrolling:YES allowsVerticalScrolling:NO contentOffset:CGPointZero];
+    XCTAssertTrue(UIEdgeInsetsEqualToEdgeInsets(host.scrollView.scrollIndicatorInsets, UIEdgeInsetsMake(12, 24, 0, 0)));
+    XCTAssertEqualWithAccuracy(host.scrollView.contentOffset.x, 600, 0.01);
+    [host configureWithContentSize:CGSizeMake(400, 40) viewportSize:CGSizeMake(320, 40)
+        allowsHorizontalScrolling:YES allowsVerticalScrolling:NO contentOffset:CGPointZero];
+    XCTAssertEqualWithAccuracy(host.scrollView.contentOffset.x, 80, 0.01);
+    [host configureWithContentSize:CGSizeMake(400, 40) viewportSize:CGSizeMake(320, 40)
+        allowsHorizontalScrolling:NO allowsVerticalScrolling:NO contentOffset:CGPointZero];
+    XCTAssertFalse(host.scrollView.scrollEnabled);
+    XCTAssertEqualWithAccuracy(host.scrollView.contentOffset.x, 0, 0.01);
+}
+
 - (void)testNativeBlockContainerMapsContentPointsIntoDocumentCoordinates {
     UIView *documentView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 400, 200)];
     BlockContainerView *host = [[BlockContainerView alloc] initWithFrame:CGRectMake(24, 36, 320, 40)];
@@ -15005,6 +15024,63 @@ static NSUInteger MLPlaybackParamCopies = 0;
 @interface MarklinePlaybackXCTest : XCTestCase
 @end
 @implementation MarklinePlaybackXCTest
+- (void)testIdleBudgetIsOptInAndOnlyCompletesOneFrameShortAppends {
+    UIWindow *previous = nil;
+    for (UIWindow *window in UIApplication.sharedApplication.windows) if (window.isKeyWindow) previous = window;
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 240, 300)];
+    window.rootViewController = [UIViewController new]; [window makeKeyAndVisible];
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+    @try {
+        for (NSNumber *enabled in @[@NO, @YES]) for (NSNumber *longTail in @[@NO, @YES]) for (NSNumber *hz in @[@20, @30, @60]) {
+            NSString *source = longTail.boolValue ? @"ABCDEFGHIJKLMNOPQRSTUVWXYZ" : @"ABCD";
+            MarklineDocument *next = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
+            MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 240, 100)];
+            XCTAssertFalse(view.usesIdlePlaybackBudget);
+            view.usesIdlePlaybackBudget = enabled.boolValue; view.playbackFramesPerSecond = hz.integerValue;
+            view.playbackEnabled = YES; view.playbackRate = 120;
+            [view setValue:@YES forKey:@"applicationActive"];
+            [window.rootViewController.view addSubview:view];
+            @try {
+                XCTAssertTrue([view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO]);
+                [view showAll];
+                [view setValue:@(CACurrentMediaTime() - 1) forKey:@"idleSince"];
+                XCTAssertTrue([view applyStreamUpdate:playbackUpdate(next, 2) replacingContent:NO]);
+                XCTAssertEqual(view.isPlaying, !enabled.boolValue || longTail.boolValue,
+                    @"enabled=%@ long=%@ hz=%@", enabled, longTail, hz);
+            } @finally { [view releaseContent]; [view removeFromSuperview]; }
+        }
+    } @finally { window.hidden = YES; [previous makeKeyWindow]; }
+}
+
+- (void)testIdleBudgetIsNotSpentWhilePausedHiddenInactiveOrReplacing {
+    UIWindow *previous = nil;
+    for (UIWindow *window in UIApplication.sharedApplication.windows) if (window.isKeyWindow) previous = window;
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 240, 300)];
+    window.rootViewController = [UIViewController new]; [window makeKeyAndVisible];
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+    MarklineDocument *next = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCD")];
+    @try {
+        for (NSInteger mode = 0; mode < 5; ++mode) {
+            MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 240, 100)];
+            view.usesIdlePlaybackBudget = YES; view.playbackEnabled = YES; view.playbackRate = 120;
+            [view setValue:@YES forKey:@"applicationActive"];
+            [window.rootViewController.view addSubview:view];
+            @try {
+                [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO]; [view showAll];
+                if (mode == 0) view.playbackPaused = YES;
+                if (mode == 1) view.hidden = YES;
+                if (mode == 2) [view setValue:@NO forKey:@"applicationActive"];
+                [view setValue:mode == 4 ? @0 : @(CACurrentMediaTime() - 1) forKey:@"idleSince"];
+                [view applyStreamUpdate:playbackUpdate(next, 2) replacingContent:mode == 3];
+                XCTAssertTrue(view.isPlaying, @"mode=%ld", (long)mode);
+            } @finally {
+                [view releaseContent]; XCTAssertEqualObjects([view valueForKey:@"idleSince"], @0);
+                [view removeFromSuperview];
+            }
+        }
+    } @finally { window.hidden = YES; [previous makeKeyWindow]; }
+}
+
 - (void)testPlaybackAssignmentHandlesNonMonotonicSourceAndVisualRows {
     md::LeafRenderNode root({}, md::RenderNodeKind::Document);
     root.setRect({0, 0, 320, 60});

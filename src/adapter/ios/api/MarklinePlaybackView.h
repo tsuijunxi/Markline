@@ -50,6 +50,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) double playbackRate;
 /// Set before playback begins. Zero selects 60 Hz.
 @property (nonatomic) NSInteger playbackFramesPerSecond;
+/// Opt in to spending up to one frame of visible idle time on a complete short append.
+/// Defaults to NO. Longer appends retain normal display-link pacing.
+@property (nonatomic) BOOL usesIdlePlaybackBudget;
 @property (nonatomic, copy, nullable) void (^replayCursorHandler)(NSInteger, BOOL);
 @property (nonatomic, copy, nullable) void (^playbackTickHandler)(NSTimeInterval);
 

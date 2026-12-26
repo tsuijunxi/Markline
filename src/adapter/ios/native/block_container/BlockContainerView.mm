@@ -129,6 +129,29 @@
 
     const BOOL preserveOffset = self.hasConfiguredViewport;
     const CGPoint requestedOffset = preserveOffset ? self.scrollView.contentOffset : contentOffset;
+    MarklineAxisScrollView *axisScrollView = (MarklineAxisScrollView *)self.scrollView;
+    const UIEdgeInsets indicators = UIEdgeInsetsMake(self.codeHeaderHeight, self.pinnedLeadingWidth, 0, 0);
+    const CGPoint offset = [self clampedOffset:requestedOffset
+                                   contentSize:normalizedContentSize
+                                  viewportSize:normalizedViewportSize
+                     allowsHorizontalScrolling:allowsHorizontalScrolling
+                       allowsVerticalScrolling:allowsVerticalScrolling];
+    // An unchanged table or code block only needs its new paint plan.
+    // The mount target still updates its origin and the header independently.
+    if (preserveOffset && CGSizeEqualToSize(self.configuredContentSize, normalizedContentSize) &&
+        CGSizeEqualToSize(self.frame.size, normalizedViewportSize) &&
+        CGRectEqualToRect(axisScrollView.frame, (CGRect){CGPointZero, normalizedViewportSize}) &&
+        CGRectEqualToRect(self.contentView.frame, (CGRect){CGPointZero, normalizedContentSize}) &&
+        CGSizeEqualToSize(axisScrollView.contentSize, normalizedContentSize) &&
+        axisScrollView.allowsHorizontalScrolling == allowsHorizontalScrolling &&
+        axisScrollView.allowsVerticalScrolling == allowsVerticalScrolling &&
+        axisScrollView.scrollEnabled == (allowsHorizontalScrolling || allowsVerticalScrolling) &&
+        axisScrollView.directionalLockEnabled == (allowsHorizontalScrolling && allowsVerticalScrolling) &&
+        axisScrollView.alwaysBounceHorizontal == allowsHorizontalScrolling &&
+        axisScrollView.alwaysBounceVertical == allowsVerticalScrolling &&
+        UIEdgeInsetsEqualToEdgeInsets(axisScrollView.scrollIndicatorInsets, indicators) &&
+        UIEdgeInsetsEqualToEdgeInsets(axisScrollView.contentInset, UIEdgeInsetsZero) &&
+        CGPointEqualToPoint(requestedOffset, offset)) return;
 
     self.configuredContentSize = normalizedContentSize;
     self.hasConfiguredViewport = YES;
@@ -137,19 +160,14 @@
     self.contentView.frame = (CGRect){CGPointZero, normalizedContentSize};
     self.scrollView.contentSize = normalizedContentSize;
     self.scrollView.scrollEnabled = allowsHorizontalScrolling || allowsVerticalScrolling;
-    MarklineAxisScrollView *axisScrollView = (MarklineAxisScrollView *)self.scrollView;
     axisScrollView.allowsHorizontalScrolling = allowsHorizontalScrolling;
     axisScrollView.allowsVerticalScrolling = allowsVerticalScrolling;
     self.scrollView.contentInset = UIEdgeInsetsZero;
-    self.scrollView.scrollIndicatorInsets = UIEdgeInsetsMake(self.codeHeaderHeight, self.pinnedLeadingWidth, 0, 0);
+    self.scrollView.scrollIndicatorInsets = indicators;
     self.scrollView.directionalLockEnabled = allowsHorizontalScrolling && allowsVerticalScrolling;
     self.scrollView.alwaysBounceHorizontal = allowsHorizontalScrolling;
     self.scrollView.alwaysBounceVertical = allowsVerticalScrolling;
-    self.scrollView.contentOffset = [self clampedOffset:requestedOffset
-                                           contentSize:normalizedContentSize
-                                          viewportSize:normalizedViewportSize
-                         allowsHorizontalScrolling:allowsHorizontalScrolling
-                           allowsVerticalScrolling:allowsVerticalScrolling];
+    self.scrollView.contentOffset = offset;
 }
 
 - (void)setHostedContentView:(UIView *)contentView {

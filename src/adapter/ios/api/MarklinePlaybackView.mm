@@ -56,6 +56,7 @@ static char MarklinePlaybackViewportContext;
 @property (nonatomic) md::PlaybackFrame playbackFrame;
 @property (nonatomic) md::PlaybackBuildBudget buildBudget;
 @property (nonatomic) NSTimeInterval lastTick;
+@property (nonatomic) NSTimeInterval idleSince;
 @property (nonatomic) uint64_t lastRevision;
 #if MARKLINE_STREAM_PROFILING_ENABLED
 @property (nonatomic) uint64_t installedRevision;
@@ -265,6 +266,11 @@ static char MarklinePlaybackViewportContext;
 }
 
 - (void)installDocument:(MarklineDocument *)document resumeSource:(int)source {
+    [self installDocument:document resumeSource:source idleBudget:0];
+}
+
+- (void)installDocument:(MarklineDocument *)document resumeSource:(int)source idleBudget:(double)budget {
+    self.idleSince = 0;
     const NSTimeInterval mountStartedAt = CACurrentMediaTime();
     if (source < 0) {
         _textFade.reset();
@@ -301,6 +307,15 @@ static char MarklinePlaybackViewportContext;
     }
     self.contentView.summaryLineLimit = 0;
     self.playbackFrame = document.document->playbackFrame(self.playbackEnabled ? 0 : INFINITY, source, false);
+    // Use the same viewport-aware cost as a tick. Never advance a partial tail
+    // here: its first display link will already supply a full frame of time.
+    if (budget > 0 && !_playbackFrame.complete && self.playbackEnabled && !self.playbackPaused &&
+        self.applicationActive && [self isInViewport]) {
+        const double progress = [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:budget];
+        if (progress >= _playbackFrame.total) {
+            self.playbackFrame = document.document->playbackFrame(progress, -1, false);
+        }
+    }
     if (source == INT_MAX) _textFade.reset(_playbackFrame.sourceEnd);
 #if MARKLINE_STREAM_PROFILING_ENABLED
     [self observeEvent:MLPlaybackDiagnosticInstalled revision:self.installedRevision];
@@ -342,8 +357,13 @@ static char MarklinePlaybackViewportContext;
         if (self.pendingUpdate) [self observeEvent:MLPlaybackDiagnosticDiscarded revision:self.pendingUpdate.revision];
         self.installedRevision = update.revision;
 #endif
+        double budget = 0;
+        if (self.usesIdlePlaybackBudget && self.idleSince > 0 && !self.pendingUpdate && offset > 0 &&
+            _playbackFrame.complete && self.playbackEnabled && !self.playbackPaused && !self.isFading) {
+            budget = MIN(CACurrentMediaTime() - self.idleSince, 1.0 / [self effectivePlaybackFPS]) * self.playbackRate;
+        }
         self.pendingUpdate = nil;
-        [self installDocument:update.document resumeSource:offset];
+        [self installDocument:update.document resumeSource:offset idleBudget:budget];
     }
     [self updateBuildDemand];
     return YES;
@@ -475,7 +495,18 @@ static char MarklinePlaybackViewportContext;
 
 - (void)stopClock { [self.playbackDisplayLink invalidate]; self.playbackDisplayLink = nil; self.lastTick = 0; }
 
+- (NSInteger)effectivePlaybackFPS {
+    return self.playbackFramesPerSecond == 20 || self.playbackFramesPerSecond == 30 ? self.playbackFramesPerSecond : 60;
+}
+
 - (void)updateClock {
+    if (self.usesIdlePlaybackBudget && self.currentDocument && _playbackFrame.complete &&
+        self.playbackEnabled && !self.playbackPaused && !self.isFading && !self.sourceFinished &&
+        self.applicationActive && [self isInViewport]) {
+        if (self.idleSince == 0) self.idleSince = CACurrentMediaTime();
+    } else {
+        self.idleSince = 0;
+    }
     [self updateLoadingIndicator];
     [self updateBuildDemand];
     if (!self.playbackEnabled || (!self.isPlaying && !self.isFading) || self.playbackPaused || !self.window || !self.applicationActive || ![self isInViewport] || UIAccessibilityIsReduceMotionEnabled()) {
@@ -497,8 +528,7 @@ static char MarklinePlaybackViewportContext;
         [view advancePlayback:elapsed];
     };
     self.playbackDisplayLink = [CADisplayLink displayLinkWithTarget:clock selector:@selector(displayLinkDidFire:)];
-    self.playbackDisplayLink.preferredFramesPerSecond =
-        self.playbackFramesPerSecond == 20 || self.playbackFramesPerSecond == 30 ? self.playbackFramesPerSecond : 60;
+    self.playbackDisplayLink.preferredFramesPerSecond = [self effectivePlaybackFPS];
     [self.playbackDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 
@@ -551,6 +581,7 @@ static char MarklinePlaybackViewportContext;
 
 - (void)releaseContent {
     if (!NSThread.isMainThread) return;
+    self.idleSince = 0;
     [self stopClock];
 #if MARKLINE_STREAM_PROFILING_ENABLED
     if (self.pendingUpdate) [self observeEvent:MLPlaybackDiagnosticDiscarded revision:self.pendingUpdate.revision];
