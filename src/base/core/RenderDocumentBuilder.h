@@ -15,6 +15,7 @@
 #include "RenderSnapshot.h"
 
 #include <memory>
+#include <vector>
 #include <cstdint>
 #include <atomic>
 
@@ -29,6 +30,8 @@ struct RenderBuildInputs final {
     int reusableSourcePrefixEnd = -1;
     // Optional runtime override; retained as the builder's current configured runtime.
     std::shared_ptr<ParagraphLayoutRuntime> paragraphRuntime;
+    // Source-stable blocks whose host callbacks must run again. Empty for plain text.
+    std::vector<bool> rebuildBlocks;
 };
 
 // One mutable builder per serialized build sequence; independent builders may run in parallel.

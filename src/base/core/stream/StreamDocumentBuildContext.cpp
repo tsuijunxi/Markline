@@ -100,7 +100,13 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     if (!session.latestRequest(revision).finalUpdate()) {
         prepared.presentation = StreamPresentation::analyze(content, prepared.parsedDocument.root, builder_->parserExtensions().allowedCustomHtmlTags);
         if (prepared.presentation.pending()) {
-            if (publishedDocument_ && publishedParserGeneration_ == builder_->parserGeneration() && publishedResourceGeneration_ == ResourceSizeRegistry::shared().generation() && builder_->canReusePresentation(*publishedDocument_) && runtime_->fontGenerationIsCurrent()) {
+            // Sharing the entire pending tree skips measurement. Even when the
+            // visible source is unchanged, a host element may have changed.
+            if (publishedDocument_ && publishedPresentationEnd_ == static_cast<int>(prepared.presentation.sourceEnd) &&
+                publishedParserGeneration_ == builder_->parserGeneration() &&
+                publishedResourceGeneration_ == ResourceSizeRegistry::shared().generation() &&
+                builder_->canReusePresentation(*publishedDocument_) && runtime_->fontGenerationIsCurrent() &&
+                !containsCustomSyntax(prepared.parsedDocument.root)) {
                 prepared.document = publishedDocument_->withPendingSource(content, prepared.presentation.sourceEnd);
                 if (prepared.document) {
                     if (preparesPlayback_) preparePlaybackIndex(prepared, session);
@@ -136,8 +142,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
         reusableSourceBlocks = 0;
     for (size_t index = 0; index < reusableSourceBlocks; ++index) {
         const auto& block = snapshot.blocks()[index];
-        // Business callbacks may produce different content for identical source.
-        if (!block.sourceRange.isValid() || containsCustomSyntax(prepared.parsedDocument.root->mChildren[index])) {
+        if (!block.sourceRange.isValid()) {
             reusableSourceBlocks = index;
             break;
         }
@@ -150,12 +155,20 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     if (prepared.presentation.pending()) reusableSourceBlocks = std::min(reusableSourceBlocks, blocksBefore(snapshot, static_cast<int>(prepared.presentation.sourceEnd)));
     // An unchanged source can still reveal a previously hidden tail when finish() arrives.
     if (publishedPresentationEnd_ >= 0) reusableSourceBlocks = std::min(reusableSourceBlocks, blocksBefore(baseline, publishedPresentationEnd_));
-    const size_t reusableBlockCount = renderObjectReuseEnabled_ ? reusableSourceBlocks : 0;
-    // Keep paragraph-transaction cache eligibility identical in both comparison modes.
+    // Custom blocks may change size even with identical source. Remeasure them
+    // and limit the pre-layout paragraph cache to the first such block.
     RenderBuildInputs inputs;
     inputs.previousRoot = renderObjectReuseEnabled_ ? publishedRenderRoot_ : nullptr;
-    inputs.reusableBlockCount = reusableBlockCount;
-    inputs.reusableSourcePrefixEnd = snapshot.sourceEndForPrefix(reusableSourceBlocks);
+    inputs.reusableBlockCount = renderObjectReuseEnabled_ ? reusableSourceBlocks : 0;
+    size_t paragraphPrefix = reusableSourceBlocks;
+    for (size_t index = 0; index < reusableSourceBlocks; ++index) {
+        if (!containsCustomSyntax(prepared.parsedDocument.root->mChildren[index])) continue;
+        paragraphPrefix = std::min(paragraphPrefix, index);
+        if (!inputs.previousRoot) break;
+        if (inputs.rebuildBlocks.empty()) inputs.rebuildBlocks.resize(reusableSourceBlocks);
+        inputs.rebuildBlocks[index] = true;
+    }
+    inputs.reusableSourcePrefixEnd = snapshot.sourceEndForPrefix(paragraphPrefix);
     inputs.paragraphRuntime = runtime_->forkForNextDocument();
     const DiagnosticTimer layoutTimer;
     prepared.document = builder_->buildParsed(std::move(inputs));
@@ -178,7 +191,10 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     prepared.profile.publicationNanoseconds = build.publicationNanoseconds;
     prepared.profile.metrics = build.metrics;
 #endif
-    if (preparesPlayback_) preparePlaybackIndex(prepared, session, reusableBlockCount);
+    // After layout, preparePlaybackFrom validates the actual block geometry,
+    // attachment labels and text runs. Offer the whole source-stable prefix:
+    // unchanged custom elements need not invalidate the rows following them.
+    if (preparesPlayback_) preparePlaybackIndex(prepared, session, renderObjectReuseEnabled_ ? reusableSourceBlocks : 0);
     prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
     prepared.profile.prepareNanoseconds = prepared.profile.totalNanoseconds;
 #if defined(DEBUG) && DEBUG

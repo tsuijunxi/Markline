@@ -53,6 +53,7 @@ struct Fixture {
     StreamRenderSession session;
     std::string buildError;
     CustomNodeFactory customFactory;
+    std::shared_ptr<const CustomElementRegistrySnapshot> elements;
     std::unique_ptr<StreamDocumentBuildContext> context;
 
     Fixture(std::shared_ptr<const PortableFontCollection> collection, bool reuse = true, bool math = false)
@@ -82,6 +83,7 @@ struct Fixture {
         extensions.allowedCustomHtmlTags = builder->parserExtensions().allowedCustomHtmlTags;
         reference.setExtensionOptions(extensions);
         if (customFactory) reference.setCustomNodeFactory(customFactory);
+        if (elements) reference.setCustomElementRegistry(elements);
         reference.setParagraphLayoutRuntime(fonts->createLayoutRuntime(static_cast<int>(param->fontSize)));
         auto document = reference.build(source, end < 0 ? std::string::npos : static_cast<size_t>(end));
         check(document != nullptr, "full build failed");
@@ -151,7 +153,9 @@ void samePaint(const std::shared_ptr<RenderDocument>& a, const std::shared_ptr<R
         if (p.kind != MARKLINE_PAINT_RECT) {
             check(p.resource_index < x->resources.size() && q.resource_index < y->resources.size(), "paint resource missing");
             const auto& ar = x->resources[p.resource_index]; const auto& br = y->resources[q.resource_index];
-            check(ar.png == br.png && ar.commands.size() == br.commands.size(), "glyph/image resource differs");
+            // Independent builds can allocate distinct buffers for identical bitmap glyphs.
+            const bool sameBitmap = ar.png == br.png || (ar.png && br.png && *ar.png == *br.png);
+            check(sameBitmap && ar.commands.size() == br.commands.size(), "glyph/image resource differs");
             for (size_t c = 0; c < ar.commands.size(); ++c) {
                 const auto& ap = ar.commands[c]; const auto& bp = br.commands[c];
                 check(ap.verb == bp.verb && close(ap.x1,bp.x1) && close(ap.y1,bp.y1) && close(ap.x2,bp.x2) &&
@@ -253,23 +257,29 @@ void fallbackContracts(const std::shared_ptr<const PortableFontCollection>& font
     verify(visibleReference, pendingAttachment, true);
 }
 
+struct TestDrawing final : CustomElementDrawable {
+    bool paint(Graphics2D& graphics,double x,double y,double width,double h) const override {graphics.fillRect(x,y,width,h);return true;}
+    size_t memoryCost() const override {return sizeof(*this);}
+};
+struct TestElementProvider final : CustomElementProvider {
+    double& height;
+    std::string label;
+    bool failed = false;
+    explicit TestElementProvider(double& height):height(height){}
+    CustomElementPreparation prepare(const CustomElementRequest&,const CustomElementLayoutContext&) const override {
+        if (failed) return {CustomElementStatus::Failed, {}};
+        auto product = std::make_shared<PreparedCustomElement>();
+        product->size = {64, height, 0};
+        product->accessibilityText = label;
+        product->presentation=CustomElementPresentation::Drawable;product->drawable=std::make_shared<TestDrawing>();
+        return {CustomElementStatus::Ready,product};
+    }
+};
+
 void externalInputContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
     Fixture f(fonts);
     double height = 24;
-    struct Drawing final : CustomElementDrawable {
-        bool paint(Graphics2D& graphics,double x,double y,double width,double h) const override {graphics.fillRect(x,y,width,h);return true;}
-        size_t memoryCost() const override {return sizeof(*this);}
-    };
-    struct Provider final : CustomElementProvider {
-        double& height;
-        explicit Provider(double& height):height(height){}
-        CustomElementPreparation prepare(const CustomElementRequest&,const CustomElementLayoutContext&) const override {
-            auto product=std::make_shared<PreparedCustomElement>();product->size={64,height,0};
-            product->presentation=CustomElementPresentation::Drawable;product->drawable=std::make_shared<Drawing>();
-            return {CustomElementStatus::Ready,product};
-        }
-    };
-    CustomElementRegistry registry;registry.registerProvider(CustomElementKey::customTag("badge"),std::make_shared<Provider>(height));
+    CustomElementRegistry registry;registry.registerProvider(CustomElementKey::customTag("badge"),std::make_shared<TestElementProvider>(height));
     const auto snapshot=registry.snapshot();
     f.customFactory = [snapshot](const std::string& name,const std::map<std::string,std::string>& attrs)->std::shared_ptr<SyntaxNode> {
         if(name!="badge")return nullptr;
@@ -279,19 +289,83 @@ void externalInputContracts(const std::shared_ptr<const PortableFontCollection>&
     f.builder->setCustomNodeFactory(f.customFactory);
     MarkdownExtensionOptions extensions; extensions.allowedCustomHtmlTags = {"badge"};
     f.builder->setExtensionOptions(extensions);
-    const std::string source = "First.\n\n<badge>raw</badge>\n\nLast.\n\n[ref]: https://example.test/one\n";
+    const std::string source = "First.\n\n<badge>raw</badge>\n\nStable after badge.\n\nLast.\n\n[ref]: https://example.test/one\n";
     auto first = f.prepare(source); verify(f, first); f.context->commit(first);
     const auto oldHeight = first.document->getDocumentHeight();
     height = 48;
     auto next = f.prepare(source + "\nMore."); verify(f, next, true);
+    // Last. gains paragraph spacing after append, so only First. and Stable after badge. can be cloned.
+    check(next.profile.reusedRenderObjectBlockCount == 2, "stable text after the custom block was rebuilt");
     check(next.document->getDocumentHeight() > oldHeight, "custom measurement was reused");
     check(first.document->getDocumentHeight() == oldHeight, "old custom publication mutated");
     f.context->commit(next);
     ResourceSizeRegistry::shared().publish("https://example.test/resized", {120, 60, 0});
     auto resized = f.prepare(next.parsedDocument.content + " Again.");
-    check(resized.profile.reusedRenderObjectBlockCount == 1, "unrelated resource update invalidated stable text");
+    check(resized.profile.reusedRenderObjectBlockCount == 3, "stable text on both sides should be reused");
     verify(f, resized);
     ResourceSizeRegistry::shared().clear();
+
+    Fixture images(fonts);
+    auto imageProvider = std::make_shared<TestElementProvider>(height);
+    registry.registerProvider(CustomElementKey::image(), imageProvider);
+    images.elements = registry.snapshot();
+    images.builder->setCustomElementRegistry(images.elements);
+    const std::string gallery = "![one](https://example.test/one)\n\nMiddle.\n\n"
+                                "> ![two](https://example.test/two)\n\n[Link](https://example.test)\n\nTail.";
+    auto original = images.prepare(gallery);
+    verify(images, original, true);
+    images.context->commit(original);
+    const auto before = original.document->getDocumentHeight();
+    height += 24;
+    auto appended = images.prepare(gallery + " more");
+    verify(images, appended, true);
+    check(appended.profile.reusedRenderObjectBlockCount == 2, "expected only Middle and Link to be reused");
+    check(appended.document->getDocumentHeight() == before + 48, "both image heights must be refreshed");
+    check(original.document->getDocumentHeight() == before, "old image publication mutated");
+    check(images.context->commit(appended), "failed to commit resized images");
+
+    // Append through a stable image and a quoted image, then change only the
+    // host-provided label. Source and geometry alone cannot validate playback.
+    auto stable = images.prepare(gallery + " more text");
+    verify(images, stable, true);
+    check(images.context->commit(stable), "failed to commit stable images");
+    const auto previousText = stable.document->playbackFrame(INFINITY).text;
+    imageProvider->label = "Updated label";
+    auto renamed = images.prepare(gallery + " more text.");
+    verify(images, renamed, true);
+    check(renamed.document->playbackFrame(INFINITY).text.find(imageProvider->label) != std::string::npos,
+          "playback retained an obsolete image label");
+    check(stable.document->playbackFrame(INFINITY).text == previousText, "previous playback changed");
+    check(images.context->commit(renamed), "failed to commit updated image labels");
+
+    imageProvider->failed = true;
+    auto fallback = images.prepare(gallery + " more text..");
+    verify(images, fallback, true);
+    check(images.context->commit(fallback), "failed to commit fallback");
+    imageProvider->failed = false;
+    auto recovered = images.prepare(gallery + " more text...", true);
+    verify(images, recovered, true);
+
+    // The visible prefix stays byte-identical across these two updates. The
+    // host can still resize an earlier image while the next URL is incomplete.
+    Fixture pendingImages(fonts);
+    pendingImages.elements = registry.snapshot();
+    pendingImages.builder->setCustomElementRegistry(pendingImages.elements);
+    const std::string partial = gallery + "\n\n![three](https://example.test/";
+    auto hidden = pendingImages.prepare(partial);
+    check(hidden.presentation.pending(), "expected an incomplete image");
+    verify(pendingImages, hidden);
+    check(pendingImages.context->commit(hidden), "failed to commit hidden tail");
+    height += 12;
+    auto extended = pendingImages.prepare(partial + "more");
+    check(extended.presentation.pending() && extended.presentation.sourceEnd == hidden.presentation.sourceEnd,
+          "expected the same hidden tail boundary");
+    check(extended.document->getDocumentHeight() == hidden.document->getDocumentHeight() + 24,
+          "pending tail masked a custom image resize");
+    verify(pendingImages, extended, true);
+    check(pendingImages.context->commit(extended), "failed to commit extended tail");
+    auto complete = pendingImages.prepare(partial + "more)", true);
+    verify(pendingImages, complete, true);
 }
 
 void everyPrefixMatchesFull(const std::shared_ptr<const PortableFontCollection>& fonts) {
@@ -511,9 +585,17 @@ int main(int argc, char** argv) {
             for (double rate : {420.0, 4800.0}) for (int hz : {60, 120})
                 for (bool carry : {false, true}) pacing(fonts, source, rate, hz, carry);
             for (double limit : {2.0, 4.0, 6.0}) pacing(fonts, source, 420, 60, true, 3, limit);
-        } else if (argc == 4 && std::string(argv[2]) == "--verify-gallery") {
+        } else if (argc == 4 && (std::string(argv[2]) == "--verify-gallery" ||
+                                 std::string(argv[2]) == "--verify-gallery-images")) {
             const auto source = read(argv[3]);
+            double imageHeight = 48;
             Fixture fixture(fonts, true, true);
+            if (std::string(argv[2]) == "--verify-gallery-images") {
+                CustomElementRegistry registry;
+                registry.registerProvider(CustomElementKey::image(), std::make_shared<TestElementProvider>(imageHeight));
+                fixture.elements = registry.snapshot();
+                fixture.builder->setCustomElementRegistry(fixture.elements);
+            }
             for (size_t i = 1; i <= 200; ++i) {
                 size_t end = source.size() * i / 200;
                 while (end < source.size() && (static_cast<unsigned char>(source[end]) & 0xc0) == 0x80) ++end;

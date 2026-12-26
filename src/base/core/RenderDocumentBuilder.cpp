@@ -350,7 +350,8 @@ std::unique_ptr<RenderNode> RenderDocumentBuilder::createRenderRoot(const Render
     for (size_t index = 0; index < rootNode->mChildren.size(); ++index) {
         const std::shared_ptr<SyntaxNode>& node = rootNode->mChildren[index];
         if (!node) continue;
-        const RenderNode* prototype = previousRoot && index < reusableBlockCount
+        const bool rebuild = index < inputs.rebuildBlocks.size() && inputs.rebuildBlocks[index];
+        const RenderNode* prototype = previousRoot && index < reusableBlockCount && !rebuild
             ? previousRoot->children()[index] : nullptr;
         bool reusable = false;
         if (prototype) {
