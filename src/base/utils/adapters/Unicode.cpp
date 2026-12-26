@@ -7,7 +7,7 @@
 //
 
 #include "Unicode.h"
-#include "../utf8proc/utf8proc.h"
+#include "../../thirdparty/utf8proc/utf8proc.h"
 #include <cstdlib>
 
 namespace md { namespace adapters {

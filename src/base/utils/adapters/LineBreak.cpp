@@ -7,10 +7,10 @@
 //
 
 #include "LineBreak.h"
-#include "../libunibreak/graphemebreak.h"
-#include "../libunibreak/linebreak.h"
-#include "../libunibreak/unibreakbase.h"
-#include "../libunibreak/wordbreak.h"
+#include "../../thirdparty/libunibreak/graphemebreak.h"
+#include "../../thirdparty/libunibreak/linebreak.h"
+#include "../../thirdparty/libunibreak/unibreakbase.h"
+#include "../../thirdparty/libunibreak/wordbreak.h"
 #include <mutex>
 
 namespace md { namespace adapters {

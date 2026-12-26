@@ -18,7 +18,7 @@
 #include "Graphics2D_iOS.h"
 #include "MarklineSelectView.h"
 #include "ValueBridge.h"
-#include "PlaybackTextFade.h"
+#include "../../../base/core/render/PlaybackTextFade.h"
 #include "BlockContainerView.h"
 #include "BlockContainerRenderView.h"
 #include "BlockContainerMountTarget_iOS.h"

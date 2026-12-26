@@ -9,7 +9,7 @@
 #include "BreakOpportunity.h"
 
 #include "TextBoundary.h"
-#include "LineBreak.h"
+#include "../../utils/adapters/LineBreak.h"
 #include "UnicodeUtil.h"
 
 #include <algorithm>

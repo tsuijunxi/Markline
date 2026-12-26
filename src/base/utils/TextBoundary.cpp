@@ -9,7 +9,7 @@
 #include "TextBoundary.h"
 
 #include "UnicodeUtil.h"
-#include "LineBreak.h"
+#include "adapters/LineBreak.h"
 
 namespace md {
 namespace {

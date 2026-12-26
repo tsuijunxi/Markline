@@ -12,10 +12,10 @@
 #import "MarklineParam.h"
 #import "MarklineStream.h"
 #import "MarklineEngineInternal.h"
-#include "PlaybackBuildBudget.h"
+#include "../../../base/core/stream/PlaybackBuildBudget.h"
 #import <QuartzCore/QuartzCore.h>
 #include "RenderDocument.h"
-#include "PlaybackTextFade.h"
+#include "../../../base/core/render/PlaybackTextFade.h"
 #include <cmath>
 
 static char MarklinePlaybackViewportContext;

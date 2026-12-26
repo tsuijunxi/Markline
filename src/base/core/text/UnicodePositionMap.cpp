@@ -10,7 +10,7 @@
 
 #include "TextBoundary.h"
 #include "UnicodeUtil.h"
-#include "adapters/LineBreak.h"
+#include "../../utils/adapters/LineBreak.h"
 
 #include <algorithm>
 
