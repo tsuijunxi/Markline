@@ -57,6 +57,7 @@ static char MarklinePlaybackViewportContext;
 @property (nonatomic) md::PlaybackBuildBudget buildBudget;
 @property (nonatomic) NSTimeInterval lastTick;
 @property (nonatomic) NSTimeInterval idleSince;
+@property (nonatomic) NSTimeInterval idleAdvanceTime;
 @property (nonatomic) uint64_t lastRevision;
 #if MARKLINE_STREAM_PROFILING_ENABLED
 @property (nonatomic) uint64_t installedRevision;
@@ -307,13 +308,15 @@ static char MarklinePlaybackViewportContext;
     }
     self.contentView.summaryLineLimit = 0;
     self.playbackFrame = document.document->playbackFrame(self.playbackEnabled ? 0 : INFINITY, source, false);
-    // Use the same viewport-aware cost as a tick. Never advance a partial tail
-    // here: its first display link will already supply a full frame of time.
+    // Closing a pending span can reveal more than one frame of text. Spend
+    // only the idle budget, then pace the rest from this advance, so the first
+    // callback cannot award a second, overlapping frame of time.
     if (budget > 0 && !_playbackFrame.complete && self.playbackEnabled && !self.playbackPaused &&
         self.applicationActive && [self isInViewport]) {
         const double progress = [self.contentView advancePlaybackProgress:_playbackFrame.progress budget:budget];
-        if (progress >= _playbackFrame.total) {
+        if (progress > _playbackFrame.progress) {
             self.playbackFrame = document.document->playbackFrame(progress, -1, false);
+            if (!_playbackFrame.complete) self.idleAdvanceTime = CACurrentMediaTime();
         }
     }
     if (source == INT_MAX) _textFade.reset(_playbackFrame.sourceEnd);
@@ -493,7 +496,12 @@ static char MarklinePlaybackViewportContext;
     }
 }
 
-- (void)stopClock { [self.playbackDisplayLink invalidate]; self.playbackDisplayLink = nil; self.lastTick = 0; }
+- (void)stopClock {
+    [self.playbackDisplayLink invalidate];
+    self.playbackDisplayLink = nil;
+    self.lastTick = 0;
+    self.idleAdvanceTime = 0;
+}
 
 - (NSInteger)effectivePlaybackFPS {
     return self.playbackFramesPerSecond == 20 || self.playbackFramesPerSecond == 30 ? self.playbackFramesPerSecond : 60;
@@ -521,10 +529,17 @@ static char MarklinePlaybackViewportContext;
     clock.tick = ^(CADisplayLink *link) {
         MarklinePlaybackView *view = weakSelf;
         if (!view) { [link invalidate]; return; }
-        NSTimeInterval elapsed = view.lastTick > 0 ? link.timestamp - view.lastTick :
-            MAX(link.duration, link.targetTimestamp - link.timestamp);
+        NSTimeInterval elapsed;
+        if (view.idleAdvanceTime > 0) {
+            const NSTimeInterval now = CACurrentMediaTime();
+            elapsed = now - view.idleAdvanceTime;
+            view.idleAdvanceTime = now;
+        } else {
+            elapsed = view.lastTick > 0 ? link.timestamp - view.lastTick :
+                MAX(link.duration, link.targetTimestamp - link.timestamp);
+            view.lastTick = link.timestamp;
+        }
         if (view.playbackTickHandler) view.playbackTickHandler(elapsed);
-        view.lastTick = link.timestamp;
         [view advancePlayback:elapsed];
     };
     self.playbackDisplayLink = [CADisplayLink displayLinkWithTarget:clock selector:@selector(displayLinkDidFire:)];

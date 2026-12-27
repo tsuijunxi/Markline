@@ -12,6 +12,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.os.Build
 import android.util.Log
 import android.util.TypedValue
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,12 +22,46 @@ import com.tsuijunxi.markline.api.MarklineEngine
 import com.tsuijunxi.markline.api.MarklineParam
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class AndroidIndicFontRegressionTest {
+    @Test fun registeredSystemFaceKeepsVersionIdentityAndSharesTheDrawingFont() {
+        assumeTrue(Build.VERSION.SDK_INT >= 31)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext.applicationContext as Application
+        MarklineEngine.init(context)
+        val path = "/system/fonts/Roboto-Regular.ttf"
+        assumeTrue(File(path).canRead())
+        val registered = RegisteredSystemFonts.find(path, 0, 400, false)
+        assumeTrue(registered != null)
+        val source = "system-font/Roboto-Regular.ttf"
+        assertTrue(AndroidFontCatalogHost.register(listOf(AndroidFontFaceManifest("SystemFontReuseProbe", source))))
+        val generation = AndroidFontCatalogHost.generation()
+        val id = requireNotNull(AndroidFontCatalogHost.stableFontId(source))
+        assertTrue(id.startsWith("android-system-v1:"))
+        val resolver = AndroidFontCatalogHost.fontResolver()
+        assertSame(registered, resolver.resolve(id, generation))
+        assertSame(registered, resolver.resolve(id, generation))
+        val glyph = AndroidFontCatalogHost.shapeFirstGlyph(source, "A")
+        assertTrue(glyph > 0)
+        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val graphics = Graphics2D(context, Canvas(bitmap))
+        try {
+            instrumentation.runOnMainSync {
+                assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+                assertEquals(AndroidRetainedGlyphCanvasBackend.DRAWN,
+                    graphics.drawRetainedGlyphs(intArrayOf(glyph), floatArrayOf(16f, 64f), id, generation, 32f))
+                assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+            }
+            assertTrue((0 until 96).any { y -> (0 until 96).any { x -> bitmap.getPixel(x, y) ushr 24 != 0 } })
+        } finally { graphics.releaseCommittedTextBitmap(); bitmap.recycle() }
+    }
+
     @Test fun punctuationAfterEmojiUsesTextSpacing() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         MarklineEngine.init(context)

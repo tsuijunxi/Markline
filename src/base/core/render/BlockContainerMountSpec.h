@@ -60,6 +60,8 @@ public:
 class BlockContainerPlanner final {
 public:
     static BlockContainerRenderPlanSplit split(const RenderPlan& plan);
+    // Build only native host plans, or return null to use the general split path.
+    static std::shared_ptr<const BlockContainerRenderPlanSplit> buildSplit(const RenderPlan& metadata);
     // Shares retained glyph/text payloads; call once when a block begins playback.
     static RenderPlan playbackLayer(const RenderPlan& plan, BlockPaintLayer layer);
 };

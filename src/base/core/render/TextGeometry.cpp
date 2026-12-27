@@ -201,9 +201,10 @@ std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double 
     std::vector<const FrameRenderItem*> candidates;
     candidates.reserve(layout.fragments().size());
     for (const FrameRenderItem& item : layout.fragments()) {
+        if (item.rect.y < minimumTop) continue;
         const bool image = includeImages && item.type == FrameTypeCustomView && !item.imageResourceId.empty() &&
             item.sourceRange.isValid() && item.rect.width > 0 && item.rect.height > 0;
-        if ((isSelectable(item) || image) && item.rect.y >= minimumTop && item.rect.y + item.rect.height <= maximumBottom + 0.01) candidates.push_back(&item);
+        if ((isSelectable(item) || image) && item.rect.y + item.rect.height <= maximumBottom + 0.01) candidates.push_back(&item);
     }
 
     size_t unitCapacity = 0;

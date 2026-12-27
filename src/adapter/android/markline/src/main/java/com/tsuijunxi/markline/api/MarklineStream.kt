@@ -8,11 +8,14 @@
 
 package com.tsuijunxi.markline.api
 
+import com.tsuijunxi.markline.native_.runtime.AdaptiveBuildWindow
 import com.tsuijunxi.markline.native_.runtime.MarklineDroppableTask
 import com.tsuijunxi.markline.native_.runtime.MarklineLatestOnlyExecutor
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.Keep
 import com.tsuijunxi.markline.BuildConfig
 import com.tsuijunxi.markline.native_.plugin.CustomElementProviderManager
@@ -104,12 +107,17 @@ class MarklineStream @JvmOverloads constructor(
     private val baseParam: MarklineParam
     private val customViewGenerator: CustomElementProviderManager
     private val executor = MarklineLatestOnlyExecutor("markline-stream-render")
-    private val mainHandler = Handler(Looper.getMainLooper())
+    // A completed adaptive update may arrive after a traversal barrier is posted.
+    // Use one FIFO handler for all outcomes so it can bind before the next draw.
+    private val mainHandler = if (schedulingPolicy == MarklineStreamSchedulingPolicy.ADAPTIVE &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+    ) Handler.createAsync(Looper.getMainLooper()) else Handler(Looper.getMainLooper())
     private var nativePtr: Long
     private var closed = false
     private data class Pending(val revision: Long, val completion: ((MarklineStreamUpdate) -> Unit)?)
     private var pending: Pending? = null
     private var draining = false
+    private val adaptiveWindow = if (schedulingPolicy == MarklineStreamSchedulingPolicy.ADAPTIVE) AdaptiveBuildWindow() else null
 
     init {
         MarklineEngine.requireInitialized()
@@ -120,7 +128,7 @@ class MarklineStream @JvmOverloads constructor(
     }
 
     /** Appends text; returns the queued revision, or zero if the request is rejected. */
-    @Synchronized fun appendChunk(chunk: String, completion: ((MarklineStreamUpdate) -> Unit)? = null): Long = request(completion) { nAppend(nativePtr, chunk) }
+    @Synchronized fun appendChunk(chunk: String, completion: ((MarklineStreamUpdate) -> Unit)? = null): Long = request(completion, append = true) { nAppend(nativePtr, chunk) }
 
     /** Replaces source content and invalidates work for its previous value. */
     @Synchronized fun replaceContent(content: String, completion: ((MarklineStreamUpdate) -> Unit)? = null): Long = request(completion) { nReplace(nativePtr, content) }
@@ -128,7 +136,7 @@ class MarklineStream @JvmOverloads constructor(
     /** Queues the final revision and closes input; a new stream is needed to restart. */
     @Synchronized fun finish(completion: ((MarklineStreamUpdate) -> Unit)? = null): Long = request(completion) { nFinish(nativePtr) }
 
-    private fun request(completion: ((MarklineStreamUpdate) -> Unit)?, operation: () -> Long): Long {
+    private fun request(completion: ((MarklineStreamUpdate) -> Unit)?, append: Boolean = false, operation: () -> Long): Long {
         val status = when {
             closed -> MarklineStreamRenderStatus.CLOSED
             nativePtr == 0L -> MarklineStreamRenderStatus.INVALID_REQUEST
@@ -140,52 +148,19 @@ class MarklineStream @JvmOverloads constructor(
             return 0L
         }
         val revision = operation()
-        return schedule(revision, completion)
-    }
-
-    @Synchronized private fun schedule(revision: Long, completion: ((MarklineStreamUpdate) -> Unit)?): Long {
-        if (closed) {
-            deliver(MarklineStreamUpdate(currentRevision(), MarklineStreamRenderStatus.CLOSED, false, null), completion)
-            return 0L
-        }
         if (revision == 0L) {
             val status = if (nativePtr != 0L && nClosed(nativePtr)) MarklineStreamRenderStatus.CLOSED else MarklineStreamRenderStatus.INVALID_REQUEST
             deliver(MarklineStreamUpdate(currentRevision(), status, false, null), completion)
             return 0L
         }
-        if (schedulingPolicy != MarklineStreamSchedulingPolicy.ADAPTIVE) {
-            pending?.let { deliver(MarklineStreamUpdate(it.revision, MarklineStreamRenderStatus.STALE, false, null), it.completion) }
-            pending = Pending(revision, completion)
-            executor.signalChange()
-            kickDrain()
-            return revision
-        }
-        val handle = nativePtr
-        executor.execute(object : MarklineDroppableTask {
-            override fun onDropped() {
-                deliver(MarklineStreamUpdate(revision, MarklineStreamRenderStatus.STALE, false, null), completion)
-            }
-
-            override fun run() {
-                executor.checkWorkerThread()
-                if (!nClosed(handle)) {
-                    try {
-                        Thread.sleep(nRecommendedCoalescingDelayMilliseconds(handle).toLong())
-                    } catch (_: InterruptedException) {
-                        onDropped()
-                        return
-                    }
-                }
-                if (revision != nRevision(handle)) {
-                    onDropped()
-                    return
-                }
-                renderRevision(handle, revision, completion)
-            }
-        })
+        // All policies share the latest pending revision and the interruptible drain.
+        adaptiveWindow?.enqueue(SystemClock.uptimeMillis(), append, pending != null)
+        dropPending()
+        pending = Pending(revision, completion)
+        executor.signalChange()
+        kickDrain()
         return revision
     }
-
 
     private fun renderRevision(handle: Long, revision: Long, completion: ((MarklineStreamUpdate) -> Unit)?) {
         val buildStartedAt = System.nanoTime()
@@ -238,7 +213,8 @@ class MarklineStream @JvmOverloads constructor(
             val work = synchronized(this) {
                 if (closed || pending == null) { draining = false; return }
                 handle = nativePtr
-                delay = nNextBuildDelay(handle)
+                delay = adaptiveWindow?.remainingMs(SystemClock.uptimeMillis(),
+                    nRecommendedCoalescingDelayMilliseconds(handle)) ?: nNextBuildDelay(handle)
                 if (delay == -1) { draining = false; return }
                 if (delay <= 0) pending.also { pending = null } else null
             }

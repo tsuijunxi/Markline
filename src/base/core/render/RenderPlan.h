@@ -91,6 +91,7 @@ struct FrameRenderCommand {
     std::string blockContainerId;
 
     bool canRenderDirectly() const;
+    bool validForPublication() const;
     FrameRect paintBounds() const;
 };
 
@@ -174,6 +175,7 @@ class RenderCommandFactory final {
 public:
     static FrameRenderCommandType typeFor(const FrameRenderItem& item);
     static FrameRenderPayload payloadFor(const FrameRenderItem& item);
+    static FrameRenderCommand commandForHost(const FrameRenderItem& item);
     static FrameRenderCommand commandFor(const FrameRenderItem& item);
 
 private:
@@ -184,9 +186,7 @@ private:
 class RenderPlanBuilder final {
 public:
     static RenderPlan build(const RenderTree& tree);
-
-private:
-    static RenderPlan buildFromItems(const std::vector<FrameRenderItem>& items);
+    static RenderPlan metadata(const RenderTree& tree);
 };
 
 }

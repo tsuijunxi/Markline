@@ -35,8 +35,29 @@ std::unique_ptr<RenderNode> CodeLineRenderNode::clone() const {
     return result;
 }
 
+bool CodeLineRenderNode::retainMeasurement(const CodeLineRenderNode& previous) {
+    if (!previous.transactionResult_ || !sourceRange_.isValid() || sourceRange_.start != previous.sourceRange_.start ||
+        sourceRange_.end != previous.sourceRange_.end || text_ != previous.text_ ||
+        textSourceRanges_.size() != previous.textSourceRanges_.size() || textRuns_.size() != previous.textRuns_.size()) return false;
+    for (size_t i = 0; i < textSourceRanges_.size(); ++i) {
+        const auto& a = textSourceRanges_[i];
+        const auto& b = previous.textSourceRanges_[i];
+        if (a.start != b.start || a.end != b.end) return false;
+    }
+    // Highlighting runs are regenerated for the complete fence. A multiline
+    // token may change earlier paint even if the bytes on this line match.
+    for (size_t i = 0; i < textRuns_.size(); ++i) {
+        const auto& a = textRuns_[i];
+        const auto& b = previous.textRuns_[i];
+        if (a.startByte != b.startByte || a.endByte != b.endByte || a.codeTokenKind != b.codeTokenKind) return false;
+    }
+    transactionResult_ = previous.transactionResult_;
+    intrinsicSize_ = previous.intrinsicSize_;
+    setReusesCommittedLayout(true);
+    return true;
+}
+
 IntrinsicSize CodeLineRenderNode::measure(const MeasureContext& context) {
-    transactionResult_.reset();
     const MeasureContext resolved = resolveEnvironment(context);
     const auto& colors = RenderNodeLayoutSupport::style(resolved).codeTokenColors;
     for (auto& run : textRuns_) {
@@ -45,6 +66,19 @@ IntrinsicSize CodeLineRenderNode::measure(const MeasureContext& context) {
         run.hasForegroundColor = true;
     }
     if (!resolved.paragraphLayoutRuntime) throw TextMeasurementError("code-line-runtime-unavailable");
+    const bool wrap = RenderNodeLayoutSupport::style(resolved).wrapsCodeBlockLines;
+    const double width = wrap ? std::max(1.0, resolved.constraints.maxWidth) : 1.0;
+    if (reusesCommittedLayout() && transactionResult_) {
+        // Crossing a line-number digit boundary changes the gutter and can
+        // reflow every line, even if the outer document width is unchanged.
+        const auto& prior = transactionResult_->request;
+        if (prior.maxWidth == width && prior.wrapLines == wrap && prior.tabWidth == resolved.codeCharWidth * 4.0 &&
+            prior.fontFamily == resolved.fontName && prior.fontStyle == resolved.fontStyle &&
+            prior.fontSize == std::max(1, static_cast<int>(std::lround(resolved.fontSize))) &&
+            prior.lineHeight == RenderNodeLayoutSupport::lineHeight(resolved)) return intrinsicSize_;
+        setReusesCommittedLayout(false);
+    }
+    transactionResult_.reset();
     ParagraphLayoutTransactionRequest request;
     request.transactionId = "code-line/" + (stableNodeId_.empty() ? std::to_string(sourceRange_.start) : stableNodeId_);
     request.items = InlineItemBuilder::fromText(text_, sourceRange_.isValid() ? sourceRange_.start : 0);
@@ -64,8 +98,8 @@ IntrinsicSize CodeLineRenderNode::measure(const MeasureContext& context) {
     request.fontSize = std::max(1, static_cast<int>(std::lround(resolved.fontSize)));
     request.lineHeight = RenderNodeLayoutSupport::lineHeight(resolved);
     request.align = Align::Left;
-    request.wrapLines = RenderNodeLayoutSupport::style(resolved).wrapsCodeBlockLines;
-    request.maxWidth = request.wrapLines ? std::max(1.0, resolved.constraints.maxWidth) : 1.0;
+    request.wrapLines = wrap;
+    request.maxWidth = width;
     request.tabWidth = resolved.codeCharWidth * 4.0;
     // Exact line inputs are cacheable even while their containing block is mutable.
     request.allowCacheReuse = true;

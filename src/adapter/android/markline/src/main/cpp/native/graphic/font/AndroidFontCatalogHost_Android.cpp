@@ -109,14 +109,17 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_native_1_graphic_
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_tsuijunxi_markline_native_1_graphic_AndroidFontCatalogHost_nativeStableFontId(
-    JNIEnv* env, jclass, jstring assetPath, jint faceIndex) {
+    JNIEnv* env, jclass, jstring assetPath, jint faceIndex, jint weight, jboolean italic) {
     if (!env || !assetPath || faceIndex < 0) return nullptr;
     const std::string path = md::JNIValueBridge::toString(env, assetPath);
     if (md::jniExceptionPendingAndClear(env)) return nullptr;
     const md::AndroidFontCatalogSnapshot snapshot = md::AndroidFontCatalogHost::snapshot();
     if (!snapshot.ownedFonts) return nullptr;
     for (const auto& entry : *snapshot.ownedFonts) {
-        if (entry.second.request.assetPath == path && entry.second.faceIndex == static_cast<unsigned int>(faceIndex)) {
+        const auto& request = entry.second.request;
+        // Zero weight is the existing public lookup by file and collection index.
+        if (weight > 0 && (request.weight != weight || request.italic != (italic == JNI_TRUE))) continue;
+        if (request.assetPath == path && entry.second.faceIndex == static_cast<unsigned int>(faceIndex)) {
             return md::JNIValueBridge::toJavaString(env, entry.first);
         }
     }

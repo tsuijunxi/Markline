@@ -60,13 +60,20 @@ struct AndroidOwnedFontBlob {
 
 using AndroidFontAssetReader = std::function<std::vector<uint8_t>(const std::string& assetPath)>;
 
-using AndroidFontDataMapper = std::function<std::shared_ptr<const FontData>(const std::string& assetPath)>;
+struct AndroidFontMapping {
+    std::shared_ptr<const FontData> storage;
+    // Only the platform mapper of immutable /system/fonts files may supply this.
+    // All other mappings and reader fallbacks use the content fingerprint.
+    std::string systemVersion;
+};
+
+using AndroidFontDataMapper = std::function<AndroidFontMapping(const AndroidTypefaceBlobRequest& request)>;
 
 class AndroidAssetFontProviderRuntime {
 public:
     explicit AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader = AndroidFontAssetReader(), AndroidFontDataMapper mapper = AndroidFontDataMapper());
 
-    AndroidOwnedFontBlob load(const AndroidTypefaceBlobRequest& request);
+    AndroidOwnedFontBlob load(const AndroidTypefaceBlobRequest& request, bool requireContentId = false);
     bool covers(const AndroidOwnedFontBlob& font, int32_t codePoint) const;
     size_t cachedFontCount() const;
     void clear();

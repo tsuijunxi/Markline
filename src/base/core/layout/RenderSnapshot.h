@@ -22,6 +22,7 @@
 namespace md {
 
 class RenderNode;
+struct BlockProjectionIndex;
 
 // Debug-only nanoseconds and work counts for one build, not lifetime totals.
 // Release omits the fields and values() returns an empty map.
@@ -39,6 +40,7 @@ struct RenderBuildMetrics {
     uint64_t publicationSwapNanoseconds = 0;
     uint64_t sourceCopyNanoseconds = 0;
     uint64_t paragraphCount = 0;
+    uint64_t reusedBlockProjectionCount = 0;
     uint64_t reusedParagraphCount = 0;
     uint64_t reusedFragmentCount = 0;
     uint64_t reusedGlyphCount = 0;
@@ -68,6 +70,9 @@ struct LayoutNodeRecord {
     std::string stableNodeId;
     SourceRange sourceRange;
     InteractionSpec interaction;
+    // Retain the two accessibility attributes that otherwise require the layout tree.
+    int headingLevel = 0;
+    bool paragraph = false;
 };
 
 struct InteractionRegion {
@@ -102,7 +107,7 @@ public:
         RenderBuildMetrics metrics;
     };
 
-    static std::shared_ptr<const RenderSnapshot> build(const RenderNode& root, BuildProfile* profile = nullptr);
+    static std::shared_ptr<const RenderSnapshot> build(const RenderNode& root, BuildProfile* profile = nullptr, const RenderSnapshot* previous = nullptr, size_t nodeCount = 0);
 
     const std::vector<FrameRenderItem>& fragments() const { return fragments_; }
     const std::vector<FragmentTextScope>& fragmentTextScopes() const { return fragmentTextScopes_; }
@@ -127,6 +132,7 @@ private:
 
     static bool containsPoint(const FrameRect& rect, double x, double y);
     static bool rangesOverlap(SourceRange left, SourceRange right);
+    const LayoutNodeRecord* findNode(int id) const;
     int nearestInteractionAncestor(int nodeId) const;
     int matchingInteractionTarget(const FrameRenderItem& fragment) const;
     EventTarget eventTarget(int nodeId, const FrameRenderItem* fragment = nullptr) const;
@@ -134,6 +140,7 @@ private:
     void buildInteractionIndex();
     const FrameRenderItem* fragmentAt(double x, double y) const;
 
+    std::shared_ptr<const BlockProjectionIndex> blockProjectionIndex_;
     std::vector<FrameRenderItem> fragments_;
     std::vector<FragmentTextScope> fragmentTextScopes_;
     void buildTextScopes();

@@ -5464,6 +5464,24 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqualWithAccuracy(host.scrollView.contentOffset.x, 0, 0.01);
 }
 
+- (void)testUnchangedCodeHeaderSkipsLayoutAndChangedColorsRefresh {
+    BlockContainerView *host = [[BlockContainerView alloc] initWithFrame:CGRectMake(0, 0, 320, 100)];
+    host.codeHeaderHeight = 44;
+    [host configureWithContentSize:CGSizeMake(960, 100) viewportSize:CGSizeMake(320, 100)
+        allowsHorizontalScrolling:YES allowsVerticalScrolling:NO contentOffset:CGPointZero];
+    [host configureCodeHeaderWithLanguage:@"cpp" showsLanguage:YES showsCopy:YES
+        background:UIColor.whiteColor foreground:UIColor.blackColor];
+    [host layoutIfNeeded];
+    XCTAssertFalse(host.layer.needsLayout);
+    [host configureCodeHeaderWithLanguage:@"cpp" showsLanguage:YES showsCopy:YES
+        background:UIColor.whiteColor foreground:UIColor.blackColor];
+    XCTAssertFalse(host.layer.needsLayout);
+    [host configureCodeHeaderWithLanguage:@"cpp" showsLanguage:YES showsCopy:YES
+        background:UIColor.whiteColor foreground:UIColor.redColor];
+    XCTAssertTrue(host.layer.needsLayout);
+    XCTAssertEqualObjects([host.codeCopyButton titleColorForState:UIControlStateNormal], UIColor.redColor);
+}
+
 - (void)testNativeBlockContainerMapsContentPointsIntoDocumentCoordinates {
     UIView *documentView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 400, 200)];
     BlockContainerView *host = [[BlockContainerView alloc] initWithFrame:CGRectMake(24, 36, 320, 40)];
@@ -13972,6 +13990,22 @@ static std::vector<md::AccessibilityNode> readingNodes(MarklineDocument *documen
 @interface MarklineAccessibilityReadingXCTest : XCTestCase
 @end
 @implementation MarklineAccessibilityReadingXCTest
+- (void)testReadingElementsAreLazyUntilQueriedAndRefreshOnRebind {
+    MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"First")];
+    MarklineView *view = [[MarklineView alloc] initWithDocument:first];
+    if (!UIAccessibilityIsVoiceOverRunning()) XCTAssertNil([view valueForKey:@"readingElements"]);
+    NSArray *elements = view.accessibilityElements;
+    XCTAssertEqual(elements.count, 1u);
+    XCTAssertEqualObjects(((UIAccessibilityElement *)elements.firstObject).accessibilityLabel, @"First");
+    XCTAssertNotNil([view valueForKey:@"readingElements"]);
+    MarklineDocument *next = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"Second")];
+    [view bindDocument:next];
+    NSArray *refreshed = [view valueForKey:@"documentAccessibilityElements"];
+    XCTAssertEqual(refreshed.count, 1u);
+    XCTAssertEqualObjects(((UIAccessibilityElement *)refreshed.firstObject).accessibilityLabel, @"Second");
+    XCTAssertNotEqual(refreshed.firstObject, elements.firstObject);
+}
+
 - (void)testStyledParagraphIsOneLogicalReadingGroup {
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"Hello **bold** 中文 é שלום עולם.")];
     const auto nodes = readingNodes(document);
@@ -15024,6 +15058,44 @@ static NSUInteger MLPlaybackParamCopies = 0;
 @interface MarklinePlaybackXCTest : XCTestCase
 @end
 @implementation MarklinePlaybackXCTest
+- (void)testStreamSplitPublicationMatchesFullPaintAndKeepsInteractionSnapshot {
+    NSString *source = @"# Heading\n\nBefore [link](https://example.test).\n\n"
+        @"~~~cpp\nint value = 42;\nreturn value;\n~~~\n\n"
+        @"| A | B |\n|---|---|\n| x | y |\n";
+    MarklineParam *param = instanceStyleParam(nil, @"");
+    MarklineStream *stream = [[MarklineStream alloc] initWithParam:param];
+    __block MarklineDocument *document = nil;
+    XCTestExpectation *published = [self expectationWithDescription:@"native split publication"];
+    [stream appendChunk:source completion:^(MarklineStreamUpdate *update) {
+        XCTAssertTrue(update.isPublished); document = update.document; [published fulfill];
+    }];
+    [self waitForExpectations:@[published] timeout:10];
+    @try {
+        XCTAssertNotNil(document); if (!document) return;
+        const auto presentation = document.document->presentationSnapshot();
+        XCTAssertTrue(presentation && !presentation->plan && presentation->blockContainers);
+        if (!presentation || !presentation->blockContainers) return;
+        XCTAssertEqual(presentation->blockContainers->containers.size(), 2u);
+        XCTAssertEqual(document.document->findText("value").size(), 2u);
+        XCTAssertTrue(document.document->createSelectAllEvent() != nullptr);
+        XCTAssertFalse(document.document->getAccessibilitySnapshot().nodes.empty());
+        XCTAssertTrue(document.document->summarize(2).truncated);
+        MarklineView *view = [[MarklineView alloc] initWithDocument:document];
+        view.frame = CGRectMake(0, 0, param.maxWidth, document.height);
+        XCTAssertGreaterThan(view.accessibilityElements.count, 0u);
+        NSData *splitPixels = UIImagePNGRepresentation(codeHostImage(view));
+        MarklineParam *referenceParam = [param copy]; referenceParam.content = source;
+        MarklineDocument *reference = [MarklineEngine buildDocumentWithParam:referenceParam];
+        XCTAssertNotNil(reference);
+        MarklineView *fullView = [[MarklineView alloc] initWithDocument:reference]; fullView.frame = view.frame;
+        XCTAssertEqualObjects(splitPixels, UIImagePNGRepresentation(codeHostImage(fullView)));
+        const auto complete = document.document->publicationSnapshot();
+        XCTAssertTrue(complete->plan && complete->plan == document.document->renderPlan());
+        XCTAssertTrue(document.document->presentationSnapshot() == presentation);
+        XCTAssertTrue(complete->tree == presentation->tree && complete->blockContainers == presentation->blockContainers);
+    } @finally { [stream cancel]; }
+}
+
 - (void)testIdleBudgetIsOptInAndOnlyCompletesOneFrameShortAppends {
     UIWindow *previous = nil;
     for (UIWindow *window in UIApplication.sharedApplication.windows) if (window.isKeyWindow) previous = window;
@@ -15047,9 +15119,56 @@ static NSUInteger MLPlaybackParamCopies = 0;
                 XCTAssertTrue([view applyStreamUpdate:playbackUpdate(next, 2) replacingContent:NO]);
                 XCTAssertEqual(view.isPlaying, !enabled.boolValue || longTail.boolValue,
                     @"enabled=%@ long=%@ hz=%@", enabled, longTail, hz);
-            } @finally { [view releaseContent]; [view removeFromSuperview]; }
+                if (longTail.boolValue) {
+                    const NSUInteger end = 2 + (enabled.boolValue ? 120 / hz.unsignedIntegerValue : 0);
+                    XCTAssertEqualObjects(view.accessibilityLabel, [source substringToIndex:end]);
+                    if (enabled.boolValue) XCTAssertGreaterThan([[view valueForKey:@"idleAdvanceTime"] doubleValue], 0);
+                }
+            } @finally {
+                [view releaseContent];
+                XCTAssertEqualObjects([view valueForKey:@"idleAdvanceTime"], @0);
+                [view removeFromSuperview];
+            }
         }
     } @finally { window.hidden = YES; [previous makeKeyWindow]; }
+}
+
+- (void)testIdleAdvanceFirstTickUsesActualElapsedTimeAndPauseClearsIt {
+    if (UIAccessibilityIsReduceMotionEnabled()) return;
+    UIWindow *previous = nil;
+    for (UIWindow *window in UIApplication.sharedApplication.windows) if (window.isKeyWindow) previous = window;
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 240, 300)];
+    window.rootViewController = [UIViewController new]; [window makeKeyAndVisible];
+    MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 240, 100)];
+    view.usesIdlePlaybackBudget = YES; view.playbackEnabled = YES; view.playbackRate = 120;
+    [view setValue:@YES forKey:@"applicationActive"];
+    [window.rootViewController.view addSubview:view];
+    @try {
+        MarklineDocument *first = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"AB")];
+        MarklineDocument *next = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"ABCDEFGHIJKLMNOPQRSTUVWXYZ")];
+        [view applyStreamUpdate:playbackUpdate(first, 1) replacingContent:NO]; [view showAll];
+        [view setValue:@(CACurrentMediaTime() - 1) forKey:@"idleSince"];
+        [view applyStreamUpdate:playbackUpdate(next, 2) replacingContent:NO];
+        const NSTimeInterval advancedAt = [[view valueForKey:@"idleAdvanceTime"] doubleValue];
+        XCTAssertGreaterThan(advancedAt, 0);
+        XCTAssertEqualObjects(view.accessibilityLabel, @"ABCD");
+        XCTestExpectation *tick = [self expectationWithDescription:@"first tick after idle advance"];
+        __block BOOL received = NO;
+        view.playbackTickHandler = ^(NSTimeInterval elapsed) {
+            if (received) return;
+            received = YES;
+            const NSTimeInterval tickAt = [[view valueForKey:@"idleAdvanceTime"] doubleValue];
+            XCTAssertGreaterThanOrEqual(elapsed, 0);
+            XCTAssertEqualWithAccuracy(elapsed, tickAt - advancedAt, 1e-8);
+            view.playbackPaused = YES;
+            [tick fulfill];
+        };
+        [self waitForExpectations:@[tick] timeout:5];
+        XCTAssertEqualObjects([view valueForKey:@"idleAdvanceTime"], @0);
+    } @finally {
+        view.playbackTickHandler = nil; [view releaseContent]; [view removeFromSuperview];
+        window.hidden = YES; [previous makeKeyWindow];
+    }
 }
 
 - (void)testIdleBudgetIsNotSpentWhilePausedHiddenInactiveOrReplacing {

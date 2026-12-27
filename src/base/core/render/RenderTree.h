@@ -27,8 +27,9 @@ public:
         RenderBuildMetrics metrics;
     };
 
-    static std::shared_ptr<const RenderTree> build(std::unique_ptr<RenderNode> root, BuildProfile* profile = nullptr);
+    static std::shared_ptr<const RenderTree> build(std::unique_ptr<RenderNode> root, BuildProfile* profile = nullptr, const RenderTree* previous = nullptr);
 
+    // Display-only publications have a snapshot but no reusable layout root.
     const std::shared_ptr<const RenderNode>& layoutRoot() const { return root_; }
     const std::shared_ptr<const RenderSnapshot>& renderSnapshot() const { return renderSnapshot_; }
     const std::vector<FrameRenderItem>& queryIndex() const { return renderSnapshot_->fragments(); }
@@ -44,7 +45,9 @@ public:
     SourceRange sourceRangeAt(double x, double y) const;
 
 private:
-    RenderTree(std::shared_ptr<const RenderNode> root, BuildProfile* profile);
+    friend class RenderDocument;
+    explicit RenderTree(const std::shared_ptr<const RenderSnapshot>& snapshot) : renderSnapshot_(snapshot) {}
+    RenderTree(std::shared_ptr<const RenderNode> root, BuildProfile* profile, const RenderTree* previous, size_t nodeCount);
 
     std::shared_ptr<const RenderNode> root_;
     std::shared_ptr<const RenderSnapshot> renderSnapshot_;

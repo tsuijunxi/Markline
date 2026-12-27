@@ -53,7 +53,7 @@ void StreamDocumentBuildContext::preparePlaybackIndex(StreamPreparedDocument& pr
 #if defined(DEBUG) && DEBUG
     const auto start = std::chrono::steady_clock::now();
 #endif
-    if (stableBlocks && publishedDocument_ && publishedParserGeneration_ == builder_->parserGeneration() &&
+    if (renderObjectReuseEnabled_ && publishedDocument_ && publishedParserGeneration_ == builder_->parserGeneration() &&
         publishedResourceGeneration_ == prepared.resourceGeneration && builder_->canReusePresentation(*publishedDocument_) &&
         runtime_->fontGenerationIsCurrent()) prepared.document->preparePlaybackFrom(*publishedDocument_, stableBlocks);
     prepared.document->playbackFrame(0, -1, false);
@@ -130,7 +130,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
 #endif
     // Parsing a block again does not invalidate its committed layout. Validate
     // semantic/source equivalence independently of the parser's AST clone count.
-    const auto previousPublication = publishedDocument_ ? publishedDocument_->publicationSnapshot() : nullptr;
+    const auto previousPublication = publishedDocument_ ? publishedDocument_->presentationSnapshot() : nullptr;
     size_t reusableSourceBlocks = previousPublication && publishedParserGeneration_ == prepared.parsedDocument.parserGeneration
         ? difference.unchangedPrefixBlockCount : 0;
     // A hidden definition can already resolve links in the full parse baseline,
@@ -159,6 +159,8 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     // and limit the pre-layout paragraph cache to the first such block.
     RenderBuildInputs inputs;
     inputs.previousRoot = renderObjectReuseEnabled_ ? publishedRenderRoot_ : nullptr;
+    if (inputs.previousRoot && previousPublication && publishedParserGeneration_ == prepared.parsedDocument.parserGeneration)
+        inputs.previousTree = previousPublication->tree;
     inputs.reusableBlockCount = renderObjectReuseEnabled_ ? reusableSourceBlocks : 0;
     size_t paragraphPrefix = reusableSourceBlocks;
     for (size_t index = 0; index < reusableSourceBlocks; ++index) {

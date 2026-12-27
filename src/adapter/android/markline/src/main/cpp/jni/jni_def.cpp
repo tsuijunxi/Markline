@@ -78,6 +78,8 @@ bool JNIRuntime::loadBindings(JNIEnv* env, JNIBindings& bindings) {
         LocalClass local(env, "com/tsuijunxi/markline/native_/graphic/AndroidFontAssetProvider");
         bindings.fontAsset.type = retainClass(env, local);
         if (!bindings.fontAsset.type) return false;
+        bindings.fontAsset.systemBuffer = env->GetStaticMethodID(bindings.fontAsset.type, "systemBuffer", "(Ljava/lang/String;IIZ)Ljava/nio/ByteBuffer;");
+        if (!bindings.fontAsset.systemBuffer) return false;
         bindings.fontAsset.read = env->GetStaticMethodID(bindings.fontAsset.type, "readAsset", "(Ljava/lang/String;)[B");
     }
 

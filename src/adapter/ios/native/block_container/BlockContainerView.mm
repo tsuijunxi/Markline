@@ -228,12 +228,20 @@
         [self.codeHeaderView addSubview:self.codeCopyButton];
         [self addSubview:self.codeHeaderView];
     }
+    if (!self.codeHeaderView) return;
+    NSString *title = language.length ? language : @"text";
+    if (self.codeHeaderView.hidden == (self.codeHeaderHeight <= 0) &&
+        self.codeLanguageLabel.hidden == !showsLanguage && self.codeCopyButton.hidden == !showsCopy &&
+        [self.codeLanguageLabel.text isEqualToString:title] &&
+        [self.codeHeaderView.backgroundColor isEqual:background] &&
+        [self.codeLanguageLabel.textColor isEqual:foreground] &&
+        [[self.codeCopyButton titleColorForState:UIControlStateNormal] isEqual:foreground]) return;
     self.codeHeaderView.hidden = self.codeHeaderHeight <= 0;
     self.codeHeaderView.backgroundColor = background;
     self.codeLanguageLabel.textColor = foreground;
     [self.codeCopyButton setTitleColor:foreground forState:UIControlStateNormal];
     self.codeLanguageLabel.hidden = !showsLanguage;
-    self.codeLanguageLabel.text = language.length ? language : @"text";
+    self.codeLanguageLabel.text = title;
     self.codeCopyButton.hidden = !showsCopy;
     [self setNeedsLayout];
 }

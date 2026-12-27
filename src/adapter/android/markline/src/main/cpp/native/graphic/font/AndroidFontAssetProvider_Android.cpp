@@ -22,7 +22,31 @@
 namespace md {
 namespace {
 
-std::shared_ptr<const FontData> mapSystemFont(const std::string& source) {
+std::shared_ptr<const FontData> registeredSystemFont(const std::string& path, const AndroidTypefaceBlobRequest& request, size_t size) {
+    if (!request.variations.empty()) return {};
+    JNIEnv* env = JNIRuntime::environment();
+    const auto& bindings = JNIRuntime::bindings().fontAsset;
+    if (!env || !bindings.type || !bindings.systemBuffer) return {};
+    JniScopedLocalRef<jstring> file(env, JNIValueBridge::toJavaString(env, path));
+    if (jniExceptionPendingAndClear(env) || !file.get()) return {};
+    JniScopedLocalRef<jobject> buffer(env, env->CallStaticObjectMethod(bindings.type, bindings.systemBuffer, file.get(),
+        static_cast<jint>(request.faceIndex), static_cast<jint>(request.weight), static_cast<jboolean>(request.italic)));
+    if (jniExceptionPendingAndClear(env) || !buffer.get()) return {};
+    const auto capacity = env->GetDirectBufferCapacity(buffer.get());
+    if (jniExceptionPendingAndClear(env) || capacity != static_cast<jlong>(size)) return {};
+    const auto* data = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer.get()));
+    if (jniExceptionPendingAndClear(env) || !data) return {};
+    // Runs and HarfBuzz faces can outlive the catalog and die on a worker thread.
+    jobject ref = env->NewGlobalRef(buffer.get());
+    if (jniExceptionPendingAndClear(env) || !ref) return {};
+    std::shared_ptr<const void> owner(data, [ref](const void*) {
+        if (JNIEnv* current = JNIRuntime::environment()) current->DeleteGlobalRef(ref);
+    });
+    return std::make_shared<const FontData>(std::move(owner), data, size);
+}
+
+AndroidFontMapping mapSystemFont(const AndroidTypefaceBlobRequest& request) {
+    const auto& source = request.assetPath;
     const std::string prefix = "system-font/";
     if (source.compare(0, prefix.size(), prefix) != 0) return {};
     const std::string name = source.substr(prefix.size());
@@ -33,11 +57,20 @@ std::shared_ptr<const FontData> mapSystemFont(const std::string& source) {
     struct stat status{};
     if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) || status.st_size <= 0 || status.st_size > 64 * 1024 * 1024) { close(fd); return {}; }
     const size_t size = static_cast<size_t>(status.st_size);
-    void* address = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    auto storage = registeredSystemFont(path, request, size);
+    if (!storage) {
+        void* address = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (address == MAP_FAILED) { close(fd); return {}; }
+        std::shared_ptr<const void> owner(address, [size](const void* memory) { munmap(const_cast<void*>(memory), size); });
+        storage = std::make_shared<const FontData>(std::move(owner), static_cast<const uint8_t*>(address), size);
+    }
     close(fd);
-    if (address == MAP_FAILED) return {};
-    std::shared_ptr<const void> owner(address, [size](const void* memory) { munmap(const_cast<void*>(memory), size); });
-    return std::make_shared<const FontData>(std::move(owner), static_cast<const uint8_t*>(address), size);
+    // Use the opened file's version, never a caller-provided path alone. A full
+    // content scan faults in even unused glyph outlines of large collections.
+    const std::string version = std::to_string(status.st_dev) + ":" + std::to_string(status.st_ino) + ":" +
+        std::to_string(size) + ":" + std::to_string(status.st_mtim.tv_sec) + ":" + std::to_string(status.st_mtim.tv_nsec) +
+        ":" + std::to_string(status.st_ctim.tv_sec) + ":" + std::to_string(status.st_ctim.tv_nsec);
+    return {std::move(storage), version};
 }
 
 std::vector<uint8_t> readAssetThroughJni(const std::string& assetPath) {

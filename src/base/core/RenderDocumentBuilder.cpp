@@ -13,6 +13,7 @@
 #include "DiagnosticTrace.h"
 #include "DocumentSpecNode.h"
 #include "RenderDocument.h"
+#include "BlockContainerMountSpec.h"
 #include "RenderNode.h"
 #include "InlineTextMeasurer.h"
 #include "ParagraphLayoutRuntime.h"
@@ -20,6 +21,7 @@
 #include "Font.h"
 #include "RenderPlan.h"
 #include "ParagraphRenderNode.h"
+#include "CodeBlockRenderNode.h"
 #include "ParagraphSyntaxNode.h"
 #include "ParagraphFragmentBuilder.h"
 
@@ -71,6 +73,27 @@ bool samePaintInputs(const LayoutEnvironment& a, const LayoutEnvironment& b) {
             s.codeLineNumberRGBA, s.codeTokenColors, s.linkForegroundColor, s.underlineColor, s.strikeThroughColor);
     };
     return values(*a.markdownStyle) == values(*b.markdownStyle);
+}
+
+// Only a freshly constructed top-level code block is eligible. Other
+// containers can change their child environment independently of the root.
+void retainCodeLines(RenderNode& root, const RenderNode& previous, size_t stableBlocks) {
+    const auto before = previous.children();
+    const auto& after = root.children();
+    for (size_t i = stableBlocks; i < std::min(before.size(), after.size()); ++i) {
+        auto* block = dynamic_cast<CodeBlockRenderNode*>(after[i].get());
+        if (!block || block->reusesCommittedLayout()) continue;
+        const auto* prior = dynamic_cast<const CodeBlockRenderNode*>(before[i]);
+        if (!prior || !block->sourceRange().isValid() || block->sourceRange().start != prior->sourceRange().start ||
+            block->language() != prior->language()) continue;
+        const auto lines = prior->children();
+        const auto& current = block->children();
+        for (size_t j = 0; j < std::min(lines.size(), current.size()); ++j) {
+            auto* line = dynamic_cast<CodeLineRenderNode*>(current[j].get());
+            const auto* old = dynamic_cast<const CodeLineRenderNode*>(lines[j]);
+            if (!line || !old || !line->retainMeasurement(*old)) break;
+        }
+    }
 }
 
 class ReusedBlockSpecNode final : public SpecNode {
@@ -125,6 +148,11 @@ void RenderDocumentBuilder::setBuildParam(const std::shared_ptr<MLBuildParam>& p
 void RenderDocumentBuilder::setParagraphLayoutRuntime(const std::shared_ptr<ParagraphLayoutRuntime>& runtime) {
     const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
     paragraphLayoutRuntime_ = runtime;
+}
+
+void RenderDocumentBuilder::setPrefersSplitPlan(bool enabled) {
+    const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
+    prefersSplitPlan_ = enabled;
 }
 
 void RenderDocumentBuilder::setLayoutStyle(const MarkdownLayoutStyle& style) {
@@ -216,11 +244,14 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
 #endif
         const DiagnosticTimer constructionTimer;
         std::unique_ptr<RenderNode> root = createRenderRoot(inputs);
+        const auto* previous = inputs.previousRoot && inputs.previousTree && inputs.previousTree->layoutRoot() == inputs.previousRoot
+            ? inputs.previousTree.get() : nullptr;
+        if (root && previous) retainCodeLines(*root, *inputs.previousRoot, inputs.reusableBlockCount);
 #if defined(DEBUG) && DEBUG
         buildProfile_.renderObjectBuildNanoseconds = constructionTimer.elapsedNanoseconds();
 #endif
         const DiagnosticTimer layoutTimer;
-        const std::shared_ptr<const RenderTree> tree = layout(std::move(root), context);
+        const auto tree = layout(std::move(root), context, previous);
 #if defined(DEBUG) && DEBUG
         buildProfile_.measureLayoutNanoseconds = layoutTimer.elapsedNanoseconds();
 #endif
@@ -244,17 +275,27 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
 
     std::shared_ptr<RenderDocument> document = std::make_shared<RenderDocument>();
     const DiagnosticTimer commandTimer;
-    RenderPlan plan = tree->buildRenderPlan();
+    std::shared_ptr<const BlockContainerRenderPlanSplit> split;
+    const auto configure = [&](RenderPlan& plan) {
+        plan.fontSize = mBuildParam ? mBuildParam->fontSize : 14.0;
+        plan.fontName = mBuildParam && !mBuildParam->fontName.empty() ? mBuildParam->fontName : "Serif";
+        if (paragraphLayoutRuntime_) plan.documentGeneration = paragraphLayoutRuntime_->documentGeneration();
+        plan.publicationReceipt.documentGeneration = plan.documentGeneration;
+    };
+    RenderPlan plan;
+    if (prefersSplitPlan_ && tree->renderSnapshot() && !tree->renderSnapshot()->blockContainerPlacements().empty()) {
+        plan = RenderPlanBuilder::metadata(*tree);
+        configure(plan);
+        split = BlockContainerPlanner::buildSplit(plan);
+    }
+    if (!split) {
+        plan = tree->buildRenderPlan();
+        configure(plan);
+    }
 #if defined(DEBUG) && DEBUG
     buildProfile_.metrics.commandBuildNanoseconds = commandTimer.elapsedNanoseconds();
-    buildProfile_.metrics.commandCount = plan.commands.size();
+    buildProfile_.metrics.commandCount = split ? tree->queryIndex().size() : plan.commands.size();
 #endif
-    plan.fontSize = mBuildParam ? mBuildParam->fontSize : 14.0;
-    plan.fontName = mBuildParam && !mBuildParam->fontName.empty() ? mBuildParam->fontName : "Serif";
-    if (paragraphLayoutRuntime_) {
-        plan.documentGeneration = paragraphLayoutRuntime_->documentGeneration();
-    }
-    plan.publicationReceipt.documentGeneration = plan.documentGeneration;
     const DiagnosticTimer sourceTimer;
     document->setRawContent(parser ? parser->getRawContent() : std::string());
     if (parser) document->setSourceContent(parser->sourceContent(), presentationSourceEnd_);
@@ -264,7 +305,11 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
 #endif
     if (paragraphLayoutRuntime_ && !paragraphLayoutRuntime_->fontGenerationIsCurrent()) return rejectBuild("publish", "font-generation-changed");
     std::string rejectionReason;
-    if (!document->commitRenderDocument(std::move(plan), tree, &buildProfile_.metrics, &rejectionReason)) {
+    const bool committed = split
+        ? document->publishRenderDocument(std::make_shared<const RenderPlan>(std::move(plan)), tree,
+                                          &buildProfile_.metrics, &rejectionReason, std::move(split))
+        : document->commitRenderDocument(std::move(plan), tree, &buildProfile_.metrics, &rejectionReason);
+    if (!committed) {
         const auto collectIssues = [&](const auto& self, const RenderNode& node) -> void {
             if (const auto* transaction = node.paragraphTransaction()) {
                 for (const auto& issue : transaction->issues) rejectionReason += "; " + issue.message;
@@ -312,7 +357,7 @@ MeasureContext RenderDocumentBuilder::layoutEnvironment(int reusableSourcePrefix
     return measureContext;
 }
 
-std::shared_ptr<const RenderTree> RenderDocumentBuilder::layout(std::unique_ptr<RenderNode> root, const MeasureContext& measureContext) {
+std::shared_ptr<const RenderTree> RenderDocumentBuilder::layout(std::unique_ptr<RenderNode> root, const MeasureContext& measureContext, const RenderTree* previous) {
 #if MARKLINE_STREAM_PROFILING_ENABLED
     const diagnostics::StreamWorkScope work(diagnostics::StreamWorkStage::Layout);
 #endif
@@ -329,7 +374,7 @@ std::shared_ptr<const RenderTree> RenderDocumentBuilder::layout(std::unique_ptr<
     buildProfile_.placementNanoseconds = placementTimer.elapsedNanoseconds();
 #endif
     RenderTree::BuildProfile treeProfile;
-    std::shared_ptr<const RenderTree> tree = RenderTree::build(std::move(root), &treeProfile);
+    std::shared_ptr<const RenderTree> tree = RenderTree::build(std::move(root), &treeProfile, previous);
 #if defined(DEBUG) && DEBUG
     buildProfile_.nodeIdentityNanoseconds = treeProfile.nodeIdentityNanoseconds;
     buildProfile_.fragmentProjectionNanoseconds = treeProfile.fragmentProjectionNanoseconds;

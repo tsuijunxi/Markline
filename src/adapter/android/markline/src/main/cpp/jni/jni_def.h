@@ -32,6 +32,7 @@ struct JNIFontBindings final {
 };
 
 struct JNIFontAssetBindings final {
+    jmethodID systemBuffer = nullptr;
     jclass type = nullptr;
     jmethodID read = nullptr;
 };

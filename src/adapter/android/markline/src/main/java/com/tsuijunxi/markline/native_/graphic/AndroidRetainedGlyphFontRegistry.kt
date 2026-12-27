@@ -12,6 +12,11 @@ import androidx.annotation.Keep
 
 @Keep
 class AndroidRetainedGlyphFontRegistry : AndroidRetainedGlyphCanvasBackend.FontResolver {
+    // Each catalog generation owns its own thread-safe, one-shot resolution.
+    internal class PendingFont(create: () -> Any?) {
+        val value by lazy(create)
+    }
+
     private data class Snapshot(val generation: Long, val fonts: Map<String, Any>)
 
     @Volatile
@@ -28,7 +33,8 @@ class AndroidRetainedGlyphFontRegistry : AndroidRetainedGlyphCanvasBackend.FontR
     override fun resolve(stableFontId: String, fontGeneration: Long): Any? {
         val retained = snapshot
         if (fontGeneration != retained.generation) return null
-        return retained.fonts[stableFontId]
+        val entry = retained.fonts[stableFontId]
+        return if (entry is PendingFont) entry.value else entry
     }
 
     fun generation(): Long = snapshot.generation

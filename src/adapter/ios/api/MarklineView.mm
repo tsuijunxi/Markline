@@ -168,7 +168,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 
 - (BOOL)isCurrent {
     MarklineView *view = self.marklineView;
-    return view && view.document && self.publication.lock() == view.document->publicationSnapshot() && [view.accessibilityElements containsObject:self];
+    return view && view.document && self.publication.lock() == view.document->presentationSnapshot() && [view.accessibilityElements containsObject:self];
 }
 
 - (BOOL)accessibilityActivate {
@@ -234,7 +234,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (void)refreshSummary {
-    const auto publication = _document ? _document->publicationSnapshot() : nullptr;
+    const auto publication = _document ? _document->presentationSnapshot() : nullptr;
     if (self.summaryPublication.lock() != publication || self.calculatedSummaryLimit != self.summaryLineLimit) {
         self.summaryInfo = _document && self.summaryLineLimit > 0 ? _document->summarize(self.summaryLineLimit) : md::TextSummary();
         self.summaryPublication = publication;
@@ -260,7 +260,12 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     [self invalidateIntrinsicContentSize];
     [self setNeedsLayout];
     [self setNeedsDisplay];
-    [self refreshAccessibilityElements];
+    // The container getter builds the current reading order on demand. Once
+    // queried, keep existing elements up to date for focused assistive clients.
+    // A summary notification below also needs a concrete focus target.
+    if (hasFooter || self.readingElements || UIAccessibilityIsVoiceOverRunning()) {
+        [self refreshAccessibilityElements];
+    }
     if (self.summaryChangeHandler) self.summaryChangeHandler(!self.isSummaryCollapsed, self.displayHeight);
     if (self.isSummaryCollapsed) {
         for (UIView *ancestor = self.superview; ancestor; ancestor = ancestor.superview) if ([ancestor isKindOfClass:UIScrollView.class]) {
@@ -383,7 +388,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     if (!identifier.length) return NO;
     const std::string key(identifier.UTF8String ?: "", [identifier lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
     const auto document = _document;
-    const auto publication = document->publicationSnapshot();
+    const auto publication = document->presentationSnapshot();
     for (const auto& heading : document->getHeadings()) {
         if (heading.identifier != key) continue;
         for (UIView *ancestor = self.superview; ancestor; ancestor = ancestor.superview) {
@@ -394,7 +399,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
             const CGFloat minimum = -scroll.adjustedContentInset.top;
             const CGFloat maximum = MAX(minimum, scroll.contentSize.height - scroll.bounds.size.height + scroll.adjustedContentInset.bottom);
             [self cancelSelection];
-            if (_document != document || document->publicationSnapshot() != publication || ![self isDescendantOfView:scroll]) return NO;
+            if (_document != document || document->presentationSnapshot() != publication || ![self isDescendantOfView:scroll]) return NO;
             [scroll setContentOffset:CGPointMake(scroll.contentOffset.x, MIN(maximum, MAX(minimum, rect.origin.y - scroll.adjustedContentInset.top))) animated:animated];
             return YES;
         }
@@ -486,7 +491,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     _document = document.document;
     [self clearSearchHighlights];
     const auto nextPlan = _document->getMainRenderPlan();
-    const auto publication = _document->publicationSnapshot();
+    const auto publication = _document->presentationSnapshot();
     const std::string emptySource;
     const std::string& source = publication ? publication->sourceContent : emptySource;
     nextParam.content = [[NSString alloc] initWithBytes:source.data() length:source.size() encoding:NSUTF8StringEncoding] ?: @"";
@@ -569,7 +574,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     self.requestedRelayoutWidth = width;
     const std::shared_ptr<md::RenderDocument> sourceDocument = _document;
     MarklineParam *nextParam = [param copy];
-    const auto publication = sourceDocument->publicationSnapshot();
+    const auto publication = sourceDocument->presentationSnapshot();
     const std::string emptySource;
     const std::string& source = publication ? publication->sourceContent : emptySource;
     nextParam.content = [[NSString alloc] initWithBytes:source.data() length:source.size() encoding:NSUTF8StringEncoding] ?: self.param.content;
@@ -718,7 +723,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     (void)host;
     if (_selectView.hasSelection) [_selectView refreshSelectionGeometry];
     [_searchOverlay setNeedsLayout];
-    [self refreshAccessibilityElements];
+    if (self.readingElements || UIAccessibilityIsVoiceOverRunning()) [self refreshAccessibilityElements];
 }
 
 - (void)blockContainerViewWillBeginDragging:(BlockContainerView *)host {
@@ -1055,7 +1060,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         self.documentAccessibilityElements = @[];
         return;
     }
-    const auto publication = _document->publicationSnapshot();
+    const auto publication = _document->presentationSnapshot();
     if (self.readingPublication.lock() != publication || !self.readingElements) {
         self.readingElements = [NSMutableDictionary dictionary];
         self.readingPublication = publication;
@@ -1187,7 +1192,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         element = [[MarklineAccessibilityElement alloc] initWithAccessibilityContainer:self];
         element.marklineView = self;
         element.accessibilityIdentifier = identity;
-        element.publication = _document->publicationSnapshot();
+        element.publication = _document->presentationSnapshot();
         self.readingElements[identity] = element;
     }
     return element;

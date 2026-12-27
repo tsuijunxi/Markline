@@ -64,13 +64,40 @@ void testAndroidRetainedFont(const std::vector<uint8_t>& bytes) {
             assert(x.textStart == y.textStart && x.textEnd == y.textEnd && x.glyphStart == y.glyphStart && x.glyphEnd == y.glyphEnd);
         }
     };
+    // Only a successful trusted mapping can bypass byte hashing. Identity must
+    // separate face styles and file versions, but survive a point-size change.
+    std::string version = "1";
+    bool available = true;
+    AndroidAssetFontProviderRuntime system([&](const std::string&) { return bytes; },
+        [&](const AndroidTypefaceBlobRequest&) -> AndroidFontMapping {
+            return {available ? font.storage : nullptr, version};
+        });
+    auto face = descriptor;
+    face.assetPath = "system-font/fixture.ttf";
+    const auto regular = system.load(face);
+    const auto content = runtime.load(face).stableFontId;
+    assert(regular.ready() && regular.stableFontId != content);
+    assert(system.load(face, true).stableFontId == content);
+    face.fontSize++;
+    assert(system.load(face).cacheHit);
+    face.weight = 700;
+    assert(system.load(face).stableFontId != regular.stableFontId);
+    face.weight = 400;
+    face.variations.push_back({"wght", 401.0});
+    assert(system.load(face).stableFontId != regular.stableFontId);
+    face.variations.clear();
+    version = "2";
+    assert(system.load(face).stableFontId != regular.stableFontId);
+    available = false;
+    assert(system.load(face).stableFontId == content);
+
     // A mapped backing has the same font identity and glyphs as a vector. Cache
     // clear/replacement must not unmap bytes still used by a font or a shaped run.
     std::atomic<int> unmapped{0};
     int fallbackReads = 0;
     AndroidAssetFontProviderRuntime mapped([&](const std::string&) { ++fallbackReads; return bytes; },
-        [&](const std::string& path) -> std::shared_ptr<const FontData> {
-            if (path != "mapped.ttf") return {};
+        [&](const AndroidTypefaceBlobRequest& request) -> AndroidFontMapping {
+            if (request.assetPath != "mapped.ttf") return {};
             void* data = mmap(nullptr, bytes.size(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
             assert(data != MAP_FAILED);
             std::memcpy(data, bytes.data(), bytes.size());
@@ -78,7 +105,7 @@ void testAndroidRetainedFont(const std::vector<uint8_t>& bytes) {
             std::shared_ptr<const void> owner(data, [&](const void* memory) {
                 assert(munmap(const_cast<void*>(memory), bytes.size()) == 0); ++unmapped;
             });
-            return std::make_shared<const FontData>(std::move(owner), static_cast<const uint8_t*>(data), bytes.size());
+            return {std::make_shared<const FontData>(std::move(owner), static_cast<const uint8_t*>(data), bytes.size()), {}};
         });
     auto mappedRequest = descriptor;
     mappedRequest.assetPath = "mapped.ttf";

@@ -38,6 +38,11 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+#if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
+// Only call between builds on the owning worker. Other workers keep their own trees.
+void clearThreadSyntaxTrees();
+#endif
+
 std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const std::string& code, const std::string& query);
 
 }}

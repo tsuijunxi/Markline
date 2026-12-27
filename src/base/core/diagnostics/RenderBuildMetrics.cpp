@@ -17,6 +17,7 @@ std::unordered_map<std::string, uint64_t> RenderBuildMetrics::values() const {
         {"nodeCollectionNanoseconds", nodeCollectionNanoseconds}, {"nodeLookupNanoseconds", nodeLookupNanoseconds}, {"interactionRegionNanoseconds", interactionRegionNanoseconds},
         {"commandBuildNanoseconds", commandBuildNanoseconds}, {"planValidationNanoseconds", planValidationNanoseconds}, {"planFreezeNanoseconds", planFreezeNanoseconds},
         {"blockContainerSplitNanoseconds", blockContainerSplitNanoseconds}, {"publicationSwapNanoseconds", publicationSwapNanoseconds}, {"sourceCopyNanoseconds", sourceCopyNanoseconds},
+        {"reusedBlockProjectionCount", reusedBlockProjectionCount},
         {"paragraphCount", paragraphCount}, {"reusedParagraphCount", reusedParagraphCount}, {"reusedFragmentCount", reusedFragmentCount}, {"reusedGlyphCount", reusedGlyphCount},
         {"fragmentCount", fragmentCount}, {"glyphCount", glyphCount}, {"nodeCount", nodeCount},
         {"interactionRegionCount", interactionRegionCount}, {"commandCount", commandCount}, {"blockContainerCount", blockContainerCount}, {"copiedCommandCount", copiedCommandCount}, {"avoidedTextRunCount", avoidedTextRunCount}

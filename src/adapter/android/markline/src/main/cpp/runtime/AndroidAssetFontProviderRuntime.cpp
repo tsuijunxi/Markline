@@ -8,6 +8,7 @@
 
 #include "AndroidAssetFontProviderRuntime.h"
 
+#include "CacheKeyFormatting.h"
 #include "HarfBuzzTextShaper.h"
 #include "adapters/HarfBuzz.h"
 
@@ -53,6 +54,21 @@ struct AndroidFontCoverage {
 };
 
 namespace {
+
+std::string systemFontId(const AndroidTypefaceBlobRequest& request, const std::string& version) {
+    std::string id = "android-system-v1:";
+    cachekey::appendField(id, request.assetPath);
+    cachekey::appendField(id, version);
+    id.append(":face=").append(std::to_string(request.faceIndex));
+    id.append(":style=").append(std::to_string(request.fontStyle));
+    id.append(":weight=").append(std::to_string(request.weight));
+    id.append(request.italic ? ":italic" : ":upright");
+    for (const auto& axis : request.variations) {
+        cachekey::appendField(id, axis.tag);
+        cachekey::appendDouble(id, axis.value);
+    }
+    return id;
+}
 
 uint16_t readU16(const FontData& bytes, size_t offset, bool* ok) {
     if (offset + 2 > bytes.size()) { *ok = false; return 0; }
@@ -204,7 +220,7 @@ const char* AndroidOwnedFontBlob::diagnostic() const {
 AndroidAssetFontProviderRuntime::AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader, AndroidFontDataMapper mapper)
     : reader(std::move(reader)), mapper(std::move(mapper)) {}
 
-AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypefaceBlobRequest& request) {
+AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypefaceBlobRequest& request, bool requireContentId) {
     AndroidOwnedFontBlob result;
     result.request = request;
     result.faceIndex = request.faceIndex;
@@ -217,14 +233,17 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
         return result;
     }
 
-    auto storage = mapper ? mapper(request.assetPath) : nullptr;
+    auto mapping = mapper ? mapper(request) : AndroidFontMapping{};
+    auto storage = std::move(mapping.storage);
+    const bool useVersion = storage && !requireContentId && !mapping.systemVersion.empty();
     if (!storage && reader) storage = FontData::fromVector(std::make_shared<const std::vector<uint8_t>>(reader(request.assetPath)));
     if (!storage || storage->empty()) {
         result.status = AndroidAssetFontStatus::ReadFailed;
         return result;
     }
     const auto& bytes = *storage;
-    result.stableFontId = AndroidTypefaceBlobBridge::stableFontId(request, bytes.data(), bytes.size());
+    result.stableFontId = useVersion ? systemFontId(request, mapping.systemVersion)
+                                     : AndroidTypefaceBlobBridge::stableFontId(request, bytes.data(), bytes.size());
     result.status = AndroidAssetFontStatus::Ready;
     result.unitsPerEm = unitsPerEmForFace(bytes, request.faceIndex, &result.status);
     if (result.status != AndroidAssetFontStatus::Ready) {

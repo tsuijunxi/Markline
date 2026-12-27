@@ -14,6 +14,7 @@ import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +27,44 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class MarklineStreamTest {
+    @Test fun finishingOneStreamDoesNotInvalidateAnotherWorkersGrammar() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        MarklineEngine.init(app)
+        val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
+        fun stream() = MarklineStream(param, schedulingPolicy = MarklineStreamSchedulingPolicy.ADAPTIVE)
+        fun publish(send: ((MarklineStreamUpdate) -> Unit) -> Long): MarklineDocument {
+            val done = CountDownLatch(1)
+            var response: MarklineStreamUpdate? = null
+            var main = false
+            check(send {
+                main = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+                response = it
+                done.countDown()
+            } > 0)
+            check(done.await(10, TimeUnit.SECONDS) && main)
+            val update = checkNotNull(response)
+            check(update.published)
+            return checkNotNull(update.document)
+        }
+        fun source(i: Int) = "~~~cpp\nint value = $i;\n~~~\n\n~~~typescript\nconst value: number = $i;\n~~~\n\nTail"
+        stream().use { active ->
+            publish { active.replaceContent(source(0), it) }.use { original ->
+                repeat(4) { i ->
+                    stream().use { other ->
+                        publish { other.replaceContent(source(i), it) }.close()
+                        publish { other.finish(it) }.use { check(it.getCodeBlocks().size == 2) }
+                    }
+                    // The first worker must still be able to query and edit its trees.
+                    publish { active.replaceContent(source(i + 1), it) }.use {
+                        check(it.getCodeBlocks().size == 2 && it.getHeight() > 0)
+                    }
+                }
+                publish { active.finish(it) }.use { check(it.getCodeBlocks().size == 2) }
+                check(original.getCodeBlocks().size == 2 && original.getHeight() > 0)
+            }
+        }
+    }
+
     private fun awaitUpdate(stream: MarklineStream, content: String, replace: Boolean): MarklineStreamUpdate {
         val done = CountDownLatch(1)
         var result: MarklineStreamUpdate? = null
@@ -33,6 +72,30 @@ class MarklineStreamTest {
         if (replace) stream.replaceContent(content, completion) else stream.appendChunk(content, completion)
         assertTrue(done.await(10, TimeUnit.SECONDS))
         return requireNotNull(result).also { assertTrue(it.published) }
+    }
+
+    @Test fun adaptiveBurstCompletesEveryCallbackAndPublishesFinalContent() {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        MarklineEngine.init(application)
+        val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP))
+        val stream = MarklineStream(param, schedulingPolicy = MarklineStreamSchedulingPolicy.ADAPTIVE)
+        val count = 100
+        val callbacks = IntArray(count + 1)
+        val done = CountDownLatch(count + 1)
+        var finalContent: String? = null
+        try {
+            fun record(index: Int, update: MarklineStreamUpdate) {
+                callbacks[index]++
+                if (index == count && update.final && update.published) finalContent = update.document?.param?.content
+                update.document?.close()
+                done.countDown()
+            }
+            repeat(count) { index -> stream.appendChunk("a") { record(index, it) } }
+            stream.finish { record(count, it) }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            assertTrue(callbacks.all { it == 1 })
+            assertEquals("a".repeat(count), finalContent)
+        } finally { stream.close() }
     }
 
     @Test fun fullFallbackReusesSemanticPrefixAndKeepsOldPublication() {
@@ -114,11 +177,12 @@ class MarklineStreamTest {
     }
 
     @Test
-    fun unchangedPresentationRetainsOnlyItsPublishedCustomViews() {
+    fun pendingTailRemeasuresCustomViewsWithoutPublishingIncompleteSource() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         MarklineEngine.init(application)
         val creations = AtomicInteger()
-        val widget = testHostedElement({ creations.incrementAndGet(); CustomElementSize(20.0, 10.0) },
+        val height = AtomicInteger(10)
+        val widget = testHostedElement({ creations.incrementAndGet(); CustomElementSize(20.0, height.get().toDouble()) },
             { context, _, _, _, _ -> View(context) })
         val stream = MarklineStream(MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
             MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customElements = elements(mapOf("publication-widget" to widget))))
@@ -136,14 +200,19 @@ class MarklineStreamTest {
             val visible = requireNotNull(first.getRawContent())
             assertTrue(!visible.contains("![pending"))
             val created = creations.get()
+            val firstHeight = first.getHeight()
             first.close()
+            height.set(96)
             val next = awaitDocument { stream.appendChunk(" grows", it) }
             try {
-                assertEquals(created, creations.get())
+                assertEquals(created + 1, creations.get())
+                assertTrue(next.getHeight() > firstHeight)
                 assertEquals(visible, next.getRawContent())
                 assertTrue(next.param.content.endsWith("![pending grows"))
                 assertTrue(next.hasHostDefinedCustomViews())
-                assertTrue(next.attachmentViews.single() === owner)
+                assertNotSame(owner, next.attachmentViews.single())
+                assertEquals(10.0, owner.getViewHeight(), 0.0)
+                assertEquals(96.0, next.attachmentViews.single().getViewHeight(), 0.0)
             } finally { next.close() }
             awaitDocument { stream.replaceContent("# Plain\n\nPending", it) }.use {
                 assertTrue(it.attachmentViews.isEmpty())

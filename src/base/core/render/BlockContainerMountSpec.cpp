@@ -7,6 +7,7 @@
 //
 
 #include "BlockContainerMountSpec.h"
+#include "RenderSnapshot.h"
 
 #include <algorithm>
 #include <cmath>
@@ -82,8 +83,90 @@ void translateCommandToHost(FrameRenderCommand& command, const FrameRect& hostFr
     command.payload.glyphOffsetY -= hostFrame.y;
 }
 
+void appendLocal(BlockContainerRenderPlan& host, FrameRenderCommand local) {
+    translateCommandToHost(local, host.spec.frame);
+    if (host.spec.pinnedLeadingWidth > 0) {
+        if (local.payload.semantic == RenderSemantic::CodeLineNumber) {
+            appendCommand(host.pinnedPlan, std::move(local));
+            return;
+        } else if (local.frameType == FrameTypeCode && local.payload.semantic == RenderSemantic::CodeBlock) {
+            FrameRenderCommand background = local;
+            background.payload.rect.width = host.spec.pinnedLeadingWidth;
+            background.payload.visibleRect = background.payload.rect;
+            appendCommand(host.pinnedPlan, std::move(background));
+        }
+    }
+    appendCommand(host.renderPlan, std::move(local));
 }
 
+} // namespace
+
+std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buildSplit(const RenderPlan& metadata) {
+    if (!metadata.sourceRenderSnapshot || metadata.blockContainerPlacements.empty() || !metadata.commands.empty()) return {};
+    auto split = std::make_shared<BlockContainerRenderPlanSplit>();
+    split->mainPlan = emptyPlanLike(metadata);
+    const size_t count = metadata.blockContainerPlacements.size();
+    split->containers.reserve(count);
+    std::unordered_map<std::string, size_t> index;
+    index.reserve(count);
+    for (const auto& placement : metadata.blockContainerPlacements) {
+        if (placement.kind == BlockContainerKind::None ||
+            !index.emplace(placement.identifier, split->containers.size()).second) return {};
+        split->containers.emplace_back();
+        auto& host = split->containers.back();
+        host.spec = makeMountSpec(placement);
+        if (!host.spec.ready()) return {};
+        host.renderPlan = emptyPlanLike(metadata);
+        host.pinnedPlan = emptyPlanLike(metadata);
+        host.pinnedPlan.layoutWidth = host.spec.pinnedLeadingWidth;
+        host.renderPlan.layoutWidth = host.spec.viewport.contentRect.width;
+    }
+
+    // Count destinations before allocating command buffers. Fragments stay in
+    // original paint order, including pinned copies of code backgrounds.
+    struct Counts { size_t scrolling = 0, pinned = 0; };
+    std::vector<Counts> sizes(count);
+    const auto& items = metadata.sourceRenderSnapshot->fragments();
+    std::vector<size_t> routes;
+    routes.reserve(items.size());
+    size_t mainCount = 0;
+    for (const auto& item : items) {
+        const auto it = item.blockContainerId.empty() ? index.end() : index.find(item.blockContainerId);
+        if (it == index.end()) {
+            ++mainCount;
+            routes.push_back(count);
+            continue;
+        }
+        const auto i = it->second;
+        routes.push_back(i);
+        const bool pinned = split->containers[i].spec.pinnedLeadingWidth > 0;
+        if (pinned && item.semantic == RenderSemantic::CodeLineNumber) {
+            ++sizes[i].pinned;
+        } else {
+            ++sizes[i].scrolling;
+            if (pinned && item.type == FrameTypeCode && item.semantic == RenderSemantic::CodeBlock) ++sizes[i].pinned;
+        }
+    }
+    split->mainPlan.commands.reserve(mainCount);
+    for (size_t i = 0; i < count; ++i) {
+        split->containers[i].renderPlan.commands.reserve(sizes[i].scrolling);
+        split->containers[i].pinnedPlan.commands.reserve(sizes[i].pinned);
+    }
+    for (size_t i = 0; i < items.size(); ++i) {
+        auto command = routes[i] == count ? RenderCommandFactory::commandFor(items[i])
+                                          : RenderCommandFactory::commandForHost(items[i]);
+        // Validate document-space commands before translating to local space.
+        if (!command.validForPublication()) return {};
+        if (routes[i] == count) {
+            appendCommand(split->mainPlan, std::move(command));
+        } else {
+            appendLocal(split->containers[routes[i]], std::move(command));
+        }
+    }
+    // The general path keeps non-mountable hosts in the main plan.
+    for (const auto& host : split->containers) if (!host.renderPlan.directCommandCount) return {};
+    return split;
+}
 
 RenderPlan BlockContainerPlanner::playbackLayer(const RenderPlan& plan, BlockPaintLayer layer) {
     RenderPlan result = emptyPlanLike(plan);
@@ -139,20 +222,7 @@ BlockContainerRenderPlanSplit BlockContainerPlanner::split(const RenderPlan& pla
             local.frameType = command->frameType;
             local.fragmentId = command->fragmentId;
             local.payload = command->payload;
-            translateCommandToHost(local, host.spec.frame);
-            if (host.spec.pinnedLeadingWidth > 0) {
-                if (local.payload.semantic == RenderSemantic::CodeLineNumber) {
-                    appendCommand(host.pinnedPlan, std::move(local));
-                    continue;
-                }
-                else if (local.frameType == FrameTypeCode && local.payload.semantic == RenderSemantic::CodeBlock) {
-                    FrameRenderCommand background = local;
-                    background.payload.rect.width = host.spec.pinnedLeadingWidth;
-                    background.payload.visibleRect = background.payload.rect;
-                    appendCommand(host.pinnedPlan, std::move(background));
-                }
-            }
-            appendCommand(host.renderPlan, std::move(local));
+            appendLocal(host, std::move(local));
         }
         if (host.renderPlan.directCommandCount == 0) continue;
         if (mountedHostIds.insert(host.spec.identifier).second) hostedCommandCount += commands->second.size();

@@ -52,7 +52,8 @@ public:
             if (!builder) return 0L;
             const size_t presentationEnd = presentationSourceEnd < 0 ? std::string::npos : static_cast<size_t>(presentationSourceEnd);
             const std::shared_ptr<RenderDocument> document = builder->build(source, presentationEnd);
-            return document ? AndroidDocumentHandleRegistry::insert(document) : 0L;
+            const auto display = document ? document->displayCopy() : nullptr;
+            return display ? AndroidDocumentHandleRegistry::insert(display) : 0L;
         } catch (const std::exception& error) {
             JNIValueBridge::reportParseError(source, error.what());
         }

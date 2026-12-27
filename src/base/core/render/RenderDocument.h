@@ -33,6 +33,7 @@ namespace md {
 /// A replaceable publication plus interaction state. Capture one snapshot for cross-field consistency.
 class RenderDocument final {
     friend class StreamDocumentBuildContext;
+    friend class RenderDocumentBuilder;
 public:
     struct PublishedRenderDocument {
     private:
@@ -45,7 +46,9 @@ public:
             std::shared_ptr<const std::string> source, size_t sourceEnd);
         /// Read-only layout tree used to derive all geometry in this publication.
         std::shared_ptr<const RenderTree> tree;
-        /// Complete drawing commands from the same tree.
+        uint64_t documentGeneration() const;
+        /// Complete commands. Only presentationSnapshot() may omit this when
+        /// blockContainers already contains all drawing commands.
         std::shared_ptr<const RenderPlan> plan;
         /// Optional main/overflow/pinned drawing split; null when no hosts are needed.
         std::shared_ptr<const BlockContainerRenderPlanSplit> blockContainers;
@@ -61,6 +64,7 @@ private:
     static bool directPlanGeometry(const std::shared_ptr<const RenderPlan>& plan, double& width, double& height);
     static bool renderTreeGeometry(const std::shared_ptr<const RenderTree>& tree, double& width, double& height);
     std::shared_ptr<const PublishedRenderDocument> publishedDocument;
+    mutable std::shared_ptr<const PublishedRenderDocument> combinedPublication_;
     mutable std::mutex publicationMutex;
     mutable std::mutex accessibilityIdentityMutex;
     uint64_t accessibilityDocumentIdentityGeneration = 0;
@@ -81,7 +85,11 @@ private:
     void preparePlaybackFrom(const RenderDocument& previous, size_t stableBlocks);
     std::shared_ptr<const PlaybackPlan> playbackPlanFor(const std::shared_ptr<const PublishedRenderDocument>& publication) const;
     std::shared_ptr<const SelectionResolver> selectionResolverFor(const std::shared_ptr<const PublishedRenderDocument>& publication) const;
-    bool publishRenderDocument(const std::shared_ptr<const RenderPlan>& plan, const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics, std::string* rejectionReason);
+    bool publishRenderDocument(const std::shared_ptr<const RenderPlan>& plan, const std::shared_ptr<const RenderTree>& tree,
+                               RenderBuildMetrics* metrics, std::string* rejectionReason,
+                               std::shared_ptr<const BlockContainerRenderPlanSplit> split = {});
+    std::shared_ptr<RenderDocument> copyPublication(const PublishedRenderDocument& publication,
+        const std::shared_ptr<const RenderTree>& tree, const std::shared_ptr<const std::string>& source) const;
     std::shared_ptr<const std::string> pendingRawContent_;
     std::shared_ptr<const std::string> pendingSourceContent_;
     size_t pendingPresentationSourceEnd_ = std::string::npos;
@@ -122,8 +130,14 @@ public:
     /// Stages original source and an optional UTF-8 display boundary for the next commit.
     void setSourceContent(std::string, size_t presentationSourceEnd = std::string::npos);
 
+    // Stable presentation identity, without forcing a combined command array.
+    std::shared_ptr<const PublishedRenderDocument> presentationSnapshot() const;
     // Retains one publication so tree, plan and blockContainers can be read together.
     std::shared_ptr<const PublishedRenderDocument> publicationSnapshot() const;
+
+    /// For a completed build only. Shares frozen paint and interaction data, with
+    /// fresh interaction state and no layout root to use as a future build baseline.
+    std::shared_ptr<RenderDocument> displayCopy() const;
     // Shares immutable visible geometry only when the visible source prefix is unchanged.
     // Returns null for a full publication or a changed prefix/boundary.
     std::shared_ptr<RenderDocument> withPendingSource(const std::string& source, size_t presentationSourceEnd) const;

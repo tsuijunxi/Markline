@@ -25,13 +25,15 @@ namespace {
 void assignNodeIdentities(RenderNode& object, int parentNodeId, const std::string& parentStableId, size_t siblingIndex, std::unordered_set<std::string>& usedStableIds, int& nextNodeId) {
     const int nodeId = nextNodeId++;
     object.setNodeIdentity(nodeId, parentNodeId);
-    std::string stableId = object.stableNodeId();
-    if (stableId.empty() || usedStableIds.find(stableId) != usedStableIds.end()) {
-        stableId = parentStableId.empty() ? "render-root" : parentStableId + "/render-" + std::to_string(siblingIndex);
-        if (usedStableIds.find(stableId) != usedStableIds.end()) stableId += "-" + std::to_string(nodeId);
-        object.setStableNodeId(stableId);
+    if (object.stableNodeId().empty() || !usedStableIds.insert(object.stableNodeId()).second) {
+        std::string stableId = parentStableId.empty() ? "render-root" : parentStableId + "/render-" + std::to_string(siblingIndex);
+        if (!usedStableIds.insert(stableId).second) {
+            stableId += "-" + std::to_string(nodeId);
+            usedStableIds.insert(stableId);
+        }
+        object.setStableNodeId(std::move(stableId));
     }
-    usedStableIds.insert(stableId);
+    const auto& stableId = object.stableNodeId();
     for (size_t childIndex = 0; childIndex < object.children().size(); ++childIndex) {
         const auto& child = object.children()[childIndex];
         if (child) assignNodeIdentities(*child, nodeId, stableId, childIndex, usedStableIds, nextNodeId);
@@ -65,10 +67,10 @@ void prepareParagraphProjections(RenderNode& node, double x, double y, bool reta
 
 } // namespace
 
-RenderTree::RenderTree(std::shared_ptr<const RenderNode> root, BuildProfile* profile) : root_(std::move(root)) {
+RenderTree::RenderTree(std::shared_ptr<const RenderNode> root, BuildProfile* profile, const RenderTree* previous, size_t nodeCount) : root_(std::move(root)) {
     if (!root_) return;
     RenderSnapshot::BuildProfile snapshotProfile;
-    renderSnapshot_ = RenderSnapshot::build(*root_, profile ? &snapshotProfile : nullptr);
+    renderSnapshot_ = RenderSnapshot::build(*root_, profile ? &snapshotProfile : nullptr, previous ? previous->renderSnapshot().get() : nullptr, nodeCount);
 #if defined(DEBUG) && DEBUG
     if (profile) {
         profile->fragmentProjectionNanoseconds = snapshotProfile.fragmentProjectionNanoseconds;
@@ -78,15 +80,15 @@ RenderTree::RenderTree(std::shared_ptr<const RenderNode> root, BuildProfile* pro
 #endif
 }
 
-std::shared_ptr<const RenderTree> RenderTree::build(std::unique_ptr<RenderNode> root, BuildProfile* profile) {
+std::shared_ptr<const RenderTree> RenderTree::build(std::unique_ptr<RenderNode> root, BuildProfile* profile, const RenderTree* previous) {
     if (profile) *profile = BuildProfile();
 #if !defined(DEBUG) || !DEBUG
     profile = nullptr;
 #endif
     if (!root) return {};
     const DiagnosticTimer identityTimer;
+    int nextNodeId = 0;
     {
-        int nextNodeId = 0;
         std::unordered_set<std::string> usedStableIds;
         assignNodeIdentities(*root, -1, std::string(), 0, usedStableIds, nextNodeId);
     }
@@ -98,7 +100,7 @@ std::shared_ptr<const RenderTree> RenderTree::build(std::unique_ptr<RenderNode> 
     prepareParagraphProjections(*root, 0, 0, false, projectionMetrics);
     const auto preparationNanoseconds = projectionTimer.elapsedNanoseconds();
     std::shared_ptr<const RenderNode> sharedRoot(std::move(root));
-    auto tree = std::shared_ptr<const RenderTree>(new RenderTree(std::move(sharedRoot), profile));
+    auto tree = std::shared_ptr<const RenderTree>(new RenderTree(std::move(sharedRoot), profile, previous, static_cast<size_t>(nextNodeId)));
 #if defined(DEBUG) && DEBUG
     if (profile) {
         profile->fragmentProjectionNanoseconds += preparationNanoseconds;

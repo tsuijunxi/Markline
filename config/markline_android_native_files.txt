@@ -1,3 +1,4 @@
+src/adapter/android/markline/src/main/cpp/runtime/AndroidTreeSitterLanguages.cpp
 src/adapter/android/markline/src/main/cpp/runtime/AndroidAssetFontProviderRuntime.cpp
 src/adapter/android/markline/src/main/cpp/runtime/AndroidAssetFontProviderRuntime.h
 src/adapter/android/markline/src/main/cpp/runtime/AndroidFontCatalogRegistry.cpp

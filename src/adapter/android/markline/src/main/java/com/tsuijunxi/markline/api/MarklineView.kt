@@ -316,6 +316,8 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         // Keep retained native attachments and compatible block containers until paint reconciles them.
         for (index in childCount - 1 downTo 0) {
             val child = getChildAt(index)
+            // Re-adding the overlay above retained images forces another z-order pass during paint.
+            if (child === selectionOverlay) continue
             if (child is RetryImageLayout && document.usesResource(child.sourceUrl)) continue
             if (child in reusableHosts || g2.ownsMountedCustomView(child)) continue
             RetryImageLayout.cancelRequestsIn(child)
@@ -325,7 +327,9 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         this.document = document
         calculatedSummaryLimit = -1
         addBlockContainers(document)
-        addView(selectionOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        if (selectionOverlay.parent == null) {
+            addView(selectionOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
         selectionOverlay.bind(null)
         refreshSummary()
         documentBoundHandler?.invoke(document)
@@ -703,7 +707,9 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
 
     override fun dispatchDraw(canvas: Canvas) {
         // Native images are mounted above body drawing; selection must cover them too.
-        if (selectionOverlay.hasSelection) selectionOverlay.bringToFront()
+        if (selectionOverlay.hasSelection && getChildAt(childCount - 1) !== selectionOverlay) {
+            selectionOverlay.bringToFront()
+        }
         super.dispatchDraw(canvas)
         val visible = Rect()
         if (searchMatches.isEmpty() || !getLocalVisibleRect(visible)) return

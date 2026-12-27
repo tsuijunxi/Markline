@@ -24,6 +24,10 @@ using textgeometry::isSelectable;
 
 namespace {
 
+// Use the same row boundary for grouping and prefix validation. Fractional
+// line heights can round glyph bottoms just past the next code line's top.
+constexpr double rowOverlapTolerance = 0.01;
+
 // A fallback font can put an accent in another shaped run, sometimes with a
 // nonzero advance. Keep that Unicode grapheme atomic without changing layout
 // or splitting a larger shaping cluster. Table cells remain separate scopes.
@@ -87,16 +91,18 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
 #if MARKLINE_STREAM_PROFILING_ENABLED
     diagnostics::StreamWorkScope collectWork(diagnostics::StreamWorkStage::PlaybackCollect);
 #endif
+    size_t sharedRows = 0;
     double minimumTop = -std::numeric_limits<double>::infinity();
     if (previous && previous->width_ == plan.width_ && reusableBottom > 0 && reusableSourceEnd > 0) {
-        bool valid = true;
         for (const auto& row : previous->rows_) {
             if (row.data->top >= reusableBottom) break;
-            if (row.data->bottom > reusableBottom || row.sourceEnd > reusableSourceEnd) { valid = false; break; }
-            plan.rows_.push_back(row);
+            if (row.data->bottom - rowOverlapTolerance > reusableBottom || row.sourceEnd > reusableSourceEnd) {
+                sharedRows = 0;
+                break;
+            }
+            ++sharedRows;
         }
-        if (!valid) plan.rows_.clear();
-        if (!plan.rows_.empty()) minimumTop = reusableBottom;
+        if (sharedRows) minimumTop = reusableBottom;
     }
     auto textUnits = collectUnits(layout, std::numeric_limits<double>::infinity(), false, minimumTop);
 #if MARKLINE_STREAM_PROFILING_ENABLED
@@ -131,7 +137,7 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
         std::stable_sort(rows.begin(), rows.end(), rowOrder);
     std::vector<Row> bands;
     for (auto& row : rows) {
-        if (!bands.empty() && row.rect.y < bands.back().rect.y + bands.back().rect.height - 0.01) {
+        if (!bands.empty() && row.rect.y < bands.back().rect.y + bands.back().rect.height - rowOverlapTolerance) {
             auto& band = bands.back();
             const double bottom = std::max(band.rect.y + band.rect.height, row.rect.y + row.rect.height);
             band.rect.height = bottom - band.rect.y;
@@ -186,6 +192,9 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
 #if MARKLINE_STREAM_PROFILING_ENABLED
     assignWork.finish();
 #endif
+    // Wait for the suffix count, then allocate the row index just once.
+    plan.rows_.reserve(sharedRows + bands.size());
+    if (sharedRows) plan.rows_.insert(plan.rows_.end(), previous->rows_.begin(), previous->rows_.begin() + sharedRows);
     double totalCost = plan.rows_.empty() ? 0.0 : plan.rows_.back().end;
     int totalSourceEnd = plan.rows_.empty() ? 0 : plan.rows_.back().sourceEnd;
     const auto textOrder = [&textUnits](size_t left, size_t right) {

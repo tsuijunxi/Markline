@@ -10,6 +10,7 @@
 #include "AccessibilitySnapshot.h"
 #include "RenderTree.h"
 #include "RenderNode.h"
+#include "CodeBlockRenderNode.h"
 #include "RenderPlan.h"
 #include "BlockContainerMountSpec.h"
 
@@ -69,6 +70,43 @@ bool samePlaybackPrefix(const RenderSnapshot& a, const RenderSnapshot& b, double
     }
 }
 
+// A growing fence is not a stable AST block. Its completed lines can still
+// share playback rows when the builder has retained their exact transactions.
+// Only extend through the final top-level fence. Its mutable last line and any
+// line after a changed highlight, wrap or gutter are always projected anew.
+void extendCodePrefix(const RenderNode& root, const RenderNode& oldRoot, size_t stable,
+                      const RenderSnapshot& snapshot, const RenderSnapshot& oldSnapshot,
+                      double& bottom, int& sourceEnd) {
+    if (oldRoot.children().size() != stable + 1) return;
+    const auto* block = dynamic_cast<const CodeBlockRenderNode*>(root.children()[stable]);
+    const auto* prior = dynamic_cast<const CodeBlockRenderNode*>(oldRoot.children()[stable]);
+    if (!block || !prior || block->rect().x != prior->rect().x || block->rect().y != prior->rect().y ||
+        block->rect().y < bottom || block->sourceRange().start != prior->sourceRange().start ||
+        !block->blockContainerPlacement() || !prior->blockContainerPlacement()) return;
+    const auto& hosts = snapshot.blockContainerPlacements();
+    const auto& oldHosts = oldSnapshot.blockContainerPlacements();
+    if (hosts.empty() || oldHosts.empty() || hosts.back().identifier != oldHosts.back().identifier ||
+        hosts.back().pinnedLeadingWidth != oldHosts.back().pinnedLeadingWidth) return;
+    const auto lines = block->children(), before = prior->children();
+    const size_t count = std::min(lines.size(), before.size());
+    const auto& items = block->localRenderItems();
+    const auto& oldItems = prior->localRenderItems();
+    if ((items.size() > 1) != (oldItems.size() > 1)) return;
+    for (size_t i = 0; i + 1 < count; ++i) {
+        const auto* line = lines[i];
+        if (!line->reusesCommittedLayout() || !line->paragraphTransaction() ||
+            line->paragraphTransaction() != before[i]->paragraphTransaction() ||
+            !samePlaybackRect(line->rect(), before[i]->rect()) ||
+            !line->sourceRange().isValid() || lines[i + 1]->rect().y != before[i + 1]->rect().y) break;
+        if (items.size() > 1 && (i + 1 >= items.size() || i + 1 >= oldItems.size() ||
+            !samePlaybackRect(items[i + 1].rect, oldItems[i + 1].rect))) break;
+        const double nextTop = block->rect().y + lines[i + 1]->rect().y;
+        if (nextTop <= bottom || line->rect().height <= 0) break;
+        bottom = nextTop;
+        sourceEnd = std::max(sourceEnd, line->sourceRange().end);
+    }
+}
+
 std::shared_ptr<const std::string> emptyDocumentText() {
     static const auto empty = std::make_shared<const std::string>();
     return empty;
@@ -96,15 +134,14 @@ bool RenderDocument::directPlanGeometry(const std::shared_ptr<const RenderPlan>&
 }
 
 bool RenderDocument::renderTreeGeometry(const std::shared_ptr<const RenderTree>& tree, double& width, double& height) {
-    const std::shared_ptr<const RenderNode>& root = tree ? tree->layoutRoot() : nullptr;
-    if (!root) return false;
-    width = root->rect().width;
-    height = root->rect().height;
+    if (!tree || !tree->renderSnapshot()) return false;
+    width = tree->renderSnapshot()->layoutWidth();
+    height = tree->renderSnapshot()->layoutHeight();
     return width > 0.0 || height > 0.0;
 }
 
 int RenderDocument::getDocumentHeight() const {
-    const auto document = publicationSnapshot();
+    const auto document = presentationSnapshot();
     if (!document) return 0;
     double width = 0.0;
     double height = 0.0;
@@ -115,7 +152,7 @@ int RenderDocument::getDocumentHeight() const {
 }
 
 int RenderDocument::getDocumentWidth() const {
-    const auto document = publicationSnapshot();
+    const auto document = presentationSnapshot();
     if (!document) return 0;
     double width = 0.0;
     double height = 0.0;
@@ -125,27 +162,63 @@ int RenderDocument::getDocumentWidth() const {
     return 0;
 }
 
+uint64_t RenderDocument::PublishedRenderDocument::documentGeneration() const {
+    if (plan) return plan->documentGeneration;
+    return blockContainers ? blockContainers->mainPlan.documentGeneration : 0;
+}
+
 std::shared_ptr<const RenderDocument::PublishedRenderDocument> RenderDocument::publicationSnapshot() const {
+    std::lock_guard<std::mutex> lock(publicationMutex);
+    const auto& p = publishedDocument;
+    if (!p || p->plan || !p->blockContainers) return p;
+    if (!combinedPublication_) {
+        // Only builder-generated plans may be deferred. Reconstruct from the
+        // immutable snapshot, keeping the exact configuration of this revision.
+        const auto& main = p->blockContainers->mainPlan;
+        auto full = std::make_shared<RenderPlan>(p->tree->buildRenderPlan());
+        full->fontSize = main.fontSize;
+        full->fontName = main.fontName;
+        full->documentGeneration = main.documentGeneration;
+        full->publicationReceipt = main.publicationReceipt;
+        full->prepareForPainting(full->validate());
+        combinedPublication_ = std::make_shared<const PublishedRenderDocument>(p->tree, std::move(full),
+            p->blockContainers, p->rawStorage_, p->sourceStorage_, p->presentationSourceEnd);
+    }
+    return combinedPublication_;
+}
+
+std::shared_ptr<const RenderDocument::PublishedRenderDocument> RenderDocument::presentationSnapshot() const {
     std::lock_guard<std::mutex> lock(publicationMutex);
     return publishedDocument;
 }
 
 std::shared_ptr<RenderDocument> RenderDocument::withPendingSource(const std::string& source, size_t presentationSourceEnd) const {
-    const auto publication = publicationSnapshot();
+    const auto publication = presentationSnapshot();
     if (!publication || publication->presentationSourceEnd == std::string::npos || publication->presentationSourceEnd != presentationSourceEnd ||
         presentationSourceEnd >= source.size() || publication->sourceContent.size() < presentationSourceEnd ||
         source.compare(0, presentationSourceEnd, publication->sourceContent, 0, presentationSourceEnd) != 0) return {};
+    return copyPublication(*publication, publication->tree, std::make_shared<const std::string>(source));
+}
+
+std::shared_ptr<RenderDocument> RenderDocument::displayCopy() const {
+    const auto publication = publicationSnapshot();
+    if (!publication || !publication->tree || !publication->tree->renderSnapshot()) return {};
+    auto tree = std::shared_ptr<const RenderTree>(new RenderTree(publication->tree->renderSnapshot()));
+    return copyPublication(*publication, tree, publication->sourceStorage_);
+}
+
+std::shared_ptr<RenderDocument> RenderDocument::copyPublication(const PublishedRenderDocument& publication,
+    const std::shared_ptr<const RenderTree>& tree, const std::shared_ptr<const std::string>& source) const {
     auto document = std::make_shared<RenderDocument>();
-    document->publishedDocument = std::make_shared<const PublishedRenderDocument>(PublishedRenderDocument{publication->tree, publication->plan, publication->blockContainers, publication->rawStorage_, std::make_shared<const std::string>(source), presentationSourceEnd});
-    document->pendingRawContent_ = document->publishedDocument->rawStorage_;
-    document->pendingSourceContent_ = document->publishedDocument->sourceStorage_;
-    document->pendingPresentationSourceEnd_ = presentationSourceEnd;
-    // Only source hidden behind the same presentation boundary changed. The
-    // snapshot (including source mapping and viewports) is exactly identical.
-    // Share immutable playback storage; never retain the previous document.
-    if (publication->tree) {
+    document->publishedDocument = std::make_shared<const PublishedRenderDocument>(tree, publication.plan,
+        publication.blockContainers, publication.rawStorage_, source, publication.presentationSourceEnd);
+    document->pendingRawContent_ = publication.rawStorage_;
+    document->pendingSourceContent_ = source;
+    document->pendingPresentationSourceEnd_ = publication.presentationSourceEnd;
+    // Both paths keep exactly the original geometry and visible source mapping.
+    if (tree) {
         std::lock_guard<std::mutex> lock(playbackMutex_);
-        if (playbackPlan_ && playbackSnapshot_.lock() == publication->tree->renderSnapshot()) {
+        if (playbackPlan_ && playbackSnapshot_.lock() == tree->renderSnapshot()) {
             document->playbackSnapshot_ = playbackSnapshot_;
             document->playbackPlan_ = playbackPlan_;
         }
@@ -165,7 +238,7 @@ std::shared_ptr<const SelectionResolver> RenderDocument::selectionResolverFor(co
 }
 
 std::shared_ptr<const RenderTree> RenderDocument::getRenderTree() const {
-    const auto document = publicationSnapshot();
+    const auto document = presentationSnapshot();
     return document ? document->tree : nullptr;
 }
 bool RenderDocument::commitRenderDocument(const std::shared_ptr<const RenderPlan>& plan, const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics, std::string* rejectionReason) {
@@ -198,7 +271,10 @@ bool RenderDocument::commitRenderDocument(RenderPlan&& plan, const std::shared_p
     return publishRenderDocument(frozen, tree, metrics, rejectionReason);
 }
 
-bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPlan>& publishedPlan, const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics, std::string* rejectionReason) {
+bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPlan>& publishedPlan,
+    const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics, std::string* rejectionReason,
+    std::shared_ptr<const BlockContainerRenderPlanSplit> publishedBlockContainers) {
+    const bool splitOnly = bool(publishedBlockContainers);
 #if !defined(DEBUG) || !DEBUG
     metrics = nullptr;
 #endif
@@ -210,16 +286,15 @@ bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPla
     if (!publishedPlan) return reject("render-plan-missing");
     const DiagnosticTimer validationTimer;
     const RenderPlanValidationResult validation = publishedPlan->validate();
-    if (validation.ready()) publishedPlan->prepareForPainting(validation);
+    if (!splitOnly && validation.ready()) publishedPlan->prepareForPainting(validation);
 #if defined(DEBUG) && DEBUG
     if (metrics) metrics->planValidationNanoseconds += validationTimer.elapsedNanoseconds();
 #endif
     if (!validation.ready()) return reject(validation.machineReason);
     const DiagnosticTimer blockContainerTimer;
 
-    std::shared_ptr<const BlockContainerRenderPlanSplit> publishedBlockContainers;
     if (!publishedPlan->blockContainerPlacements.empty()) {
-        publishedBlockContainers = std::make_shared<const BlockContainerRenderPlanSplit>(BlockContainerPlanner::split(*publishedPlan));
+        if (!splitOnly) publishedBlockContainers = std::make_shared<const BlockContainerRenderPlanSplit>(BlockContainerPlanner::split(*publishedPlan));
         publishedBlockContainers->mainPlan.prepareForPainting(publishedBlockContainers->mainPlan.validate());
         for (const auto& host : publishedBlockContainers->containers) {
             host.renderPlan.prepareForPainting(host.renderPlan.validate());
@@ -232,7 +307,7 @@ bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPla
     if (metrics) {
         metrics->blockContainerSplitNanoseconds = publishedBlockContainers ? blockContainerTimer.elapsedNanoseconds() : 0;
         metrics->blockContainerCount = publishedBlockContainers ? publishedBlockContainers->containers.size() : 0;
-        if (publishedBlockContainers) {
+        if (publishedBlockContainers && !splitOnly) {
             metrics->copiedCommandCount += publishedBlockContainers->mainPlan.commands.size();
             for (const auto& host : publishedBlockContainers->containers) metrics->copiedCommandCount += host.renderPlan.commands.size() + host.pinnedPlan.commands.size();
         }
@@ -243,7 +318,9 @@ bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPla
     const std::shared_ptr<const RenderTree> targetTree = tree ? tree : (publishedDocument ? publishedDocument->tree : nullptr);
     if (!targetTree || !targetTree->layoutRoot() || !publishedPlan->sourceRenderSnapshot ||
         publishedPlan->sourceRenderSnapshot != targetTree->renderSnapshot()) return reject("render-tree-plan-mismatch");
-    publishedDocument = std::make_shared<const PublishedRenderDocument>(PublishedRenderDocument{targetTree, publishedPlan, publishedBlockContainers, pendingRawContent_, pendingSourceContent_, pendingPresentationSourceEnd_});
+    publishedDocument = std::make_shared<const PublishedRenderDocument>(targetTree, splitOnly ? nullptr : publishedPlan,
+        publishedBlockContainers, pendingRawContent_, pendingSourceContent_, pendingPresentationSourceEnd_);
+    combinedPublication_.reset();
     selectionController_.invalidate(publishedPlan->documentGeneration);
 #if defined(DEBUG) && DEBUG
     if (metrics) metrics->publicationSwapNanoseconds = swapTimer.elapsedNanoseconds();
@@ -256,19 +333,26 @@ std::shared_ptr<const RenderPlan> RenderDocument::renderPlan() const {
 }
 bool RenderDocument::usesResource(const std::string& resourceId) const {
     if (resourceId.empty()) return false;
-    const std::shared_ptr<const RenderPlan> plan = renderPlan();
-    if (!plan) return false;
-    return std::any_of(plan->commands.begin(), plan->commands.end(), [&resourceId](const FrameRenderCommand& command) {
-        return command.payload.resourceSizing && command.payload.resourceSizing->resourceId == resourceId;
-    });
+    const auto p = presentationSnapshot();
+    if (!p) return false;
+    const auto contains = [&resourceId](const RenderPlan& plan) {
+        return std::any_of(plan.commands.begin(), plan.commands.end(), [&resourceId](const FrameRenderCommand& command) {
+            return command.payload.resourceSizing && command.payload.resourceSizing->resourceId == resourceId;
+        });
+    };
+    if (p->plan) return contains(*p->plan);
+    if (!p->blockContainers) return false;
+    if (contains(p->blockContainers->mainPlan)) return true;
+    for (const auto& host : p->blockContainers->containers) if (contains(host.renderPlan) || contains(host.pinnedPlan)) return true;
+    return false;
 }
 std::shared_ptr<const RenderPlan> RenderDocument::getMainRenderPlan() const {
-    const auto document = publicationSnapshot();
+    const auto document = presentationSnapshot();
     if (!document) return nullptr;
     return document->blockContainers ? std::shared_ptr<const RenderPlan>(document->blockContainers, &document->blockContainers->mainPlan) : document->plan;
 }
 std::shared_ptr<const BlockContainerRenderPlanSplit> RenderDocument::getBlockContainerRenderPlanSplit() const {
-    const auto document = publicationSnapshot();
+    const auto document = presentationSnapshot();
     return document ? document->blockContainers : nullptr;
 }
 std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerRenderPlan(size_t index, bool pinned) const {
@@ -278,7 +362,7 @@ std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerRenderPlan(si
 }
 std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerPlaybackPlan(size_t index, bool pinned, BlockPaintLayer layer) const {
     if (layer == BlockPaintLayer::Complete) return getBlockContainerRenderPlan(index, pinned);
-    const auto publication = publicationSnapshot();
+    const auto publication = presentationSnapshot();
     const auto split = publication ? publication->blockContainers : nullptr;
     if (!split || index >= split->containers.size()) return {};
     std::lock_guard<std::mutex> lock(playbackMutex_);
@@ -316,54 +400,54 @@ void RenderDocument::mountBlockContainers(BlockContainerMountTarget& target) con
 }
 
 std::shared_ptr<const ActivateEvent> RenderDocument::createActivateEvent(double x, double y, EventOrigin origin) const {
-    const auto document = publicationSnapshot();
-    if (!document || !document->tree || !document->plan) return {};
-    return eventDispatcher_.createActivateEvent(*document->tree, document->plan->documentGeneration, EventPoint(x, y), origin);
+    const auto document = presentationSnapshot();
+    if (!document || !document->tree) return {};
+    return eventDispatcher_.createActivateEvent(*document->tree, document->documentGeneration(), EventPoint(x, y), origin);
 }
 
 std::shared_ptr<const ActivateEvent> RenderDocument::createActivateEventForTarget(int targetIdentifier, EventOrigin origin) const {
-    const auto document = publicationSnapshot();
-    if (!document || !document->tree || !document->plan) return {};
-    return eventDispatcher_.createActivateEventForTarget(*document->tree, document->plan->documentGeneration, targetIdentifier, origin);
+    const auto document = presentationSnapshot();
+    if (!document || !document->tree) return {};
+    return eventDispatcher_.createActivateEventForTarget(*document->tree, document->documentGeneration(), targetIdentifier, origin);
 }
 
 std::shared_ptr<const SelectionEvent> RenderDocument::createSelectionEvent(double anchorX, double anchorY, double focusX, double focusY, SelectionPhase phase, EventOrigin origin) const {
-    const auto document = publicationSnapshot();
-    if (!document || !document->tree || !document->plan) return {};
+    const auto document = presentationSnapshot();
+    if (!document || !document->tree) return {};
     const std::shared_ptr<const RenderSnapshot>& layout = document->tree->renderSnapshot();
     if (!layout) return {};
     const EventPoint anchorPoint(anchorX, anchorY);
     const EventPoint focusPoint(focusX, focusY);
     const auto resolver = selectionResolverFor(document);
-    SelectionUpdate update = selectionController_.transition(*resolver, document->plan->documentGeneration, phase, anchorPoint, focusPoint, SelectionGranularity::Word);
+    SelectionUpdate update = selectionController_.transition(*resolver, document->documentGeneration(), phase, anchorPoint, focusPoint, SelectionGranularity::Word);
     if (!update.snapshot.valid()) return {};
-    return eventDispatcher_.createSelectionEvent(document->plan->documentGeneration, anchorPoint, focusPoint, std::move(update.snapshot), phase, origin);
+    return eventDispatcher_.createSelectionEvent(document->documentGeneration(), anchorPoint, focusPoint, std::move(update.snapshot), phase, origin);
 }
 
 SelectionUpdate RenderDocument::selectionUpdate() const {
-    const auto document = publicationSnapshot();
-    return document && document->plan ? selectionController_.current(document->plan->documentGeneration) : SelectionUpdate();
+    const auto document = presentationSnapshot();
+    return document ? selectionController_.current(document->documentGeneration()) : SelectionUpdate();
 }
 
 std::shared_ptr<const SelectionEvent> RenderDocument::createSelectAllEvent(EventOrigin origin) const {
-    const auto document = publicationSnapshot();
-    if (!document || !document->tree || !document->plan || !document->tree->renderSnapshot()) return {};
+    const auto document = presentationSnapshot();
+    if (!document || !document->tree || !document->tree->renderSnapshot()) return {};
     const auto resolver = selectionResolverFor(document);
-    auto update = selectionController_.selectAll(*resolver, document->plan->documentGeneration);
+    auto update = selectionController_.selectAll(*resolver, document->documentGeneration());
     if (!update.active()) return {};
     return eventDispatcher_.createSelectionEvent(update.documentGeneration, update.anchorPoint, update.focusPoint, std::move(update.snapshot), SelectionPhase::End, origin);
 }
 
 SelectionSnapshot RenderDocument::resolveSelection(double anchorX, double anchorY, double focusX, double focusY, SelectionGranularity granularity, bool clampToContent) const {
-    const auto document = publicationSnapshot();
+    const auto document = presentationSnapshot();
     if (!document || !document->tree) return {};
     const auto resolver = selectionResolverFor(document);
     return resolver ? resolver->resolve(EventPoint(anchorX, anchorY), EventPoint(focusX, focusY), granularity, clampToContent) : SelectionSnapshot();
 }
 
 DefaultActionDecision RenderDocument::completeActivateEvent(const ActivateEvent& event, EventDisposition disposition) const {
-    const auto document = publicationSnapshot();
-    const uint64_t currentGeneration = document && document->plan ? document->plan->documentGeneration : 0;
+    const auto document = presentationSnapshot();
+    const uint64_t currentGeneration = document ? document->documentGeneration() : 0;
     return eventDispatcher_.complete(event, disposition, currentGeneration);
 }
 
@@ -378,8 +462,8 @@ std::string RenderDocument::getSourceContent() const {
 }
 
 bool RenderDocument::sourceExtends(const RenderDocument& previous) const {
-    const auto before = previous.publicationSnapshot();
-    const auto next = publicationSnapshot();
+    const auto before = previous.presentationSnapshot();
+    const auto next = presentationSnapshot();
     if (!before || !next) return false;
     const auto& source = next->sourceContent;
     const auto& prefix = before->sourceContent;
@@ -409,31 +493,31 @@ HitTestResult RenderDocument::hitTest(double x, double y) const {
 }
 
 std::vector<DocumentHeading> RenderDocument::getHeadings() const {
-    const auto publication = publicationSnapshot();
+    const auto publication = presentationSnapshot();
     return publication && publication->tree ? publication->tree->renderSnapshot()->headings() : std::vector<DocumentHeading>();
 }
 
 std::vector<SelectionSnapshot> RenderDocument::findText(const std::string& query, bool caseSensitive, size_t limit) const {
-    const auto publication = publicationSnapshot();
+    const auto publication = presentationSnapshot();
     if (query.empty() || limit == 0) return {};
     const auto resolver = selectionResolverFor(publication);
     return resolver ? resolver->findText(query, caseSensitive, limit) : std::vector<SelectionSnapshot>();
 }
 
 TextSummary RenderDocument::summarize(size_t lineLimit) const {
-    const auto publication = publicationSnapshot();
+    const auto publication = presentationSnapshot();
     return publication && publication->tree ? SelectionResolver::summarize(*publication->tree->renderSnapshot(), publication->sourceContent, lineLimit) : TextSummary();
 }
 
 // Called only by the serialized stream builder after it has verified parser,
 // resources, layout inputs and unchanged source/AST prefix blocks.
 void RenderDocument::preparePlaybackFrom(const RenderDocument& previous, size_t stableBlocks) {
-    const auto publication = publicationSnapshot();
-    const auto old = previous.publicationSnapshot();
+    const auto publication = presentationSnapshot();
+    const auto old = previous.presentationSnapshot();
     if (!publication || !old || !publication->tree || !old->tree) return;
     const auto root = publication->tree->layoutRoot();
     const auto oldRoot = old->tree->layoutRoot();
-    if (!root || !oldRoot || !stableBlocks || stableBlocks > root->children().size() || stableBlocks > oldRoot->children().size()) return;
+    if (!root || !oldRoot || stableBlocks > root->children().size() || stableBlocks > oldRoot->children().size()) return;
     double bottom = 0.0;
     int sourceEnd = 0;
     for (size_t i = 0; i < stableBlocks; ++i) {
@@ -444,11 +528,25 @@ void RenderDocument::preparePlaybackFrom(const RenderDocument& previous, size_t 
         bottom = std::max(bottom, node->rect().y + node->rect().height);
         sourceEnd = std::max(sourceEnd, node->sourceRange().end);
     }
-    // Do not cut through an overlapping row or a block whose tail may reflow.
-    for (size_t i = stableBlocks; i < root->children().size(); ++i) if (root->children()[i]->rect().y < bottom) return;
-    for (size_t i = stableBlocks; i < oldRoot->children().size(); ++i) if (oldRoot->children()[i]->rect().y < bottom) return;
+    // Row bottoms can round a fraction of a point past their layout block.
+    // Move the cut into the gap (at most the row grouping tolerance), never
+    // beyond the first mutable block in either layout. Keep exact geometry
+    // and crossing-row checks on both sides of the cut.
+    double cut = bottom + 0.01;
+    for (size_t i = stableBlocks; i < root->children().size(); ++i) cut = std::min(cut, root->children()[i]->rect().y);
+    for (size_t i = stableBlocks; i < oldRoot->children().size(); ++i) cut = std::min(cut, oldRoot->children()[i]->rect().y);
+    if (cut < bottom) return;
+    bottom = cut;
     const auto snapshot = publication->tree->renderSnapshot();
-    if (!snapshot || !samePlaybackPrefix(*old->tree->renderSnapshot(), *snapshot, bottom)) return;
+    const auto oldSnapshot = old->tree->renderSnapshot();
+    if (!snapshot || !oldSnapshot || (stableBlocks && !samePlaybackPrefix(*oldSnapshot, *snapshot, bottom))) return;
+    if (root->children().size() == stableBlocks + 1 &&
+        root->children()[stableBlocks]->kind() == RenderNodeKind::CodeBlock &&
+        publication->sourceContent.size() >= old->sourceContent.size() &&
+        publication->sourceContent.compare(0, old->sourceContent.size(), old->sourceContent) == 0) {
+        extendCodePrefix(*root, *oldRoot, stableBlocks, *snapshot, *oldSnapshot, bottom, sourceEnd);
+    }
+    if (!sourceEnd) return;
     std::shared_ptr<const PlaybackPlan> baseline;
     {
         std::lock_guard<std::mutex> lock(previous.playbackMutex_);
@@ -474,12 +572,12 @@ std::shared_ptr<const PlaybackPlan> RenderDocument::playbackPlanFor(const std::s
 
 double RenderDocument::advancePlaybackProgress(double progress, double budget, const std::vector<PlaybackViewport>& overrides, double* remainingBudget) const {
     if (remainingBudget) *remainingBudget = 0;
-    const auto plan = playbackPlanFor(publicationSnapshot());
+    const auto plan = playbackPlanFor(presentationSnapshot());
     return plan ? plan->advance(progress, budget, overrides, remainingBudget) : 0.0;
 }
 
 PlaybackFrame RenderDocument::playbackFrame(double progress, int resumeSource, bool includeText, int visualSourceStart) const {
-    const auto publication = publicationSnapshot();
+    const auto publication = presentationSnapshot();
     const auto plan = playbackPlanFor(publication);
     auto frame = plan ? plan->frame(progress, resumeSource, includeText, visualSourceStart) : PlaybackFrame{};
     // Explicit terminal line breaks have no glyph. Use published visible text,
@@ -494,7 +592,7 @@ PlaybackFrame RenderDocument::playbackFrame(double progress, int resumeSource, b
 }
 
 AccessibilitySnapshot RenderDocument::getAccessibilitySnapshot() const {
-    const auto publication = publicationSnapshot();
+    const auto publication = presentationSnapshot();
     AccessibilitySnapshot snapshot;
     std::vector<AccessibilityDocumentIdentity> identities;
     uint64_t activeGeneration = 0;

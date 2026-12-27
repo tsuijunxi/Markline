@@ -24,9 +24,18 @@
 
 namespace md { namespace adapters {
 
+#if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
+std::shared_ptr<const TSLanguage> acquireAndroidLanguage(SyntaxLanguage language);
+#endif
+
 struct SyntaxTree::Impl {
 #if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
+    // Released after the destructor body destroys all Tree-sitter objects.
+    std::shared_ptr<const TSLanguage> grammar;
+#else
     SyntaxLanguage language;
+#endif
     TSParser* parser = nullptr;
     TSTree* tree = nullptr;
     TSQuery* query = nullptr;
@@ -39,7 +48,11 @@ struct SyntaxTree::Impl {
 #endif
     explicit Impl(SyntaxLanguage value)
 #if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
+        : grammar(acquireAndroidLanguage(value))
+#else
         : language(value)
+#endif
 #endif
     {
 #if !defined(MARKLINE_HAS_TREE_SITTER) || !MARKLINE_HAS_TREE_SITTER
@@ -56,6 +69,7 @@ struct SyntaxTree::Impl {
 };
 
 #if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
+#if !defined(MARKLINE_LAZY_GRAMMARS) || !MARKLINE_LAZY_GRAMMARS
 static const TSLanguage* languageFor(SyntaxLanguage language) {
     switch (language) {
         case SyntaxLanguage::JavaScript: return tree_sitter_javascript();
@@ -67,6 +81,8 @@ static const TSLanguage* languageFor(SyntaxLanguage language) {
     }
     return nullptr;
 }
+
+#endif
 
 static TSPoint pointAt(const std::string& text, size_t byte) {
     TSPoint point = {0, 0};
@@ -124,7 +140,11 @@ SyntaxTree::~SyntaxTree() = default;
 
 std::vector<CodeBlockSyntaxCapture> SyntaxTree::parse(const std::string& code, const std::string& query) {
 #if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
+    const auto* language = impl_->grammar.get();
+#else
     const auto* language = languageFor(impl_->language);
+#endif
     if (!language) return {};
     if (!impl_->parser) impl_->parser = ts_parser_new();
     if (!impl_->parser || !ts_parser_set_language(impl_->parser, language)) return {};
@@ -143,9 +163,20 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::parse(const std::string& code, c
 #endif
 }
 
-std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const std::string& code, const std::string& query) {
+static auto& threadSyntaxTrees() {
     constexpr size_t languageCount = static_cast<size_t>(SyntaxLanguage::Cpp) + 1;
     thread_local std::array<std::unique_ptr<SyntaxTree>, languageCount> trees;
+    return trees;
+}
+
+#if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
+void clearThreadSyntaxTrees() {
+    for (auto& tree : threadSyntaxTrees()) tree.reset();
+}
+#endif
+
+std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const std::string& code, const std::string& query) {
+    auto& trees = threadSyntaxTrees();
     const size_t index = static_cast<size_t>(language);
     if (!trees[index]) trees[index] = std::make_unique<SyntaxTree>(language);
     return trees[index]->update(code, query);
@@ -153,7 +184,11 @@ std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const s
 
 std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, const std::string& query) {
 #if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
+#if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
+    const auto* language = impl_->grammar.get();
+#else
     const auto* language = languageFor(impl_->language);
+#endif
     if (!language) return {};
     if (!impl_->parser) impl_->parser = ts_parser_new();
     if (!impl_->parser || !ts_parser_set_language(impl_->parser, language)) return {};

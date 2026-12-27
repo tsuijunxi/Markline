@@ -91,8 +91,11 @@ void BlockContainerMountTarget_iOS::attachRenderPlan(BlockContainerView *host, c
 
 void BlockContainerMountTarget_iOS::configure(BlockContainerView *host, const BlockContainerMountSpec& spec) const {
     if (!host || !spec.ready()) return;
-    host.pinnedLeadingWidth = spec.pinnedLeadingWidth;
-    host.codeHeaderHeight = spec.headerHeight;
+    if (host.pinnedLeadingWidth != spec.pinnedLeadingWidth || host.codeHeaderHeight != spec.headerHeight) {
+        host.pinnedLeadingWidth = spec.pinnedLeadingWidth;
+        host.codeHeaderHeight = spec.headerHeight;
+        [host setNeedsLayout];
+    }
 
     const bool allowsHorizontalScrolling = spec.viewport.horizontallyScrollable();
     const bool allowsVerticalScrolling = spec.viewport.verticallyScrollable();
@@ -108,7 +111,8 @@ void BlockContainerMountTarget_iOS::configure(BlockContainerView *host, const Bl
         allowsHorizontalScrolling:allowsHorizontalScrolling
           allowsVerticalScrolling:allowsVerticalScrolling
                       contentOffset:CGPointMake(spec.viewport.offset.x, spec.viewport.offset.y)];
-    host.frame = CGRectMake(spec.frame.x, spec.frame.y, spec.viewport.viewportRect.width, spec.viewport.viewportRect.height);
+    const CGRect frame = CGRectMake(spec.frame.x, spec.frame.y, spec.viewport.viewportRect.width, spec.viewport.viewportRect.height);
+    if (!CGRectEqualToRect(host.frame, frame)) host.frame = frame;
 }
 
 } // namespace md

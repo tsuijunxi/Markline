@@ -46,7 +46,9 @@ AndroidFontCatalogInstallResult AndroidFontCatalogRegistry::replace(const Androi
         request.faceIndex = face.faceIndex;
         request.weight = face.weight;
         request.italic = face.italic;
-        AndroidOwnedFontBlob loaded = runtime_.load(request);
+        // Honor manifests that explicitly pin an older byte-derived identity.
+        const bool contentPinned = face.expectedStableFontId.compare(0, 13, "android-font:") == 0;
+        AndroidOwnedFontBlob loaded = runtime_.load(request, contentPinned);
         if (!loaded.ready()) {
             result.diagnostic = "font manifest asset failed: " + face.assetPath + ": " + loaded.diagnostic();
             return result;

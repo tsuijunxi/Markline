@@ -31,6 +31,7 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <thread>
 
 using namespace md;
 namespace {
@@ -52,6 +53,7 @@ struct Fixture {
     std::shared_ptr<ParagraphLayoutRuntime> runtime;
     StreamRenderSession session;
     std::string buildError;
+    std::shared_ptr<MarkdownLayoutStyle> style;
     CustomNodeFactory customFactory;
     std::shared_ptr<const CustomElementRegistrySnapshot> elements;
     std::unique_ptr<StreamDocumentBuildContext> context;
@@ -78,6 +80,7 @@ struct Fixture {
 
     std::shared_ptr<RenderDocument> full(const std::string& source, int64_t end) {
         RenderDocumentBuilder reference(param);
+        if (style) reference.setLayoutStyle(*style);
         MarkdownExtensionOptions extensions;
         extensions.overrides = builder->parserExtensions().registry.states;
         extensions.allowedCustomHtmlTags = builder->parserExtensions().allowedCustomHtmlTags;
@@ -171,6 +174,204 @@ void verify(Fixture& f, const StreamPreparedDocument& prepared, bool paint = fal
     if (paint) samePaint(prepared.document, full, f.fonts);
 }
 
+void projectionReuseContracts(const std::shared_ptr<const PortableFontCollection>& fonts, bool systemFonts) {
+    for (bool wrap : {false, true}) {
+        Fixture f(fonts);
+        f.style = std::make_shared<MarkdownLayoutStyle>();
+        f.style->wrapsCodeBlockLines = wrap;
+        f.style->showsCodeBlockLineNumbers = true;
+        f.builder->setLayoutStyle(*f.style);
+        f.param->maxWidth = 165;
+        const auto submit = [&](const std::string& source, bool expectReuse, bool expectMiss = false) {
+            auto next = f.prepare(source);
+            auto reference = f.full(source, next.document->getPresentationSourceEnd());
+            sameDocument(next.document, reference);
+            samePaint(next.document, reference, fonts);
+            const auto& a = next.document->getRenderTree()->queryIndex();
+            const auto& b = reference->getRenderTree()->queryIndex();
+            check(a.size() == b.size(), "code/table fragment count changed");
+            for (size_t i = 0; i < a.size(); ++i) {
+                const auto& x = a[i];
+                const auto& y = b[i];
+                check(x.id == y.id && x.nodeId == y.nodeId && x.parentId == y.parentId &&
+                      x.paintOrder == y.paintOrder && x.stableNodeId == y.stableNodeId &&
+                      x.blockContainerId == y.blockContainerId && x.foregroundRGBA == y.foregroundRGBA &&
+                      x.codeTokenKind == y.codeTokenKind && x.interactionTargetId == y.interactionTargetId &&
+                      x.textData().text == y.textData().text && sameRect(x.rect, y.rect), "stale code/table fragment");
+                check(bool(x.markdownRegion) == bool(y.markdownRegion) &&
+                    (!x.markdownRegion || x.markdownRegion->source == y.markdownRegion->source), "stale copy source");
+            }
+#if defined(DEBUG) && DEBUG
+            if (expectReuse) check(next.profile.metrics.reusedBlockProjectionCount > 0, "projection was not reused");
+            if (expectMiss) check(next.profile.metrics.reusedBlockProjectionCount == 0, "incompatible projection was reused");
+#endif
+            check(f.context->commit(next), "projection baseline commit failed");
+        };
+        std::string code = "~~~cpp\nint a = 42; // a long line that wraps\n\tint b = 20;\n";
+        submit(code, false, true);
+        // The single-font Roboto test fixture has no CJK glyphs.
+        code += systemFonts ? "// 中文 é\r\n" : "// cafe\r\n";
+        code += "\nint c = a + b;\n";
+        submit(code, true);
+        code += "/* highlight\nmore\n";
+        submit(code, false);
+        code += "end */\nint d = 5;\nint e = 6;\n";
+        submit(code, false); // line-number gutter widens
+        code += "~~~\n\n| title | value |\n|---|---|\n| [link](https://example.test) | 12 |\n\nTail";
+        submit(code, false);
+        submit(code + " grows.", true);
+        f.param->maxWidth = 240;
+        submit(code + " width.", false, true);
+        f.style->codeTokenColors[0] ^= 0x0000ffff;
+        f.builder->setLayoutStyle(*f.style);
+        submit(code + " color.", false, true);
+        submit("Intro.\n\n" + code + " moved.", false);
+    }
+}
+
+void checkSplitPlans(const std::shared_ptr<RenderDocument>& doc) {
+    const auto current = doc->presentationSnapshot();
+    if (current->plan) return;
+    const auto full = doc->renderPlan();
+    check(full && full->validate().ready() && current->documentGeneration() == full->documentGeneration, "invalid combined plan");
+    const auto split = BlockContainerPlanner::split(*full);
+    const auto compare = [&doc](const RenderPlan& a, const RenderPlan& b) {
+        check(a.commands.size() == b.commands.size() && a.directCommandCount == b.directCommandCount &&
+              a.layoutWidth == b.layoutWidth && a.fontName == b.fontName && a.fontSize == b.fontSize &&
+              a.documentGeneration == b.documentGeneration && a.validate().ready(), "split plan differs");
+        for (size_t i = 0; i < a.commands.size(); ++i) {
+            const auto& x = a.commands[i];
+            const auto& y = b.commands[i];
+            check(x.type == y.type && x.frameType == y.frameType && x.fragmentId == y.fragmentId &&
+                  x.blockContainerId == y.blockContainerId && x.payload.semantic == y.payload.semantic &&
+                  sameRect(x.payload.rect, y.payload.rect) && sameRect(x.payload.visibleRect, y.payload.visibleRect) &&
+                  x.payload.clippedByViewport == y.payload.clippedByViewport && x.payload.baseline == y.payload.baseline &&
+                  x.payload.retainedGlyphRun == y.payload.retainedGlyphRun && x.payload.glyphOffsetX == y.payload.glyphOffsetX &&
+                  x.payload.glyphOffsetY == y.payload.glyphOffsetY, "split command differs");
+            if (x.payload.resourceSizing && !x.payload.resourceSizing->resourceId.empty())
+                check(doc->usesResource(x.payload.resourceSizing->resourceId), "split resource lost");
+        }
+    };
+    compare(*doc->getMainRenderPlan(), split.mainPlan);
+    check(current->blockContainers->containers.size() == split.containers.size(), "wrong host count");
+    for (size_t i = 0; i < split.containers.size(); ++i) {
+        const auto& host = split.containers[i];
+        check(current->blockContainers->containers[i].spec.identifier == host.spec.identifier, "wrong host order");
+        compare(*doc->getBlockContainerRenderPlan(i, false), host.renderPlan);
+        compare(*doc->getBlockContainerRenderPlan(i, true), host.pinnedPlan);
+    }
+}
+
+void splitPublicationContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    Fixture f(fonts);
+    f.style = std::make_shared<MarkdownLayoutStyle>();
+    f.style->showsCodeBlockLineNumbers = true;
+    f.style->wrapsCodeBlockLines = false;
+    f.builder->setLayoutStyle(*f.style);
+    f.builder->setPrefersSplitPlan(true);
+    f.param->maxWidth = 165;
+    auto start = f.prepare("text\n\n");
+    const auto plain = start.document->presentationSnapshot();
+    check(plain->plan && plain == start.document->publicationSnapshot(), "plain plan deferred");
+    f.context->commit(start);
+    const std::string source = "text\n\n[link](https://example.org)\n\n~~~cpp\nint very_long_variable_name = 123456;\nreturn 0;\n~~~\n\n"
+        "| Name | Value |\n| --- | --- |\n| abc | abcdefghijklmnopqrstuvwxyz |\n";
+    auto next = f.prepare(source, true);
+    const auto doc = next.document;
+    const auto p = doc->presentationSnapshot();
+    check(!p->plan && p->blockContainers && !p->blockContainers->containers.empty() &&
+          !p->blockContainers->containers.front().pinnedPlan.commands.empty(), "missing deferred pinned host");
+    auto header = RenderPlanBuilder::metadata(*p->tree);
+    header.blockContainerPlacements.push_back(header.blockContainerPlacements.front());
+    check(!BlockContainerPlanner::buildSplit(header), "duplicate host accepted");
+    const auto reference = f.full(source, doc->getPresentationSourceEnd());
+    sameDocument(doc, reference);
+    std::shared_ptr<const RenderPlan> other;
+    std::thread reader([&] { other = doc->renderPlan(); });
+    const auto combined = doc->publicationSnapshot();
+    reader.join();
+    check(combined->plan && other == combined->plan && doc->publicationSnapshot() == combined &&
+          p == doc->presentationSnapshot() && combined->blockContainers == p->blockContainers, "unstable publication");
+    checkSplitPlans(doc);
+    samePaint(doc, reference, fonts);
+    check(doc->commitRenderDocument(plain->plan, plain->tree) && doc->publicationSnapshot() != combined &&
+          doc->renderPlan()->sourceRenderSnapshot == plain->plan->sourceRenderSnapshot &&
+          combined->plan->sourceRenderSnapshot == p->tree->renderSnapshot(), "stale plan after recommit");
+}
+
+void growingFencePlaybackContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    for (bool wrap : {false, true}) {
+        Fixture f(fonts);
+        f.style = std::make_shared<MarkdownLayoutStyle>();
+        f.style->wrapsCodeBlockLines = wrap;
+        f.style->showsCodeBlockLineNumbers = true;
+        f.builder->setLayoutStyle(*f.style);
+        f.param->maxWidth = 165;
+        std::string source = wrap ? "Intro\n\n~~~cpp\n" : "~~~cpp\n";
+        auto submit = [&] {
+            auto next = f.prepare(source);
+            auto full = f.full(source, next.document->getPresentationSourceEnd());
+            sameDocument(next.document, full);
+            const auto a = next.document->playbackFrame(INFINITY, -1, false, 0);
+            const auto b = full->playbackFrame(INFINITY, -1, false, 0);
+            check(a.visualUnits.size() == b.visualUnits.size(), "lost units in growing fence");
+            for (size_t i = 0; i < a.visualUnits.size(); ++i) {
+                const auto& x = a.visualUnits[i];
+                const auto& y = b.visualUnits[i];
+                check(x.blockContainerId == y.blockContainerId && x.sourceStart == y.sourceStart &&
+                      x.sourceEnd == y.sourceEnd && sameRect(x.rect, y.rect) && close(x.progress, y.progress),
+                      "stale unit in growing fence");
+            }
+            check(f.context->commit(next), "growing fence commit failed");
+        };
+        for (int i = 1; i <= 102; ++i) {
+            source += i % 7 == 0 ? "\n" : "\tint value_" + std::to_string(i) + " = 42;\n";
+            if (i == 6 || i == 8 || i == 10 || i == 12 || i == 98 || i >= 100) submit();
+        }
+        source += "/* long comment spanning\nmultiple lines\n";
+        submit();
+        source += "closing */\nint tail;\n";
+        submit();
+        f.param->maxWidth = 286;
+        source += "int wider;\n";
+        submit();
+        source.replace(source.find("value_1"), 7, "changed");
+        submit();
+        source += "~~~\n\nTail";
+        submit();
+    }
+}
+
+void playbackBoundaryContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    Fixture f(fonts);
+    f.param->maxWidth = 346;
+    std::string prefix = "# Heading\n\n";
+    for (int i = 0; i < 12; ++i) {
+        prefix += i % 2 ? "| A | B |\n|---|---|\n| x | y |\n\n" : "~~~cpp\nint value = 1;\n\nint b;\n~~~\n\n";
+        const int boundary = static_cast<int>(prefix.size());
+        for (const char* tail : {"Tail", "Tail with more text", "~~~cpp\nint c;\n"}) {
+            const std::string source = prefix + tail;
+            auto next = f.prepare(source);
+            const auto full = f.full(source, next.document->getPresentationSourceEnd());
+            sameDocument(next.document, full);
+            for (int offset : {boundary - 3, boundary, boundary + 1}) {
+                const auto a = next.document->playbackFrame(0, offset, true, boundary - 32);
+                const auto b = full->playbackFrame(0, offset, true, boundary - 32);
+                check(a.text == b.text && a.sourceEnd == b.sourceEnd && close(a.progress, b.progress) &&
+                      a.visualUnits.size() == b.visualUnits.size(), "resume across a stable block differs");
+                for (size_t j = 0; j < a.visualUnits.size(); ++j) {
+                    const auto& x = a.visualUnits[j];
+                    const auto& y = b.visualUnits[j];
+                    check(x.sourceStart == y.sourceStart && x.sourceEnd == y.sourceEnd &&
+                          x.blockContainerId == y.blockContainerId && close(x.progress, y.progress) &&
+                          sameRect(x.rect, y.rect), "reused playback unit differs");
+                }
+            }
+            check(f.context->commit(next), "boundary commit failed");
+        }
+    }
+}
+
 void playbackBudgetContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
     Fixture fixture(fonts);
     auto text = fixture.full("abcdefghij", -1);
@@ -196,6 +397,51 @@ void playbackBudgetContracts(const std::shared_ptr<const PortableFontCollection>
             if (document->advancePlaybackProgress(0, middle) >= total) high = middle; else low = middle;
         }
         check(std::abs(exact - high) <= std::max(0.0001, total / 67108864.0), "one-pass calibration changed visible cost");
+    }
+}
+
+void displayCopyContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    const std::string source = "# Title\n\nBody with **bold** and [link](https://example.test)\n\n"
+        "| A | B |\n|---|---|\n| 1 | 2 |\n\n~~~cpp\nint value = 42;\n~~~\n";
+    for (bool split : {false, true}) {
+        std::weak_ptr<const RenderNode> root;
+        std::shared_ptr<RenderDocument> display;
+        AccessibilitySnapshot original;
+        {
+            Fixture f(fonts);
+            f.builder->setPrefersSplitPlan(split);
+            auto prepared = f.prepare(source, true);
+            check(split == !static_cast<bool>(prepared.document->presentationSnapshot()->plan),
+                  "display copy fixture did not exercise the requested publication mode");
+            root = prepared.document->getRenderTree()->layoutRoot();
+            check(!root.expired(), "full publication has no layout root");
+            display = prepared.document->displayCopy();
+            check(display && !display->getRenderTree()->layoutRoot(), "display copy retained the build tree");
+            check(display->renderPlan() == prepared.document->renderPlan() &&
+                  display->getRenderTree()->renderSnapshot() == prepared.document->getRenderTree()->renderSnapshot(),
+                  "display copy duplicated immutable data");
+            original = prepared.document->getAccessibilitySnapshot();
+            check(!root.expired(), "copy changed an existing publication");
+        }
+        check(root.expired(), "display copy indirectly pinned layout data");
+        Fixture f(fonts);
+        auto reference = f.full(source, -1);
+        sameDocument(display, reference);
+        samePaint(display, reference, fonts);
+        check(display->findText("Body").size() == 1, "search failed without layout root");
+        const auto snapshot = display->getAccessibilitySnapshot();
+        check(snapshot.usesRenderTree && !snapshot.nodes.empty() && snapshot.nodes.size() == original.nodes.size(),
+              "accessibility nodes lost on display copy");
+        bool sawHeading = false;
+        for (size_t i = 0; i < original.nodes.size(); ++i) {
+            const auto& a = original.nodes[i];
+            const auto& b = snapshot.nodes[i];
+            check(a.role == b.role && a.headingLevel == b.headingLevel && a.label == b.label &&
+                  a.children == b.children && a.url == b.url && sameRect(a.rect, b.rect),
+                  "accessibility semantics changed on display copy");
+            if (b.role == AccessibilityRole::Heading && b.headingLevel == 1) sawHeading = true;
+        }
+        check(sawHeading, "display copy lost heading metadata");
     }
 }
 
@@ -590,6 +836,7 @@ int main(int argc, char** argv) {
             const auto source = read(argv[3]);
             double imageHeight = 48;
             Fixture fixture(fonts, true, true);
+            fixture.builder->setPrefersSplitPlan(true);
             if (std::string(argv[2]) == "--verify-gallery-images") {
                 CustomElementRegistry registry;
                 registry.registerProvider(CustomElementKey::image(), std::make_shared<TestElementProvider>(imageHeight));
@@ -600,7 +847,7 @@ int main(int argc, char** argv) {
                 size_t end = source.size() * i / 200;
                 while (end < source.size() && (static_cast<unsigned char>(source[end]) & 0xc0) == 0x80) ++end;
                 auto prepared = fixture.prepare(source.substr(0, end));
-                try { verify(fixture, prepared); }
+                try { verify(fixture, prepared); checkSplitPlans(prepared.document); }
                 catch (const std::exception& error) {
                     throw std::runtime_error("gallery packet " + std::to_string(i) + ": " + error.what());
                 }
@@ -608,12 +855,18 @@ int main(int argc, char** argv) {
             }
             auto final = fixture.prepare(source, true);
             verify(fixture, final, true);
+            checkSplitPlans(final.document);
             std::cout << "Gallery: all 200 packets and finish match full-build geometry and playback\n";
         } else if (argc == 4 && std::string(argv[2]) == "--benchmark") {
             const auto gallery = read(argv[3]);
             for (int round = 0; round < 5; ++round) benchmark(fonts, gallery, round);
         } else {
+            projectionReuseContracts(fonts, std::string(argv[1]) == "system");
+            splitPublicationContracts(fonts);
+            growingFencePlaybackContracts(fonts);
+            playbackBoundaryContracts(fonts);
             playbackBudgetContracts(fonts);
+            displayCopyContracts(fonts);
             fallbackContracts(fonts);
             everyPrefixMatchesFull(fonts);
             externalInputContracts(fonts);

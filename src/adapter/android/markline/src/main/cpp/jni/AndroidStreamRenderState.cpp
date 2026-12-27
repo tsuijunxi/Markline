@@ -10,6 +10,8 @@
 
 #include "AndroidRenderDocumentBuilderFactory.h"
 #include "RenderDocumentBuilder.h"
+#include "RenderDocument.h"
+#include "SyntaxTree.h"
 #include "jni_helper.h"
 
 namespace md {
@@ -37,16 +39,27 @@ StreamRenderResult AndroidStreamRenderState::render(uint64_t revision) {
     diagnostics::StreamWorkCapture capture(&work);
     lastSampleWork_ = {};
 #endif
-    StreamRenderResult result = session_.render(request, [this, &prepared](const std::string& content, uint64_t currentRevision) {
+    StreamRenderResult result = session_.render(request, [this, &prepared, &request](const std::string& content, uint64_t currentRevision) {
         if (!buildContext_) return std::shared_ptr<RenderDocument>();
 #if defined(DEBUG) && DEBUG
         ++lastSampleWork_.buildCount;
 #endif
         prepared = buildContext_->prepare(content, currentRevision, session_);
+        // Finish closes the session. Only intermediate revisions need to keep
+        // their measurement tree for the next incremental paragraph layout.
+        if (request.finalUpdate() && prepared.document) return prepared.document->displayCopy();
         return prepared.document;
     });
     if (result.published() && buildContext_) {
-        buildContext_->commit(prepared);
+        if (request.finalUpdate()) {
+            // Do not pin the previous layout, AST, or runtime caches in a finished stream.
+            buildContext_.reset();
+#if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
+            adapters::clearThreadSyntaxTrees();
+#endif
+        } else {
+            buildContext_->commit(prepared);
+        }
         session_.recordBuildDuration(result.revision(), prepared.profile.totalNanoseconds);
     }
     bool hasWork = prepared.document != nullptr;

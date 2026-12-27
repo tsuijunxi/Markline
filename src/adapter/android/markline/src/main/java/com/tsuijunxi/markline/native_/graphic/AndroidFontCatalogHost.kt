@@ -60,19 +60,28 @@ object AndroidFontCatalogHost {
             if (assets != null) {
                 faces.forEach { face ->
                     val normalizedPath = face.assetPath.trim().replace('\\', '/')
-                    val stableId = nativeStableFontId(normalizedPath, face.faceIndex)
+                    val stableId = nativeStableFontId(normalizedPath, face.faceIndex, face.weight, face.italic)
                     if (!stableId.isNullOrBlank()) {
-                        try {
-                            val builder = AndroidSystemFontCatalog.fileForSource(normalizedPath)?.let {
-                                Font.Builder(it)
-                            } ?: Font.Builder(assets, normalizedPath)
-                            runtimeFonts[stableId] = builder
-                                .setTtcIndex(face.faceIndex)
-                                .setWeight(face.weight)
-                                .setSlant(if (face.italic) FontStyle.FONT_SLANT_ITALIC else FontStyle.FONT_SLANT_UPRIGHT)
-                                .build()
-                        } catch (_: Exception) {
-                            // The native catalog remains valid; this face will take the typed fallback path.
+                        val file = AndroidSystemFontCatalog.fileForSource(normalizedPath)
+                        val create = {
+                            try {
+                                val shared = file?.let {
+                                    RegisteredSystemFonts.find(it.path, face.faceIndex, face.weight, face.italic)
+                                }
+                                shared ?: (file?.let { Font.Builder(it) } ?: Font.Builder(assets, normalizedPath))
+                                    .setTtcIndex(face.faceIndex)
+                                    .setWeight(face.weight)
+                                    .setSlant(if (face.italic) FontStyle.FONT_SLANT_ITALIC else FontStyle.FONT_SLANT_UPRIGHT)
+                                    .build()
+                            } catch (_: Exception) {
+                                // The native catalog remains valid. Use the typed drawing fallback.
+                                null
+                            }
+                        }
+                        if (file != null) {
+                            runtimeFonts[stableId] = AndroidRetainedGlyphFontRegistry.PendingFont(create)
+                        } else {
+                            create()?.let { runtimeFonts[stableId] = it }
                         }
                     }
                 }
@@ -105,7 +114,7 @@ object AndroidFontCatalogHost {
     fun fontResolver(): AndroidRetainedGlyphCanvasBackend.FontResolver = retainedFonts
 
     @JvmStatic
-    fun stableFontId(assetPath: String, faceIndex: Int = 0): String? = nativeStableFontId(assetPath.trim().replace('\\', '/'), faceIndex)
+    fun stableFontId(assetPath: String, faceIndex: Int = 0): String? = nativeStableFontId(assetPath.trim().replace('\\', '/'), faceIndex, 0, false)
 
     @JvmStatic
     fun shapeFirstGlyph(assetPath: String, text: String, faceIndex: Int = 0): Int = nativeShapeFirstGlyph(assetPath.trim().replace('\\', '/'), faceIndex, text)
@@ -133,7 +142,7 @@ object AndroidFontCatalogHost {
 
     @JvmStatic private external fun nativeGeneration(): Long
     @JvmStatic private external fun nativeLastRolloverGeneration(): Long
-    @JvmStatic private external fun nativeStableFontId(assetPath: String, faceIndex: Int): String?
+    @JvmStatic private external fun nativeStableFontId(assetPath: String, faceIndex: Int, weight: Int, italic: Boolean): String?
     @JvmStatic private external fun nativeShapeFirstGlyph(assetPath: String, faceIndex: Int, text: String): Int
     @JvmStatic private external fun nativeShapeFallbackFirstGlyph(requestedFamily: String, text: String): Int
 }

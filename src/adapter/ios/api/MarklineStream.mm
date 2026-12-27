@@ -134,6 +134,7 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
         md::StreamDocumentBuildContext::RuntimeFactory runtimeFactory = [runtimeParam] { return [MarklineEngine paragraphLayoutRuntimeWithParam:runtimeParam]; };
         md::StreamDocumentBuildContext::ParseErrorHandler parseErrorHandler = [](const std::string& content, const std::string& message) { [MarklineEngine handleErrorWithContent:StreamValueBridge::string(content) message:StreamValueBridge::string(message)]; };
         auto builder = [MarklineEngine buildDocumentBuilderWithParam:_baseParam];
+        if (builder) builder->setPrefersSplitPlan(true);
         auto runtime = runtimeFactory();
         _buildContext = std::make_shared<md::StreamDocumentBuildContext>(std::move(builder), std::move(runtime), std::move(runtimeFactory), std::move(parseErrorHandler), renderObjectReuseEnabled, preparesPlayback);
     }
@@ -277,7 +278,7 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
                 MarklineDocument *document = [[MarklineDocument alloc] init];
                 document.document = result.document();
                 document.ml_streamBuildStartedAt = buildStartedAt;
-                const auto publication = result.document()->publicationSnapshot();
+                const auto publication = result.document()->presentationSnapshot();
                 MarklineParam *param = copyParam(_baseParam, publication ? StreamValueBridge::string(publication->sourceContent) : @"");
                 param.presentationSourceEnd = result.document()->getPresentationSourceEnd();
                 document.param = param;

@@ -86,7 +86,10 @@ class MarklineCustomViewTest {
                     assertEquals(2, first.size)
                     assertNotSame(first[0], first[1])
                     assertEquals(2, created.get())
+                    val order = (0 until host.childCount).map { host.getChildAt(it) }
                     host.mountDocument(documents[1])
+                    assertEquals("rebind must not move the selection overlay above retained views",
+                        order, (0 until host.childCount).map { host.getChildAt(it) })
                     first.forEach { assertSame("adoption must not detach a visible attachment", host, it.parent) }
                     draw(host)
                     assertEquals("unchanged publication must not recreate attachments", 2, created.get())

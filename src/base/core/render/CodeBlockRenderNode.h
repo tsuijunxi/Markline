@@ -16,6 +16,8 @@ namespace md {
 class CodeLineRenderNode final : public LeafRenderNode {
 public:
     CodeLineRenderNode() : LeafRenderNode({}, RenderNodeKind::Text) { setSemantic(RenderSemantic::CodeBlock); }
+    // Called on a newly parsed line, after validating the enclosing layout inputs.
+    bool retainMeasurement(const CodeLineRenderNode& previous);
     void setTextSourceRanges(std::vector<SourceRange> ranges) { textSourceRanges_ = std::move(ranges); }
     bool requiresTransactionLayout() const override { return true; }
     const ParagraphLayoutTransactionResult* paragraphTransaction() const override { return transactionResult_.get(); }

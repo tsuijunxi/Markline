@@ -376,43 +376,52 @@ FrameRenderPayload RenderCommandFactory::payloadFor(const FrameRenderItem& item)
     return payload;
 }
 
-FrameRenderCommand RenderCommandFactory::commandFor(const FrameRenderItem& item) {
+FrameRenderCommand RenderCommandFactory::commandForHost(const FrameRenderItem& item) {
     FrameRenderCommand command;
     command.type = typeFor(item);
     command.frameType = item.type;
     command.fragmentId = item.id;
     command.payload = payloadFor(item);
+    return command;
+}
+
+FrameRenderCommand RenderCommandFactory::commandFor(const FrameRenderItem& item) {
+    auto command = commandForHost(item);
     command.blockContainerId = item.blockContainerId;
     return command;
 }
 
-RenderPlan RenderPlanBuilder::buildFromItems(const std::vector<FrameRenderItem>& items) {
-    RenderPlan plan;
-    plan.commands.reserve(items.size());
-    plan.usesRenderTree = !items.empty();
+namespace {
+bool needsFallback(const FrameRenderCommand& command, bool direct) {
+    if (command.type == FrameRenderCommandType::Skip)
+        return command.frameType != FrameTypeGlue && command.frameType != FrameTypeStrut;
+    return !direct && command.type != FrameRenderCommandType::DrawContainer;
+}
+}
 
-    for (const auto& item : items) {
-        FrameRenderCommand command = RenderCommandFactory::commandFor(item);
-        if (command.canRenderDirectly()) {
-            ++plan.directCommandCount;
-        } else if (command.type != FrameRenderCommandType::Skip && command.type != FrameRenderCommandType::DrawContainer) {
-            // Containers are structural RenderNode nodes; their child commands own paint.
-            plan.requiresFallback = true;
-        }
-        if (command.type == FrameRenderCommandType::Skip && item.type != FrameTypeGlue && item.type != FrameTypeStrut) {
-            // Glue and strut frames only carry layout spacing.
-            plan.requiresFallback = true;
-        }
-        plan.commands.push_back(std::move(command));
-    }
-
-    return plan;
+bool FrameRenderCommand::validForPublication() const {
+    return hasValidGeometry(*this) && !needsFallback(*this, canRenderDirectly());
 }
 
 RenderPlan RenderPlanBuilder::build(const RenderTree& tree) {
-    const std::shared_ptr<const RenderSnapshot>& snapshot = tree.renderSnapshot();
-    if (!snapshot) return RenderPlan();
-    RenderPlan plan = buildFromItems(snapshot->fragments());
+    RenderPlan plan = metadata(tree);
+    if (!plan.sourceRenderSnapshot) return plan;
+    const auto& items = plan.sourceRenderSnapshot->fragments();
+    plan.commands.reserve(items.size());
+    for (const auto& item : items) {
+        auto command = RenderCommandFactory::commandFor(item);
+        const bool direct = command.canRenderDirectly();
+        if (direct) ++plan.directCommandCount;
+        if (needsFallback(command, direct)) plan.requiresFallback = true;
+        plan.commands.push_back(std::move(command));
+    }
+    return plan;
+}
+
+RenderPlan RenderPlanBuilder::metadata(const RenderTree& tree) {
+    const auto& snapshot = tree.renderSnapshot();
+    RenderPlan plan;
+    if (!snapshot) return plan;
     plan.usesRenderTree = true;
     plan.blockContainerPlacements = snapshot->blockContainerPlacements();
     plan.layoutWidth = snapshot->layoutWidth();

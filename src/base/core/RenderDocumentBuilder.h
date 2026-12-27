@@ -32,6 +32,8 @@ struct RenderBuildInputs final {
     std::shared_ptr<ParagraphLayoutRuntime> paragraphRuntime;
     // Source-stable blocks whose host callbacks must run again. Empty for plain text.
     std::vector<bool> rebuildBlocks;
+    // Optional immutable publication paired with previousRoot for this build only.
+    std::shared_ptr<const RenderTree> previousTree;
 };
 
 // One mutable builder per serialized build sequence; independent builders may run in parallel.
@@ -109,6 +111,9 @@ public:
     /// Pins provider bindings for this build/session and all derived AST nodes.
     void setCustomElementRegistry(std::shared_ptr<const CustomElementRegistrySnapshot> registry);
 
+    /// Native hosts draw main and overflow plans independently. Keep the
+    /// combined plan available on demand for export and other full readers.
+    void setPrefersSplitPlan(bool enabled);
     /// Resolved root appearance, inherited by text and prepared custom elements.
     void setRootColors(std::shared_ptr<Color> foreground, std::shared_ptr<Color> background);
     /// Sets which custom HTML names may reach the custom-node factory.
@@ -120,6 +125,7 @@ public:
     std::function<void(const std::string& error)> callback;
 private:
     std::atomic_flag activeOperation_ = ATOMIC_FLAG_INIT;
+    bool prefersSplitPlan_ = false;
     std::unique_ptr<MarkdownParser> parser;
     std::shared_ptr<MLBuildParam> mBuildParam;
     std::shared_ptr<ParagraphLayoutRuntime> paragraphLayoutRuntime_;
@@ -135,7 +141,7 @@ private:
     std::shared_ptr<RenderDocument> buildParsedInternal(RenderBuildInputs inputs = {});
     std::unique_ptr<RenderNode> createRenderRoot(const RenderBuildInputs& inputs);
     MeasureContext layoutEnvironment(int reusableSourcePrefixEnd) const;
-    std::shared_ptr<const RenderTree> layout(std::unique_ptr<RenderNode> root, const MeasureContext& context);
+    std::shared_ptr<const RenderTree> layout(std::unique_ptr<RenderNode> root, const MeasureContext& context, const RenderTree* previous);
     std::shared_ptr<RenderDocument> publish(const std::shared_ptr<const RenderTree>& tree);
     std::shared_ptr<RenderDocument> rejectBuild(const std::string& stage, const std::string& reason) const;
 };

@@ -9,6 +9,7 @@ set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN YES)
 option(MARKLINE_ENABLE_TREE_SITTER "Enable Tree-sitter code highlighting" ON)
+option(MARKLINE_LAZY_GRAMMARS "Package Android grammars as on-demand shared libraries" ON)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffunction-sections -fdata-sections")
 set(CMAKE_CXX_FLAGS "${CMAKE_C_FLAGS}")
 
@@ -86,16 +87,6 @@ if(MARKLINE_ENABLE_TREE_SITTER AND EXISTS ${TREE_SITTER_VENDOR_DIR}/runtime/incl
     # lib.c includes the runtime implementation units; adding every .c again
     # would create duplicate symbols.
     list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/runtime/src/lib.c)
-    list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/json/src/parser.c)
-    list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/javascript/src/parser.c)
-    list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/javascript/src/scanner.c)
-    list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/typescript/src/parser.c)
-    list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/typescript/src/scanner.c)
-    list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/python/src/parser.c)
-    list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/python/src/scanner.c)
-    list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/c/src/parser.c)
-    list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/cpp/src/parser.c)
-    list(APPEND BASE_SOURCES ${TREE_SITTER_VENDOR_DIR}/cpp/src/scanner.c)
     include_directories(${TREE_SITTER_VENDOR_DIR}/c/include/tree-sitter)
     include_directories(${TREE_SITTER_VENDOR_DIR}/c/src)
     include_directories(${TREE_SITTER_VENDOR_DIR}/cpp/include/tree-sitter)
@@ -106,6 +97,21 @@ if(MARKLINE_ENABLE_TREE_SITTER AND EXISTS ${TREE_SITTER_VENDOR_DIR}/runtime/incl
     include_directories(${TREE_SITTER_VENDOR_DIR}/javascript/src)
     include_directories(${TREE_SITTER_VENDOR_DIR}/typescript/include/tree-sitter)
     include_directories(${TREE_SITTER_VENDOR_DIR}/typescript/src)
+    # Keep the runtime and queries in Markline. The generated parser tables are
+    # independent, so plain text need not map any of the language libraries.
+    foreach(LANGUAGE json javascript typescript python c cpp)
+        set(GRAMMAR_DIR ${TREE_SITTER_VENDOR_DIR}/${LANGUAGE}/src)
+        set(GRAMMAR_SOURCES ${GRAMMAR_DIR}/parser.c)
+        if(EXISTS "${GRAMMAR_DIR}/scanner.c")
+            list(APPEND GRAMMAR_SOURCES ${GRAMMAR_DIR}/scanner.c)
+        endif()
+        if(MARKLINE_LAZY_GRAMMARS)
+            add_library(markline_ts_${LANGUAGE} SHARED ${GRAMMAR_SOURCES})
+            list(APPEND MARKLINE_GRAMMAR_TARGETS markline_ts_${LANGUAGE})
+        else()
+            list(APPEND BASE_SOURCES ${GRAMMAR_SOURCES})
+        endif()
+    endforeach()
     list(APPEND BASE_SOURCES ${BASE_DIR}/core/text/TreeSitterJsonCodeBlockProvider.cpp)
     list(APPEND BASE_SOURCES ${BASE_DIR}/core/text/TreeSitterScriptCodeBlockProvider.cpp)
     list(APPEND BASE_SOURCES ${BASE_DIR}/core/text/TreeSitterPythonCodeBlockProvider.cpp)
@@ -168,6 +174,13 @@ find_library( # Sets the name of the path variable.
 # Specifies libraries CMake should link to your target library. You
 # can link multiple libraries, such as libraries you define in this
 # build script, prebuilt third-party libraries, or system libraries.
+
+if(MARKLINE_GRAMMAR_TARGETS)
+    # Build and package every grammar without an eager DT_NEEDED dependency.
+    add_dependencies(markline ${MARKLINE_GRAMMAR_TARGETS})
+    target_compile_definitions(markline PRIVATE MARKLINE_LAZY_GRAMMARS=1)
+    target_link_libraries(markline dl)
+endif()
 
 target_link_libraries(markline markline_fribidi)
 

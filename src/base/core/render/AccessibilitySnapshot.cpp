@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
-#include "RenderNode.h"
 #include "UnicodeUtil.h"
 
 namespace md {
@@ -137,11 +136,6 @@ static void mergeReadingNode(AccessibilityNode& target, const AccessibilityNode&
     if (!fragment.label.empty()) target.label += fragment.label;
 }
 
-static void collectRenderNodes(const RenderNode& node, std::unordered_map<int, const RenderNode*>& nodes) {
-    nodes[node.nodeId()] = &node;
-    for (const auto* child : node.children()) if (child) collectRenderNodes(*child, nodes);
-}
-
 static std::string whitespaceBetween(const std::string& source, SourceRange previous, SourceRange next) {
     if (!previous.isValid() || !next.isValid() || next.start <= previous.end || static_cast<size_t>(next.start) > source.size()) return {};
     const auto gap = source.substr(previous.end, next.start - previous.end);
@@ -170,10 +164,12 @@ AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, ui
 
 AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, uint64_t revision, const std::string& source) {
     AccessibilitySnapshot snapshot;
-    snapshot.usesRenderTree = frameTree.layoutRoot() != nullptr;
+    snapshot.usesRenderTree = frameTree.renderSnapshot() != nullptr;
     snapshot.revision = revision;
-    std::unordered_map<int, const RenderNode*> renderNodes;
-    if (frameTree.layoutRoot()) collectRenderNodes(*frameTree.layoutRoot(), renderNodes);
+    const auto& nodes = frameTree.renderSnapshot()->nodes();
+    std::unordered_map<int, const LayoutNodeRecord*> renderNodes;
+    renderNodes.reserve(nodes.size());
+    for (const auto& node : nodes) renderNodes[node.nodeId] = &node;
     std::unordered_map<std::string, const BlockContainerPlacement*> codeBlocks;
     for (const auto& placement : frameTree.renderSnapshot()->blockContainerPlacements()) {
         if (placement.kind == BlockContainerKind::CodeBlock) codeBlocks.emplace(placement.identifier, &placement);
@@ -219,10 +215,10 @@ AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, ui
         AccessibilityNode node = makeAccessibilityNode(item);
         const auto owner = renderNodes.find(item.nodeId);
         if (owner != renderNodes.end()) {
-            node.headingLevel = owner->second->headingLevel();
+            node.headingLevel = owner->second->headingLevel;
             if (!node.interactive && (node.role == AccessibilityRole::Text || node.role == AccessibilityRole::Paragraph)) {
                 if (node.headingLevel > 0) node.role = AccessibilityRole::Heading;
-                else if (owner->second->kind() == RenderNodeKind::Paragraph) node.role = AccessibilityRole::Paragraph;
+                else if (owner->second->paragraph) node.role = AccessibilityRole::Paragraph;
             }
         }
         const auto code = codeBlocks.find(item.blockContainerId);
