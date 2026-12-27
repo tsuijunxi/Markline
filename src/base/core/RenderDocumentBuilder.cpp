@@ -56,14 +56,20 @@ bool sameGeometryStyle(const MarkdownLayoutStyle& a, const MarkdownLayoutStyle& 
         && sameInsets(a.quoteContentInsets, b.quoteContentInsets) && sameInsets(a.codeContentInsets, b.codeContentInsets);
 }
 
-bool sameLayoutInputs(const LayoutEnvironment& a, const LayoutEnvironment& b) {
-    const auto values = [](const LayoutEnvironment& e) {
-        return std::tie(e.constraints.minWidth, e.constraints.maxWidth, e.constraints.minHeight, e.constraints.maxHeight,
-            e.fontName, e.fontSize, e.scale, e.rasterScale, e.lineHeight, e.codeCharWidth, e.fontStyle, e.alignment, e.rtl);
+RenderReuseFailure layoutReuseFailure(const LayoutEnvironment& a, const LayoutEnvironment& b) {
+    if (std::tie(a.constraints.minWidth, a.constraints.maxWidth, a.constraints.minHeight, a.constraints.maxHeight) !=
+        std::tie(b.constraints.minWidth, b.constraints.maxWidth, b.constraints.minHeight, b.constraints.maxHeight))
+        return RenderReuseFailure::ConstraintsChanged;
+    const auto typography = [](const LayoutEnvironment& e) {
+        return std::tie(e.fontName, e.fontSize, e.scale, e.rasterScale, e.lineHeight, e.codeCharWidth, e.fontStyle, e.alignment, e.rtl);
     };
-    if (values(a) != values(b) || !a.markdownStyle || !b.markdownStyle || !sameGeometryStyle(*a.markdownStyle, *b.markdownStyle)) return false;
-    if (!a.paragraphLayoutRuntime || !b.paragraphLayoutRuntime) return a.paragraphLayoutRuntime == b.paragraphLayoutRuntime;
-    return a.paragraphLayoutRuntime->sharesLayoutInputsWith(*b.paragraphLayoutRuntime);
+    if (typography(a) != typography(b)) return RenderReuseFailure::TypographyChanged;
+    if (!a.markdownStyle || !b.markdownStyle || !sameGeometryStyle(*a.markdownStyle, *b.markdownStyle))
+        return RenderReuseFailure::LayoutStyleChanged;
+    const bool sameRuntime = !a.paragraphLayoutRuntime || !b.paragraphLayoutRuntime
+        ? a.paragraphLayoutRuntime == b.paragraphLayoutRuntime
+        : a.paragraphLayoutRuntime->sharesLayoutInputsWith(*b.paragraphLayoutRuntime);
+    return sameRuntime ? RenderReuseFailure::None : RenderReuseFailure::TextRuntimeChanged;
 }
 
 bool samePaintInputs(const LayoutEnvironment& a, const LayoutEnvironment& b) {
@@ -73,6 +79,16 @@ bool samePaintInputs(const LayoutEnvironment& a, const LayoutEnvironment& b) {
             s.codeLineNumberRGBA, s.codeTokenColors, s.linkForegroundColor, s.underlineColor, s.strikeThroughColor);
     };
     return values(*a.markdownStyle) == values(*b.markdownStyle);
+}
+
+// Shared gate for unchanged presentations and retained build blocks. Paint-only
+// changes invalidate nodes/projections but leave paragraph geometry reusable.
+RenderReuseFailure environmentReuseFailure(const LayoutEnvironment& current, const RenderNode* previous) {
+    if (!previous || !previous->hasResolvedEnvironment()) return RenderReuseFailure::MissingLayout;
+    const auto& before = previous->resolvedEnvironment();
+    const auto geometry = layoutReuseFailure(current, before);
+    if (geometry != RenderReuseFailure::None) return geometry;
+    return samePaintInputs(current, before) ? RenderReuseFailure::None : RenderReuseFailure::PaintChanged;
 }
 
 // Only a freshly constructed top-level code block is eligible. Other
@@ -214,8 +230,7 @@ bool RenderDocumentBuilder::canReusePresentation(const RenderDocument& document)
     const auto tree = document.getRenderTree();
     const auto root = tree ? tree->layoutRoot() : nullptr;
     if (!root || !root->hasResolvedEnvironment()) return false;
-    const auto context = layoutEnvironment(0);
-    return sameLayoutInputs(context, root->resolvedEnvironment()) && samePaintInputs(context, root->resolvedEnvironment());
+    return environmentReuseFailure(layoutEnvironment(0), root.get()) == RenderReuseFailure::None;
 }
 
 std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(RenderBuildInputs inputs) {
@@ -231,12 +246,15 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
         const DiagnosticTimer setupTimer;
         MeasureContext context = layoutEnvironment(inputs.reusableSourcePrefixEnd);
         if (inputs.previousRoot) {
-            const bool sameGeometry = inputs.previousRoot->hasResolvedEnvironment() && sameLayoutInputs(context, inputs.previousRoot->resolvedEnvironment());
-            if (!sameGeometry || !samePaintInputs(context, inputs.previousRoot->resolvedEnvironment())) {
+            const auto failure = environmentReuseFailure(context, inputs.previousRoot.get());
+#if defined(DEBUG) && DEBUG
+            buildProfile_.reuseFailure = failure;
+#endif
+            if (failure != RenderReuseFailure::None) {
                 inputs.previousRoot.reset();
                 inputs.reusableBlockCount = 0;
                 // Paint is reprojected from fresh nodes; unchanged paragraphs can retain their geometry.
-                if (!sameGeometry) context.reusableSourcePrefixEnd = 0;
+                if (failure != RenderReuseFailure::PaintChanged) context.reusableSourcePrefixEnd = 0;
             }
         }
 #if defined(DEBUG) && DEBUG

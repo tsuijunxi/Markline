@@ -578,7 +578,7 @@ void requireSameDocument(const std::shared_ptr<md::RenderDocument>& actual, cons
         }
         throw std::runtime_error(detail.str());
     }
-    const auto publication = actual->publicationSnapshot();
+    const auto publication = actual->ensureCompletePublication();
     if (!publication || !publication->tree || plan->sourceRenderSnapshot != publication->tree->renderSnapshot()) throw std::runtime_error("mixed publication snapshots");
 }
 
@@ -1693,7 +1693,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
     XCTAssertNotNil(document);
     if (!document) return;
-    const auto source = document.document->publicationSnapshot()->plan;
+    const auto source = document.document->ensureCompletePublication()->plan;
     XCTAssertTrue(source->validate().ready());
     auto moved = *source;
     auto text = std::find_if(moved.commands.begin(), moved.commands.end(), [](const md::FrameRenderCommand& command) { return bool(command.payload.retainedGlyphRun); });
@@ -6300,7 +6300,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto next = buildIOSSelectionDocument("new publication", 320, 16, MarklineAlignLeft);
     XCTAssertTrue(first && next);
     if (!first || !next) return;
-    const auto publication = first->publicationSnapshot();
+    const auto publication = first->ensureCompletePublication();
     const auto& layout = *publication->tree->renderSnapshot();
     const md::SelectionResolver resolver(layout, publication->sourceContent);
     const auto all = resolver.selectAll();
@@ -7664,7 +7664,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     if (!prepared.document) return;
     const auto end = prepared.document->getPresentationSourceEnd();
     XCTAssertGreaterThanOrEqual(end, int64_t(0));
-    const auto original = prepared.document->publicationSnapshot();
+    const auto original = prepared.document->ensureCompletePublication();
     auto nextParam = std::make_shared<md::MLBuildParam>(*param);
     nextParam->maxWidth = 220;
     md::RenderDocumentBuilder rebuilt(nextParam);
@@ -7680,7 +7680,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto selection = next->createSelectAllEvent();
     XCTAssertTrue(selection != nullptr);
     if (selection) XCTAssertTrue(selection->selectedText().find("Pending") == std::string::npos);
-    XCTAssertEqual(prepared.document->publicationSnapshot(), original);
+    XCTAssertEqual(prepared.document->ensureCompletePublication(), original);
 }
 
 - (void)testStreamImageDoesNotPublishURLPrefixesAndRevealsCompletedImage {
@@ -9113,20 +9113,20 @@ public:
     std::string reason = "previous failure";
     XCTAssertTrue(document.commitRenderDocument(plan, tree, nullptr, &reason));
     XCTAssertTrue(reason.empty());
-    const auto retained = document.publicationSnapshot();
+    const auto retained = document.ensureCompletePublication();
 
     plan->publicationReceipt.documentGeneration = plan->documentGeneration + 1;
     const auto expected = plan->validate();
     XCTAssertFalse(expected.ready());
     XCTAssertFalse(document.commitRenderDocument(plan, tree, nullptr, &reason));
     XCTAssertEqual(reason, expected.machineReason);
-    XCTAssertTrue(document.publicationSnapshot() == retained);
+    XCTAssertTrue(document.ensureCompletePublication() == retained);
 
     plan->publicationReceipt.documentGeneration = plan->documentGeneration;
     auto foreign = publicationTestTree(40.0);
     XCTAssertFalse(document.commitRenderDocument(plan, foreign, nullptr, &reason));
     XCTAssertEqual(reason, std::string("render-tree-plan-mismatch"));
-    XCTAssertTrue(document.publicationSnapshot() == retained);
+    XCTAssertTrue(document.ensureCompletePublication() == retained);
     XCTAssertFalse(document.commitRenderDocument(nullptr, tree, nullptr, &reason));
     XCTAssertEqual(reason, std::string("render-plan-missing"));
     XCTAssertTrue(document.commitRenderDocument(plan, tree, nullptr, &reason));
@@ -9523,13 +9523,13 @@ public:
     XCTAssertTrue(plan->validate().ready());
     md::RenderDocument document;
     XCTAssertTrue(document.commitRenderDocument(plan, tree));
-    const auto published = document.publicationSnapshot();
+    const auto published = document.ensureCompletePublication();
 
     plan->documentGeneration = 4;
     XCTAssertFalse(plan->publicationReceipt.hasProvenance());
     XCTAssertEqual(plan->validate().status, md::RenderPlanValidationStatus::PublicationReceiptMismatch);
     XCTAssertFalse(document.commitRenderDocument(plan, tree));
-    XCTAssertTrue(document.publicationSnapshot() == published);
+    XCTAssertTrue(document.ensureCompletePublication() == published);
 
     plan->publicationReceipt.documentGeneration = 4;
     XCTAssertTrue(plan->validate().ready());
@@ -9549,7 +9549,7 @@ public:
 #include <type_traits>
 #include <utility>
 
-static_assert(std::is_same<decltype(std::declval<const md::RenderDocument&>().publicationSnapshot()),
+static_assert(std::is_same<decltype(std::declval<const md::RenderDocument&>().ensureCompletePublication()),
     std::shared_ptr<const md::RenderDocument::PublishedRenderDocument>>::value,
     "Publication must be exposed through a const shared snapshot");
 static_assert(std::is_same<decltype(std::declval<md::RenderDocument&>().getRenderTree()), std::shared_ptr<const md::RenderTree>>::value,
@@ -9591,7 +9591,7 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     document.setSourceContent(source, firstBoundary);
     raw.assign("caller changed raw"); source.assign("caller changed source");
     XCTAssertTrue(document.commitRenderDocument(atomicPublicationTestPlan(tree, 1), tree));
-    const auto first = document.publicationSnapshot();
+    const auto first = document.ensureCompletePublication();
     XCTAssertEqual(first->rawContent, expectedRaw);
     XCTAssertEqual(first->sourceContent, expectedSource);
     XCTAssertEqual(first->presentationSourceEnd, firstBoundary);
@@ -9607,7 +9607,7 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     document.setSourceContent(std::move(ownedSource), secondBoundary);
     ownedRaw.assign("moved caller changed raw"); ownedSource.assign("moved caller changed source");
     XCTAssertTrue(document.commitRenderDocument(atomicPublicationTestPlan(tree, 2), tree));
-    const auto second = document.publicationSnapshot();
+    const auto second = document.ensureCompletePublication();
     XCTAssertEqual(second->rawContent.data(), rawBytes);
     XCTAssertEqual(second->sourceContent.data(), sourceBytes);
     XCTAssertEqual(second->rawContent, movedRawText);
@@ -9631,7 +9631,7 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     md::RenderBuildMetrics metrics;
     XCTAssertTrue(document.commitRenderDocument(caller, first, &metrics));
     auto main = document.getMainRenderPlan();
-    auto retained = document.publicationSnapshot();
+    auto retained = document.ensureCompletePublication();
     XCTAssertEqual(main, retained->plan);
     XCTAssertNotEqual(main.get(), caller.get());
     XCTAssertTrue(document.getBlockContainerRenderPlanSplit() == nullptr);
@@ -9680,7 +9680,7 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     md::RenderDocument document;
     for (auto source : {plain, code, plain}) {
         XCTAssertTrue(document.commitRenderDocument(source->renderPlan(), source->getRenderTree()));
-        auto publication = document.publicationSnapshot();
+        auto publication = document.ensureCompletePublication();
         if (source == plain) {
             XCTAssertTrue(publication->blockContainers == nullptr);
             XCTAssertEqual(document.getMainRenderPlan(), publication->plan);
@@ -9702,7 +9702,7 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     const auto next = buildIOSSelectionDocument("gamma delta", 320.0, 16.0, MarklineAlignNatural);
     XCTAssertTrue(document && next);
     if (!document || !next) return;
-    const auto retained = document->publicationSnapshot();
+    const auto retained = document->ensureCompletePublication();
     const auto selectAll = [](const md::RenderDocument& value) {
         const double y = value.getRenderTree()->layoutRoot()->baseline() * 0.5;
         return value.resolveSelection(0.0, y, 10000.0, y, md::SelectionGranularity::Grapheme).selectedText;
@@ -9710,19 +9710,19 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     XCTAssertTrue(retained->sourceContent == "alpha beta");
     document->setSourceContent("gamma delta");
     document->setRawContent("next raw content");
-    XCTAssertTrue(document->publicationSnapshot() == retained);
+    XCTAssertTrue(document->ensureCompletePublication() == retained);
     XCTAssertTrue(document->getSourceContent() == "alpha beta");
     XCTAssertTrue(document->getRawContent() == retained->rawContent);
     XCTAssertTrue(selectAll(*document) == "alpha beta");
     XCTAssertFalse(document->commitRenderDocument(next->renderPlan(), retained->tree));
-    XCTAssertTrue(document->publicationSnapshot() == retained);
+    XCTAssertTrue(document->ensureCompletePublication() == retained);
     XCTAssertTrue(document->getSourceContent() == "alpha beta");
     XCTAssertTrue(document->commitRenderDocument(next->renderPlan(), next->getRenderTree()));
     XCTAssertTrue(document->getSourceContent() == "gamma delta");
     XCTAssertTrue(document->getRawContent() == "next raw content");
     XCTAssertTrue(selectAll(*document) == "gamma delta");
     XCTAssertTrue(retained->sourceContent == "alpha beta");
-    const auto current = document->publicationSnapshot();
+    const auto current = document->ensureCompletePublication();
     document->setSourceContent("");
     document->setRawContent("");
     XCTAssertTrue(document->getSourceContent() == "gamma delta");
@@ -9738,7 +9738,7 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     {
         md::RenderDocument document;
         const md::RenderDocument& readOnly = document;
-        XCTAssertTrue(readOnly.publicationSnapshot() == nullptr);
+        XCTAssertTrue(readOnly.ensureCompletePublication() == nullptr);
         XCTAssertTrue(document.getRenderTree() == nullptr);
         XCTAssertTrue(readOnly.getRenderTree() == nullptr);
         XCTAssertTrue(document.renderPlan() == nullptr);
@@ -9747,10 +9747,10 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
         XCTAssertEqual(document.getDocumentWidth(), 0);
         XCTAssertEqual(document.getDocumentHeight(), 0);
         XCTAssertTrue(document.commitRenderDocument(atomicPublicationTestPlan(first, 1), first));
-        retained = readOnly.publicationSnapshot();
+        retained = readOnly.ensureCompletePublication();
         XCTAssertTrue(retained != nullptr);
         if (!retained) return;
-        XCTAssertTrue(readOnly.publicationSnapshot() == retained);
+        XCTAssertTrue(readOnly.ensureCompletePublication() == retained);
         XCTAssertTrue(document.getRenderTree() == retained->tree);
         XCTAssertTrue(readOnly.getRenderTree() == retained->tree);
         XCTAssertTrue(document.renderPlan() == retained->plan);
@@ -9760,9 +9760,9 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
         auto second = atomicPublicationTestTree(200.0, 40.0);
         auto nextPlan = atomicPublicationTestPlan(second, 2);
         XCTAssertFalse(document.commitRenderDocument(nextPlan, first));
-        XCTAssertTrue(document.publicationSnapshot() == retained);
+        XCTAssertTrue(document.ensureCompletePublication() == retained);
         XCTAssertTrue(document.commitRenderDocument(nextPlan, second));
-        XCTAssertTrue(document.publicationSnapshot() != retained);
+        XCTAssertTrue(document.ensureCompletePublication() != retained);
         XCTAssertEqual(document.getDocumentWidth(), 200);
         XCTAssertEqual(document.getDocumentHeight(), 40);
     }
@@ -9798,7 +9798,7 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     bool coherent = true;
     start.store(true, std::memory_order_release);
     for (int index = 0; index < 2000; ++index) {
-        const auto snapshot = document.publicationSnapshot();
+        const auto snapshot = document.ensureCompletePublication();
         if (!snapshot || !snapshot->tree || !snapshot->plan) {
             coherent = false;
             continue;
@@ -15089,7 +15089,7 @@ static NSUInteger MLPlaybackParamCopies = 0;
         XCTAssertNotNil(reference);
         MarklineView *fullView = [[MarklineView alloc] initWithDocument:reference]; fullView.frame = view.frame;
         XCTAssertEqualObjects(splitPixels, UIImagePNGRepresentation(codeHostImage(fullView)));
-        const auto complete = document.document->publicationSnapshot();
+        const auto complete = document.document->ensureCompletePublication();
         XCTAssertTrue(complete->plan && complete->plan == document.document->renderPlan());
         XCTAssertTrue(document.document->presentationSnapshot() == presentation);
         XCTAssertTrue(complete->tree == presentation->tree && complete->blockContainers == presentation->blockContainers);
@@ -15704,7 +15704,7 @@ static NSUInteger MLPlaybackParamCopies = 0;
 }
 - (void)testClustersKeepUnicodeAndPublishedGeometryIntact {
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, @"A é 👨‍👩‍👧‍👦 שלום")];
-    const auto before = document.document->publicationSnapshot();
+    const auto before = document.document->ensureCompletePublication();
     auto first = document.document->playbackFrame(1);
     XCTAssertEqual(first.text, "A"); XCTAssertFalse(first.complete);
     auto full = document.document->playbackFrame(INFINITY);
@@ -15716,14 +15716,14 @@ static NSUInteger MLPlaybackParamCopies = 0;
         if (frame.text.find("👨") != std::string::npos) XCTAssertNotEqual(frame.text.find("👨‍👩‍👧‍👦"), std::string::npos);
         XCTAssertFalse(!frame.text.empty() && frame.text.back() == 'e');
     }
-    XCTAssertEqual(before, document.document->publicationSnapshot());
+    XCTAssertEqual(before, document.document->ensureCompletePublication());
 }
 - (void)testCodeAndTableMasksAdvanceWithoutRepaintingTheBlock {
 #if MARKLINE_STREAM_PROFILING_ENABLED
     NSUInteger fixture = 0;
     for (NSString *source in @[@"```text\nabcdefghijklmnop\nqrstuvwxyz\n```", @"| abcdefghijklmnop | qrstuvwxyz |\n|---|---|\n| next | row |\n"]) {
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
-        const auto publication = document.document->publicationSnapshot();
+        const auto publication = document.document->ensureCompletePublication();
         MarklinePlaybackView *view = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 200, document.height)];
         view.playbackEnabled = YES; view.playbackRate = 10; [view bindDocument:document];
         [view advancePlayback:0.1];
@@ -15738,7 +15738,7 @@ static NSUInteger MLPlaybackParamCopies = 0;
             XCTAssertTrue(([UIImagePNGRepresentation(second) writeToFile:[NSString stringWithFormat:@"/private/tmp/markline-block-%lu-second.png", (unsigned long)fixture] atomically:YES]));
             for (int glyph = 0; glyph < 5; ++glyph) { [view advancePlayback:0.1]; (void)codeHostImage(view); }
             XCTAssertEqual(paints, 0u, @"Mask-only glyph advances must reuse the block's rendered layers");
-            XCTAssertEqual(document.document->publicationSnapshot(), publication);
+            XCTAssertEqual(document.document->ensureCompletePublication(), publication);
             [view showAll];
             XCTAssertTrue(([UIImagePNGRepresentation(codeHostImage(view)) writeToFile:[NSString stringWithFormat:@"/private/tmp/markline-block-%lu-full.png", (unsigned long)fixture] atomically:YES]));
         } @finally { md::diagnostics::setSamplePaintObserver(view.contentView, nil); }
@@ -15750,7 +15750,7 @@ static NSUInteger MLPlaybackParamCopies = 0;
 - (void)testCodeAndTablePlaybackKeepsUnicodeClustersAndScrollableCompletedRows {
     for (NSString *source in @[@"```text\né👨‍👩‍👧‍👦中文שלום\nabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\nlast\n```", @"| é👨‍👩‍👧‍👦中文שלום | abcdefghijklmnopqrstuvwxyz |\n|---|---|\n| last | row |\n"]) {
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
-        const auto publication = document.document->publicationSnapshot();
+        const auto publication = document.document->ensureCompletePublication();
         const auto complete = document.document->playbackFrame(INFINITY);
         int previousSource = 0;
         for (double progress = 1; progress < complete.total; ++progress) {
@@ -15760,7 +15760,7 @@ static NSUInteger MLPlaybackParamCopies = 0;
             XCTAssertTrue(frame.text.empty() || frame.text.compare(0, std::string("é").size(), "é") == 0, @"source %@ progress %g text [%s]", source, progress, frame.text.c_str());
             XCTAssertGreaterThanOrEqual(frame.sourceEnd, previousSource); previousSource = frame.sourceEnd;
         }
-        XCTAssertEqual(document.document->publicationSnapshot(), publication);
+        XCTAssertEqual(document.document->ensureCompletePublication(), publication);
     }
 }
 
@@ -15837,7 +15837,7 @@ static NSUInteger MLPlaybackParamCopies = 0;
     for (NSString *source in @[[NSString stringWithFormat:@"```text\n%@\nNEXT\n```\n\nAfter", longWord],
                               [NSString stringWithFormat:@"| ABCDEFGHIJKLMNOPQRSTUVWX | %@ |\n|---|---|\n| NEXT | Tail |\n", longWord]]) {
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, source)];
-        const auto publication = document.document->publicationSnapshot();
+        const auto publication = document.document->ensureCompletePublication();
         const auto split = document.document->getBlockContainerRenderPlanSplit();
         XCTAssertTrue(split && !split->containers.empty());
         const auto& spec = split->containers.front().spec;
@@ -15856,7 +15856,7 @@ static NSUInteger MLPlaybackParamCopies = 0;
         XCTAssertGreaterThan(progress, 240.0);
         XCTAssertNotEqual(frame.text.find("NEXT"), std::string::npos);
         XCTAssertEqual(document.document->playbackFrame(INFINITY).total, total);
-        XCTAssertEqual(document.document->publicationSnapshot(), publication);
+        XCTAssertEqual(document.document->ensureCompletePublication(), publication);
     }
 }
 
@@ -16730,7 +16730,7 @@ static NSUInteger MLPlaybackParamCopies = 0;
         param.maxWidth = width; param.lineSpace = 0.5; param.align = (MarklineAlign)alignment.integerValue;
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
         XCTAssertNotNil(document); if (!document) continue;
-        auto publication = document.document->publicationSnapshot();
+        auto publication = document.document->ensureCompletePublication();
         std::string firstText; double firstBaseline = -1, firstX = 0;
         for (const auto& command : publication->plan->commands) {
             auto run = command.payload.retainedGlyphRun; if (!run) continue;
@@ -16818,7 +16818,7 @@ static NSUInteger MLPlaybackParamCopies = 0;
         param.maxWidth = width.doubleValue; param.lineSpace = 0.5; param.align = MarklineAlignNatural; param.enableSemanticContentRightToLeft = NO;
         MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
         XCTAssertNotNil(document); if (!document) continue;
-        auto publication = document.document->publicationSnapshot();
+        auto publication = document.document->ensureCompletePublication();
         NSMutableDictionary<NSNumber *, NSMutableString *> *rows = [NSMutableDictionary dictionary];
         for (const auto& command : publication->plan->commands) {
             const auto& run = command.payload.retainedGlyphRun;

@@ -272,7 +272,7 @@ void splitPublicationContracts(const std::shared_ptr<const PortableFontCollectio
     f.param->maxWidth = 165;
     auto start = f.prepare("text\n\n");
     const auto plain = start.document->presentationSnapshot();
-    check(plain->plan && plain == start.document->publicationSnapshot(), "plain plan deferred");
+    check(plain->plan && plain == start.document->ensureCompletePublication(), "plain plan deferred");
     f.context->commit(start);
     const std::string source = "text\n\n[link](https://example.org)\n\n~~~cpp\nint very_long_variable_name = 123456;\nreturn 0;\n~~~\n\n"
         "| Name | Value |\n| --- | --- |\n| abc | abcdefghijklmnopqrstuvwxyz |\n";
@@ -288,13 +288,13 @@ void splitPublicationContracts(const std::shared_ptr<const PortableFontCollectio
     sameDocument(doc, reference);
     std::shared_ptr<const RenderPlan> other;
     std::thread reader([&] { other = doc->renderPlan(); });
-    const auto combined = doc->publicationSnapshot();
+    const auto combined = doc->ensureCompletePublication();
     reader.join();
-    check(combined->plan && other == combined->plan && doc->publicationSnapshot() == combined &&
+    check(combined->plan && other == combined->plan && doc->ensureCompletePublication() == combined &&
           p == doc->presentationSnapshot() && combined->blockContainers == p->blockContainers, "unstable publication");
     checkSplitPlans(doc);
     samePaint(doc, reference, fonts);
-    check(doc->commitRenderDocument(plain->plan, plain->tree) && doc->publicationSnapshot() != combined &&
+    check(doc->commitRenderDocument(plain->plan, plain->tree) && doc->ensureCompletePublication() != combined &&
           doc->renderPlan()->sourceRenderSnapshot == plain->plan->sourceRenderSnapshot &&
           combined->plan->sourceRenderSnapshot == p->tree->renderSnapshot(), "stale plan after recommit");
 }
@@ -420,6 +420,14 @@ void displayCopyContracts(const std::shared_ptr<const PortableFontCollection>& f
             check(display->renderPlan() == prepared.document->renderPlan() &&
                   display->getRenderTree()->renderSnapshot() == prepared.document->getRenderTree()->renderSnapshot(),
                   "display copy duplicated immutable data");
+            check(display->createSelectAllEvent() && display->selectionUpdate().active(),
+                  "display copy selection failed");
+            check(!prepared.document->selectionUpdate().active(),
+                  "display copy shared mutable selection with the build publication");
+            const auto sibling = display->displayCopy();
+            check(sibling && !sibling->selectionUpdate().active() &&
+                  sibling->getRenderTree()->renderSnapshot() == display->getRenderTree()->renderSnapshot(),
+                  "display copies must share frozen geometry but isolate interaction state");
             original = prepared.document->getAccessibilitySnapshot();
             check(!root.expired(), "copy changed an existing publication");
         }
@@ -442,6 +450,48 @@ void displayCopyContracts(const std::shared_ptr<const PortableFontCollection>& f
             if (b.role == AccessibilityRole::Heading && b.headingLevel == 1) sawHeading = true;
         }
         check(sawHeading, "display copy lost heading metadata");
+    }
+}
+
+// Exercise invalidation through the real stream path, then compare both geometry
+// and painting with an independent full build. Diagnostics are absent in Release.
+void reuseEnvironmentContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    const std::string source = "# Stable\n\nParagraph with **bold** and enough words to wrap across lines.\n\n"
+        "~~~cpp\nint answer = 42;\n~~~\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n";
+    for (const auto failure : {RenderReuseFailure::None, RenderReuseFailure::ConstraintsChanged,
+             RenderReuseFailure::TypographyChanged, RenderReuseFailure::LayoutStyleChanged, RenderReuseFailure::PaintChanged}) {
+        Fixture f(fonts);
+        f.style = std::make_shared<MarkdownLayoutStyle>();
+        f.builder->setLayoutStyle(*f.style);
+        auto first = f.prepare(source);
+        check(f.context->commit(first), "reuse environment baseline failed");
+        check(f.builder->canReusePresentation(*first.document), "unchanged environment rejected");
+        switch (failure) {
+            case RenderReuseFailure::ConstraintsChanged: f.param->maxWidth = 180; break;
+            case RenderReuseFailure::TypographyChanged: f.param->fontSize = 20; break;
+            case RenderReuseFailure::LayoutStyleChanged:
+                f.style->typography.paragraphSpacingFactor += 0.5;
+                f.builder->setLayoutStyle(*f.style);
+                break;
+            case RenderReuseFailure::PaintChanged:
+                f.style->tableBackgroundRGBA ^= 0x0000ff00;
+                f.builder->setLayoutStyle(*f.style);
+                break;
+            default: break;
+        }
+        check(f.builder->canReusePresentation(*first.document) == (failure == RenderReuseFailure::None),
+              "presentation and build eligibility differ");
+        auto next = f.prepare(source + "Tail.\n");
+#if defined(DEBUG) && DEBUG
+        check(f.builder->buildProfile().reuseFailure == failure, "wrong environment invalidation reason");
+#endif
+        check((next.profile.reusedRenderObjectBlockCount > 0) == (failure == RenderReuseFailure::None),
+              "incompatible environment reused layout nodes");
+        auto reference = f.full(source + "Tail.\n", next.document->getPresentationSourceEnd());
+        sameDocument(next.document, reference);
+        samePaint(next.document, reference, fonts);
+        check(!f.builder->canReusePresentation(*first.document->displayCopy()),
+              "display-only snapshot accepted as a build baseline");
     }
 }
 
@@ -867,6 +917,7 @@ int main(int argc, char** argv) {
             playbackBoundaryContracts(fonts);
             playbackBudgetContracts(fonts);
             displayCopyContracts(fonts);
+            reuseEnvironmentContracts(fonts);
             fallbackContracts(fonts);
             everyPrefixMatchesFull(fonts);
             externalInputContracts(fonts);

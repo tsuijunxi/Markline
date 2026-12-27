@@ -167,7 +167,7 @@ uint64_t RenderDocument::PublishedRenderDocument::documentGeneration() const {
     return blockContainers ? blockContainers->mainPlan.documentGeneration : 0;
 }
 
-std::shared_ptr<const RenderDocument::PublishedRenderDocument> RenderDocument::publicationSnapshot() const {
+std::shared_ptr<const RenderDocument::PublishedRenderDocument> RenderDocument::ensureCompletePublication() const {
     std::lock_guard<std::mutex> lock(publicationMutex);
     const auto& p = publishedDocument;
     if (!p || p->plan || !p->blockContainers) return p;
@@ -201,7 +201,7 @@ std::shared_ptr<RenderDocument> RenderDocument::withPendingSource(const std::str
 }
 
 std::shared_ptr<RenderDocument> RenderDocument::displayCopy() const {
-    const auto publication = publicationSnapshot();
+    const auto publication = ensureCompletePublication();
     if (!publication || !publication->tree || !publication->tree->renderSnapshot()) return {};
     auto tree = std::shared_ptr<const RenderTree>(new RenderTree(publication->tree->renderSnapshot()));
     return copyPublication(*publication, tree, publication->sourceStorage_);
@@ -328,7 +328,7 @@ bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPla
     return true;
 }
 std::shared_ptr<const RenderPlan> RenderDocument::renderPlan() const {
-    const auto document = publicationSnapshot();
+    const auto document = ensureCompletePublication();
     return document ? document->plan : nullptr;
 }
 bool RenderDocument::usesResource(const std::string& resourceId) const {

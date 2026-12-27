@@ -22,6 +22,13 @@
 namespace md { class RenderDocument; class ParagraphLayoutRuntime; class RenderTree; }
 
 namespace md {
+// First incompatible environment input; source/provider/resource eligibility is checked
+// separately by StreamDocumentBuildContext. No string keys or retained diagnostic payload.
+enum class RenderReuseFailure {
+    None, MissingLayout, ConstraintsChanged, TypographyChanged,
+    LayoutStyleChanged, TextRuntimeChanged, PaintChanged
+};
+
 // Per-build reuse inputs. Passing these by value keeps their lifetime inside one build;
 // no pending root or prefix survives success, rejection, or an exception.
 struct RenderBuildInputs final {
@@ -43,6 +50,7 @@ class RenderDocumentBuilder {
 public:
     struct BuildProfile final {
 #if defined(DEBUG) && DEBUG
+        RenderReuseFailure reuseFailure = RenderReuseFailure::None;
         uint64_t reuseCheckNanoseconds = 0;
         uint64_t cloneNanoseconds = 0;
         uint64_t renderObjectBuildNanoseconds = 0;

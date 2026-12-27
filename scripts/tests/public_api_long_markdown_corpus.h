@@ -46,7 +46,7 @@ inline const std::vector<Profile>& profiles() {
             "    const std::string source = \"Markdown **text** with UTF-8 中文\";\n",
             "    for (const auto& item : items) { if (item.ready()) results.push_back(item.build()); }\n",
             "    // Retain the snapshot while consumers inspect glyph positions and source ranges.\n",
-            "    auto snapshot = document.publicationSnapshot(); /* independent document state */\n"
+            "    auto snapshot = document.presentationSnapshot(); /* independent document state */\n"
         }, "}\n```\n"},
         {"JsonCodeBlock", "```json\n[\n", {
             "  {\"stage\": \"parse\", \"enabled\": true, \"count\": 128, \"labels\": [\"中文\", \"English\"]},\n",

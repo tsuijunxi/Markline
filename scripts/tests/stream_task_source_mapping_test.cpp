@@ -256,7 +256,7 @@ void testRenderHotPaths() {
     require(document != nullptr, "hot-path document missing");
     document->setSourceContent(source + "![", source.size());
     require(document->commitRenderDocument(document->renderPlan(), document->getRenderTree()), "republication failed");
-    const auto snapshot = document->publicationSnapshot();
+    const auto snapshot = document->presentationSnapshot();
     const auto plan = snapshot->plan;
     md::RenderPlan scan = *plan; // Copies must discard the frozen owner's fast path.
     const auto visible = [](const md::RenderPlan& value, const md::FrameRect& clip) {
@@ -307,7 +307,7 @@ void testRenderHotPaths() {
     const double fullMs = measure(scan), indexedMs = measure(*plan);
     auto pending = document->withPendingSource(source + "![pending", source.size());
     require(pending && pending->sourceExtends(*document) && !document->sourceExtends(*pending), "source append comparison incorrect");
-    const auto retained = pending->publicationSnapshot();
+    const auto retained = pending->presentationSnapshot();
     require(&retained->rawContent == &snapshot->rawContent, "source-only publication duplicated visible text");
     document.reset(); pending.reset();
     require(retained->sourceContent == source + "![pending" && snapshot->sourceContent == source + "![", "text backing lifetime lost");

@@ -508,7 +508,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineDo
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetSourceContent(JNIEnv* env, jobject, jlong handle) {
     const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
-    const auto publication = document ? document->publicationSnapshot() : nullptr;
+    const auto publication = document ? document->presentationSnapshot() : nullptr;
     const std::string emptySource;
     return md::JNIValueBridge::toJavaString(env, publication ? publication->sourceContent : emptySource);
 }

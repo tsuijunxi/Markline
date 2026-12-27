@@ -30,7 +30,10 @@ class BlockContainerMountTarget;
 }
 namespace md {
 
-/// A replaceable publication plus interaction state. Capture one snapshot for cross-field consistency.
+/// A replaceable immutable publication plus document-local mutable interaction state.
+/// Geometry/paint products may be shared; selection and dispatch state must not be shared
+/// between copies. Platform Views, mounting state and animations belong to each host.
+/// Capture one presentationSnapshot() for cross-field consistency and revision identity.
 class RenderDocument final {
     friend class StreamDocumentBuildContext;
     friend class RenderDocumentBuilder;
@@ -44,11 +47,11 @@ public:
         PublishedRenderDocument(std::shared_ptr<const RenderTree> tree, std::shared_ptr<const RenderPlan> plan,
             std::shared_ptr<const BlockContainerRenderPlanSplit> containers, std::shared_ptr<const std::string> raw,
             std::shared_ptr<const std::string> source, size_t sourceEnd);
-        /// Read-only layout tree used to derive all geometry in this publication.
+        /// Owns frozen geometry; a display-only tree has no reusable layout root.
         std::shared_ptr<const RenderTree> tree;
         uint64_t documentGeneration() const;
-        /// Complete commands. Only presentationSnapshot() may omit this when
-        /// blockContainers already contains all drawing commands.
+        /// May be null when blockContainers already contains all drawing commands.
+        /// ensureCompletePublication() explicitly materializes the complete array.
         std::shared_ptr<const RenderPlan> plan;
         /// Optional main/overflow/pinned drawing split; null when no hosts are needed.
         std::shared_ptr<const BlockContainerRenderPlanSplit> blockContainers;
@@ -130,10 +133,15 @@ public:
     /// Stages original source and an optional UTF-8 display boundary for the next commit.
     void setSourceContent(std::string, size_t presentationSourceEnd = std::string::npos);
 
-    // Stable presentation identity, without forcing a combined command array.
+    /// Cheap retained read. Never builds commands; plan may be null for split publications.
+    /// Use this identity (not the materialized copy's address) for revision-bound caches.
     std::shared_ptr<const PublishedRenderDocument> presentationSnapshot() const;
-    // Retains one publication so tree, plan and blockContainers can be read together.
-    std::shared_ptr<const PublishedRenderDocument> publicationSnapshot() const;
+
+    /// Explicitly ensures a complete plan for export/full-plan consumers. The first
+    /// call may traverse the snapshot and allocate a command array under the publication
+    /// lock; later calls share the cached result until recommit. Does not replace the
+    /// presentation identity. Prefer presentationSnapshot() for metadata and interaction.
+    std::shared_ptr<const PublishedRenderDocument> ensureCompletePublication() const;
 
     /// For a completed build only. Shares frozen paint and interaction data, with
     /// fresh interaction state and no layout root to use as a future build baseline.
@@ -148,7 +156,8 @@ public:
     bool commitRenderDocument(const std::shared_ptr<const RenderPlan>& plan, const std::shared_ptr<const RenderTree>& tree = {}, RenderBuildMetrics* metrics = nullptr, std::string* rejectionReason = nullptr);
     // Transfers an exclusively owned plan; shared-pointer callers retain copy isolation.
     bool commitRenderDocument(RenderPlan&& plan, const std::shared_ptr<const RenderTree>& tree, RenderBuildMetrics* metrics = nullptr, std::string* rejectionReason = nullptr);
-    /// Returns the complete published plan, including commands belonging to overflow hosts.
+    /// Ensures the complete plan, including overflow hosts. May build/allocate on first call;
+    /// painting hosts should use getMainRenderPlan()/getBlockContainerRenderPlan().
     std::shared_ptr<const RenderPlan> renderPlan() const;
     /// Whether the current publication references this image/attachment resource identifier.
     bool usesResource(const std::string& resourceId) const;
