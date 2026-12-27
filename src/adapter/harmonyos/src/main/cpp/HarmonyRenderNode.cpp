@@ -35,6 +35,13 @@ void HarmonyRenderNode::update(std::shared_ptr<void> owner, HarmonyGraphics* gra
     if ((!owner && !owner_) || (!graphics && !graphics_) || !std::isfinite(frame.width) || !std::isfinite(frame.height) ||
         !std::isfinite(frame.density) || frame.width < 0 || frame.height < 0 || frame.density <= 0 || frame.clips.size() % 4)
         throw std::invalid_argument("Invalid native drawing frame");
+    // Repeated visibility/playback notifications can describe the same frame.
+    // A new paint owner still invalidates even when its geometry is unchanged.
+    if (sized_ && (!owner || owner == owner_) && (!graphics || graphics == graphics_) &&
+        frame.width == frame_.width && frame.height == frame_.height && frame.density == frame_.density &&
+        frame.originX == frame_.originX && frame.originY == frame_.originY && frame.offsetX == frame_.offsetX &&
+        frame.clipLeft == frame_.clipLeft && frame.clipTop == frame_.clipTop &&
+        frame.revealing == frame_.revealing && frame.clips == frame_.clips) return;
     ArkUI_NumberValue width[1]{}, height[1]{};
     width[0].f32 = static_cast<float>(frame.width); height[0].f32 = static_cast<float>(frame.height);
     ArkUI_AttributeItem widthItem{width, 1}, heightItem{height, 1};

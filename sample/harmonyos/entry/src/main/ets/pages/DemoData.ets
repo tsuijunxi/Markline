@@ -34,9 +34,9 @@ function decode(data: Uint8Array): string {
 export class DemoRuntime {
   readonly catalog: DemoCatalog;
   readonly engine: MarklineEngine;
-  readonly fonts: FontAsset[];
-  constructor(catalog: DemoCatalog, engine: MarklineEngine, fonts: FontAsset[]) {
-    this.catalog = catalog; this.engine = engine; this.fonts = fonts;
+  readonly fontFamily: string;
+  constructor(catalog: DemoCatalog, engine: MarklineEngine, fontFamily: string) {
+    this.catalog = catalog; this.engine = engine; this.fontFamily = fontFamily;
   }
   sources(id: string): string[] {
     if (id === 'extended') return this.catalog.extended;
@@ -56,7 +56,7 @@ export class DemoRuntime {
   }
 
   options(width: number, card: boolean = false, expanded: boolean = false,cardFactory?:CustomElementViewFactory): BuildOptions {
-    return { width: width, fontFamily: this.fonts[0].family, fontSize: 16, lineHeightMultiple: 0.35,
+    return { width: width, fontFamily: this.fontFamily, fontSize: 16, lineHeightMultiple: 0.35,
       customElements:[demoBadgeElement('stream-badge',{width:104,height:18,depth:6}),demoBadgeElement('chat-status',{width:90,height:18,depth:6}),
         ...(card&&cardFactory!==undefined?[this.card(expanded,cardFactory)]:[])],
       layoutStyle: { codeFontScale: 0.9, codeLanguage: true, codeCopyButton: true } };
@@ -87,6 +87,6 @@ async function createDemo(read: (path: string) => Promise<Uint8Array>): Promise<
     fonts.push({ family: record.family, data: await read('demo/fonts/' + record.file), faceIndex: record.faceIndex, style: record.style });
   }
   const engine: MarklineEngine = await MarklineEngine.create(fonts);
-  runtime = new DemoRuntime(catalog, engine, fonts);
+  runtime = new DemoRuntime(catalog, engine, fonts[0].family);
   return runtime;
 }

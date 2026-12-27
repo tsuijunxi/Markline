@@ -134,23 +134,21 @@ Relevant platform contracts:
 ## Host regression (not HarmonyOS runtime verification)
 
 The native bridge deliberately uses the common Native API subset. On a machine
-with Node headers and a built shared C ABI library, its host-only entry point can
+with Node headers and the C++ build toolchain, its host-only entry point can
 be compiled and checked without pretending this is an ArkUI test:
 
 ```sh
-c++ -std=c++14 -O2 -shared -undefined dynamic_lookup \
-  -DMARKLINE_NODE_HOST_TEST=1 -I /path/to/node/include \
-  -I /path/to/Markline/src/adapter/common \
-  /path/to/Markline/src/adapter/harmonyos/src/main/cpp/MarklineNapi.cpp \
-  -L /tmp/markline-portable-build -lmarkline_ffi \
-  -Wl,-rpath,/tmp/markline-portable-build -o /tmp/markline_napi.node
-MARKLINE_TEST_NAPI=/tmp/markline_napi.node \
+cmake -S src/adapter/harmonyos/src/main/cpp -B /tmp/markline-harmony-host \
+  -DCMAKE_BUILD_TYPE=Release -DMARKLINE_NODE_HOST_TEST=ON \
+  -DMARKLINE_NODE_INCLUDE=/path/to/node/include
+cmake --build /tmp/markline-harmony-host
+MARKLINE_TEST_NAPI=/tmp/markline-harmony-host/markline.node \
 MARKLINE_TEST_FALLBACK_FONT=/path/to/local/unicode.ttf \
   node /path/to/Markline/src/adapter/harmonyos/tests/native_bridge_test.cjs
 ```
 
-The shown link flags are macOS host flags. The real HarmonyOS target uses the
-provided CMake file and `libace_napi.z.so`. Host tests exercise real Markdown,
+The host build links the same private C++ font-ownership path as the target.
+The real HarmonyOS build uses `libace_napi.z.so` instead of Node's Native API. Host tests exercise real Markdown,
 concurrent builds, immutable paint buffers, hosted code/table plans, incomplete
 links, stream concurrency rejection and safe disposal during pending work.
 

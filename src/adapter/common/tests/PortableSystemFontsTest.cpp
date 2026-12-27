@@ -8,6 +8,7 @@
 
 #include "markline.h"
 #include <cassert>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,24 @@ int main() {
         assert(document);
         documents.push_back(document);
     }
+    // Churn more native family/style/size entries than the bounded font cache
+    // retains. Parallel creation and eviction must leave old publications valid.
+    std::vector<std::future<void>> workers;
+    for (int worker = 0; worker < 3; ++worker) workers.push_back(std::async(std::launch::async, [&, worker] {
+        for (int i = 0; i < 18; ++i) {
+            auto varied = options;
+            varied.font_size = 8 + worker * 18 + i;
+            const std::string source = "Body **Bold** *Italic*";
+            MarklineDocument* temporary = nullptr;
+            assert(markline_document_build(engine, &varied,
+                reinterpret_cast<const uint8_t*>(source.data()), source.size(), &temporary) == MARKLINE_OK);
+            MarklinePaintList* paint = nullptr;
+            assert(markline_document_create_paint_list(temporary, -1, 0, 0, 0xff000000, &paint) == MARKLINE_OK);
+            markline_document_release(temporary);
+            markline_paint_list_release(paint);
+        }
+    }));
+    for (auto& worker : workers) worker.get();
     // Published documents own system faces and tables after the engine dies.
     markline_engine_release(engine);
     for (size_t documentIndex = 0; documentIndex < documents.size(); ++documentIndex) {

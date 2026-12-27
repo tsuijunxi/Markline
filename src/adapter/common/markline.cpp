@@ -65,6 +65,13 @@ struct MarklineDocument {
         md::PortableCustomElementDefinitions elements = {})
         : customElements(std::move(elements)), document(std::move(document)), fonts(std::move(fonts)),
           parameters(std::move(parameters)), resourceGeneration(resourceGeneration) {
+        // Consumers keep display snapshots; the stream context separately owns
+        // the reusable layout baseline until the next build or finish.
+        const auto sourceTree = this->document->getRenderTree();
+        if (sourceTree && sourceTree->layoutRoot()) {
+            this->document = this->document->displayCopy();
+            if (!this->document) throw std::runtime_error("Missing display publication");
+        }
         // Reused syntax nodes may share their deferred chrome with later builds.
         // Capture geometry now, before another layout can update that chrome.
         if (!customElements || customElements->empty()) return;
@@ -113,6 +120,15 @@ struct MarklineStream {
 };
 
 namespace md {
+MarklineEngine* portableEngineFromFonts(std::vector<HarfBuzzFontBlob> fonts) {
+    if (fonts.empty() || fonts.size() > 256) return nullptr;
+    for (const auto& font : fonts) {
+        if (font.familyName.empty() || font.familyName.find('\0') != std::string::npos ||
+            (font.fontStyle & ~7) != 0) return nullptr;
+    }
+    auto snapshot = PortableFontCollection::create(std::move(fonts));
+    return snapshot ? new MarklineEngine{std::move(snapshot)} : nullptr;
+}
 PortableRenderPublication portableRenderPublication(const MarklineDocument* document,
     int32_t blockIndex, bool pinned, int32_t layer) {
     if (!document || blockIndex < -1 || (blockIndex == -1 && (pinned || layer)) || layer < 0 || layer > 2)
@@ -249,6 +265,7 @@ std::shared_ptr<md::RenderDocumentBuilder> builderFor(const std::shared_ptr<cons
     param->normalize();
     runtime = fonts->createLayoutRuntime(static_cast<int>(param->fontSize));
     auto builder = std::make_shared<md::RenderDocumentBuilder>(param);
+    builder->setPrefersSplitPlan(true);
     builder->setParagraphLayoutRuntime(runtime);
     builder->setRootColors(optionalColor(options.appearance_mask,1,options.foreground_argb),optionalColor(options.appearance_mask,2,options.background_argb));
     return builder;
@@ -270,6 +287,7 @@ MarklineStatus updateStream(MarklineStream* stream, const uint8_t* bytes, size_t
         if (elements) {
             auto runtime = stream->fonts->createLayoutRuntime(static_cast<int>(stream->parameters->fontSize));
             auto builder = std::make_shared<md::RenderDocumentBuilder>(std::make_shared<md::MLBuildParam>(*stream->parameters));
+            builder->setPrefersSplitPlan(true);
             builder->setParagraphLayoutRuntime(runtime);
             builder->setLayoutStyle(*stream->style);
             builder->setRootColors(optionalColor(stream->appearanceMask,1,stream->foreground),optionalColor(stream->appearanceMask,2,stream->background));
@@ -296,7 +314,7 @@ MarklineStatus updateStream(MarklineStream* stream, const uint8_t* bytes, size_t
         md::StreamPreparedDocument prepared;
         auto result = stream->session.render(request, [&](const std::string& source, uint64_t revision) {
             prepared = context->prepare(source, revision, stream->session);
-            return prepared.document;
+            return request.finalUpdate() && prepared.document ? prepared.document->displayCopy() : prepared.document;
         });
         update->revision = result.revision();
         update->final_update = result.finalUpdate() ? 1 : 0;
@@ -304,8 +322,9 @@ MarklineStatus updateStream(MarklineStream* stream, const uint8_t* bytes, size_t
         auto owned = std::unique_ptr<MarklineDocument>(new MarklineDocument(result.document(), stream->fonts, stream->parameters, prepared.resourceGeneration, elements ? *elements : stream->customElements));
         owned->style = stream->style;
         owned->foreground=stream->foreground; owned->background=stream->background; owned->appearanceMask=stream->appearanceMask;
-        context->commit(prepared);
-        if (candidate) {
+        if (request.finalUpdate()) stream->context.reset();
+        else context->commit(prepared);
+        if (candidate && !request.finalUpdate()) {
             stream->context = std::move(candidate);
             stream->customElements = *elements;
         }
@@ -321,6 +340,7 @@ MarklineStatus rebuildDocument(const MarklineDocument* document, double width, M
         auto parameters = std::make_shared<md::MLBuildParam>(*document->parameters);
         parameters->maxWidth = width;
         auto builder = std::make_shared<md::RenderDocumentBuilder>(parameters);
+        builder->setPrefersSplitPlan(true);
         builder->setParagraphLayoutRuntime(document->fonts->createLayoutRuntime(static_cast<int>(document->parameters->fontSize)));
         const auto resourceGeneration = md::ResourceSizeRegistry::shared().generation();
         if (document->style) builder->setLayoutStyle(*document->style);
@@ -359,9 +379,8 @@ MarklineStatus markline_engine_create(const MarklineFontSource* sources, size_t 
             font.data.assign(source.data, source.data + source.size);
             fonts.push_back(std::move(font));
         }
-        auto fontsSnapshot = md::PortableFontCollection::create(std::move(fonts));
-        if (!fontsSnapshot) return MARKLINE_INVALID_FONT;
-        auto owned = std::unique_ptr<MarklineEngine>(new MarklineEngine{std::move(fontsSnapshot)});
+        auto owned = std::unique_ptr<MarklineEngine>(md::portableEngineFromFonts(std::move(fonts)));
+        if (!owned) return MARKLINE_INVALID_FONT;
         *engine = owned.release();
         return MARKLINE_OK;
     });
@@ -906,7 +925,7 @@ MarklineStatus markline_stream_render_revision(MarklineStream* stream, uint64_t 
         md::StreamPreparedDocument prepared;
         const auto result = stream->session.render(request, [&](const std::string& source, uint64_t current) {
             prepared = stream->context->prepare(source, current, stream->session);
-            return prepared.document;
+            return request.finalUpdate() && prepared.document ? prepared.document->displayCopy() : prepared.document;
         });
         update->revision = result.revision();
         update->final_update = result.finalUpdate() ? 1 : 0;
@@ -916,7 +935,8 @@ MarklineStatus markline_stream_render_revision(MarklineStream* stream, uint64_t 
             stream->parameters, prepared.resourceGeneration, stream->customElements));
         owned->style = stream->style;
         owned->foreground=stream->foreground; owned->background=stream->background; owned->appearanceMask=stream->appearanceMask;
-        stream->context->commit(prepared);
+        if (request.finalUpdate()) stream->context.reset();
+        else stream->context->commit(prepared);
         update->document = owned.release();
         return MARKLINE_OK;
     });

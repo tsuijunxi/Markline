@@ -58,6 +58,9 @@ final class _BlockData {
   final bool showLanguage, showCopy;
   final _PaintData body, pinned;
   final _PaintData? bodyBackground, pinnedBackground;
+  final List<_ReadingNode> readingNodes = [];
+  final List<MarklineImage> images = [];
+  final List<MarklineCustomElementHost> customElements = [];
 }
 
 final class _ReadingNode {
@@ -118,7 +121,36 @@ final class _DocumentPaintData {
     this.readingNodes,
     this.images,
     this.customElements,
-  );
+  ) {
+    // Group immutable metadata once instead of rescanning the whole document
+    // for every block on every reveal tick.
+    final byBlock = {for (final block in blocks) block.id: block};
+    for (final node in readingNodes) {
+      if (node.role == 6 || node.role == 14) continue;
+      if (node.block.isEmpty) {
+        mainReadingNodes.add(node);
+      } else {
+        byBlock[node.block]?.readingNodes.add(node);
+      }
+    }
+    for (final image in images) {
+      if (image.blockIdentifier.isEmpty) {
+        mainImages.add(image);
+      } else {
+        byBlock[image.blockIdentifier]?.images.add(image);
+      }
+    }
+    for (final element in customElements) {
+      if (element.blockIdentifier.isEmpty) {
+        mainCustomElements.add(element);
+      } else {
+        byBlock[element.blockIdentifier]?.customElements.add(element);
+      }
+    }
+  }
+  final List<_ReadingNode> mainReadingNodes = [];
+  final List<MarklineImage> mainImages = [];
+  final List<MarklineCustomElementHost> mainCustomElements = [];
   final List<MarklineImage> images;
   final List<MarklineCustomElementHost> customElements;
   final List<_ReadingNode> readingNodes;
@@ -159,21 +191,23 @@ _PaintData _copyPaint(
     final tags = Uint32List(count.value * 3);
     for (var i = 0; i < count.value; i++) {
       final item = items.value[i];
-      geometry.setAll(i * 12, [
-        item.x,
-        item.y,
-        item.width,
-        item.height,
-        item.originX,
-        item.originY,
-        item.scaleX,
-        item.scaleY,
-        item.skewX,
-        item.radiusX,
-        item.radiusY,
-        item.strokeWidth,
-      ]);
-      tags.setAll(i * 3, [item.kind, item.argb, item.resourceIndex]);
+      final g = i * 12;
+      geometry[g + 0] = item.x;
+      geometry[g + 1] = item.y;
+      geometry[g + 2] = item.width;
+      geometry[g + 3] = item.height;
+      geometry[g + 4] = item.originX;
+      geometry[g + 5] = item.originY;
+      geometry[g + 6] = item.scaleX;
+      geometry[g + 7] = item.scaleY;
+      geometry[g + 8] = item.skewX;
+      geometry[g + 9] = item.radiusX;
+      geometry[g + 10] = item.radiusY;
+      geometry[g + 11] = item.strokeWidth;
+      final t = i * 3;
+      tags[t] = item.kind;
+      tags[t + 1] = item.argb;
+      tags[t + 2] = item.resourceIndex;
     }
     final resources = <_PaintResourceData>[];
     for (var i = 0; i < resourceCount.value; i++) {
@@ -186,7 +220,13 @@ _PaintData _copyPaint(
       final verbs = Uint32List(value.commandCount);
       for (var j = 0; j < value.commandCount; j++) {
         final c = value.commands[j];
-        points.setAll(j * 6, [c.x1, c.y1, c.x2, c.y2, c.x3, c.y3]);
+        final offset = j * 6;
+        points[offset + 0] = c.x1;
+        points[offset + 1] = c.y1;
+        points[offset + 2] = c.x2;
+        points[offset + 3] = c.y2;
+        points[offset + 4] = c.x3;
+        points[offset + 5] = c.y3;
         verbs[j] = c.verb;
       }
       resources.add(
@@ -344,6 +384,9 @@ final class _CanvasPaintData {
         result.paths.add(path);
         result.images.add(image);
       }
+      // Paths and decoded images now own the drawable content. Drop the
+      // isolate transfer buffers instead of retaining a second representation.
+      data.resources.clear();
       return result;
     } catch (_) {
       result.dispose();

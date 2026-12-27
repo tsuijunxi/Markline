@@ -15,6 +15,18 @@ const options = {width: 240, fontFamily: 'Body'};
   assert.throws(() => api.dispose({}), /resource|Native API/);
   assert.throws(() => api.createEngine([{family: 'bad', data: new Uint16Array(1)}]), /Uint8Array/);
   assert.throws(() => api.createEngine([{...fonts[0], faceIndex: NaN}]), /range/);
+  // Input snapshots are taken before scheduling, then owned by C++. Caller
+  // mutation/GC must never affect the transferred font or delayed painting.
+  const mutableFont = new Uint8Array(fonts[0].data);
+  const pendingEngine = api.createEngine([{family: 'Owned', data: mutableFont}]);
+  mutableFont.fill(0);
+  const transferredEngine = await pendingEngine;
+  const transferredDocument = await api.build(transferredEngine, 'Owned **font**.', {width: 240});
+  api.dispose(transferredEngine);
+  const transferredPaint = await api.preparePaint(transferredDocument, -1, false, 0xff1f2937, 0);
+  api.dispose(transferredDocument);
+  assert(api.paintData(transferredPaint).resources.some(resource => resource.verbs.length > 0));
+  api.dispose(transferredPaint);
   const engine = await api.createEngine(fonts);
   const source = '# Heading\n\nA **bold** paragraph.\n\n- one\n- two\n\n'
       + '| A | B |\n|---|---|\n| one | two |\n\n```json\n{"long_key":123}\n```\n';

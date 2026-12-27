@@ -201,7 +201,7 @@ std::shared_ptr<RenderDocument> RenderDocument::withPendingSource(const std::str
 }
 
 std::shared_ptr<RenderDocument> RenderDocument::displayCopy() const {
-    const auto publication = ensureCompletePublication();
+    const auto publication = presentationSnapshot();
     if (!publication || !publication->tree || !publication->tree->renderSnapshot()) return {};
     auto tree = std::shared_ptr<const RenderTree>(new RenderTree(publication->tree->renderSnapshot()));
     return copyPublication(*publication, tree, publication->sourceStorage_);

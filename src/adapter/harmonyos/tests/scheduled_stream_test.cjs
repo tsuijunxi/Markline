@@ -24,6 +24,10 @@ const api=require(process.env.MARKLINE_TEST_NAPI||'/private/tmp/markline_napi.no
   const finalRevision=api.submitInput(stream,2,'');assert.equal(api.buildDecision(stream).kind,1);
   assert.throws(()=>api.submitInput(stream,0,'closed'),/status/);
   const final=own(await api.renderRevision(stream,finalRevision));assert.equal(final.status,0);assert(final.finalUpdate);
+  // Finish releases the build context. A duplicate revision must be rejected
+  // before touching it; the published display document remains usable.
+  const duplicate=await api.renderRevision(stream,finalRevision);
+  assert.equal(duplicate.status,1);assert.equal(duplicate.document,null);
   const source='Alpha. More. More. While building. Final.';
   const full=await api.build(engine,source,{width:240});documents.push(full);
   assert.deepEqual(api.documentInfo(final.document,false),api.documentInfo(full,false));

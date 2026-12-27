@@ -777,29 +777,18 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                           onLink: _selection.value != null
                               ? (_) => _selection.clear()
                               : widget.onLink,
-                          readingNodes: drawing.data.readingNodes
-                              .where(
-                                (n) =>
-                                    n.block.isEmpty &&
-                                    n.role != 6 &&
-                                    n.role != 14,
-                              )
-                              .toList(),
+                          readingNodes: drawing.data.mainReadingNodes,
                         ),
                       ),
                     ),
-                    for (final element in drawing.data.customElements.where(
-                      (e) => e.blockIdentifier.isEmpty,
-                    ))
+                    for (final element in drawing.data.mainCustomElements)
                       _positionCustomElement(
                         context,
                         element,
                         ui.Offset.zero,
                         frame,
                       ),
-                    for (final image in drawing.data.images.where(
-                      (image) => image.blockIdentifier.isEmpty,
-                    ))
+                    for (final image in drawing.data.mainImages)
                       _positionImage(
                         image,
                         ui.Offset.zero,
@@ -850,20 +839,8 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                           onLink: _selection.value != null
                               ? (_) => _selection.clear()
                               : widget.onLink,
-                          customElements: drawing.data.customElements
-                              .where(
-                                (e) =>
-                                    e.blockIdentifier ==
-                                    drawing.data.blocks[i].id,
-                              )
-                              .toList(),
-                          images: drawing.data.images
-                              .where(
-                                (image) =>
-                                    image.blockIdentifier ==
-                                    drawing.data.blocks[i].id,
-                              )
-                              .toList(),
+                          customElements: drawing.data.blocks[i].customElements,
+                          images: drawing.data.blocks[i].images,
                           imageProvider: widget.imageProvider,
                           onImageSize: _imageSizeChanged,
                           onError: widget.onError,
@@ -876,14 +853,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                               : null,
                           body: drawing.blocks[i].$1,
                           pinned: drawing.blocks[i].$2,
-                          readingNodes: drawing.data.readingNodes
-                              .where(
-                                (n) =>
-                                    n.block == drawing.data.blocks[i].id &&
-                                    n.role != 6 &&
-                                    n.role != 14,
-                              )
-                              .toList(),
+                          readingNodes: drawing.data.blocks[i].readingNodes,
                         ),
                       ),
                   ],

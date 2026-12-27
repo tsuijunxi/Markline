@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.10)
 project(markline_harmony LANGUAGES C CXX)
 option(MARKLINE_NODE_HOST_TEST "Verify the shared Native API subset using Node" OFF)
-if(NOT MARKLINE_NODE_HOST_TEST)
-    set(MARKLINE_FFI_STATIC ON CACHE BOOL "Native HarmonyOS runtime" FORCE)
-endif()
+# The bridge uses private C++ ownership transfers in host regressions as well
+# as the target runtime. Keep it linked with the same portable implementation.
+set(MARKLINE_FFI_STATIC ON CACHE BOOL "Native HarmonyOS runtime" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../../common" "${CMAKE_CURRENT_BINARY_DIR}/common")
 add_library(markline SHARED MarklineNapi.cpp CustomElementNapi.cpp)
 set_target_properties(markline PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES

@@ -13,6 +13,7 @@
 #include <napi/native_api.h>
 #endif
 #include "markline.h"
+#include "PortableRenderAccess.h"
 #include "CustomElementNapi.h"
 #ifndef MARKLINE_NODE_HOST_TEST
 #include "HarmonyGraphics.h"
@@ -141,19 +142,13 @@ napi_value wrap(napi_env env, Owner resource) {
     check(napi_wrap(env, value, owner.get(), [](napi_env, void* data, void*) { delete static_cast<Owner*>(data); }, nullptr, nullptr));
     owner.release(); return value;
 }
-struct Font {
-    std::string family;
-    std::vector<uint8_t> bytes;
-    uint32_t index = 0;
-    int32_t style = 0;
-};
 enum class Operation { NativePaint, CreateEngine, Build, CreateStream, Append, Replace, Finish, UpdateCustomElements, Paint, RebuildResources, Relayout, Headings, Search, PreparePlayback, Selection, Summary, RenderRevision };
 struct Job {
     Operation operation;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
     Owner input, result;
-    std::vector<Font> fonts;
+    std::vector<md::HarfBuzzFontBlob> fonts;
     std::vector<markline_harmony::CustomElementInput> customElements;
     MarklineOptions options{};
     MarklineLayoutStyle style{};
@@ -178,9 +173,10 @@ void execute(napi_env, void* context) {
     try {
         switch (job.operation) {
             case Operation::CreateEngine: {
-                std::vector<MarklineFontSource> fonts;
-                for (const auto& font : job.fonts) fonts.push_back({font.family.c_str(), font.bytes.data(), font.bytes.size(), font.index, font.style});
-                MarklineEngine* out = nullptr; nativeCheck(markline_engine_create(fonts.data(), fonts.size(), &out));
+                // ArkTS input was snapshotted before scheduling. Transfer that
+                // buffer rather than copying it again through the borrowed C ABI.
+                MarklineEngine* out = md::portableEngineFromFonts(std::move(job.fonts));
+                nativeCheck(out ? MARKLINE_OK : MARKLINE_INVALID_FONT);
                 job.result = adopt(Kind::Engine, out); break;
             }
             case Operation::Build: {
@@ -478,17 +474,18 @@ void options(napi_env env, napi_value value, Job& job) {
 }
 napi_value createEngine(napi_env env, napi_callback_info info) { return guarded(env, [&] {
     auto args = arguments(env, info, 1); uint32_t count; check(napi_get_array_length(env, args[0], &count));
-    require(count > 0, "Register at least one font"); std::unique_ptr<Job> job(new Job); job->operation = Operation::CreateEngine;
+    require(count > 0 && count <= 256, "Register 1..256 fonts"); std::unique_ptr<Job> job(new Job); job->operation = Operation::CreateEngine;
+    job->fonts.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
-        napi_value value; check(napi_get_element(env, args[0], i, &value)); Font font;
-        font.family = string(env, property(env, value, "family"));
-        require(!font.family.empty() && font.family.find('\0') == std::string::npos, "Invalid font family");
+        napi_value value; check(napi_get_element(env, args[0], i, &value)); md::HarfBuzzFontBlob font;
+        font.familyName = string(env, property(env, value, "family"));
+        require(!font.familyName.empty() && font.familyName.find('\0') == std::string::npos, "Invalid font family");
         napi_typedarray_type type; size_t length, offset; void* data; napi_value buffer;
         check(napi_get_typedarray_info(env, property(env, value, "data"), &type, &length, &data, &buffer, &offset));
-        require(type == napi_uint8_array && length > 0, "Font data must be a nonempty Uint8Array");
-        font.bytes.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + length);
-        if (has(env, value, "faceIndex")) font.index = integer<uint32_t>(env, property(env, value, "faceIndex"));
-        if (has(env, value, "style")) font.style = integer<int32_t>(env, property(env, value, "style"));
+        require(type == napi_uint8_array && length > 0 && length <= UINT32_MAX, "Font data must be a nonempty Uint8Array");
+        font.data.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + length);
+        if (has(env, value, "faceIndex")) font.faceIndex = integer<uint32_t>(env, property(env, value, "faceIndex"));
+        if (has(env, value, "style")) font.fontStyle = integer<int32_t>(env, property(env, value, "style"));
         job->fonts.push_back(std::move(font));
     }
     return submit(env, std::move(job));

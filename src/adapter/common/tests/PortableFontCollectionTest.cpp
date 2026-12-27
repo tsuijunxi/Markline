@@ -53,6 +53,18 @@ int main(int argc, char** argv) {
     assert(resolved.isValid() && resolved.bytes() == bytes->data());
     assert(resolved.data.empty());
     assert(resolved.fingerprint != next->resolveFont(request).fingerprint);
+    // Native bridge registration transfers its owned vector, including its
+    // allocation, into immutable backing rather than copying the font again.
+    std::vector<HarfBuzzFontBlob> transferred(1);
+    transferred.front().familyName = "Transferred";
+    transferred.front().data.assign(bytes->begin(), bytes->end());
+    const auto* allocation = transferred.front().data.data();
+    auto moved = PortableFontCollection::create(std::move(transferred));
+    assert(moved);
+    auto movedRequest = request;
+    movedRequest.familyName = "Transferred";
+    assert(moved->resolveFont(movedRequest).bytes() == allocation);
+    moved.reset();
     PlatformFontCoverageRequest coverage;
     coverage.font = request;
     coverage.codePoint = 'A';

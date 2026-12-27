@@ -37,14 +37,28 @@ public:
     CTFontRef create(const PlatformFontBridgeRequest& request) const {
         const auto& family = request.familyName;
         const CGFloat size = request.fontSize > 0 ? request.fontSize : 16;
+        std::lock_guard<std::mutex> lock(descriptorMutex_);
+        const auto descriptor = descriptors_.find(family);
+        // A newly captured private fallback descriptor must not hit an earlier
+        // name-only font entry. Descriptors are immutable after insertion.
+        const auto key = std::make_tuple(family, request.fontStyle, request.fontSize,
+                                        descriptor != descriptors_.end());
+        const auto cached = nativeFonts_.find(key);
+        if (cached != nativeFonts_.end())
+            return static_cast<CTFontRef>(CFRetain(cached->second.get()));
+        auto retainFont = [&](CTFontRef value) -> CTFontRef {
+            if (!value) return nullptr;
+            // Callers own a retain; eviction cannot invalidate active shaping
+            // faces or work on another thread. Bound unusual size/name churn.
+            std::shared_ptr<const void> owner(value, [](const void* p) { CFRelease(p); });
+            if (nativeFonts_.size() >= 128) nativeFonts_.erase(nativeFonts_.begin());
+            nativeFonts_.emplace(key, std::move(owner));
+            return static_cast<CTFontRef>(CFRetain(value));
+        };
         CTFontRef font = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(descriptorMutex_);
-            auto found = descriptors_.find(family);
-            if (found != descriptors_.end())
-                font = CTFontCreateWithFontDescriptor(static_cast<CTFontDescriptorRef>(found->second.get()), size, nullptr);
-        }
-        if (font) return font;
+        if (descriptor != descriptors_.end())
+            font = CTFontCreateWithFontDescriptor(static_cast<CTFontDescriptorRef>(descriptor->second.get()), size, nullptr);
+        if (font) return retainFont(font);
         if (family.empty() || family == "System" || family == "SystemFallback" || family == "sans-serif") {
             font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, nullptr);
         } else {
@@ -60,7 +74,7 @@ public:
             auto styled = CTFontCreateCopyWithSymbolicTraits(font, size, nullptr, traits, traits);
             if (styled) { CFRelease(font); font = styled; }
         }
-        return font;
+        return retainFont(font);
     }
 
     HarfBuzzFontBlob load(const PlatformFontBridgeRequest& request) {
@@ -240,6 +254,7 @@ public:
 private:
     mutable std::mutex descriptorMutex_;
     std::map<std::string, std::shared_ptr<const void>> descriptors_;
+    mutable std::map<std::tuple<std::string, int, int, bool>, std::shared_ptr<const void>> nativeFonts_;
     std::mutex mutex_;
     std::map<std::tuple<std::string, int, int>, HarfBuzzFontBlob> fonts_;
 };

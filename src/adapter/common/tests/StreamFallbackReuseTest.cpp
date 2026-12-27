@@ -417,9 +417,11 @@ void displayCopyContracts(const std::shared_ptr<const PortableFontCollection>& f
             check(!root.expired(), "full publication has no layout root");
             display = prepared.document->displayCopy();
             check(display && !display->getRenderTree()->layoutRoot(), "display copy retained the build tree");
-            check(display->renderPlan() == prepared.document->renderPlan() &&
+            check(display->getMainRenderPlan() == prepared.document->getMainRenderPlan() &&
                   display->getRenderTree()->renderSnapshot() == prepared.document->getRenderTree()->renderSnapshot(),
                   "display copy duplicated immutable data");
+            check(static_cast<bool>(display->presentationSnapshot()->plan) == !split,
+                  "display copy materialized the combined plan");
             check(display->createSelectAllEvent() && display->selectionUpdate().active(),
                   "display copy selection failed");
             check(!prepared.document->selectionUpdate().active(),
