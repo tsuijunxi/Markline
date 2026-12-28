@@ -202,6 +202,7 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
     dispatch_assert_queue(_renderQueue);
     while (YES) {
         @autoreleasepool {
+            std::shared_ptr<md::StreamDocumentBuildContext> context;
             uint64_t revision = 0;
             MarklineStreamCompletion completion = nil;
             @synchronized (self) {
@@ -226,6 +227,9 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
                         return;
                     }
                 }
+                // Take the build lease under the same lock as cancel. An in-flight
+                // request may finish preparing, but its stale result cannot publish.
+                context = _buildContext;
                 revision = self.pendingRevision;
                 completion = self.pendingCompletion;
                 self.pendingRevision = 0;
@@ -255,11 +259,25 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
 #if MARKLINE_STREAM_PROFILING_ENABLED
                 ++executedBuilds;
 #endif
-                prepared = self.buildContext->prepare(content, currentRevision, *self.session);
+                prepared = context->prepare(content, currentRevision, *self.session);
+                // The session retains the returned document, so detach the layout
+                // tree before publishing, not just when wrapping the UIKit result.
+                if (prepared.document && (request.finalUpdate() || !_baseParam.retainsLayoutForInspection))
+                    return prepared.document->displayCopy();
                 return prepared.document;
             });
+            if (request.finalUpdate()) {
+                // finish closes input. Drop both generations on the render queue
+                // before dispatching completion, even if the stream stays alive.
+                @synchronized (self) { _buildContext.reset(); }
+                context.reset();
+                prepared.document.reset();
+            } else if (result.published()) {
+                // The render queue alone needs the mutable layout baseline. UIKit
+                // receives only the frozen projection, even for buffered revisions.
+                context->commit(prepared);
+            }
             if (result.published()) {
-                _buildContext->commit(prepared);
                 _session->recordBuildDuration(result.revision(), prepared.profile.totalNanoseconds);
             }
 #if MARKLINE_STREAM_PROFILING_ENABLED
@@ -323,6 +341,12 @@ MarklineParam *copyParam(MarklineParam *source, NSString *content) {
 - (void)cancel {
     @synchronized (self) {
         if (_session) _session->cancel();
+        if (_buildContext) {
+            // Keep teardown ordered behind any running preparation. Capturing
+            // only the context also works for cancellation during dealloc.
+            __block auto retired = std::move(_buildContext);
+            dispatch_async(_renderQueue, ^{ retired.reset(); });
+        }
         if (self.pendingRevision) {
             [self deliverStaleRevision:self.pendingRevision completion:self.pendingCompletion];
             self.pendingRevision = 0;

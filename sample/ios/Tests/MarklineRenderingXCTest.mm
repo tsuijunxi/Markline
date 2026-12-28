@@ -189,6 +189,11 @@ static NSArray<MarklineCustomElementRegistration *> *customTag(NSString *tag, Ma
 @property (nonatomic, strong, readwrite) MarklineParam *param;
 @end
 
+@interface MarklineStream (MemoryRegressionTesting)
+@property (nonatomic, readonly) std::shared_ptr<md::StreamDocumentBuildContext> buildContext;
+@property (nonatomic, readonly) dispatch_queue_t renderQueue;
+@end
+
 @interface MarklineSelectView (MemoryRegressionTesting)
 - (void)drawSelectedRects:(NSArray<NSValue *> *)rects;
 - (void)cancelSelection;
@@ -1438,6 +1443,37 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertTrue(view.document == document.document);
 }
 
+- (void)testIOSGlyphScratchStorageValidatesShortAndLongRuns {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(400, 60), NO, 1);
+    md::Graphics2D_iOS graphics(UIGraphicsGetCurrentContext());
+    graphics.setGlyphPainting([](const std::string& name, int size, uint64_t generation) {
+        md::ResolvedGlyphFont result;
+        result.stableFontId = name;
+        result.fontGeneration = generation;
+        result.font = CTFontCreateWithName(CFSTR("Helvetica"), size, nullptr);
+        return result;
+    }, {});
+    md::GlyphRunPaintRequest request;
+    request.stableFontId = "Helvetica";
+    request.fontGeneration = 1;
+    for (size_t count : {1u, 32u, 33u, 128u}) {
+        auto run = std::make_shared<md::GlyphRunPaintContract>();
+        run->hasResolvedGlyphIds = true;
+        run->glyphs.resize(count);
+        for (size_t i = 0; i < count; ++i) {
+            run->glyphs[i].glyphId = 36;
+            run->glyphs[i].x = i * 3;
+        }
+        request.run = run;
+        for (auto mode : {md::PaintMode::Validate, md::PaintMode::Draw})
+            XCTAssertEqual(graphics.drawGlyphRun(request, mode).status, md::GlyphPaintStatus::Painted);
+        run->glyphs.back().glyphId = 65536;
+        for (auto mode : {md::PaintMode::Validate, md::PaintMode::Draw})
+            XCTAssertTrue(graphics.drawGlyphRun(request, mode).retainedGlyphFailure);
+    }
+    UIGraphicsEndImageContext();
+}
+
 - (void)testNumericEntitiesNeverProduceInvalidUTF8 {
     md::MarkdownParser parser;
     parser.parse("&#xD800; &#1114112; &#x1F600;");
@@ -2407,6 +2443,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     [MarklineEngine registerFont:@"PingFangSC" regularName:@"PingFangSC-Regular" semiBoldName:@"PingFangSC-Semibold" boldName:@"PingFangSC-Bold"];
     for (NSUInteger index = 0; index < fixtures.count; ++index) {
         MarklineParam *param = [[MarklineParam alloc] init];
+        param.retainsLayoutForInspection = YES;
         param.maxWidth = 320.0;
         param.fontSize = 14.0;
         param.lineSpace = 0.2;
@@ -2604,7 +2641,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         item.sourceRange = {index, index + 1};
         fragments.push_back(std::move(item));
     }
-    fragments[2048].accessibilityLabel = "image";
+    fragments[2048].setAccessibilityLabel("image");
     content->setLocalRenderItems(std::move(fragments));
     root.appendChild(std::move(content));
     const auto snapshot = md::RenderSnapshot::build(root);
@@ -2619,9 +2656,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     for (const auto& region : snapshot->interactionRegions()) {
         const auto& fragment = snapshot->fragments()[region.fragmentIndex];
         XCTAssertEqual(fragment.interactionTargetId, 1);
-        XCTAssertEqual(fragment.interactionOwnerId, std::string("link-owner"));
+        XCTAssertEqual(fragment.interactionData().interactionOwnerId, std::string("link-owner"));
         XCTAssertEqual(fragment.role, md::HitRegionRoleLink);
-        XCTAssertEqual(fragment.url, std::string("https://example.com"));
+        XCTAssertEqual(fragment.interactionData().url, std::string("https://example.com"));
     }
     const auto hit = snapshot->hitTest(2048.5, 10);
     XCTAssertTrue(hit.hasTarget);
@@ -2646,9 +2683,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         md::FrameRenderItem explicitItem = item;
         explicitItem.rect.x = 5;
         explicitItem.role = md::HitRegionRoleImage;
-        explicitItem.url = "image-url";
-        explicitItem.taskMark = "explicit";
-        explicitItem.interactionOwnerId = "task-owner";
+        explicitItem.setInteractionData("task-owner", "image-url", "explicit");
         content->setLocalRenderItems({item, explicitItem});
         root.appendChild(std::move(content));
         const auto snapshot = md::RenderSnapshot::build(root);
@@ -2661,11 +2696,11 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         const auto& inherited = snapshot->fragments()[snapshot->interactionRegions()[0].fragmentIndex];
         const auto& explicitFragment = snapshot->fragments()[snapshot->interactionRegions()[1].fragmentIndex];
         XCTAssertEqual(inherited.role, md::HitRegionRoleTask);
-        XCTAssertEqual(inherited.taskMark, std::string("checked"));
-        XCTAssertEqual(inherited.url, std::string("task-url"));
+        XCTAssertEqual(inherited.interactionData().taskMark, std::string("checked"));
+        XCTAssertEqual(inherited.interactionData().url, std::string("task-url"));
         XCTAssertEqual(explicitFragment.role, md::HitRegionRoleImage);
-        XCTAssertEqual(explicitFragment.url, std::string("image-url"));
-        XCTAssertEqual(explicitFragment.taskMark, std::string("explicit"));
+        XCTAssertEqual(explicitFragment.interactionData().url, std::string("image-url"));
+        XCTAssertEqual(explicitFragment.interactionData().taskMark, std::string("explicit"));
     }
 }
 
@@ -2769,10 +2804,10 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(item.textData().fontName, std::string("Menlo"));
     XCTAssertEqualWithAccuracy(item.textData().fontSize, 18.0, 0.001);
     XCTAssertEqualWithAccuracy(item.baseline, 72.0, 0.001);
-    XCTAssertEqual(item.accessibilityLabel, std::string("sample"));
+    XCTAssertEqual(item.interactionData().accessibilityLabel, std::string("sample"));
     XCTAssertFalse(item.hasForegroundColor);
     XCTAssertEqual(item.foregroundRGBA, uint32_t(0));
-    XCTAssertEqual(item.interactionOwnerId, std::string("link-owner"));
+    XCTAssertEqual(item.interactionData().interactionOwnerId, std::string("link-owner"));
     const auto local = object.renderLocalItem(rect, {}, 11, 5, "heading.2");
     XCTAssertEqual(local.id, item.id);
     XCTAssertEqual(local.parentId, item.parentId);
@@ -2780,13 +2815,13 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 #if defined(DEBUG) && DEBUG
     XCTAssertEqual(local.styleToken, item.styleToken);
 #endif
-    XCTAssertEqual(local.url, item.url);
+    XCTAssertEqual(local.interactionData().url, item.interactionData().url);
     XCTAssertEqual(local.textData().text, item.textData().text);
     XCTAssertEqualWithAccuracy(local.rect.x, 40.0, 0.001);
     XCTAssertEqualWithAccuracy(local.baseline, 72.0, 0.001);
     XCTAssertEqual(local.sourceRange.start, 2);
     XCTAssertEqual(local.sourceRange.end, 8);
-    XCTAssertTrue(local.accessibilityLabel.empty());
+    XCTAssertTrue(local.interactionData().accessibilityLabel.empty());
 }
 
 - (void)testLocalRenderItemKeepsExplicitOverridesAndOffsetsOnce {
@@ -2805,7 +2840,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     local.baseline = 6.0;
     local.paintOrder = 17;
     local.editTextData().text = "local";
-    local.accessibilityLabel = "label";
+    local.setAccessibilityLabel("label");
 #if defined(DEBUG) && DEBUG
     local.styleToken = "code.inline";
 #endif
@@ -2822,7 +2857,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(item.type, md::FrameTypeCode);
     XCTAssertEqual(item.paintOrder, 17);
     XCTAssertEqual(item.textData().text, std::string("local"));
-    XCTAssertEqual(item.accessibilityLabel, std::string("label"));
+    XCTAssertEqual(item.interactionData().accessibilityLabel, std::string("label"));
 #if defined(DEBUG) && DEBUG
     XCTAssertEqual(item.styleToken, std::string("code.inline"));
 #endif
@@ -3396,7 +3431,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
             strikeRule = command.payload.rect.width > 0.0 && command.payload.rect.height > 0.0;
         }
         if (command.type == md::FrameRenderCommandType::DrawText && fragment && fragment->role == md::HitRegionRoleLink &&
-            fragment->url == "http://www.example.com") {
+            fragment->interactionData().url == "http://www.example.com") {
             autolink = fragment->sourceRange.isValid();
         }
     }
@@ -4142,14 +4177,14 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     for (const auto& command : plan.commands) {
         const md::FrameRenderItem* fragment = tree->fragment(command.fragmentId);
         if (command.type != md::FrameRenderCommandType::DrawText || !fragment || fragment->role != md::HitRegionRoleLink) continue;
-        if (fragment->url == "https://plain.test") plain = true;
-        if (fragment->url == "https://bold.test") {
+        if (fragment->interactionData().url == "https://plain.test") plain = true;
+        if (fragment->interactionData().url == "https://bold.test") {
             bold = (command.payload.textData().fontStyle & md::Font::BOLD) != 0;
         }
-        if (fragment->url == "https://italic.test") {
+        if (fragment->interactionData().url == "https://italic.test") {
             italic = (command.payload.textData().fontStyle & md::Font::ITALIC) != 0;
         }
-        if (fragment->url == "https://code.test") {
+        if (fragment->interactionData().url == "https://code.test") {
             code = command.payload.semantic == md::RenderSemantic::InlineCode;
         }
     }
@@ -4191,7 +4226,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         const auto tree = document->getRenderTree();
         const auto link = std::find_if(plan->commands.begin(), plan->commands.end(), [&](const md::FrameRenderCommand& command) {
             const md::FrameRenderItem* fragment = tree ? tree->fragment(command.fragmentId) : nullptr;
-            return fragment && fragment->role == md::HitRegionRoleLink && fragment->url == testCase.url;
+            return fragment && fragment->role == md::HitRegionRoleLink && fragment->interactionData().url == testCase.url;
         });
         XCTAssertTrue(link != plan->commands.end(), @"markdown: %s", testCase.markdown.c_str());
         if (link == plan->commands.end()) continue;
@@ -4233,7 +4268,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     for (const md::FrameRenderCommand& command : plan->commands) {
         if (command.type != md::FrameRenderCommandType::DrawText) continue;
         const md::FrameRenderItem* fragment = tree ? tree->fragment(command.fragmentId) : nullptr;
-        if (fragment && fragment->url == "https://deep.test") linkCommands.push_back(&command);
+        if (fragment && fragment->interactionData().url == "https://deep.test") linkCommands.push_back(&command);
     }
     XCTAssertGreaterThanOrEqual(linkCommands.size(), static_cast<size_t>(2));
     if (linkCommands.empty()) return;
@@ -4280,13 +4315,13 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const auto tree = document->getRenderTree();
     for (const md::FrameRenderCommand& command : plan->commands) {
         const md::FrameRenderItem* fragment = tree ? tree->fragment(command.fragmentId) : nullptr;
-        if (command.type != md::FrameRenderCommandType::DrawText || !fragment || fragment->url != "https://same.test") continue;
-        XCTAssertFalse(fragment->interactionOwnerId.empty());
+        if (command.type != md::FrameRenderCommandType::DrawText || !fragment || fragment->interactionData().url != "https://same.test") continue;
+        XCTAssertFalse(fragment->interactionData().interactionOwnerId.empty());
         const md::FrameRect& rect = command.payload.visibleRect;
         const auto event = document->createActivateEvent(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
         XCTAssertTrue(event != nullptr);
         if (!event) continue;
-        const auto inserted = targetByOwner.emplace(fragment->interactionOwnerId, event->target().identifier());
+        const auto inserted = targetByOwner.emplace(fragment->interactionData().interactionOwnerId, event->target().identifier());
         if (!inserted.second) XCTAssertEqual(inserted.first->second, event->target().identifier());
         XCTAssertEqual(fragment->interactionTargetId, event->target().identifier());
     }
@@ -4361,7 +4396,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         XCTAssertEqualWithAccuracy(command.payload.rect.y, fragment.rect.y, 0.01);
         XCTAssertEqualWithAccuracy(command.payload.rect.width, fragment.rect.width, 0.01);
         XCTAssertEqualWithAccuracy(command.payload.rect.height, fragment.rect.height, 0.01);
-        XCTAssertEqual(command.blockContainerId, fragment.blockContainerId);
+        XCTAssertEqual(command.blockContainerId, fragment.blockContainerId());
         if (fragment.retainedGlyphRun) {
             foundRetainedGlyphs = true;
             XCTAssertEqual(command.payload.retainedGlyphRun, fragment.retainedGlyphRun);
@@ -4721,7 +4756,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     for (const auto& command : plan.commands) {
         const md::FrameRenderItem* fragment = tree->fragment(command.fragmentId);
         if (command.type != md::FrameRenderCommandType::DrawCustomView || !fragment || fragment->role != md::HitRegionRoleImage) continue;
-        XCTAssertEqual(fragment->url, std::string("https://example.com/sample.jpg"));
+        XCTAssertEqual(fragment->interactionData().url, std::string("https://example.com/sample.jpg"));
         XCTAssertEqual(fragment->textData().text, std::string("Sample image"));
         XCTAssertEqualWithAccuracy(command.payload.rect.width, 320.0, 0.01);
         XCTAssertEqualWithAccuracy(command.payload.rect.height, 180.0, 0.01);
@@ -4865,7 +4900,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         if (command.type == md::FrameRenderCommandType::DrawText) renderedText += command.payload.textData().text;
         const md::FrameRenderItem* fragment = tree ? tree->fragment(command.fragmentId) : nullptr;
         if (command.type == md::FrameRenderCommandType::DrawCustomView && fragment &&
-            fragment->role == md::HitRegionRoleImage && fragment->url == "https://example.com/raw.png") {
+            fragment->role == md::HitRegionRoleImage && fragment->interactionData().url == "https://example.com/raw.png") {
             foundImage = command.payload.platformView != nullptr;
         }
     }
@@ -5281,7 +5316,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     if (!document) return;
     bool foundLink = false;
     for (const auto& item : document->getRenderTree()->queryIndex()) {
-        if (item.role == md::HitRegionRoleLink && item.url == "https://example.com") foundLink = true;
+        if (item.role == md::HitRegionRoleLink && item.interactionData().url == "https://example.com") foundLink = true;
     }
     XCTAssertTrue(foundLink);
 }
@@ -5315,7 +5350,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     if (!document) return;
     std::vector<std::string> urls;
     for (const auto& item : document->getRenderTree()->queryIndex()) {
-        if (item.role == md::HitRegionRoleLink) urls.push_back(item.url);
+        if (item.role == md::HitRegionRoleLink) urls.push_back(item.interactionData().url);
     }
     std::sort(urls.begin(), urls.end());
     urls.erase(std::unique(urls.begin(), urls.end()), urls.end());
@@ -5421,6 +5456,35 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         XCTAssertFalse(tree->collectRenderItemsInSourceRange(item.sourceRange).empty());
     }
     XCTAssertTrue(foundRange);
+}
+
+- (void)testStableBlockRebindPreservesScrollAndReleasesOldPublication {
+    MarklineParam *param = [MarklineParam new];
+    param.maxWidth = 150;
+    param.content = @"~~~swift\nlet veryWideLine = 1234567890123456789012345678901234567890\n~~~\n\nTail";
+    MarklineView *view = nil;
+    std::weak_ptr<const md::BlockContainerRenderPlanSplit> previous;
+    @autoreleasepool {
+        MarklineDocument *first = [MarklineEngine buildDocumentWithParam:param];
+        previous = first.document->getBlockContainerRenderPlanSplit();
+        view = [[MarklineView alloc] initWithDocument:first];
+        view.frame = CGRectMake(0, 0, 150, first.height);
+        [view layoutIfNeeded];
+    }
+    BlockContainerView *host = [[view valueForKey:@"blockContainers"] allValues].firstObject;
+    XCTAssertNotNil(host);
+    XCTAssertGreaterThan(host.scrollView.contentSize.width, host.bounds.size.width + 12);
+    host.scrollView.contentOffset = CGPointMake(12, 0);
+    param.content = [param.content stringByAppendingString:@" plus more"];
+    @autoreleasepool {
+        XCTAssertTrue([view bindDocument:[MarklineEngine buildDocumentWithParam:param]]);
+    }
+    XCTAssertEqual(host, [[view valueForKey:@"blockContainers"] allValues].firstObject);
+    XCTAssertEqualWithAccuracy(host.scrollView.contentOffset.x, 12, 0.01);
+    XCTAssertTrue(previous.expired());
+    param.content = @"Body only";
+    XCTAssertTrue([view bindDocument:[MarklineEngine buildDocumentWithParam:param]]);
+    XCTAssertNil(host.superview);
 }
 
 - (void)testNativeBlockContainerPreservesHorizontalOffsetAcrossRedraw {
@@ -6361,7 +6425,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     view.frame = CGRectMake(0, 0, 240, document.height);
     const auto& frames = document.document->getRenderTree()->queryIndex();
     const auto image = std::find_if(frames.begin(), frames.end(), [](const md::FrameRenderItem& item) {
-        return item.type == md::FrameTypeCustomView && !item.imageResourceId.empty();
+        return item.type == md::FrameTypeCustomView && !item.interactionData().imageResourceId.empty();
     });
     XCTAssertTrue(image != frames.end());
     if (image == frames.end()) return;
@@ -6665,7 +6729,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     const std::shared_ptr<const md::RenderTree> tree = document->getRenderTree();
     const int targetOffset = static_cast<int>(content.find("RenderTree") + 2);
     const auto item = std::find_if(tree->queryIndex().begin(), tree->queryIndex().end(), [targetOffset](const md::FrameRenderItem& candidate) {
-        return candidate.retainedGlyphRun && candidate.sourceRange.start <= targetOffset && candidate.sourceRange.end > targetOffset && !candidate.blockContainerId.empty();
+        return candidate.retainedGlyphRun && candidate.sourceRange.start <= targetOffset && candidate.sourceRange.end > targetOffset && !candidate.blockContainerId().empty();
     });
     XCTAssertTrue(item != tree->queryIndex().end());
     if (item == tree->queryIndex().end()) return;
@@ -6709,7 +6773,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
 
         const std::shared_ptr<const md::RenderTree> tree = document->getRenderTree();
         const auto item = std::find_if(tree->queryIndex().begin(), tree->queryIndex().end(), [](const md::FrameRenderItem& candidate) {
-            return (candidate.type == md::FrameTypeText || candidate.type == md::FrameTypeInline) && !candidate.textData().text.empty() && !candidate.blockContainerId.empty() && candidate.semantic != md::RenderSemantic::CodeLineNumber && candidate.rect.width > 0.0;
+            return (candidate.type == md::FrameTypeText || candidate.type == md::FrameTypeInline) && !candidate.textData().text.empty() && !candidate.blockContainerId().empty() && candidate.semantic != md::RenderSemantic::CodeLineNumber && candidate.rect.width > 0.0;
         });
         XCTAssertTrue(item != tree->queryIndex().end());
         if (item == tree->queryIndex().end()) continue;
@@ -6718,9 +6782,9 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         const double y = item->rect.y + item->rect.height * 0.5;
         const md::SelectionSnapshot selection = document->resolveSelection(anchorX, y, 10000.0, y, md::SelectionGranularity::Grapheme);
         XCTAssertTrue(selection.valid());
-        XCTAssertEqual(selection.startPosition.blockContainerId, item->blockContainerId);
-        XCTAssertEqual(selection.endPosition.blockContainerId, item->blockContainerId);
-        for (const md::SelectionFragment& fragment : selection.fragments) XCTAssertEqual(fragment.blockContainerId, item->blockContainerId);
+        XCTAssertEqual(selection.startPosition.blockContainerId, item->blockContainerId());
+        XCTAssertEqual(selection.endPosition.blockContainerId, item->blockContainerId());
+        for (const md::SelectionFragment& fragment : selection.fragments) XCTAssertEqual(fragment.blockContainerId, item->blockContainerId());
     }
 }
 
@@ -6747,7 +6811,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         double glyphLeft = std::numeric_limits<double>::max();
         double glyphRight = std::numeric_limits<double>::lowest();
         for (const md::FrameRenderItem* item : textItems) {
-            if (item->blockContainerId != fragment.blockContainerId || !item->retainedGlyphRun || std::abs(item->baseline - fragment.baseline) > 0.5) continue;
+            if (item->blockContainerId() != fragment.blockContainerId || !item->retainedGlyphRun || std::abs(item->baseline - fragment.baseline) > 0.5) continue;
             if (item->sourceRange.start >= selection.sourceRange.end || selection.sourceRange.start >= item->sourceRange.end) continue;
             for (const md::GlyphPaintSpan& glyph : item->retainedGlyphRun->glyphs) {
                 glyphLeft = std::min(glyphLeft, std::min(glyph.x, glyph.x + glyph.xAdvance));
@@ -7810,6 +7874,99 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     [stream cancel];
 }
 
+- (void)testHistoryAndIntermediatePublicationsDetachLayoutThroughCancellation {
+    MarklineParam *param = [MarklineParam new];
+    param.maxWidth = 180;
+    param.content = @"# Title\n\n~~~cpp\nint value = 42;\n~~~\n\nA [link](https://example.org).";
+    MarklineDocument *history = [MarklineEngine buildDocumentWithParam:param];
+    XCTAssertNotNil(history);
+    if (!history) return;
+    const auto historyCore = history.document;
+    XCTAssertFalse(historyCore->getRenderTree()->layoutRoot());
+    XCTAssertFalse(historyCore->presentationSnapshot()->plan);
+    XCTAssertTrue(historyCore->createSelectAllEvent() != nullptr);
+    MarklineStream *stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES
+        schedulingPolicy:MarklineStreamSchedulingPolicyPlaybackBuffered preparesPlayback:YES];
+    std::weak_ptr<md::StreamDocumentBuildContext> context = stream.buildContext;
+    XCTestExpectation *done = [self expectationWithDescription:@"cancelled stream released its baseline"];
+    [stream replaceContent:param.content completion:^(MarklineStreamUpdate *update) {
+        XCTAssertTrue(update.isPublished);
+        const auto displayed = update.document.document;
+        if (!displayed) { [done fulfill]; return; }
+        XCTAssertFalse(displayed->getRenderTree()->layoutRoot());
+        XCTAssertEqual(displayed->getDocumentHeight(), historyCore->getDocumentHeight());
+        XCTAssertFalse(context.expired());
+        [stream cancel];
+        [stream cancel];
+        dispatch_async(stream.renderQueue, ^{
+            const bool released = context.expired();
+            dispatch_async(dispatch_get_main_queue(), ^{
+                XCTAssertTrue(released);
+                XCTAssertTrue(stream.isClosed);
+                XCTAssertTrue(displayed->createSelectAllEvent() != nullptr);
+                XCTAssertFalse(displayed->getAccessibilitySnapshot().nodes.empty());
+                XCTAssertTrue(displayed->playbackFrame(INFINITY, -1, false).complete);
+                XCTAssertEqualWithAccuracy(update.document.height, history.height, 0.01);
+                [done fulfill];
+            });
+        });
+    }];
+    [self waitForExpectations:@[done] timeout:20];
+}
+
+- (void)testFinishedStreamReleasesLayoutWhileKeepingPlaybackAndInteraction {
+    MarklineParam *param = [[MarklineParam alloc] init];
+    param.retainsLayoutForInspection = YES;
+    param.maxWidth = 240;
+    param.content = @"Body with [link](https://example.org)\n\n# Title\n\n~~~cpp\nint value = 42;\n~~~\n";
+    MarklineStream *stream = [[MarklineStream alloc] initWithParam:param renderObjectReuseEnabled:YES
+        schedulingPolicy:MarklineStreamSchedulingPolicyPlaybackBuffered preparesPlayback:YES];
+    __block std::weak_ptr<const md::RenderNode> previousRoot;
+    __block std::weak_ptr<const md::ParagraphLayoutTransactionResult> previousTransaction;
+    XCTestExpectation *first = [self expectationWithDescription:@"incremental layout"];
+    [stream replaceContent:param.content completion:^(MarklineStreamUpdate *update) {
+        XCTAssertTrue(update.isPublished);
+        const auto document = update.document.document;
+        const auto root = document ? document->getRenderTree()->layoutRoot() : nullptr;
+        previousRoot = root;
+        if (root) {
+            for (const auto *child : root->children()) {
+                const auto *paragraph = dynamic_cast<const md::ParagraphRenderNode *>(child);
+                if (paragraph && paragraph->transactionResult()) {
+                    previousTransaction = paragraph->transactionResult();
+                    break;
+                }
+            }
+        }
+        XCTAssertFalse(previousRoot.expired());
+        XCTAssertFalse(previousTransaction.expired());
+        [first fulfill];
+    }];
+    [self waitForExpectations:@[first] timeout:20];
+
+    XCTestExpectation *done = [self expectationWithDescription:@"finished presentation"];
+    [stream finishWithCompletion:^(MarklineStreamUpdate *update) {
+        XCTAssertTrue(update.isPublished && update.isFinal);
+        XCTAssertTrue(stream.isClosed);
+        XCTAssertTrue(previousRoot.expired());
+        XCTAssertTrue(previousTransaction.expired());
+        const auto display = update.document.document;
+        if (display) {
+            XCTAssertFalse(display->getRenderTree()->layoutRoot());
+            XCTAssertEqual(update.profile.baselineCommitDuration, 0.0);
+            XCTAssertFalse(display->presentationSnapshot()->plan);
+            XCTAssertFalse(display->getAccessibilitySnapshot().nodes.empty());
+            XCTAssertTrue(display->createSelectAllEvent() != nullptr);
+            XCTAssertEqual(display->findText("Body").size(), 1u);
+            XCTAssertTrue(display->playbackFrame(INFINITY, -1, false).complete);
+            MarklineDocument *full = [MarklineEngine buildDocumentWithParam:param];
+            XCTAssertNoThrow(requireSameDocument(display, full.document));
+        }
+        [done fulfill];
+    }];
+    [self waitForExpectations:@[done] timeout:20];
+}
+
 - (void)testConcurrentStreamSubmissionsStillPublishFinishAndCompleteEveryRequest {
     MarklineParam *param = [[MarklineParam alloc] init];
     param.maxWidth = 320;
@@ -8004,7 +8161,10 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         const auto document = buildIOSSelectionDocument(fixture.first, 320.0, 16.0, MarklineAlignNatural);
         XCTAssertTrue(document != nullptr);
         if (!document) continue;
-        const double y = document->getRenderTree()->layoutRoot()->baseline() * 0.5;
+        const auto units = md::textgeometry::collectUnits(*document->getRenderTree()->renderSnapshot(), INFINITY, true);
+        XCTAssertFalse(units.empty());
+        if (units.empty()) continue;
+        const double y = units.front().rect.y + units.front().rect.height * 0.5;
         const auto selection = document->resolveSelection(0.0, y, 10000.0, y, md::SelectionGranularity::Grapheme);
         XCTAssertTrue(selection.valid());
         XCTAssertTrue(selection.selectedText == fixture.second, @"source=%s selected=%s", fixture.first.c_str(), selection.selectedText.c_str());
@@ -9035,11 +9195,11 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     if (!document || !document->getRenderTree()) return;
     const auto& items = document->getRenderTree()->queryIndex();
     const auto tableItem = std::find_if(items.begin(), items.end(), [](const md::FrameRenderItem& item) {
-        return !item.blockContainerId.empty() && !item.textData().text.empty() && item.semantic != md::RenderSemantic::ListMarker;
+        return !item.blockContainerId().empty() && !item.textData().text.empty() && item.semantic != md::RenderSemantic::ListMarker;
     });
     const int afterOffset = static_cast<int>(content.find("After paragraph target."));
     const auto outsideItem = std::find_if(items.begin(), items.end(), [afterOffset](const md::FrameRenderItem& item) {
-        return item.blockContainerId.empty() && item.retainedGlyphRun && item.sourceRange.isValid() &&
+        return item.blockContainerId().empty() && item.retainedGlyphRun && item.sourceRange.isValid() &&
             item.sourceRange.start <= afterOffset && item.sourceRange.end > afterOffset;
     });
     XCTAssertTrue(tableItem != items.end());
@@ -9704,7 +9864,9 @@ std::shared_ptr<md::RenderPlan> atomicPublicationTestPlan(const std::shared_ptr<
     if (!document || !next) return;
     const auto retained = document->ensureCompletePublication();
     const auto selectAll = [](const md::RenderDocument& value) {
-        const double y = value.getRenderTree()->layoutRoot()->baseline() * 0.5;
+        const auto units = md::textgeometry::collectUnits(*value.getRenderTree()->renderSnapshot(), INFINITY, true);
+        if (units.empty()) return std::string();
+        const double y = units.front().rect.y + units.front().rect.height * 0.5;
         return value.resolveSelection(0.0, y, 10000.0, y, md::SelectionGranularity::Grapheme).selectedText;
     };
     XCTAssertTrue(retained->sourceContent == "alpha beta");
@@ -10696,6 +10858,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
 
 - (void)testPlainParagraphCoalescesCommandsWithoutDiscardingSourceGeometry {
     MarklineParam *param = [MarklineParam new];
+    param.retainsLayoutForInspection = YES;
     param.content = [@"x" stringByPaddingToLength:256 withString:@"x" startingAtIndex:0];
     param.maxWidth = 4096;
     param.fontSize = 14;
@@ -12747,7 +12910,7 @@ ML_LONG_PROFILE(ManyBlocks, 11)
             else XCTAssertEqual(sharedRuns, 0u);
             XCTAssertEqual(actual.size(), expected.size());
             for (size_t i = 0; i < std::min(actual.size(), expected.size()); ++i) {
-                if (!benchmark && scenario == "wrapped_code" && actual[i].retainedGlyphRun && !actual[i].blockContainerId.empty()) {
+                if (!benchmark && scenario == "wrapped_code" && actual[i].retainedGlyphRun && !actual[i].blockContainerId().empty()) {
                     XCTAssertTrue(actual[i].textData().textRuns.empty());
                     XCTAssertEqual(actual[i].textData().textRuns.capacity(), 0u);
                 }
@@ -13327,7 +13490,7 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     size_t count = 0, coloredReturn = 0;
     std::set<int> mappedBytes;
     for (const auto& fragment : document.document->getRenderTree()->queryIndex()) {
-        if (fragment.blockContainerId.empty() || fragment.textData().text.empty() || fragment.semantic == md::RenderSemantic::CodeLineNumber) continue;
+        if (fragment.blockContainerId().empty() || fragment.textData().text.empty() || fragment.semantic == md::RenderSemantic::CodeLineNumber) continue;
         XCTAssertTrue(fragment.sourceRange.isValid());
         if (!fragment.sourceRange.isValid()) continue;
         XCTAssertEqual(bytes.substr(fragment.sourceRange.start, fragment.sourceRange.end - fragment.sourceRange.start), fragment.textData().text);
@@ -13485,6 +13648,42 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     [UIImagePNGRepresentation(after) writeToFile:@"/private/tmp/markline-code-block-ios.png" atomically:YES];
 }
 
+- (void)testTallCodeRasterFollowsViewportWithoutShrinkingContent {
+    NSMutableString *text = [NSMutableString stringWithString:@"~~~cpp\n"];
+    for (NSInteger i = 0; i < 200; ++i) [text appendFormat:@"int value%ld = 123456789; // horizontal overflow\n", (long)i];
+    [text appendString:@"~~~\n"];
+    MarklineDocument *doc = [MarklineEngine buildDocumentWithParam:instanceStyleParam(nil, text)];
+    UIScrollView *outer = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 200, 150)];
+    MarklineView *view = [[MarklineView alloc] initWithDocument:doc];
+    view.frame = CGRectMake(0, 0, 200, doc.height);
+    outer.contentSize = view.bounds.size;
+    [outer addSubview:view];
+    [view layoutIfNeeded];
+    BlockContainerView *host = view.blockContainers.allValues.firstObject;
+    [host layoutIfNeeded];
+    XCTAssertNotNil(host.pinnedContentView);
+    const CGSize full = host.scrollView.contentSize;
+    XCTAssertGreaterThan(full.height, 1000);
+    XCTAssertGreaterThan(full.width, 200);
+    outer.contentOffset = CGPointMake(0, 1000.25);
+    host.scrollView.contentOffset = CGPointMake(60, 0);
+    [host updateVisiblePaintRect];
+    for (UIView *renderer in @[host.contentView, host.pinnedContentView]) {
+        UIView *surface = renderer.subviews.firstObject;
+        XCTAssertNotNil(surface);
+        XCTAssertGreaterThan(CGRectGetMinY(surface.frame), 900);
+        XCTAssertGreaterThan(CGRectGetHeight(surface.frame), 0);
+        XCTAssertLessThanOrEqual(CGRectGetHeight(surface.frame), 151);
+        XCTAssertLessThanOrEqual(CGRectGetWidth(surface.frame), 201);
+        XCTAssertTrue(CGRectEqualToRect(surface.bounds, surface.frame));
+        [surface.layer displayIfNeeded];
+        XCTAssertNil(renderer.layer.contents);
+    }
+    XCTAssertGreaterThan(CGRectGetMinX(host.contentView.subviews.firstObject.frame), 50);
+    XCTAssertEqual(CGRectGetMinX(host.pinnedContentView.subviews.firstObject.frame), 0);
+    XCTAssertTrue(CGSizeEqualToSize(full, host.scrollView.contentSize));
+}
+
 - (void)testPinnedCodeNumbersRedrawWhenOuterScrollRevealsTheBlock {
     MarklineParam *param = instanceStyleParam(nil, @"```cpp\nint first = 123456789; // long code that scrolls horizontally\nint second = first + 42;\n```\n");
     MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
@@ -13502,10 +13701,12 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     BlockContainerView *host = view.blockContainers.allValues.firstObject;
     XCTAssertNotNil(host.pinnedContentView);
     [host layoutIfNeeded];
-    [host.pinnedContentView.layer display];
-    XCTAssertFalse(host.pinnedContentView.layer.needsDisplay);
+    CALayer *gutter = host.pinnedContentView.subviews.firstObject.layer;
+    XCTAssertNotNil(gutter);
+    [gutter display];
+    XCTAssertFalse(gutter.needsDisplay);
     scroll.contentOffset = CGPointMake(0, 300);
-    XCTAssertTrue(host.pinnedContentView.layer.needsDisplay, @"The pinned gutter must be invalidated with the scrolling body");
+    XCTAssertTrue(gutter.needsDisplay, @"The pinned gutter must be invalidated with the scrolling body");
     UIImage *image = codeHostImage(host);
     NSData *column = codeHostColumn(image, host.pinnedLeadingWidth, 0, host.bounds.size.height);
     const uint8_t *pixels = (const uint8_t *)column.bytes;
@@ -13531,35 +13732,38 @@ static NSData *codeHostColumn(UIImage *image, CGFloat width, CGFloat top, CGFloa
     [view layoutIfNeeded];
     BlockContainerView *host = view.blockContainers.allValues.firstObject;
     [host layoutIfNeeded]; [host updateVisiblePaintRect];
-    [host.contentView.layer display]; [host.pinnedContentView.layer display];
+    CALayer *body = host.contentView.subviews.firstObject.layer;
+    CALayer *gutter = host.pinnedContentView.subviews.firstObject.layer;
+    XCTAssertNotNil(body); XCTAssertNotNil(gutter);
+    [body display]; [gutter display];
     __block NSUInteger blockPaints = 0;
     md::diagnostics::setSamplePaintObserver(view, ^(bool mainHost, double milliseconds) { if (!mainHost) ++blockPaints; });
     @try {
         scroll.contentOffset = CGPointMake(0, 10);
-        XCTAssertFalse(host.contentView.layer.needsDisplay); XCTAssertFalse(host.pinnedContentView.layer.needsDisplay);
-        [host.contentView.layer displayIfNeeded]; [host.pinnedContentView.layer displayIfNeeded];
+        XCTAssertFalse(body.needsDisplay); XCTAssertFalse(gutter.needsDisplay);
+        [body displayIfNeeded]; [gutter displayIfNeeded];
         XCTAssertEqual(blockPaints, 0u, @"Scrolling past an offscreen block must not schedule native paint");
         scroll.contentOffset = CGPointMake(0, 300);
-        XCTAssertTrue(host.contentView.layer.needsDisplay); XCTAssertTrue(host.pinnedContentView.layer.needsDisplay);
-        [host.contentView.layer displayIfNeeded]; [host.pinnedContentView.layer displayIfNeeded];
+        XCTAssertTrue(body.needsDisplay); XCTAssertTrue(gutter.needsDisplay);
+        [body displayIfNeeded]; [gutter displayIfNeeded];
         XCTAssertEqual(blockPaints, 2u, @"Body and pinned gutter must paint when revealed");
         [host updateVisiblePaintRect];
-        [host.contentView.layer displayIfNeeded]; [host.pinnedContentView.layer displayIfNeeded];
+        [body displayIfNeeded]; [gutter displayIfNeeded];
         XCTAssertEqual(blockPaints, 2u, @"The same visible rectangle must reuse existing layer pixels");
         host.scrollView.contentOffset = CGPointMake(100, 0);
-        XCTAssertTrue(host.contentView.layer.needsDisplay); XCTAssertFalse(host.pinnedContentView.layer.needsDisplay);
-        [host.contentView.layer displayIfNeeded];
+        XCTAssertTrue(body.needsDisplay); XCTAssertFalse(gutter.needsDisplay);
+        [body displayIfNeeded];
         XCTAssertEqual(blockPaints, 3u, @"Horizontal scrolling redraws new body content without repainting the fixed gutter");
         UIImage *image = codeHostImage(host);
         XCTAssertGreaterThan(codeHostColumn(image, host.pinnedLeadingWidth, 0, host.bounds.size.height).length, 0u);
         const NSUInteger beforeHiding = blockPaints;
         scroll.contentOffset = CGPointZero;
-        XCTAssertNil(host.contentView.layer.contents);
-        XCTAssertNil(host.pinnedContentView.layer.contents);
-        [host.contentView.layer displayIfNeeded]; [host.pinnedContentView.layer displayIfNeeded];
+        XCTAssertNil(body.contents);
+        XCTAssertNil(gutter.contents);
+        [body displayIfNeeded]; [gutter displayIfNeeded];
         XCTAssertEqual(blockPaints, beforeHiding, @"Offscreen pixels are released without an empty paint pass");
         scroll.contentOffset = CGPointMake(0, 300);
-        [host.contentView.layer displayIfNeeded]; [host.pinnedContentView.layer displayIfNeeded];
+        [body displayIfNeeded]; [gutter displayIfNeeded];
         XCTAssertEqual(blockPaints, beforeHiding + 2, @"Released body and gutter repaint when scrolling back");
     } @finally { md::diagnostics::setSamplePaintObserver(view, nil); window.hidden = YES; }
 #endif

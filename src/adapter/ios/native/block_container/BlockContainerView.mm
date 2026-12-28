@@ -136,38 +136,34 @@
                                   viewportSize:normalizedViewportSize
                      allowsHorizontalScrolling:allowsHorizontalScrolling
                        allowsVerticalScrolling:allowsVerticalScrolling];
-    // An unchanged table or code block only needs its new paint plan.
-    // The mount target still updates its origin and the header independently.
-    if (preserveOffset && CGSizeEqualToSize(self.configuredContentSize, normalizedContentSize) &&
-        CGSizeEqualToSize(self.frame.size, normalizedViewportSize) &&
-        CGRectEqualToRect(axisScrollView.frame, (CGRect){CGPointZero, normalizedViewportSize}) &&
-        CGRectEqualToRect(self.contentView.frame, (CGRect){CGPointZero, normalizedContentSize}) &&
-        CGSizeEqualToSize(axisScrollView.contentSize, normalizedContentSize) &&
-        axisScrollView.allowsHorizontalScrolling == allowsHorizontalScrolling &&
-        axisScrollView.allowsVerticalScrolling == allowsVerticalScrolling &&
-        axisScrollView.scrollEnabled == (allowsHorizontalScrolling || allowsVerticalScrolling) &&
-        axisScrollView.directionalLockEnabled == (allowsHorizontalScrolling && allowsVerticalScrolling) &&
-        axisScrollView.alwaysBounceHorizontal == allowsHorizontalScrolling &&
-        axisScrollView.alwaysBounceVertical == allowsVerticalScrolling &&
-        UIEdgeInsetsEqualToEdgeInsets(axisScrollView.scrollIndicatorInsets, indicators) &&
-        UIEdgeInsetsEqualToEdgeInsets(axisScrollView.contentInset, UIEdgeInsetsZero) &&
-        CGPointEqualToPoint(requestedOffset, offset)) return;
-
+    // Streaming code often grows by just one row. Updating unrelated scroll
+    // properties also invalidates indicators and can interrupt an active drag.
     self.configuredContentSize = normalizedContentSize;
     self.hasConfiguredViewport = YES;
-    self.frame = (CGRect){self.frame.origin, normalizedViewportSize};
-    self.scrollView.frame = (CGRect){CGPointZero, normalizedViewportSize};
-    self.contentView.frame = (CGRect){CGPointZero, normalizedContentSize};
-    self.scrollView.contentSize = normalizedContentSize;
-    self.scrollView.scrollEnabled = allowsHorizontalScrolling || allowsVerticalScrolling;
+    if (!CGSizeEqualToSize(self.frame.size, normalizedViewportSize))
+        self.frame = (CGRect){self.frame.origin, normalizedViewportSize};
+    const CGRect viewport = {CGPointZero, normalizedViewportSize};
+    const CGRect content = {CGPointZero, normalizedContentSize};
+    if (!CGRectEqualToRect(axisScrollView.frame, viewport)) axisScrollView.frame = viewport;
+    if (!CGRectEqualToRect(self.contentView.frame, content)) self.contentView.frame = content;
+    if (!CGSizeEqualToSize(axisScrollView.contentSize, normalizedContentSize))
+        axisScrollView.contentSize = normalizedContentSize;
+    const BOOL enabled = allowsHorizontalScrolling || allowsVerticalScrolling;
+    const BOOL locked = allowsHorizontalScrolling && allowsVerticalScrolling;
+    if (axisScrollView.scrollEnabled != enabled) axisScrollView.scrollEnabled = enabled;
     axisScrollView.allowsHorizontalScrolling = allowsHorizontalScrolling;
     axisScrollView.allowsVerticalScrolling = allowsVerticalScrolling;
-    self.scrollView.contentInset = UIEdgeInsetsZero;
-    self.scrollView.scrollIndicatorInsets = indicators;
-    self.scrollView.directionalLockEnabled = allowsHorizontalScrolling && allowsVerticalScrolling;
-    self.scrollView.alwaysBounceHorizontal = allowsHorizontalScrolling;
-    self.scrollView.alwaysBounceVertical = allowsVerticalScrolling;
-    self.scrollView.contentOffset = offset;
+    if (!UIEdgeInsetsEqualToEdgeInsets(axisScrollView.contentInset, UIEdgeInsetsZero))
+        axisScrollView.contentInset = UIEdgeInsetsZero;
+    if (!UIEdgeInsetsEqualToEdgeInsets(axisScrollView.scrollIndicatorInsets, indicators))
+        axisScrollView.scrollIndicatorInsets = indicators;
+    if (axisScrollView.directionalLockEnabled != locked) axisScrollView.directionalLockEnabled = locked;
+    if (axisScrollView.alwaysBounceHorizontal != allowsHorizontalScrolling)
+        axisScrollView.alwaysBounceHorizontal = allowsHorizontalScrolling;
+    if (axisScrollView.alwaysBounceVertical != allowsVerticalScrolling)
+        axisScrollView.alwaysBounceVertical = allowsVerticalScrolling;
+    // Resizing can clamp the current offset. Compare after the geometry changes.
+    if (!CGPointEqualToPoint(axisScrollView.contentOffset, offset)) axisScrollView.contentOffset = offset;
 }
 
 - (void)setHostedContentView:(UIView *)contentView {
@@ -252,7 +248,8 @@
 }
 
 - (void)updateVisiblePaintRect {
-    for (UIView *view in self.pinnedContentView ? @[self.contentView, self.pinnedContentView] : @[self.contentView]) {
+    UIView *const views[] = {self.contentView, self.pinnedContentView};
+    for (UIView *view : views) {
         if ([view isKindOfClass:BlockContainerRenderView.class]) [(BlockContainerRenderView *)view updateVisiblePaintRect];
         else [view setNeedsDisplay];
     }

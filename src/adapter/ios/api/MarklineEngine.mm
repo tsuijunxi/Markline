@@ -226,7 +226,9 @@ public:
         std::string content = MarklineParamBridge::string(param.content);
         builder->setParagraphLayoutRuntime([self paragraphLayoutRuntimeWithParam:param]);
         const size_t presentationEnd = param.presentationSourceEnd < 0 ? std::string::npos : static_cast<size_t>(param.presentationSourceEnd);
+        builder->setPrefersSplitPlan(!param.retainsLayoutForInspection);
         std::shared_ptr<md::RenderDocument> coreDocument = builder->build(content, presentationEnd);
+        if (coreDocument && !param.retainsLayoutForInspection) coreDocument = coreDocument->displayCopy();
         if (!coreDocument) return nil;
 
         MarklineDocument *result = [[MarklineDocument alloc] init];

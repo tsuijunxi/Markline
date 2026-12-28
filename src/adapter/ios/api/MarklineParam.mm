@@ -22,6 +22,8 @@ CGFloat normalizedMetric(CGFloat value, CGFloat fallback, CGFloat minimum, CGFlo
 
 @interface MarklineParam ()
 @property (nonatomic, assign) NSInteger presentationSourceEnd;
+/// Internal geometry diagnostics can inspect construction nodes before release.
+@property (nonatomic, assign) BOOL retainsLayoutForInspection;
 @end
 
 @implementation MarklineParam
@@ -78,6 +80,7 @@ CGFloat normalizedMetric(CGFloat value, CGFloat fallback, CGFloat minimum, CGFlo
     copy.allowedCustomHTMLTags = self.allowedCustomHTMLTags;
     copy.enableSemanticContentRightToLeft = self.enableSemanticContentRightToLeft;
     copy.presentationSourceEnd = self.presentationSourceEnd;
+    copy.retainsLayoutForInspection = self.retainsLayoutForInspection;
     return copy;
 }
 

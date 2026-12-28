@@ -78,6 +78,8 @@ class ParagraphLayoutRuntime;
 
 // Internal bridge metadata for rebuilding a partially displayed streaming document.
 @property (nonatomic, assign) NSInteger presentationSourceEnd;
+/// Internal geometry diagnostics can inspect construction nodes before release.
+@property (nonatomic, assign) BOOL retainsLayoutForInspection;
 
 @end
 

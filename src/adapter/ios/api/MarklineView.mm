@@ -131,6 +131,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 @property (nonatomic, strong) NSMutableDictionary<NSString *, BlockContainerView *> *blockContainers;
 @property (nonatomic, copy) void (^playbackGeometryDidChangeHandler)(void);
 @property (nonatomic) BOOL hasPlaybackTextFade;
+@property (nonatomic, weak) BlockContainerView *activePlaybackHost;
 @property (nonatomic, weak) BlockContainerView *selectionBlockContainer;
 @property (nonatomic, assign) BOOL selectionBlockContainerWasScrollEnabled;
 @property (nonatomic, strong) CADisplayLink *selectionAutoScrollLink;
@@ -150,7 +151,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 @property (nonatomic, strong, nullable) MarklineParam *pendingAppearance;
 @property (nonatomic, strong) NSHashTable<UIScrollView *> *viewportScrollViews;
 @property (nonatomic, assign) CGRect lastVisibleRect;
-- (void)mountBlockContainers;
+- (void)mountBlockContainersAfter:(const md::BlockContainerRenderPlanSplit *)previous;
 - (void)refreshAccessibilityElements;
 - (BOOL)activateAccessibilityTarget:(NSInteger)targetIdentifier;
 - (void)displaySearchMatches:(NSArray<MarklineSelectionSnapshot *> *)matches;
@@ -259,7 +260,8 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     if (self.summaryButton) [self bringSubviewToFront:self.summaryButton];
     [self invalidateIntrinsicContentSize];
     [self setNeedsLayout];
-    [self setNeedsDisplay];
+    // Binding already invalidates changed paint bounds. A summary adds its own clip.
+    if (self.summaryLineLimit || self.summaryButton) [self setNeedsDisplay];
     // The container getter builds the current reading order on demand. Once
     // queried, keep existing elements up to date for focused assistive clients.
     // A summary notification below also needs a concrete focus target.
@@ -463,7 +465,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
         [self setupSelectionPanGesture];
         [self setupTapGesture];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(imageIntrinsicSizeDidChange:) name:MarklineImageIntrinsicSizeDidChangeNotification object:nil];
-        [self mountBlockContainers];
+        [self mountBlockContainersAfter:nullptr];
         [self setNeedsDisplay];
     }
     return self;
@@ -486,19 +488,17 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     ++self.relayoutGeneration;
     self.pendingAppearance = nil;
     self.requestedRelayoutWidth = NAN;
-    const auto previousPlan = _document ? _document->getMainRenderPlan() : nullptr;
     const BOOL colorsChanged = ![self.param.foregroundColor isEqual:nextParam.foregroundColor] || ![self.param.backgroundColor isEqual:nextParam.backgroundColor];
+    const auto previousSplit = _document && !colorsChanged ? _document->getBlockContainerRenderPlanSplit() : nullptr;
+    const auto previousPlan = _document ? _document->getMainRenderPlan() : nullptr;
     _document = document.document;
     [self clearSearchHighlights];
     const auto nextPlan = _document->getMainRenderPlan();
-    const auto publication = _document->presentationSnapshot();
-    const std::string emptySource;
-    const std::string& source = publication ? publication->sourceContent : emptySource;
-    nextParam.content = [[NSString alloc] initWithBytes:source.data() length:source.size() encoding:NSUTF8StringEncoding] ?: @"";
+    // The engine and stream store the source on the immutable parameter snapshot.
     nextParam.presentationSourceEnd = _document->getPresentationSourceEnd();
     _param = nextParam;
     if (colorsChanged) [self setupConfig];
-    [self mountBlockContainers];
+    [self mountBlockContainersAfter:previousSplit.get()];
     UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
     [self invalidateIntrinsicContentSize];
     [self setNeedsLayout];
@@ -574,10 +574,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     self.requestedRelayoutWidth = width;
     const std::shared_ptr<md::RenderDocument> sourceDocument = _document;
     MarklineParam *nextParam = [param copy];
-    const auto publication = sourceDocument->presentationSnapshot();
-    const std::string emptySource;
-    const std::string& source = publication ? publication->sourceContent : emptySource;
-    nextParam.content = [[NSString alloc] initWithBytes:source.data() length:source.size() encoding:NSUTF8StringEncoding] ?: self.param.content;
+    nextParam.content = self.param.content;
     nextParam.presentationSourceEnd = sourceDocument->getPresentationSourceEnd();
     __weak MarklineView *weakSelf = self;
     __block BOOL completed = NO;
@@ -605,7 +602,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
             [strongSelf clearSearchHighlights];
             strongSelf.pendingAppearance = nil;
             [strongSelf setupConfig];
-            [strongSelf mountBlockContainers];
+            [strongSelf mountBlockContainersAfter:nullptr];
             [strongSelf invalidateIntrinsicContentSize];
             [strongSelf setNeedsLayout];
             [strongSelf setNeedsDisplay];
@@ -1025,31 +1022,42 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (void)applyPlaybackFrame:(const md::PlaybackFrame *)frame {
-    const auto split = _document ? _document->getBlockContainerRenderPlanSplit() : nullptr;
-    if (!split) return;
-    for (size_t index = 0; index < split->containers.size(); ++index) {
+    BlockContainerView *previous = self.activePlaybackHost;
+    const auto split = frame && !frame->activeBlockContainerId.empty() && _document
+        ? _document->getBlockContainerRenderPlanSplit() : nullptr;
+    size_t index = 0;
+    if (split) {
+        while (index < split->containers.size() && split->containers[index].spec.identifier != frame->activeBlockContainerId) ++index;
+    }
+    const bool active = split && index < split->containers.size();
+    BlockContainerView *host = active ? self.blockContainers[md::ValueBridge::string(frame->activeBlockContainerId)] : nil;
+    if (previous && previous != host) {
+        for (UIView *view : {previous.contentView, previous.pinnedContentView}) {
+            if ([view isKindOfClass:BlockContainerRenderView.class])
+                [(BlockContainerRenderView *)view setPlaybackBackground:nullptr foreground:nullptr clips:{} origin:CGPointZero];
+        }
+    }
+    if (previous != host) self.activePlaybackHost = host;
+    if (host) {
         const auto& spec = split->containers[index].spec;
-        BlockContainerView *host = self.blockContainers[md::ValueBridge::string(spec.identifier)];
-        const bool active = frame && frame->activeBlockContainerId == spec.identifier;
-        const std::vector<md::FrameRect> empty;
-        const auto& clips = active ? frame->clips : empty;
+        const auto& clips = frame->clips;
         for (bool pinned : {false, true}) {
             UIView *view = pinned ? host.pinnedContentView : host.contentView;
             if (![view isKindOfClass:BlockContainerRenderView.class]) continue;
-            auto background = active ? _document->getBlockContainerPlaybackPlan(index, pinned, md::BlockPaintLayer::Background) : nullptr;
-            auto foreground = active ? _document->getBlockContainerPlaybackPlan(index, pinned, md::BlockPaintLayer::Foreground) : nullptr;
+            auto background = _document->getBlockContainerPlaybackPlan(index, pinned, md::BlockPaintLayer::Background);
+            auto foreground = _document->getBlockContainerPlaybackPlan(index, pinned, md::BlockPaintLayer::Foreground);
             [(BlockContainerRenderView *)view setPlaybackBackground:background foreground:foreground
                 clips:clips origin:CGPointMake(spec.frame.x, spec.frame.y)];
         }
     }
 }
 
-- (void)mountBlockContainers {
+- (void)mountBlockContainersAfter:(const md::BlockContainerRenderPlanSplit *)previous {
     if (!_document) {
         self.documentAccessibilityElements = @[];
         return;
     }
-    md::BlockContainerMountTarget_iOS target(self, self.blockContainers, self, self.param.foregroundColor);
+    md::BlockContainerMountTarget_iOS target(self, self.blockContainers, self, self.param.foregroundColor, previous);
     _document->mountBlockContainers(target);
     [self refreshSummary];
     if (_selectView) [self bringSubviewToFront:_selectView];

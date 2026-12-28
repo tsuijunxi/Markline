@@ -12,15 +12,27 @@
 #import "ValueBridge.h"
 #import <QuartzCore/QuartzCore.h>
 
+// The scroll host owns full content geometry. Only the visible child allocates pixels.
+@interface MarklineBlockPaintView : UIView
+@property (nonatomic, weak) BlockContainerRenderView *renderer;
+@end
+
 @interface BlockContainerRenderView () {
+    MarklineBlockPaintView *_paintSurface;
     std::shared_ptr<const md::RenderPlan> _renderPlan;
     std::shared_ptr<md::Graphics2D_iOS> _graphics;
     std::shared_ptr<const md::RenderPlan> _playbackBackground;
     BlockContainerRenderView *_playbackForeground;
     CAShapeLayer *_playbackMask;
     CGRect _lastVisiblePaintRect;
-    BOOL _hasVisiblePaintRect;
     BOOL _hasTextOpacity;
+}
+- (void)paintVisibleContent;
+@end
+
+@implementation MarklineBlockPaintView
+- (void)drawRect:(CGRect)rect {
+    [self.renderer paintVisibleContent];
 }
 @end
 
@@ -29,7 +41,11 @@
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.contentMode = UIViewContentModeRedraw;
+    _paintSurface = [[MarklineBlockPaintView alloc] initWithFrame:CGRectZero];
+    _paintSurface.renderer = self;
+    _paintSurface.opaque = NO;
+    _paintSurface.userInteractionEnabled = NO;
+    [self addSubview:_paintSurface];
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
     _graphics = std::make_shared<md::Graphics2D_iOS>();
@@ -38,17 +54,22 @@
     return self;
 }
 
+- (void)setNeedsDisplay {
+    [super setNeedsDisplay];
+    [_paintSurface setNeedsDisplay];
+}
+
 - (void)setTextOpacity:(const std::vector<md::GlyphOpacityRange>&)ranges {
     if (!_hasTextOpacity && ranges.empty()) return;
     _hasTextOpacity = !ranges.empty(); _graphics->setTextOpacity(ranges);
-    [_playbackForeground setTextOpacity:ranges]; [self setNeedsDisplay];
+    [_playbackForeground setTextOpacity:ranges]; [_paintSurface setNeedsDisplay];
 }
 - (void)setForegroundColor:(UIColor *)foregroundColor {
     if ([_foregroundColor isEqual:foregroundColor]) return;
     _foregroundColor = foregroundColor;
     _playbackForeground.foregroundColor = foregroundColor;
     _graphics->setColor(md::ValueBridge::color(foregroundColor ?: UIColor.blackColor));
-    [self setNeedsDisplay];
+    [_paintSurface setNeedsDisplay];
 }
 
 - (void)setRenderPlan:(std::shared_ptr<const md::RenderPlan>)renderPlan {
@@ -58,9 +79,11 @@
     _renderPlan = std::move(renderPlan);
     if (previous && _renderPlan) {
         const md::FrameRect damage = _renderPlan->damageFrom(*previous);
-        if (damage.width > 0.0 && damage.height > 0.0) [self setNeedsDisplayInRect:CGRectMake(damage.x, damage.y, damage.width, damage.height)];
+        const CGRect dirty = CGRectIntersection(_paintSurface.bounds,
+            CGRectMake(damage.x, damage.y, damage.width, damage.height));
+        if (!CGRectIsEmpty(dirty)) [_paintSurface setNeedsDisplayInRect:dirty];
     } else {
-        [self setNeedsDisplay];
+        [_paintSurface setNeedsDisplay];
     }
 }
 
@@ -73,7 +96,7 @@
         _playbackForeground = nil;
         _playbackMask = nil;
         _playbackBackground.reset();
-        [self setNeedsDisplay];
+        [_paintSurface setNeedsDisplay];
         return;
     }
     if (!_playbackForeground) {
@@ -86,7 +109,7 @@
     }
     if (_playbackBackground != background) {
         _playbackBackground = std::move(background);
-        [self setNeedsDisplay];
+        [_paintSurface setNeedsDisplay];
     }
     _playbackForeground.foregroundColor = self.foregroundColor;
     _playbackForeground.pinnedLeadingInset = self.pinnedLeadingInset;
@@ -104,21 +127,38 @@
 - (void)updateVisiblePaintRect {
     [_playbackForeground updateVisiblePaintRect];
     const CGRect visible = self.hidden ? CGRectZero : md::Graphics2D_iOS::paintViewportRect(self);
-    if (_hasVisiblePaintRect && CGRectEqualToRect(visible, _lastVisiblePaintRect)) return;
-    _hasVisiblePaintRect = YES;
+    if (CGRectEqualToRect(visible, _lastVisiblePaintRect)) return;
     _lastVisiblePaintRect = visible;
-    // Scroll clipping can change without any change to the plan. Keep newly
-    // exposed pixels current, but do not dirty offscreen or unchanged layers.
-    if (!CGRectIsEmpty(visible) && !CGRectIsNull(visible)) [self setNeedsDisplayInRect:visible];
-    else self.layer.contents = nil; // Drop offscreen pixels without scheduling an empty draw.
+    if (CGRectIsEmpty(visible)) {
+        _paintSurface.hidden = YES;
+        _paintSurface.layer.contents = nil;
+        _paintSurface.frame = CGRectZero;
+        return;
+    }
+    // Equal frame and bounds origins keep damage and glyphs in block coordinates.
+    const CGFloat scale = self.contentScaleFactor;
+    const CGRect pixels = CGRectIntegral(CGRectApplyAffineTransform(visible, CGAffineTransformMakeScale(scale, scale)));
+    const CGRect rect = CGRectIntersection(self.bounds,
+        CGRectApplyAffineTransform(pixels, CGAffineTransformMakeScale(1 / scale, 1 / scale)));
+    [UIView performWithoutAnimation:^{
+        self->_paintSurface.frame = rect;
+        self->_paintSurface.bounds = rect;
+        self->_paintSurface.hidden = NO;
+    }];
+    [_paintSurface setNeedsDisplay];
 }
 
-- (void)drawRect:(CGRect)rect {
-    if (!_renderPlan) return;
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self updateVisiblePaintRect];
+}
+
+- (void)paintVisibleContent {
+    if (!_renderPlan || CGRectIsEmpty(_lastVisiblePaintRect)) return;
 
     CGContextRef context = UIGraphicsGetCurrentContext();
     if (!context) return;
-    CGContextClipToRect(context, md::Graphics2D_iOS::paintViewportRect(self));
+    CGContextClipToRect(context, _lastVisiblePaintRect);
     if (self.pinnedLeadingInset > 0 || self.headerInset > 0) {
         // Playback inserts a foreground layer between this renderer and the
         // scrolling host; keep the pinned gutter in viewport coordinates.

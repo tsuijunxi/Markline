@@ -11,16 +11,18 @@
 
 namespace md {
 
-BlockContainerMountTarget_iOS::BlockContainerMountTarget_iOS(UIView *owner, NSMutableDictionary<NSString *, BlockContainerView *> *hosts, id<BlockContainerViewDelegate> delegate, UIColor *foreground)
-    : owner_(owner), hosts_(hosts), delegate_(delegate), activeIdentifiers_([NSMutableSet set]), foreground_(foreground) {}
+BlockContainerMountTarget_iOS::BlockContainerMountTarget_iOS(UIView *owner, NSMutableDictionary<NSString *, BlockContainerView *> *hosts, id<BlockContainerViewDelegate> delegate, UIColor *foreground,
+                                                            const BlockContainerRenderPlanSplit *previous)
+    : owner_(owner), hosts_(hosts), delegate_(delegate), activeIdentifiers_([NSMutableSet set]), foreground_(foreground), previous_(previous) {}
 
 void BlockContainerMountTarget_iOS::beginMount(size_t hostCount) {
-    (void)hostCount;
+    // Existing hosts must remain above other content in document order.
+    subviews_ = hostCount ? owner_.subviews : nil;
+    orderedPrefix_ = hosts_.count <= subviews_.count ? hosts_.count : 0;
     [activeIdentifiers_ removeAllObjects];
 }
 
 void BlockContainerMountTarget_iOS::mountContainer(size_t index, const BlockContainerMountSpec& spec, const std::shared_ptr<const RenderPlan>& renderPlan, const std::shared_ptr<const RenderPlan>& pinnedPlan) {
-    (void)index;
     NSString *identifier = ValueBridge::string(spec.identifier);
     if (!identifier.length || !spec.ready() || !renderPlan || renderPlan->empty()) {
         if (identifier.length) {
@@ -37,9 +39,26 @@ void BlockContainerMountTarget_iOS::mountContainer(size_t index, const BlockCont
         hosts_[identifier] = host;
         [owner_ addSubview:host];
     }
-    [owner_ bringSubviewToFront:host];
-    host.delegate = delegate_;
-    configure(host, spec);
+    if (index >= orderedPrefix_ || subviews_[subviews_.count - orderedPrefix_ + index] != host) {
+        orderedPrefix_ = 0;
+        [owner_ bringSubviewToFront:host];
+    }
+    const auto *old = previous_ && index < previous_->containers.size() ? &previous_->containers[index].spec : nullptr;
+    const bool stable = old && old->identifier == spec.identifier && host.delegate == delegate_ &&
+        old->frame.width == spec.frame.width && old->frame.height == spec.frame.height &&
+        old->viewport.contentRect.width == spec.viewport.contentRect.width &&
+        old->viewport.contentRect.height == spec.viewport.contentRect.height &&
+        old->viewport.horizontallyScrollable() == spec.viewport.horizontallyScrollable() &&
+        old->viewport.verticallyScrollable() == spec.viewport.verticallyScrollable() &&
+        old->pinnedLeadingWidth == spec.pinnedLeadingWidth && old->headerHeight == spec.headerHeight;
+    if (stable) {
+        const CGRect frame = CGRectMake(spec.frame.x, spec.frame.y, spec.frame.width, spec.frame.height);
+        if (!CGRectEqualToRect(host.frame, frame)) host.frame = frame;
+    } else {
+        host.delegate = delegate_;
+        configure(host, spec);
+    }
+    // Always switch ownership to this publication, even if pixels are unchanged.
     attachRenderPlan(host, renderPlan);
     BlockContainerRenderView *pinnedView = [host.pinnedContentView isKindOfClass:BlockContainerRenderView.class] ? (BlockContainerRenderView *)host.pinnedContentView : nil;
     if (spec.pinnedLeadingWidth > 0 && pinnedPlan && !pinnedPlan->empty()) {
@@ -53,6 +72,9 @@ void BlockContainerMountTarget_iOS::mountContainer(size_t index, const BlockCont
         [pinnedView setRenderPlan:nullptr];
         pinnedView.hidden = YES;
     }
+    // A block may move while its size and the outer viewport stay unchanged.
+    if (old && (old->frame.x != spec.frame.x || old->frame.y != spec.frame.y)) [host updateVisiblePaintRect];
+    if (stable && spec.headerHeight == 0) return;
     UIColor *background = nil;
     for (const auto& command : renderPlan->commands) {
         if (command.frameType == FrameTypeCode) { background = ValueBridge::color(command.payload.backgroundColor); break; }

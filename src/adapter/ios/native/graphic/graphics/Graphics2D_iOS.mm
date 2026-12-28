@@ -207,19 +207,38 @@ GlyphPaintResult Graphics2D_iOS::drawGlyphRun(const GlyphRunPaintRequest& reques
         return result;
     }
 
-    std::vector<CGGlyph> glyphs;
-    std::vector<CGPoint> positions;
-    glyphs.reserve(contract.glyphs.size());
-    positions.reserve(contract.glyphs.size());
-    for (const GlyphPaintSpan& glyph : contract.glyphs) {
-        if (glyph.glyphId > std::numeric_limits<CGGlyph>::max()) {
-            CFRelease(resolved.font);
-            return result;
+    // Preflight still checks every ID. Only the draw pass needs CoreText arrays.
+    const size_t count = contract.glyphs.size();
+    if (mode == PaintMode::Validate) {
+        for (const auto& glyph : contract.glyphs) {
+            if (glyph.glyphId > std::numeric_limits<CGGlyph>::max()) {
+                CFRelease(resolved.font);
+                return result;
+            }
         }
-        glyphs.push_back(static_cast<CGGlyph>(glyph.glyphId));
-        positions.push_back(CGPointMake(request.originX + glyph.x, request.originY + glyph.y));
-    }
-    if (mode == PaintMode::Draw) {
+    } else {
+        // Code tokens and line numbers are usually short. Keep scratch storage
+        // local to the call so nested paints never share mutable buffers.
+        constexpr size_t inlineCount = 32;
+        CGGlyph shortGlyphs[inlineCount];
+        CGPoint shortPositions[inlineCount];
+        std::unique_ptr<CGGlyph[]> longGlyphs;
+        std::unique_ptr<CGPoint[]> longPositions;
+        if (count > inlineCount) {
+            longGlyphs.reset(new CGGlyph[count]);
+            longPositions.reset(new CGPoint[count]);
+        }
+        CGGlyph* glyphs = longGlyphs ? longGlyphs.get() : shortGlyphs;
+        CGPoint* positions = longPositions ? longPositions.get() : shortPositions;
+        for (size_t index = 0; index < count; ++index) {
+            const auto& glyph = contract.glyphs[index];
+            if (glyph.glyphId > std::numeric_limits<CGGlyph>::max()) {
+                CFRelease(resolved.font);
+                return result;
+            }
+            glyphs[index] = static_cast<CGGlyph>(glyph.glyphId);
+            positions[index] = CGPointMake(request.originX + glyph.x, request.originY + glyph.y);
+        }
         // The text matrix must be restored separately from graphics state.
         const CGAffineTransform previousTextMatrix = CGContextGetTextMatrix(_context);
         CGContextSaveGState(_context);
@@ -228,14 +247,14 @@ GlyphPaintResult Graphics2D_iOS::drawGlyphRun(const GlyphRunPaintRequest& reques
         textMatrix = CGAffineTransformScale(textMatrix, 1.0, -1.0);
         CGContextSetTextMatrix(_context, textMatrix);
         if (textOpacity_.empty() || !request.participatesInTextFade) {
-            CTFontDrawGlyphs(resolved.font, glyphs.data(), positions.data(), glyphs.size(), _context);
+            CTFontDrawGlyphs(resolved.font, glyphs, positions, count, _context);
         } else {
-            for (size_t begin = 0; begin < glyphs.size();) {
+            for (size_t begin = 0; begin < count;) {
                 const double alpha = glyphOpacity(textOpacity_, contract.glyphs[begin].sourceRange);
                 size_t end = begin + 1;
-                while (end < glyphs.size() && glyphOpacity(textOpacity_, contract.glyphs[end].sourceRange) == alpha) ++end;
+                while (end < count && glyphOpacity(textOpacity_, contract.glyphs[end].sourceRange) == alpha) ++end;
                 CGContextSetAlpha(_context, alpha);
-                if (alpha > 0) CTFontDrawGlyphs(resolved.font, glyphs.data() + begin, positions.data() + begin, end - begin, _context);
+                if (alpha > 0) CTFontDrawGlyphs(resolved.font, glyphs + begin, positions + begin, end - begin, _context);
                 begin = end;
             }
         }
