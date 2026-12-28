@@ -272,6 +272,10 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         blockContainers.values.forEach { it.applyPlaybackFrame(frame) }
     }
 
+    internal fun retainPlaybackViewport(enabled: Boolean) {
+        g2.retainPlaybackViewport(enabled)
+    }
+
     internal fun invalidatePlaybackRegion(top: Float, bottom: Float) {
         g2.invalidateTextRender(RectF(0f, top, width / screenDensity, bottom))
         invalidate(0, (top * screenDensity).toInt(), width, kotlin.math.ceil(bottom * screenDensity).toInt())

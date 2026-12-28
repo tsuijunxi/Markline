@@ -37,11 +37,11 @@ class MarklineLazyGrammarTest {
             "python" to "value = 42",
             "c" to "int value = 42;",
             "cpp" to "const int value = 42;")
-        val expected = linkedSetOf<String>()
         for ((language, code) in samples) {
             build("```$language\n$code\n```\n").use { document ->
-                expected.add(language)
-                assertEquals("Unexpected eager loading for $language", expected, loaded())
+                // The worker keeps only its active parser; previous language tables
+                // must be unloaded while the frozen highlight captures stay usable.
+                assertEquals("Unexpected retained grammar for $language", setOf(language), loaded())
                 val bitmap = Bitmap.createBitmap((320 * screenDensity).toInt(),
                     (document.getHeight() * screenDensity).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bitmap)

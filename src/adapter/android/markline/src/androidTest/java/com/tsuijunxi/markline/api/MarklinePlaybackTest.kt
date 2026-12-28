@@ -64,7 +64,7 @@ class MarklinePlaybackTest {
     @Test fun hardwareWindowRevealsTableCharactersWithinOneCell() =
         assertHardwareCharacters("| ABCDEFGHIJKLMNO | other |\n|---|---|\n| next | row |\n")
 
-    private fun captureHardware(view: MarklinePlaybackView, activity: android.app.Activity): IntArray {
+    private fun captureHardware(view: View, activity: android.app.Activity): IntArray {
         SystemClock.sleep(200)
         val rect = android.graphics.Rect()
         main {
@@ -551,6 +551,84 @@ class MarklinePlaybackTest {
         }
         build("![Image](https://example.com/row-pacing.png)").use { assertEquals(4.0, it.playbackFrame(Double.POSITIVE_INFINITY).total, 0.0) }
     }
+    @Test fun streamCatchUpIsOptInBoundedAndDoesNotChangeStaticPlayback() {
+        build("a".repeat(120)).use { document -> main {
+            val view = MarklinePlaybackView(context)
+            view.playbackRate = 10.0
+            view.playbackEnabled = true
+            assertFalse(view.streamCatchUpEnabled)
+            view.applyStreamUpdate(update(document.retain(), 1))
+            view.advancePlayback(0.1)
+            assertEquals("aa", view.contentDescription)
+            view.streamCatchUpEnabled = true
+            view.playbackPaused = true
+            view.advancePlayback(30.0)
+            assertEquals("aa", view.contentDescription)
+            view.playbackPaused = false
+            view.advancePlayback(30.0)
+            assertEquals("a".repeat(8), view.contentDescription)
+            view.streamCatchUpEnabled = false
+            view.advancePlayback(0.1)
+            assertEquals("a".repeat(9), view.contentDescription)
+            view.streamCatchUpEnabled = true
+            view.adoptDocument(document.retain())
+            view.advancePlayback(0.1)
+            assertEquals("aa", view.contentDescription)
+            view.release()
+        } }
+    }
+
+    @Test fun catchUpUsesRemainingTimeOnHandoffAndCompletesOnlyOnce() {
+        build("AB").use { first -> build("ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(4)).use { last -> main {
+            val view = MarklinePlaybackView(context)
+            view.playbackRate = 10.0
+            view.playbackEnabled = true
+            view.streamCatchUpEnabled = true
+            var completions = 0
+            view.playbackCompletionHandler = { ++completions }
+            view.applyStreamUpdate(update(first.retain(), 1))
+            view.applyStreamUpdate(update(last.retain(), 2, true))
+            view.advancePlayback(0.13)
+            // 100 ms for B, then 30 ms at 40 units/s for C.
+            assertEquals("ABC", view.contentDescription)
+            assertFalse(view.isPlaybackComplete)
+            repeat(30) { view.advancePlayback(0.1) }
+            assertTrue(view.isPlaybackComplete)
+            val displayed = paint(view)
+            view.showAll()
+            assertArrayEquals(displayed, paint(view))
+            assertEquals(1, completions)
+            view.release()
+        } } }
+    }
+
+    @Test fun catchUpDoesNotAccelerateShortBurstsAfterReplacement() {
+        build("X".repeat(120)).use { old -> build("abcdefg").use { fresh -> main {
+            val view = MarklinePlaybackView(context)
+            view.playbackEnabled = true
+            view.playbackRate = 10.0
+            view.streamCatchUpEnabled = true
+            view.applyStreamUpdate(update(old.retain(), 1))
+            view.applyStreamUpdate(update(fresh.retain(), 2, true), replacingContent = true)
+            view.advancePlayback(0.1)
+            assertEquals("ab", view.contentDescription)
+            view.release()
+        } } }
+    }
+
+    @Test fun catchUpIgnoresOffscreenCodeColumns() {
+        build("```text\n${"W".repeat(240)}\n```").use { document -> main {
+            val view = MarklinePlaybackView(context)
+            view.playbackEnabled = true
+            view.playbackRate = 60.0
+            view.streamCatchUpEnabled = true
+            view.applyStreamUpdate(update(document.retain(), 1))
+            view.advancePlayback(0.05)
+            assertEquals("WWWW", view.contentDescription)
+            view.release()
+        } }
+    }
+
     @Test fun unusedBudgetContinuesIntoPendingPublication() {
         build("AB").use { first -> build("ABCDEFGHIJKLMNOPQRST").use { last -> main {
             val view = MarklinePlaybackView(context); view.playbackEnabled = true; view.playbackRate = 60.0
@@ -613,6 +691,154 @@ class MarklinePlaybackTest {
             view.release(); assertTrue(document.getDocumentGeneration() != 0L)
         } }
     }
+    @Test fun attachmentClockDropsEarlyVsyncWithoutLosingElapsedTime() {
+        val document = build("A".repeat(90) + "\n\n![image](https://example.com/pace.png)")
+        val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        try {
+            main {
+                val view = MarklinePlaybackView(activity)
+                view.paceStreamAttachments = true
+                view.playbackEnabled = true
+                view.playbackRate = 120.0
+                activity.setContentView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
+                try {
+                    assertTrue(view.applyStreamUpdate(update(document.retain(), 1, true)))
+                    val callback = view.javaClass.getDeclaredField("tick").apply { isAccessible = true }.get(view) as android.view.Choreographer.FrameCallback
+                    val start = System.nanoTime() - 100_000_000L
+                    fun tick(offset: Long): Int {
+                        android.view.Choreographer.getInstance().removeFrameCallback(callback)
+                        callback.doFrame(start + offset)
+                        return requireNotNull(view.contentDescription).length
+                    }
+                    val first = tick(0L)
+                    assertEquals(first, tick(8_333_333L))
+                    assertEquals(first, tick(16_666_666L))
+                    assertEquals(first, tick(25_000_000L))
+                    val second = tick(33_333_334L)
+                    assertTrue(second - first in 3..5)
+                    assertEquals(second, tick(50_000_000L))
+                    assertTrue(tick(100_000_000L) - second in 7..9)
+                } finally { view.release() }
+            }
+        } finally {
+            main { activity.finish() }
+            document.close()
+        }
+    }
+
+    @Test fun playbackViewportMatchesUncachedPixelsAcrossRowsAndScrolls() {
+        MarklineEngine.init(context.applicationContext as Application)
+        val source = "![test](https://example.com/test.png)\n\n" +
+            (1..60).joinToString("\n\n") { "Line $it of streaming content" }
+        val image = CustomElementRegistration(CustomElementKey.Image, CustomElementProvider { _, _ ->
+            PreparedCustomElement.hosted(CustomElementSize(120.0, 45.0), accessibilityText = "test") { ctx, _, _ ->
+                View(ctx).apply { setBackgroundColor(android.graphics.Color.BLUE) }
+            }
+        })
+        val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        val width = (200 * screenDensity).toInt()
+        val height = (148 * screenDensity).toInt()
+        fun capture(paced: Boolean): List<IntArray> {
+            val document = requireNotNull(MarklineEngine.buildDocument(MarklineParam(source,
+                MLSize(200f, TypedValue.COMPLEX_UNIT_DIP), MLSize(16f, TypedValue.COMPLEX_UNIT_DIP),
+                customElements = listOf(image))))
+            lateinit var player: MarklinePlaybackView
+            lateinit var scroll: android.widget.ScrollView
+            try {
+                main {
+                    player = MarklinePlaybackView(activity)
+                    player.playbackEnabled = true
+                    player.paceStreamAttachments = paced
+                    player.playbackRate = 200.0
+                    scroll = android.widget.ScrollView(activity).apply {
+                        isVerticalScrollBarEnabled = false
+                        addView(player, width, FrameLayout.LayoutParams.WRAP_CONTENT)
+                    }
+                    activity.setContentView(scroll, FrameLayout.LayoutParams(width, height))
+                    assertTrue(player.applyStreamUpdate(update(document.retain(), 1, true)))
+                    repeat(3) { player.advancePlayback(0.12) }
+                    player.playbackPaused = true
+                }
+                instrumentation.waitForIdleSync()
+                return listOf(0, 12, 32, 72, 132, 20, 0, -1).map { offset ->
+                    main {
+                        if (offset < 0) player.showAll()
+                        else if (offset > 0) {
+                            player.playbackPaused = false
+                            player.advancePlayback(0.10)
+                            player.playbackPaused = true
+                        }
+                        scroll.scrollTo(0, (maxOf(offset, 0) * screenDensity).toInt())
+                    }
+                    captureHardware(scroll, activity)
+                }
+            } finally {
+                main { player.release() }
+                document.close()
+            }
+        }
+        try {
+            val reference = capture(false)
+            val optimized = capture(true)
+            assertTrue(reference.first().any { it == android.graphics.Color.BLUE })
+            assertFalse(reference.first().contentEquals(reference[3]))
+            reference.indices.forEach { assertArrayEquals("capture $it", reference[it], optimized[it]) }
+        } finally { main { activity.finish() } }
+    }
+
+    @Test fun pacedAttachmentAppendUsesOnlyOneElapsedFrameAndRespectsPause() {
+        val prefix = "![Image](https://example.com/pace.png)\n\nA"
+        val first = build(prefix)
+        val short = build(prefix + "B")
+        val longer = build(prefix + "BC" + "x".repeat(60))
+        val intent = Intent().setClassName(instrumentation.context.packageName, MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        lateinit var view: MarklinePlaybackView
+        try {
+            main {
+                view = MarklinePlaybackView(activity)
+                assertFalse(view.paceStreamAttachments)
+                view.paceStreamAttachments = true
+                view.playbackEnabled = true
+                view.playbackRate = 420.0
+                assertTrue(first.hasCustomViews())
+                assertTrue(view.applyStreamUpdate(update(first.retain(), 1)))
+                view.advancePlayback(0.15)
+                assertFalse(view.isPlaying)
+                activity.setContentView(view, FrameLayout.LayoutParams((200 * screenDensity).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT))
+            }
+            instrumentation.waitForIdleSync()
+            SystemClock.sleep(80)
+            main {
+                assertTrue(view.applyStreamUpdate(update(short.retain(), 2)))
+                assertFalse("One elapsed frame covers a one-character append", view.isPlaying)
+            }
+            SystemClock.sleep(200)
+            main {
+                assertTrue(view.applyStreamUpdate(update(longer.retain(), 3, true)))
+                assertTrue("Idle time must not be banked for a long append", view.isPlaying)
+                view.playbackPaused = true
+            }
+            SystemClock.sleep(200)
+            main {
+                assertTrue(view.isPlaying)
+                view.playbackPaused = false
+            }
+            val deadline = SystemClock.uptimeMillis() + 3000L
+            var done = false
+            while (!done && SystemClock.uptimeMillis() < deadline) {
+                SystemClock.sleep(30)
+                main { done = view.isPlaybackComplete }
+            }
+            assertTrue(done)
+        } finally {
+            main { view.release(); activity.finish() }
+            first.close(); short.close(); longer.close()
+        }
+    }
+
     @Test fun appendKeepsCompletedParagraphSpacingWithoutRevealingTheNextParagraph() {
         val first = build("First paragraph.\n\n")
         val next = build("First paragraph.\n\nSecond paragraph with more words.")
@@ -647,6 +873,58 @@ class MarklinePlaybackTest {
             view.release()
         }
     }
+    @Test fun finishedStreamCanReplayAndRetainedDocumentKeepsItsGeometry() {
+        build("hello 👩‍💻 world\n\n~~~cpp\nint value = 42;\n~~~\n\n尾段").use { document ->
+            val full = document.playbackFrame(Double.POSITIVE_INFINITY)
+            val first = document.playbackFrame(1.0)
+            main {
+                val view = MarklinePlaybackView(context)
+                try {
+                    view.playbackEnabled = true
+                    view.playbackRate = 10000.0
+                    assertTrue(view.applyStreamUpdate(update(document.retain(), 1, true)))
+                    view.advancePlayback(0.15)
+                    assertTrue(view.isPlaybackComplete)
+                    val pixels = paint(view)
+                    view.playbackEnabled = false
+                    view.playbackEnabled = true
+                    assertTrue(view.isPlaying)
+                    view.advancePlayback(0.15)
+                    assertTrue(view.isPlaybackComplete)
+                    assertArrayEquals(pixels, paint(view))
+                } finally {
+                    view.release()
+                }
+            }
+            assertEquals(first.sourceEnd, document.playbackFrame(1.0).sourceEnd)
+            assertEquals(full.text, document.playbackFrame(Double.POSITIVE_INFINITY).text)
+            assertEquals(1, document.getCodeBlocks().size)
+        }
+    }
+
+    @Test fun revisitingHighlightedLanguagePreservesPixelsAfterAnotherGrammar() {
+        fun render(text: String): IntArray {
+            val document = build(text)
+            lateinit var pixels: IntArray
+            main {
+                val view = MarklinePlaybackView(context)
+                try {
+                    assertTrue(view.adoptDocument(document))
+                    pixels = paint(view)
+                } finally {
+                    view.release()
+                }
+            }
+            return pixels
+        }
+        val cpp = "~~~cpp\nint answer = 42;\n~~~"
+        val first = render(cpp)
+        render("~~~typescript\nconst value: number = 17;\n~~~")
+        assertArrayEquals(first, render(cpp))
+        assertFalse(first.contentEquals(render(cpp.replace("42", "55"))))
+        assertArrayEquals(first, render(cpp))
+    }
+
     @Test fun latestPendingClosesIntermediateAndDrainsIntoCompleteFinal() {
         val a = build("First"); val b = build("First second"); val c = build("First second third")
         main {

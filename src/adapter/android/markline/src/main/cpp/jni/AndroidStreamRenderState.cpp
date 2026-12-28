@@ -16,7 +16,8 @@
 
 namespace md {
 
-AndroidStreamRenderState::AndroidStreamRenderState(std::shared_ptr<MLBuildParam> buildParam, std::shared_ptr<MLCustomViewGenerator> customViewGenerator, bool renderObjectReuseEnabled, std::shared_ptr<const MarkdownLayoutStyle> style, bool preparesPlayback) {
+AndroidStreamRenderState::AndroidStreamRenderState(std::shared_ptr<MLBuildParam> buildParam, std::shared_ptr<MLCustomViewGenerator> customViewGenerator, bool renderObjectReuseEnabled, std::shared_ptr<const MarkdownLayoutStyle> style, bool preparesPlayback)
+    : preparesPlayback_(preparesPlayback) {
     const std::shared_ptr<RenderDocumentBuilder> builder = AndroidRenderDocumentBuilderFactory::create(buildParam, customViewGenerator, std::string(), style);
     StreamDocumentBuildContext::RuntimeFactory runtimeFactory = [buildParam] { return AndroidRenderDocumentBuilderFactory::createParagraphLayoutRuntime(buildParam); };
     StreamDocumentBuildContext::ParseErrorHandler parseErrorHandler = [](const std::string& content, const std::string& message) { JNIValueBridge::reportParseError(content, message); };
@@ -45,9 +46,11 @@ StreamRenderResult AndroidStreamRenderState::render(uint64_t revision) {
         ++lastSampleWork_.buildCount;
 #endif
         prepared = buildContext_->prepare(content, currentRevision, session_);
-        // Finish closes the session. Only intermediate revisions need to keep
-        // their measurement tree for the next incremental paragraph layout.
-        if (request.finalUpdate() && prepared.document) return prepared.document->displayCopy();
+        // commit() retains the original tree for incremental builds. A buffered
+        // player can still be showing the preceding publication after that
+        // commit. Share its snapshot without pinning a second layout root.
+        if ((preparesPlayback_ || request.finalUpdate()) && prepared.document)
+            return prepared.document->displayCopy();
         return prepared.document;
     });
     if (result.published() && buildContext_) {

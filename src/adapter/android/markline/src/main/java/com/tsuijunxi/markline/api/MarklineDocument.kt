@@ -250,6 +250,10 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
         return 0.0
     }
 
+    @Synchronized internal fun discardPlaybackCaches() {
+        if (nativePtr != 0L) nDiscardPlaybackCaches(nativePtr)
+    }
+
     @Synchronized internal fun playbackFrame(progress: Double, resumeSource: Int = -1, includeText: Boolean = true, visualSourceStart: Int = Int.MAX_VALUE): MarklinePlaybackFrame {
         val map = if (nativePtr != 0L) nGetPlaybackFrame(nativePtr, progress, resumeSource, includeText, visualSourceStart) else null
         val visualUnits = (map?.get("visualUnits") as? DoubleArray) ?: doubleArrayOf()
@@ -522,6 +526,8 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
         private external fun nAdvancePlaybackProgress(ptr: Long, progress: Double, budget: Double, scrollOverrides: DoubleArray?, remainingBudget: DoubleArray?): Double
 
         private external fun nGetPlaybackFrame(ptr: Long, progress: Double, resumeSource: Int, includeText: Boolean, visualSourceStart: Int): HashMap<String, Any>?
+
+        private external fun nDiscardPlaybackCaches(ptr: Long)
 
         private external fun nPreparePlayback(ptr: Long): Boolean
 

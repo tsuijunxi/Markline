@@ -5,6 +5,15 @@
 
 cmake_minimum_required(VERSION 3.4.1)
 set (CMAKE_CXX_STANDARD 14)
+
+# Cover every packaged shared library, including lazy grammars. Older Android
+# linkers can align LOAD segments to 16 KiB yet end RELRO on a 4 KiB boundary.
+if(ANDROID AND (CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a" OR
+                CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64"))
+    set(CMAKE_SHARED_LINKER_FLAGS
+        "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384")
+endif()
+
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN YES)
@@ -185,3 +194,12 @@ endif()
 target_link_libraries(markline markline_fribidi)
 
 target_link_libraries(markline ${log-lib})
+
+# The Android library is entered through JNI. Keep the separately dlopened
+# grammar libraries outside this export filter.
+if(ANDROID)
+    set(markline_exports "${CMAKE_CURRENT_SOURCE_DIR}/markline.exports.map")
+    set_property(TARGET markline APPEND PROPERTY LINK_DEPENDS "${markline_exports}")
+    set_property(TARGET markline APPEND_STRING PROPERTY LINK_FLAGS
+        " -Wl,--gc-sections -Wl,--version-script=\"${markline_exports}\"")
+endif()

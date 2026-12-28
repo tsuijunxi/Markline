@@ -493,6 +493,11 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
     return map.release();
 }
 
+extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nDiscardPlaybackCaches(JNIEnv*, jobject, jlong handle) {
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    if (document) document->discardPlaybackCaches();
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nPreparePlayback(JNIEnv*, jobject, jlong handle) {
     const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
     if (!document) return JNI_FALSE;

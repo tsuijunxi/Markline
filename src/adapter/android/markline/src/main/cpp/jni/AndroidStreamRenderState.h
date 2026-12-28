@@ -53,6 +53,7 @@ public:
 
 private:
     std::shared_ptr<StreamDocumentBuildContext> buildContext_;
+    const bool preparesPlayback_;
     StreamRenderSession session_;
     StreamBuildProfile lastProfile_;
     uint64_t lastProfileRevision_ = 0;

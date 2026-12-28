@@ -72,6 +72,14 @@ class Graphics2D @JvmOverloads constructor(
     private var committedTextMatrix = Matrix()
     private var pendingTextDamage: RectF? = null
     private var incrementalTextRendering = false
+    // Only the hardware playback body can reuse its recording while scrolling.
+    // The playback parent still clips all not-yet-revealed pixels.
+    private var retainedViewport: Rect? = null
+    internal fun retainPlaybackViewport(enabled: Boolean) {
+        if (!enabled) retainedViewport = null
+        else if (retainedViewport == null) retainedViewport = Rect()
+    }
+
     private var lastVisibleBounds = Rect()
     private fun updateVisibleBounds() {
         rootView?.get()?.let { root ->
@@ -79,7 +87,7 @@ class Graphics2D @JvmOverloads constructor(
             root.getLocalVisibleRect(visible)
             if (visible != lastVisibleBounds) {
                 lastVisibleBounds = visible
-                root.invalidate()
+                if (!root.isHardwareAccelerated || retainedViewport?.contains(visible) != true) root.invalidate()
             }
         }
     }
@@ -157,9 +165,16 @@ class Graphics2D @JvmOverloads constructor(
         val root = rootView?.get() ?: return true
         if (!root.isAttachedToWindow) return true
         val visible = Rect()
+        val recording = retainedViewport?.takeIf { canvas.isHardwareAccelerated }
+        recording?.setEmpty()
         if (!root.getLocalVisibleRect(visible)) return false
         lastVisibleBounds = visible
-        return canvas.clipRect(visible)
+        if (recording == null) return canvas.clipRect(visible)
+        // Extend only downward and never past the current document. This is
+        // a display-list recording bound, not an additional bitmap or layer.
+        recording.set(visible)
+        recording.bottom = minOf(root.height, visible.bottom + visible.height() / 3)
+        return canvas.clipRect(recording)
     }
 
     fun getRootView() : FrameLayout? {
