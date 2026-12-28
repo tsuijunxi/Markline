@@ -19,7 +19,7 @@
 #include <cstdint>
 #include <atomic>
 
-namespace md { class RenderDocument; class ParagraphLayoutRuntime; class RenderTree; }
+namespace md { struct BlockContainerRenderPlanSplit; class RenderDocument; class ParagraphLayoutRuntime; class RenderTree; }
 
 namespace md {
 // First incompatible environment input; source/provider/resource eligibility is checked
@@ -41,6 +41,7 @@ struct RenderBuildInputs final {
     std::vector<bool> rebuildBlocks;
     // Optional immutable publication paired with previousRoot for this build only.
     std::shared_ptr<const RenderTree> previousTree;
+    std::shared_ptr<const BlockContainerRenderPlanSplit> previousSplit;
 };
 
 // One mutable builder per serialized build sequence; independent builders may run in parallel.
@@ -150,7 +151,7 @@ private:
     std::unique_ptr<RenderNode> createRenderRoot(const RenderBuildInputs& inputs);
     MeasureContext layoutEnvironment(int reusableSourcePrefixEnd) const;
     std::shared_ptr<const RenderTree> layout(std::unique_ptr<RenderNode> root, const MeasureContext& context, const RenderTree* previous);
-    std::shared_ptr<RenderDocument> publish(const std::shared_ptr<const RenderTree>& tree);
+    std::shared_ptr<RenderDocument> publish(const std::shared_ptr<const RenderTree>& tree, const BlockContainerRenderPlanSplit* previous);
     std::shared_ptr<RenderDocument> rejectBuild(const std::string& stage, const std::string& reason) const;
 };
 

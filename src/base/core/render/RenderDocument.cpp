@@ -64,7 +64,7 @@ bool samePlaybackPrefix(const RenderSnapshot& a, const RenderSnapshot& b, double
         if (x.rect.y + x.rect.height > bottom || y.rect.y + y.rect.height > bottom || !samePlaybackRect(x.rect, y.rect) ||
             x.id != y.id || x.parentId != y.parentId || x.type != y.type || x.semantic != y.semantic ||
             x.isContainerChrome != y.isContainerChrome || x.sourceRange.start != y.sourceRange.start || x.sourceRange.end != y.sourceRange.end ||
-            x.markdownRegion != y.markdownRegion || x.blockContainerId != y.blockContainerId || x.accessibilityLabel != y.accessibilityLabel ||
+            x.markdownRegion != y.markdownRegion || x.blockContainerId() != y.blockContainerId() || x.interactionData().accessibilityLabel != y.interactionData().accessibilityLabel ||
             x.textData().text != y.textData().text || x.decodedTextOffset != y.decodedTextOffset || x.baseline != y.baseline ||
             x.lineIndex != y.lineIndex || x.paintOrder != y.paintOrder || !samePlaybackRun(x.retainedGlyphRun, y.retainedGlyphRun)) return false;
     }
@@ -316,7 +316,9 @@ bool RenderDocument::publishRenderDocument(const std::shared_ptr<const RenderPla
 
     std::lock_guard<std::mutex> lock(publicationMutex);
     const std::shared_ptr<const RenderTree> targetTree = tree ? tree : (publishedDocument ? publishedDocument->tree : nullptr);
-    if (!targetTree || !targetTree->layoutRoot() || !publishedPlan->sourceRenderSnapshot ||
+    // Display copies keep the exact immutable snapshot. Republish against that
+    // identity even when the construction root has already been released.
+    if (!targetTree || !publishedPlan->sourceRenderSnapshot ||
         publishedPlan->sourceRenderSnapshot != targetTree->renderSnapshot()) return reject("render-tree-plan-mismatch");
     publishedDocument = std::make_shared<const PublishedRenderDocument>(targetTree, splitOnly ? nullptr : publishedPlan,
         publishedBlockContainers, pendingRawContent_, pendingSourceContent_, pendingPresentationSourceEnd_);
@@ -558,6 +560,23 @@ void RenderDocument::preparePlaybackFrom(const RenderDocument& previous, size_t 
     playbackPlan_ = std::move(prepared);
     playbackSnapshot_ = snapshot;
 }
+
+#if defined(__ANDROID__)
+void RenderDocument::discardPlaybackCaches() const {
+    // Concurrent callers keep their existing shared references. Drop the last
+    // references outside the lock, without touching the final display plans.
+    std::shared_ptr<const PlaybackPlan> plan;
+    std::shared_ptr<const RenderPlan> layers[2][2];
+    {
+        std::lock_guard<std::mutex> lock(playbackMutex_);
+        plan.swap(playbackPlan_);
+        playbackSnapshot_.reset();
+        playbackLayerPublication_.reset();
+        playbackLayerIndex_ = static_cast<size_t>(-1);
+        std::swap(layers, playbackLayers_);
+    }
+}
+#endif
 
 std::shared_ptr<const PlaybackPlan> RenderDocument::playbackPlanFor(const std::shared_ptr<const PublishedRenderDocument>& publication) const {
     const auto snapshot = publication && publication->tree ? publication->tree->renderSnapshot() : nullptr;

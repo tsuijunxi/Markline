@@ -62,12 +62,10 @@ FrameRenderItem RenderNode::renderItem(const FrameRect& absoluteRect, int id, in
     item.baseline = absoluteRect.y + (baseline_ > 0.0 ? baseline_ : absoluteRect.height * 0.8);
     item.paintOrder = paintOrder;
     item.role = role();
-    item.url = url();
-    item.taskMark = taskMark();
+    item.setInteractionData(interaction().ownerId(), url(), taskMark(), text_);
     auto& textPaint = item.editTextData();
     textPaint.text = text_;
     textPaint.textRuns = textRuns_;
-    item.accessibilityLabel = text_;
 #if defined(DEBUG) && DEBUG
     item.styleToken = resolvedStyleToken(styleToken_, inheritedStyle);
 #endif
@@ -90,7 +88,6 @@ FrameRenderItem RenderNode::renderItem(const FrameRect& absoluteRect, int id, in
     item.borderWidth = borderWidth_;
     item.borderColor = borderColor_;
     item.sourceRange = sourceRange_;
-    item.interactionOwnerId = interaction().ownerId();
     item.platformView = platformView_;
     return item;
 }
@@ -114,8 +111,12 @@ void RenderNode::resolveLocalItem(const FrameRect& objectRect, FrameRenderItem& 
     if (item.paintOrder == 0) item.paintOrder = paintOrder;
     if (!item.sourceRange.isValid()) item.sourceRange = sourceRange_;
     if (item.role == HitRegionRoleNone) item.role = role();
-    if (item.url.empty()) item.url = url();
-    if (item.taskMark.empty()) item.taskMark = taskMark();
+    if (!url().empty() || !taskMark().empty() || !interaction().ownerId().empty()) {
+        const auto& data = item.interactionData();
+        item.setInteractionData(data.interactionOwnerId.empty() ? interaction().ownerId() : data.interactionOwnerId,
+                                data.url.empty() ? url() : data.url, data.taskMark.empty() ? taskMark() : data.taskMark,
+                                data.accessibilityLabel, data.imageResourceId);
+    }
     const bool inheritText = item.textData().text.empty() && !text_.empty();
     const bool inheritRuns = inheritTextRuns && item.textData().textRuns.empty() && !textRuns_.empty();
     const bool inheritFont = item.textData().fontName.empty() && hasResolvedEnvironment_;
@@ -145,7 +146,6 @@ void RenderNode::resolveLocalItem(const FrameRect& objectRect, FrameRenderItem& 
     if (!item.backgroundColor) item.backgroundColor = backgroundColor_;
     if (item.borderWidth <= 0.0) item.borderWidth = borderWidth_;
     if (!item.borderColor) item.borderColor = borderColor_;
-    if (item.interactionOwnerId.empty()) item.interactionOwnerId = interaction().ownerId();
     if (!item.platformView) item.platformView = platformView_;
     if (item.baseline <= 0.0) item.baseline = baseline_ > 0.0 ? baseline_ : objectRect.height * 0.8;
     item.baseline += objectRect.y;
@@ -176,15 +176,33 @@ LayoutEnvironment RenderNode::resolveEnvironment(const LayoutEnvironment& inheri
 
 void RenderNode::appendChild(std::unique_ptr<RenderNode> child) {
     if (!child) return;
+    detachBlock();
     children_.push_back(std::move(child));
+}
+
+void RenderNode::detachBlock() {
+    if (!frozen_) return;
+    std::vector<std::unique_ptr<RenderNode>> children;
+    children.reserve(frozen_->children.size());
+    for (const auto& child : frozen_->children) children.push_back(child->clone());
+    localRenderItems_ = frozen_->local;
+    children_ = std::move(children);
+    frozen_.reset();
+    reusesCommittedLayout_ = false;
+}
+
+bool RenderNode::originalBlockPosition() const {
+    return frozen_ && rect_.x == frozen_->rect.x && rect_.y == frozen_->rect.y &&
+           rect_.width == frozen_->rect.width && rect_.height == frozen_->rect.height;
 }
 
 bool RenderNode::supportsStructuralReuse() const {
     if (platformView_ || kind_ == RenderNodeKind::CustomView) return false;
+    if (frozen_) return true;
     return std::all_of(children_.begin(), children_.end(), [](const std::unique_ptr<RenderNode>& child) { return !child || child->supportsStructuralReuse(); });
 }
 
-void RenderNode::cloneInto(RenderNode& target) const {
+void RenderNode::cloneInto(RenderNode& target, bool reuse) const {
     target.rect_ = rect_;
     target.baseline_ = baseline_;
     target.intrinsicSize_ = intrinsicSize_;
@@ -213,10 +231,15 @@ void RenderNode::cloneInto(RenderNode& target) const {
     target.parentNodeId_ = -1;
     target.interaction_ = interaction_;
     target.platformView_ = platformView_;
-    target.localRenderItems_ = localRenderItems_;
     target.blockContainerPlacement_ = blockContainerPlacement_;
     target.reusesCommittedLayout_ = reusesCommittedLayout_;
-    for (const auto& child : children_) if (child) target.appendChild(child->clone());
+    if (reuse && frozen_) {
+        target.frozen_ = frozen_;
+        return;
+    }
+    target.localRenderItems_ = localRenderItems();
+    target.children_.reserve(children().size());
+    for (const auto* child : children()) if (child) target.appendChild(child->clone());
 }
 
 } // namespace md

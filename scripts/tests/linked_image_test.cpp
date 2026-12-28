@@ -97,14 +97,14 @@ void testLinkedImages() {
         const auto tree = build(parser);
         size_t resources = 0;
         for (const auto& frame : tree->queryIndex()) {
-            if (frame.type != md::FrameTypeCustomView || frame.imageResourceId.empty()) continue;
+            if (frame.type != md::FrameTypeCustomView || frame.interactionData().imageResourceId.empty()) continue;
             ++resources;
             require(frame.rect.width > 0 && frame.rect.height > 0, "image geometry is empty");
-            require(frame.imageResourceId == src || frame.imageResourceId == "images/second.png", "resource source changed");
+            require(frame.interactionData().imageResourceId == src || frame.interactionData().imageResourceId == "images/second.png", "resource source changed");
             const auto hit = tree->hitTest(frame.rect.x + frame.rect.width / 2, frame.rect.y + frame.rect.height / 2);
             require(hit.hit && hit.hasTarget, "image center has no real hit target");
             require(hit.target.role() == (linked ? md::HitRegionRoleLink : md::HitRegionRoleImage), "wrong hit target role");
-            require(hit.target.url() == (linked ? href : frame.imageResourceId), "hit target lost href/src");
+            require(hit.target.url() == (linked ? href : frame.interactionData().imageResourceId), "hit target lost href/src");
             require(md::DefaultAction::kindForRole(hit.target.role()) ==
                 (linked ? md::DefaultActionKind::NavigateLink : md::DefaultActionKind::OpenImage), "wrong default action");
             md::SelectionResolver selection(*tree->renderSnapshot(), test.source);
@@ -126,14 +126,16 @@ void testLinkedImages() {
             auto copied = command;
             require(copied.payload.resourceSizing == command.payload.resourceSizing, "plan copy duplicated resource sizing");
             auto changedFrame = frame;
-            changedFrame.imageResourceId = "images/replacement.png";
+            const auto& data = frame.interactionData();
+            changedFrame.setInteractionData(data.interactionOwnerId, data.url, data.taskMark,
+                                            data.accessibilityLabel, "images/replacement.png");
             const auto changed = md::RenderCommandFactory::commandFor(changedFrame);
             require(changed.payload.resourceSizing->resourceId == "images/replacement.png", "replacement lost resource identity");
-            require(copied.payload.resourceSizing->resourceId == frame.imageResourceId, "source mutation changed published resource");
+            require(copied.payload.resourceSizing->resourceId == frame.interactionData().imageResourceId, "source mutation changed published resource");
             copied.payload.resourceSizing.reset();
             require(command.payload.hasResourcePayload(), "releasing plan copy invalidated retained resource");
             const auto& request = *command.payload.resourceSizing;
-            require(request.kind == md::ResourceSizingKind::Image && request.resourceId == frame.imageResourceId && request.url == frame.imageResourceId,
+            require(request.kind == md::ResourceSizingKind::Image && request.resourceId == frame.interactionData().imageResourceId && request.url == frame.interactionData().imageResourceId,
                 "resource sizing used activation href");
         }
         require(resources == test.images, "frame resource image count changed");

@@ -12,8 +12,9 @@
 #include "InteractionTypes.h"
 #include "BreakOpportunity.h"
 
-#include <memory>
+#include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -25,7 +26,7 @@ constexpr double kInlineCodeVerticalPadding = 2.0;
 
 struct ShapedTextRun;
 
-enum class InlineScriptPosition {
+enum class InlineScriptPosition : uint8_t {
     Normal,
     Subscript,
     Superscript
@@ -44,7 +45,7 @@ struct InlineStyle {
     double baselineOffset(double lineHeight) const;
 };
 
-enum class InlineItemType {
+enum class InlineItemType : uint8_t {
     TextRun,
     Glue,
     Penalty,
@@ -55,7 +56,6 @@ enum class InlineItemType {
 };
 
 struct InlineItem {
-    InlineItemType type = InlineItemType::TextRun;
     std::string text;
     double width = 0.0;
     double height = 0.0;
@@ -64,11 +64,12 @@ struct InlineItem {
     // Empty means a byte-for-byte source mapping. Otherwise one range per UTF-8 byte.
     std::vector<SourceRange> textSourceRanges;
     BreakOpportunity breakOpportunity;
-    HitRegionRole role = HitRegionRoleNone;
     std::string url;
     std::string taskMark;
-    std::shared_ptr<const ShapedTextRun> shapedText;
+    InlineItemType type = InlineItemType::TextRun;
+    HitRegionRole role = HitRegionRoleNone;
     InlineStyle style;
+    std::shared_ptr<const ShapedTextRun> shapedText;
     std::string stableNodeId;
     std::string interactionOwnerId;
     std::map<std::string, std::string> metadata;

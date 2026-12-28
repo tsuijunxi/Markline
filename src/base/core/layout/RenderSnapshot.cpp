@@ -39,12 +39,20 @@ struct BlockProjectionIndex {
         const ParagraphLayoutTransactionResult* transaction; // identity only while the previous tree is alive
     };
     std::unordered_map<int, Span> byNode;
+    std::weak_ptr<const BlockProjectionIndex> baseline;
+    std::vector<bool> reusedHosts;
 };
 
 namespace {
 
 struct LayoutProjection {
+    SnapshotBlocks<FrameRenderItem> completed;
     std::vector<FrameRenderItem> fragments;
+    size_t size() const { return completed.size() + fragments.size(); }
+    void flush() {
+        completed.append(std::move(fragments));
+        fragments.clear();
+    }
     std::vector<BlockContainerPlacement> blockContainerPlacements;
     std::vector<DocumentHeading> headings;
     uint64_t documentGeneration = 0;
@@ -103,9 +111,8 @@ bool canMergeGlyphs(const FrameRenderItem& left, const FrameRenderItem& right) {
         left.textData().stableFontId == right.textData().stableFontId && left.textData().fontGeneration == right.textData().fontGeneration && left.textData().fontSize == right.textData().fontSize && left.textData().containsColorGlyphs == right.textData().containsColorGlyphs &&
         left.textData().fontStyle == right.textData().fontStyle && left.semantic == right.semantic && left.codeTokenKind == right.codeTokenKind && left.foregroundRGBA == right.foregroundRGBA &&
         left.textData().fontName == right.textData().fontName && left.lineIndex == right.lineIndex &&
-        left.role == right.role && left.url == right.url && left.taskMark == right.taskMark &&
-        left.interactionOwnerId == right.interactionOwnerId && left.stableNodeId == right.stableNodeId &&
-        left.accessibilityLabel == right.accessibilityLabel && left.textData().textRuns.empty() && right.textData().textRuns.empty() &&
+        left.role == right.role && left.sameInteractionData(right) && left.stableNodeId == right.stableNodeId &&
+        left.textData().textRuns.empty() && right.textData().textRuns.empty() &&
         left.hasForegroundColor == right.hasForegroundColor && left.foregroundColor == right.foregroundColor &&
         left.baseline == right.baseline && left.rect.y == right.rect.y && left.rect.height == right.rect.height &&
         std::abs(left.rect.x + left.rect.width - right.rect.x) < 1e-6;
@@ -117,7 +124,7 @@ enum class ParagraphProjectionResult {
     Rejected
 };
 
-ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, const FrameRect& absoluteRect, const std::string& inheritedStyle, uint32_t foreground, bool hasForeground, const std::shared_ptr<Color>& foregroundColor, const std::string& blockContainerId, int parentFragmentId, int& nextId, int& nextPaintOrder, LayoutProjection& projection, RenderSemantic semantic) {
+ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, const FrameRect& absoluteRect, const std::string& inheritedStyle, uint32_t foreground, bool hasForeground, const std::shared_ptr<Color>& foregroundColor, const std::shared_ptr<const std::string>& blockContainerId, int parentFragmentId, int& nextId, int& nextPaintOrder, LayoutProjection& projection, RenderSemantic semantic) {
     const auto* paragraph = dynamic_cast<const ParagraphRenderNode*>(&object);
     if (!object.requiresTransactionLayout()) return ParagraphProjectionResult::NotApplicable;
     if (!object.paragraphTransaction()) {
@@ -194,10 +201,10 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
         }
         if (item.type == FrameTypeCustomView) {
             item.rect = {absoluteRect.x + localRect.x, absoluteRect.y + localRect.y, localRect.width, localRect.height};
-            item.accessibilityLabel = owner->text();
+            item.setAccessibilityLabel(owner->text());
         }
         item.parentId = parentFragmentId;
-        item.blockContainerId = blockContainerId;
+        item.containerIdentity = blockContainerId;
         if (!item.hasForegroundColor) inheritEnvironment(item, foreground, hasForeground, foregroundColor);
         const bool mergeText = codeLine || (paragraph && item.semantic != RenderSemantic::InlineCode);
         const bool canMerge = mergeText && item.retainedGlyphRun &&
@@ -224,7 +231,7 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
 // Only the stream builder can mark a block as a committed clone, after
 // validating the source, parser configuration, layout and paint inputs.
 // Reproject shifted blocks: glyph payloads include absolute paint positions.
-bool appendCommittedBlock(const RenderNode& node, const FrameRect& rect, const std::string& container,
+bool appendCommittedBlock(const RenderNode& node, const FrameRect& rect, const std::shared_ptr<const std::string>& container,
                           int parent, int& nextId, int& nextPaintOrder, LayoutProjection& projection) {
     if (!projection.previousIndex) return false;
     const auto& spans = projection.previousIndex->byNode;
@@ -234,23 +241,24 @@ bool appendCommittedBlock(const RenderNode& node, const FrameRect& rect, const s
     if (span.x != rect.x || span.y != rect.y) return false;
     const auto& source = projection.previous->fragments();
     const auto& first = source[span.begin];
-    if (first.parentId != parent || first.nodeId != node.nodeId() || first.blockContainerId != container ||
+    if (first.parentId != parent || first.nodeId != node.nodeId() || (container ? first.blockContainerId() != *container : !first.blockContainerId().empty()) ||
         span.transaction != node.paragraphTransaction()) return false;
-    if (!span.transaction && first.stableNodeId != node.stableNodeId()) return false;
+    if (node.kind() != RenderNodeKind::Text && first.stableNodeId != node.stableNodeId()) return false;
     const int shift = nextId - first.id;
     if (first.paintOrder + shift != nextPaintOrder || (shift && node.kind() != RenderNodeKind::Text)) return false;
-    const size_t begin = projection.fragments.size();
-    projection.fragments.insert(projection.fragments.end(), source.begin() + span.begin, source.begin() + span.end);
-    // A longer fence may have gained line-number fragments before the text.
     if (node.kind() == RenderNodeKind::Text) {
-        for (size_t i = begin; i < projection.fragments.size(); ++i) {
-            auto& item = projection.fragments[i];
-            // The fence's end offset is encoded in the AST identity.
+        // Line numbers precede the text, so a growing gutter can shift IDs.
+        // Rebase each copy while it is hot, leaving the old snapshot untouched.
+        for (size_t i = span.begin; i < span.end; ++i) {
+            projection.fragments.push_back(source[i]);
+            auto& item = projection.fragments.back();
             item.stableNodeId = node.stableNodeId();
             item.id += shift;
             item.paintOrder += shift;
             item.markdownRegion.reset(); // Inherit this revision's copy source.
         }
+    } else if (!projection.completed.share(source, span.begin, span.end)) {
+        for (size_t i = span.begin; i < span.end; ++i) projection.fragments.push_back(source[i]);
     }
     // Merged glyphs leave gaps. The number of fragments is not the ID delta.
     nextPaintOrder += span.nextId - first.id;
@@ -263,7 +271,7 @@ bool appendCommittedBlock(const RenderNode& node, const FrameRect& rect, const s
     return true;
 }
 
-void collectFragments(const RenderNode& object, const FrameRect& origin, const std::string& inheritedStyle, uint32_t inheritedForeground, bool inheritedHasForeground, const std::shared_ptr<Color>& inheritedForegroundColor, const std::string& inheritedBlockContainerId, int parentFragmentId, int& nextId, int& nextPaintOrder, LayoutProjection& projection, RenderSemantic inheritedSemantic = RenderSemantic::None, bool parentCommitted = false) {
+void collectFragments(const RenderNode& object, const FrameRect& origin, const std::string& inheritedStyle, uint32_t inheritedForeground, bool inheritedHasForeground, const std::shared_ptr<Color>& inheritedForegroundColor, const std::shared_ptr<const std::string>& inheritedBlockContainerId, int parentFragmentId, int& nextId, int& nextPaintOrder, LayoutProjection& projection, RenderSemantic inheritedSemantic = RenderSemantic::None, bool parentCommitted = false) {
     const FrameRect absoluteRect = {origin.x + object.rect().x, origin.y + object.rect().y, object.rect().width, object.rect().height};
     if (object.headingLevel() > 0) {
         DocumentHeading heading;
@@ -291,18 +299,27 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
     const bool hasForeground = object.hasForegroundColor() || inheritedHasForeground;
     const std::shared_ptr<Color> objectForeground = object.foregroundColor() ? object.foregroundColor() : object.resolvedForegroundColor();
     const std::shared_ptr<Color> foregroundColor = objectForeground ? objectForeground : inheritedForegroundColor;
-    std::string blockContainerId = inheritedBlockContainerId;
+    std::shared_ptr<const std::string> hostIdentity;
     if (object.blockContainerPlacement()) {
         BlockContainerPlacement placement = absoluteBlockContainerPlacement(object, absoluteRect, projection.blockContainerPlacements.size());
-        blockContainerId = placement.identifier;
+        hostIdentity = std::make_shared<const std::string>(placement.identifier);
         projection.blockContainerPlacements.push_back(std::move(placement));
     }
 
+    const auto& blockContainerId = hostIdentity ? hostIdentity : inheritedBlockContainerId;
     const bool codeLine = object.kind() == RenderNodeKind::Text && semantic == RenderSemantic::CodeBlock &&
         object.requiresTransactionLayout();
-    const bool indexed = projection.captureSpans && (codeLine || (object.kind() == RenderNodeKind::Table && object.blockContainerPlacement())) &&
+    const bool host = object.blockContainerPlacement() &&
+        (object.kind() == RenderNodeKind::Table || object.kind() == RenderNodeKind::CodeBlock);
+    // A top-level paragraph retains its immutable transaction and absolute
+    // projection only when the builder accepted the exact same source block.
+    const bool paragraph = object.parentNodeId() == 0 && object.kind() == RenderNodeKind::Paragraph &&
+        object.paragraphTransaction() && object.supportsStructuralReuse();
+    const bool indexed = projection.captureSpans && (codeLine || host || paragraph) &&
         projection.publicationOutcome == TextPublicationOutcome::Committed;
-    const size_t begin = projection.fragments.size();
+    // Keep each complete host in an independently owned buffer.
+    if (indexed && (host || paragraph)) projection.flush();
+    const size_t begin = projection.size();
     const size_t placements = projection.blockContainerPlacements.size();
     const size_t headings = projection.headings.size();
     const uint64_t priorGeneration = projection.documentGeneration;
@@ -325,7 +342,7 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
         if (object.localRenderItems().empty()) {
             FrameRenderItem item = object.renderItem(absoluteRect, nextId++, nextPaintOrder++, inheritedStyle, semantic);
             item.parentId = parentFragmentId;
-            item.blockContainerId = blockContainerId;
+            item.containerIdentity = blockContainerId;
             inheritEnvironment(item, foreground, hasForeground, foregroundColor);
             objectFragmentId = item.id;
             projection.fragments.push_back(std::move(item));
@@ -333,7 +350,7 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
             for (const FrameRenderItem& local : object.localRenderItems()) {
                 FrameRenderItem item = object.renderLocalItem(absoluteRect, local, nextId++, nextPaintOrder++, inheritedStyle, true, semantic);
                 item.parentId = parentFragmentId;
-                item.blockContainerId = blockContainerId;
+                item.containerIdentity = blockContainerId;
                 inheritEnvironment(item, foreground, hasForeground, foregroundColor);
                 if (objectFragmentId == parentFragmentId) objectFragmentId = item.id;
                 projection.fragments.push_back(std::move(item));
@@ -343,22 +360,41 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
             if (child) collectFragments(*child, absoluteRect, style, foreground, hasForeground, foregroundColor, blockContainerId, objectFragmentId, nextId, nextPaintOrder, projection, semantic, object.reusesCommittedLayout());
         }
     };
-    if (!reused) project();
+    if (!reused) {
+        // An open fence usually gains just a handful of fragments. Reuse
+        // its previous count as a capacity hint, never its writable buffer.
+        if (indexed && (host || paragraph) && projection.previousIndex) {
+            const auto& spans = projection.previousIndex->byNode;
+            const auto last = spans.find(object.nodeId());
+            if (last != spans.end()) {
+                const auto count = last->second.end - last->second.begin;
+                projection.fragments.reserve(count + std::min<size_t>(count / 8, 64));
+            }
+        }
+        project();
+    }
+    if (indexed && (host || paragraph)) projection.flush();
     if (indexed) {
         // Skip empty content and subtrees with additional publication side effects.
-        if (projection.documentGeneration && begin < projection.fragments.size() &&
+        if (projection.documentGeneration && begin < projection.size() &&
             placements == projection.blockContainerPlacements.size() && headings == projection.headings.size() &&
             projection.publicationOutcome == TextPublicationOutcome::Committed) {
             if (!projection.index) projection.index = std::make_shared<BlockProjectionIndex>();
+            if (host && reused) {
+                // appendCommittedBlock reused this entire host without translating
+                // fragments. Nested containers and partial line reuse do not qualify.
+                projection.index->reusedHosts.resize(placements);
+                projection.index->reusedHosts[placements - 1] = true;
+            }
             projection.index->byNode.emplace(object.nodeId(), BlockProjectionIndex::Span{
-                begin, projection.fragments.size(), nextId, absoluteRect.x, absoluteRect.y,
+                begin, projection.size(), nextId, absoluteRect.x, absoluteRect.y,
                 projection.documentGeneration, projection.publicationReceipt, object.paragraphTransaction()});
         }
         projection.documentGeneration = std::max(priorGeneration, projection.documentGeneration);
     }
 }
 
-void collectNodes(const RenderNode& object, std::vector<LayoutNodeRecord>& nodes) {
+void appendRecord(const RenderNode& object, std::vector<LayoutNodeRecord>& nodes) {
     nodes.emplace_back();
     auto& node = nodes.back();
     node.nodeId = object.nodeId();
@@ -368,6 +404,10 @@ void collectNodes(const RenderNode& object, std::vector<LayoutNodeRecord>& nodes
     node.interaction = object.interaction();
     node.headingLevel = object.headingLevel();
     node.paragraph = object.kind() == RenderNodeKind::Paragraph;
+}
+
+void collectNodes(const RenderNode& object, std::vector<LayoutNodeRecord>& nodes) {
+    appendRecord(object, nodes);
     for (const auto& child : object.children()) {
         if (child) collectNodes(*child, nodes);
     }
@@ -391,6 +431,21 @@ std::string headingIdentifier(const std::string& title) {
 
 } // namespace
 
+void RenderNode::freezeBlock() {
+    if (frozen_ || (kind_ != RenderNodeKind::CodeBlock && kind_ != RenderNodeKind::Table) ||
+        !supportsStructuralReuse()) return;
+    auto records = std::make_shared<std::vector<LayoutNodeRecord>>();
+    collectNodes(*this, *records);
+    frozen_ = std::make_shared<const FrozenBlock>(
+        FrozenBlock{rect_, std::move(children_), std::move(localRenderItems_), std::move(records)});
+}
+
+bool RenderSnapshot::reusedHost(size_t index, const RenderSnapshot& previous) const {
+    return blockProjectionIndex_ && index < blockProjectionIndex_->reusedHosts.size() &&
+        blockProjectionIndex_->reusedHosts[index] && previous.blockProjectionIndex_ &&
+        blockProjectionIndex_->baseline.lock() == previous.blockProjectionIndex_;
+}
+
 std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& root, BuildProfile* profile, const RenderSnapshot* previous, size_t nodeCount) {
     if (profile) *profile = BuildProfile();
 #if !defined(DEBUG) || !DEBUG
@@ -403,32 +458,31 @@ std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& ro
     projection.captureSpans = root.hasResolvedEnvironment() && root.resolvedEnvironment().reusableSourcePrefixEnd >= 0;
     projection.previous = previous;
     projection.previousIndex = previous ? previous->blockProjectionIndex_.get() : nullptr;
-    // A continuing code/table stream usually adds only a few lines. Size
-    // the new buffer from the last publication without borrowing its storage.
-    // The normal shrink policy below still applies to replacement and deletion.
+    // Only the index spans all fragments. Reserve payload storage per host.
     if (projection.captureSpans && projection.previousIndex && root.resolvedEnvironment().reusableSourcePrefixEnd > 0) {
         const size_t count = previous->fragments().size();
-        projection.fragments.reserve(count + std::min<size_t>(count / 8, 64));
+        const auto capacity = count + std::min<size_t>(count / 8, 64);
+        projection.completed.reserve(capacity);
+        if (projection.previousIndex->byNode.empty()) projection.fragments.reserve(capacity);
         projection.blockContainerPlacements.reserve(previous->blockContainerPlacements().size() + 1);
     }
     projection.metrics = profile ? &profile->metrics : nullptr;
     int nextId = 0;
     int nextPaintOrder = 0;
-    collectFragments(root, {0.0, 0.0, 0.0, 0.0}, std::string(), 0, false, std::shared_ptr<Color>(), std::string(), -1, nextId, nextPaintOrder, projection);
+    collectFragments(root, {0.0, 0.0, 0.0, 0.0}, std::string(), 0, false, std::shared_ptr<Color>(), {}, -1, nextId, nextPaintOrder, projection);
+    if (projection.index && previous) projection.index->baseline = previous->blockProjectionIndex_;
     snapshot->blockProjectionIndex_ = std::move(projection.index);
-    snapshot->fragments_ = std::move(projection.fragments);
+    projection.flush();
+    snapshot->fragments_ = std::move(projection.completed);
     std::unordered_map<int, std::shared_ptr<const MarkdownRegionSource>> regions;
-    for (auto& item : snapshot->fragments_) {
-        if (!item.markdownRegion) {
+    for (size_t i = 0; i < snapshot->fragments_.size(); ++i) {
+        const auto& item = snapshot->fragments_[i];
+        if (!item.markdownRegion && !regions.empty()) {
             const auto parent = regions.find(item.parentId);
-            if (parent != regions.end()) item.markdownRegion = parent->second;
+            if (parent != regions.end()) snapshot->fragments_.edit(i).markdownRegion = parent->second;
         }
-        if (item.markdownRegion) regions[item.id] = item.markdownRegion;
-    }
-    // Publication freezes this array. Release substantial growth slack before
-    // indexes or external readers can retain references to its elements.
-    if (snapshot->fragments_.capacity() > snapshot->fragments_.size() + snapshot->fragments_.size() / 4) {
-        snapshot->fragments_.shrink_to_fit();
+        const auto& resolved = snapshot->fragments_[i];
+        if (resolved.markdownRegion) regions[resolved.id] = resolved.markdownRegion;
     }
     snapshot->buildTextScopes();
     snapshot->blockContainerPlacements_ = std::move(projection.blockContainerPlacements);
@@ -458,7 +512,18 @@ std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& ro
 #endif
     const DiagnosticTimer indexTimer;
     snapshot->nodes_.reserve(nodeCount);
-    collectNodes(root, snapshot->nodes_);
+    std::vector<LayoutNodeRecord> pending;
+    appendRecord(root, pending);
+    for (const auto* child : root.children()) {
+        if (!child) continue;
+        if (auto records = child->frozenRecords()) {
+            snapshot->nodes_.append(std::move(pending));
+            pending.clear();
+            snapshot->nodes_.appendFrozen(std::move(records));
+        } else collectNodes(*child, pending);
+    }
+    snapshot->nodes_.append(std::move(pending));
+    snapshot->nodes_.freeze();
 #if defined(DEBUG) && DEBUG
     if (profile) {
         profile->metrics.nodeCollectionNanoseconds = indexTimer.elapsedNanoseconds();
@@ -483,6 +548,7 @@ std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& ro
 #endif
     const DiagnosticTimer regionTimer;
     snapshot->buildInteractionIndex();
+    snapshot->fragments_.freeze();
 #if defined(DEBUG) && DEBUG
     if (profile) {
         profile->metrics.interactionRegionNanoseconds = regionTimer.elapsedNanoseconds();
@@ -520,7 +586,7 @@ int RenderSnapshot::nearestInteractionAncestor(int nodeId) const {
 }
 
 int RenderSnapshot::matchingInteractionTarget(const FrameRenderItem& fragment) const {
-    const std::string& ownerId = fragment.interactionOwnerId;
+    const std::string& ownerId = fragment.interactionData().interactionOwnerId;
     if (!ownerId.empty()) {
         const auto owner = interactionOwnerIndex_.find(ownerId);
         if (owner != interactionOwnerIndex_.end()) return owner->second;
@@ -538,7 +604,7 @@ EventTarget RenderSnapshot::eventTarget(int nodeId, const FrameRenderItem* fragm
     std::string label;
     const auto storedLabel = targetLabels_.find(nodeId);
     if (storedLabel != targetLabels_.end()) label = storedLabel->second;
-    if (label.empty() && fragment) label = !fragment->accessibilityLabel.empty() ? fragment->accessibilityLabel : fragment->textData().text;
+    if (label.empty() && fragment) label = !fragment->interactionData().accessibilityLabel.empty() ? fragment->interactionData().accessibilityLabel : fragment->textData().text;
     return EventTarget(node.nodeId, node.parentNodeId, node.interaction.role(), sourceRange, node.interaction.url(), std::move(label), node.interaction.taskMark());
 }
 
@@ -588,22 +654,27 @@ void RenderSnapshot::buildInteractionIndex() {
     targetLabels_.clear();
     // Plain text has no activation regions; allocate only when one is emitted.
     for (size_t fragmentIndex = 0; fragmentIndex < fragments_.size(); ++fragmentIndex) {
-        FrameRenderItem& fragment = fragments_[fragmentIndex];
-        const int targetNodeId = matchingInteractionTarget(fragment);
-        fragment.interactionTargetId = targetNodeId;
-        if (targetNodeId < 0 || fragment.rect.width <= 0.0 || fragment.rect.height <= 0.0) continue;
+        const int targetNodeId = matchingInteractionTarget(fragments_[fragmentIndex]);
+        if (fragments_[fragmentIndex].interactionTargetId != targetNodeId)
+            fragments_.edit(fragmentIndex).interactionTargetId = targetNodeId;
+        if (targetNodeId < 0 || fragments_[fragmentIndex].rect.width <= 0.0 ||
+            fragments_[fragmentIndex].rect.height <= 0.0) continue;
         const auto* targetNode = findNode(targetNodeId);
         if (!targetNode) continue;
         const auto& node = *targetNode;
         const InteractionSpec& interaction = node.interaction;
         const SourceRange sourceRange = interaction.sourceRange().isValid() ? interaction.sourceRange() : node.sourceRange;
         if (!interaction.active() || !sourceRange.isValid()) continue;
-        if (fragment.interactionOwnerId.empty()) fragment.interactionOwnerId = interaction.ownerId();
-        if (fragment.role == HitRegionRoleNone) {
-            fragment.role = interaction.role();
-            fragment.url = interaction.url();
-            fragment.taskMark = interaction.taskMark();
+        const auto& data = fragments_[fragmentIndex].interactionData();
+        const bool inherit = fragments_[fragmentIndex].role == HitRegionRoleNone;
+        if (inherit || (data.interactionOwnerId.empty() && !interaction.ownerId().empty())) {
+            auto& local = fragments_.edit(fragmentIndex);
+            local.setInteractionData(data.interactionOwnerId.empty() ? interaction.ownerId() : data.interactionOwnerId,
+                                        inherit ? interaction.url() : data.url, inherit ? interaction.taskMark() : data.taskMark,
+                                        data.accessibilityLabel, data.imageResourceId);
+            if (inherit) local.role = interaction.role();
         }
+        const auto& fragment = fragments_[fragmentIndex];
         InteractionRegion region;
         region.targetNodeId = targetNodeId;
         region.rect = fragment.rect;
@@ -612,7 +683,7 @@ void RenderSnapshot::buildInteractionIndex() {
         region.fragmentIndex = fragmentIndex;
         interactionRegions_.push_back(region);
 
-        const std::string& fragmentLabel = fragment.accessibilityLabel.empty() ? fragment.textData().text : fragment.accessibilityLabel;
+        const std::string& fragmentLabel = fragment.interactionData().accessibilityLabel.empty() ? fragment.textData().text : fragment.interactionData().accessibilityLabel;
         std::string& targetLabel = targetLabels_[targetNodeId];
         if (!fragmentLabel.empty()) targetLabel += fragmentLabel;
     }
@@ -622,8 +693,9 @@ void RenderSnapshot::buildInteractionIndex() {
 }
 
 const FrameRenderItem* RenderSnapshot::fragmentAt(double x, double y) const {
-    for (auto item = fragments_.rbegin(); item != fragments_.rend(); ++item) {
-        if (containsPoint(item->rect, x, y)) return &*item;
+    for (size_t i = fragments_.size(); i > 0; --i) {
+        const auto& item = fragments_[i - 1];
+        if (containsPoint(item.rect, x, y)) return &item;
     }
     return nullptr;
 }

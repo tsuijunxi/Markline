@@ -34,9 +34,11 @@ class CodeBlockRenderNode final : public BlockRenderNode {
 public:
     explicit CodeBlockRenderNode(const RenderNodeMetadata& metadata = {});
 
+    void retainLineNumbers(const CodeBlockRenderNode& previous);
     void setLanguage(std::string language) { language_ = std::move(language); }
     const std::string& language() const { return language_; }
     void setCodeText(std::string text) { codeText_ = std::make_shared<const std::string>(std::move(text)); }
+    std::unique_ptr<RenderNode> cloneForReuse() const override;
     std::unique_ptr<RenderNode> clone() const override;
     IntrinsicSize measure(const MeasureContext& context) override;
     void layout(const LayoutContext& context) override;
@@ -45,6 +47,7 @@ private:
     FrameRenderItem makeLineNumberItem(size_t lineIndex, size_t digits, const LayoutContext& context) const;
     void updateBlockContainer(const LayoutContext& context, double viewportWidth, double gutterWidth, double headerHeight);
 
+    std::vector<FrameTextPaintStorage> numberPaint_;
     std::string language_;
     std::shared_ptr<const std::string> codeText_;
 };

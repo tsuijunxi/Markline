@@ -11,6 +11,7 @@
 #include "InteractionTypes.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace md {
@@ -22,7 +23,7 @@ struct CodeBlockSyntaxCapture {
     size_t endByte = 0;
 };
 
-enum class CodeTokenKind {
+enum class CodeTokenKind : uint8_t {
     Plain,
     Keyword,
     String,

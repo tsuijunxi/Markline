@@ -97,17 +97,17 @@ static AccessibilityNode makeAccessibilityNode(const FrameRenderItem& item) {
     node.targetIdentifier = item.interactionTargetId;
     node.parentId = item.parentId;
     node.role = accessibilityRoleForItem(item);
-    node.blockContainerId = item.blockContainerId;
+    node.blockContainerId = item.blockContainerId();
     node.rect = item.rect;
     node.sourceRange = item.sourceRange;
     node.lineIndex = item.lineIndex;
     node.paintOrder = item.paintOrder;
     node.interactive = item.role != HitRegionRoleNone;
-    node.url = item.url;
-    node.label = item.accessibilityLabel.empty() ? item.textData().text : item.accessibilityLabel;
-    if (!item.imageResourceId.empty()) node.imageResourceIds.push_back(item.imageResourceId);
-    else if (item.role == HitRegionRoleImage && !item.url.empty()) node.imageResourceIds.push_back(item.url);
-    node.checked = item.taskMark == "x" || item.taskMark == "X";
+    node.url = item.interactionData().url;
+    node.label = item.interactionData().accessibilityLabel.empty() ? item.textData().text : item.interactionData().accessibilityLabel;
+    if (!item.interactionData().imageResourceId.empty()) node.imageResourceIds.push_back(item.interactionData().imageResourceId);
+    else if (item.role == HitRegionRoleImage && !item.interactionData().url.empty()) node.imageResourceIds.push_back(item.interactionData().url);
+    node.checked = item.interactionData().taskMark == "x" || item.interactionData().taskMark == "X";
     return node;
 }
 
@@ -179,7 +179,7 @@ AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, ui
     for (const auto& item : frameTree.queryIndex()) fragments[item.id] = &item;
     std::unordered_set<int> payloadParents;
     for (const auto& item : frameTree.queryIndex()) {
-        if (item.textData().text.empty() && item.accessibilityLabel.empty()) continue;
+        if (item.textData().text.empty() && item.interactionData().accessibilityLabel.empty()) continue;
         for (int parent = item.parentId; parent >= 0;) {
             payloadParents.insert(parent);
             const auto found = fragments.find(parent);
@@ -188,7 +188,7 @@ AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, ui
     }
     for (const auto& item : frameTree.queryIndex()) {
         if (item.semantic == RenderSemantic::ListMarker || item.semantic == RenderSemantic::CodeLineNumber || item.semantic == RenderSemantic::InlineCodeBackground || item.semantic == RenderSemantic::Underline || item.semantic == RenderSemantic::Strikethrough) continue;
-        const bool code = codeBlocks.count(item.blockContainerId) > 0;
+        const bool code = codeBlocks.count(item.blockContainerId()) > 0;
         if (code && item.type != FrameTypeCode) continue;
         if (!code && item.role == HitRegionRoleNone && payloadParents.count(item.id)) {
             auto container = makeAccessibilityNode(item);
@@ -196,7 +196,7 @@ AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, ui
             snapshot.nodes.push_back(std::move(container));
             continue;
         }
-        if (code || !item.textData().text.empty() || !item.accessibilityLabel.empty() || item.role != HitRegionRoleNone) readingItems.push_back(&item);
+        if (code || !item.textData().text.empty() || !item.interactionData().accessibilityLabel.empty() || item.role != HitRegionRoleNone) readingItems.push_back(&item);
         else snapshot.nodes.push_back(makeAccessibilityNode(item));
     }
     std::stable_sort(readingItems.begin(), readingItems.end(), [](const FrameRenderItem* left, const FrameRenderItem* right) {
@@ -221,7 +221,7 @@ AccessibilitySnapshot buildAccessibilitySnapshot(const RenderTree& frameTree, ui
                 else if (owner->second->paragraph) node.role = AccessibilityRole::Paragraph;
             }
         }
-        const auto code = codeBlocks.find(item.blockContainerId);
+        const auto code = codeBlocks.find(item.blockContainerId());
         if (code != codeBlocks.end()) { node.label = code->second->codeText(); node.role = AccessibilityRole::Code; }
         const bool text = !node.interactive && (node.role == AccessibilityRole::Text || node.role == AccessibilityRole::Paragraph || node.role == AccessibilityRole::Heading);
         if (text && previousText && previousOwner == item.nodeId && item.nodeId >= 0) {

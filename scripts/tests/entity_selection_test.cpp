@@ -118,7 +118,7 @@ void testEntitySelection() {
         md::FrameRenderItem a, image, b;
         a.type = b.type = md::FrameTypeText;
         a.editTextData().text = "A"; a.sourceRange = {0, 1}; a.rect = {0, 0, 10, 16};
-        image.type = md::FrameTypeCustomView; image.imageResourceId = "private.png";
+        image.type = md::FrameTypeCustomView; image.setInteractionData({}, {}, {}, {}, "private.png");
         image.editTextData().text = "private alt"; image.sourceRange = {1, static_cast<int>(source.size()) - 1};
         image.rect = {10, 0, 80, 100};
         b.editTextData().text = "B"; b.sourceRange = {static_cast<int>(source.size()) - 1, static_cast<int>(source.size())};
@@ -139,7 +139,7 @@ void testEntitySelection() {
         require(resolver.findText("AB").empty() && resolver.findText("[图片]").empty() && resolver.findText("private").empty(),
             "search crossed image or matched hidden metadata");
         require(resolver.findText("A").size() == 1 && resolver.findText("B").size() == 1, "text search beside image changed");
-        image.imageResourceId.clear();
+        image.setInteractionData({}, {}, {});
         const auto customLayout = snapshot({a, image, b});
         require(md::SelectionResolver(*customLayout, source).selectAll().selectedText.find("[图片]") == std::string::npos,
             "generic custom attachment treated as image");

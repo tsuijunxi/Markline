@@ -333,13 +333,13 @@ TextSummary SelectionResolver::summarize(const RenderSnapshot& layout, const std
     auto units = collectUnits(layout, summary.contentHeight);
     for (const auto& item : layout.fragments()) {
         if (item.type != FrameTypeCustomView || item.rect.y + item.rect.height > summary.contentHeight + 0.01 || item.rect.width <= 0 || !item.sourceRange.isValid()) continue;
-        const auto& label = item.accessibilityLabel.empty() ? item.textData().text : item.accessibilityLabel;
+        const auto& label = item.interactionData().accessibilityLabel.empty() ? item.textData().text : item.interactionData().accessibilityLabel;
         if (label.empty()) continue;
         TextGeometryUnit unit;
         unit.text = label;
         unit.rect = item.rect;
         unit.sourceRange = item.sourceRange;
-        unit.blockContainerId = item.blockContainerId;
+        unit.blockContainerId = item.blockContainerId();
         unit.nodeId = item.nodeId;
         unit.attachment = true;
         units.push_back(std::move(unit));

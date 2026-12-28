@@ -22,6 +22,12 @@ std::unique_ptr<RenderNode> TableRenderNode::clone() const {
     return result;
 }
 
+std::unique_ptr<RenderNode> TableRenderNode::cloneForReuse() const {
+    auto result = std::make_unique<TableRenderNode>();
+    cloneInto(*result, true);
+    return result;
+}
+
 void TableRenderNode::layout(const LayoutContext& context) {
     const LayoutContext tableContext = resolveEnvironment(context);
     const MarkdownLayoutStyle& style = RenderNodeLayoutSupport::style(tableContext);
@@ -81,7 +87,9 @@ void TableRenderNode::layout(const LayoutContext& context) {
                 const Align alignment = tableCell ? tableCell->alignment() : Align::Left;
                 for (const auto& content : cell->children()) {
                     if (!content) continue;
-                    const double desiredWidth = std::min(contentWidth, std::max(0.0, content->intrinsicSize().maxContentWidth));
+                    const double measured = cell->reusesCommittedLayout() ? cell->intrinsicSize().maxContentWidth
+                                                                          : content->intrinsicSize().maxContentWidth;
+                    const double desiredWidth = std::min(contentWidth, std::max(0.0, measured));
                     const double layoutWidth = desiredWidth > 0.0 ? desiredWidth : contentWidth;
                     LayoutContext contentContext = tableContext;
                     contentContext.constraints = {0.0, layoutWidth, 0.0, 0.0};

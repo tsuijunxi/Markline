@@ -50,7 +50,10 @@ std::unique_ptr<RenderNode> CodeBlockSpecNode::buildRenderNode(const RenderNodeM
         }
         std::vector<FrameRenderTextRun> runs;
         while (tokenIndex < tokens.size() && tokens[tokenIndex].line < lineIndex) ++tokenIndex;
-        while (tokenIndex < tokens.size() && tokens[tokenIndex].line == lineIndex) {
+        size_t tokenEnd = tokenIndex;
+        while (tokenEnd < tokens.size() && tokens[tokenEnd].line == lineIndex) ++tokenEnd;
+        runs.reserve(tokenEnd - tokenIndex);
+        while (tokenIndex < tokenEnd) {
             const CodeTokenInput& token = tokens[tokenIndex++];
             const size_t start = std::min(token.startColumn, lineEnd - lineStart);
             const size_t end = std::min(token.endColumn, lineEnd - lineStart);

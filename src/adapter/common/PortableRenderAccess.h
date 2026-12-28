@@ -13,6 +13,9 @@ struct PortableRenderPublication {
 // Transfers an already snapshotted native font buffer into the engine. No
 // borrowed Dart/ArkTS memory enters the collection; null denotes invalid fonts.
 MarklineEngine* portableEngineFromFonts(std::vector<HarfBuzzFontBlob> fonts);
+// Playback preparation is a per-stream opt-in, independent of scheduling.
+MarklineStatus portableCreateStream(const MarklineEngine* engine, const MarklineOptions* options,
+    const MarklineLayoutStyle* style, bool preparesPlayback, MarklineStream** stream);
 PortableRenderPublication portableRenderPublication(const MarklineDocument* document,
     int32_t blockIndex, bool pinned, int32_t layer);
 }

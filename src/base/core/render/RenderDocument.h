@@ -122,6 +122,10 @@ public:
     std::vector<SelectionSnapshot> findText(const std::string& query, bool caseSensitive = true, size_t limit = 1000) const;
     /// Computes an attachment-aware preview; zero lineLimit leaves the document untruncated.
     TextSummary summarize(size_t lineLimit) const;
+#if defined(__ANDROID__)
+    // May be rebuilt on a later replay. The published snapshot remains readable.
+    void discardPlaybackCaches() const;
+#endif
     /// Queries immutable reveal geometry; resumeSource is a UTF-8 byte offset, includeText=false skips prefix copying.
     PlaybackFrame playbackFrame(double progress, int resumeSource = -1, bool includeText = true, int visualSourceStart = std::numeric_limits<int>::max()) const;
     /// Advances ready playback units against native horizontal viewport overrides; no parsing/layout.

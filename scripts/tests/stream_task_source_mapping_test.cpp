@@ -282,7 +282,9 @@ void testRenderHotPaths() {
     md::FrameRenderCommand native;
     native.type = md::FrameRenderCommandType::DrawCustomView;
     native.payload.rect = native.payload.visibleRect = {0, 1000000, 40, 40};
-    specialPlan->commands.insert(specialPlan->commands.begin() + 1, native);
+    specialPlan->commands.push_back(native);
+    for (size_t i = specialPlan->commands.size() - 1; i > 1; --i)
+        std::swap(specialPlan->commands[i], specialPlan->commands[i - 1]);
     specialPlan->commands.push_back(specialPlan->commands.front()); // Overlapping paint at the end must retain its order.
     md::RenderDocument special;
     require(special.commitRenderDocument(specialPlan, snapshot->tree), "special paint publication failed");

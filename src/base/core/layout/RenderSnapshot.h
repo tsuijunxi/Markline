@@ -14,6 +14,8 @@
 #include "RenderTypes.h"
 #include "TextPublicationOutcome.h"
 
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include <cstdint>
 #include <unordered_map>
@@ -97,6 +99,102 @@ struct FragmentTextScope {
     bool selectableContainer = false;
 };
 
+// A snapshot owns immutable contiguous runs. The index preserves constant-time
+// random access without borrowing the prior snapshot or pinning unrelated runs.
+// Only the builder writes. Public readers always get const references.
+template<class T>
+class SnapshotBlocks {
+    using Buffer = std::vector<T>;
+    using Index = std::vector<const T*>;
+    struct Run {
+        size_t begin;
+        std::shared_ptr<const Buffer> frozen;
+        Buffer draft;
+    };
+    std::vector<Run> runs_;
+    Index index_;
+
+    size_t runAt(size_t index) const {
+        const auto it = std::upper_bound(runs_.begin(), runs_.end(), index,
+            [](size_t i, const Run& run) { return i < run.begin; });
+        return static_cast<size_t>(it - runs_.begin() - 1);
+    }
+
+public:
+    class const_iterator {
+        typename Index::const_iterator it_;
+    public:
+        using iterator_category = std::forward_iterator_tag;
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+        using reference = const T&;
+        using pointer = const T*;
+        const_iterator() = default;
+        explicit const_iterator(typename Index::const_iterator it) : it_(it) {}
+        const_iterator& operator++() { ++it_; return *this; }
+        const_iterator operator++(int) { auto old = *this; ++it_; return old; }
+        reference operator*() const { return **it_; }
+        pointer operator->() const { return *it_; }
+        bool operator==(const const_iterator& rhs) const { return it_ == rhs.it_; }
+        bool operator!=(const const_iterator& rhs) const { return !(*this == rhs); }
+    };
+
+    SnapshotBlocks() = default;
+    SnapshotBlocks(SnapshotBlocks&&) = default;
+    SnapshotBlocks& operator=(SnapshotBlocks&&) = default;
+    size_t size() const { return index_.size(); }
+    bool empty() const { return index_.empty(); }
+    const T& operator[](size_t i) const { return *index_[i]; }
+    const T& front() const { return *index_.front(); }
+    const T& back() const { return *index_.back(); }
+    const_iterator begin() const { return const_iterator(index_.begin()); }
+    const_iterator end() const { return const_iterator(index_.end()); }
+
+    void reserve(size_t count) { index_.reserve(count); }
+
+    void appendFrozen(std::shared_ptr<const Buffer> values) {
+        if (!values || values->empty()) return;
+        runs_.push_back({size(), std::move(values), {}});
+        for (const auto& value : *runs_.back().frozen) index_.push_back(&value);
+    }
+
+    void append(Buffer&& values) {
+        if (values.empty()) return;
+        if (values.capacity() > values.size() + values.size() / 4) values.shrink_to_fit();
+        runs_.push_back({size(), {}, std::move(values)});
+        for (const auto& value : runs_.back().draft) index_.push_back(&value);
+    }
+
+    // Sharing requires an exact boundary. A partial span must never retain
+    // the changed suffix of an old document.
+    bool share(const SnapshotBlocks& previous, size_t first, size_t end) {
+        if (first >= end || end > previous.size()) return false;
+        const Run& run = previous.runs_[previous.runAt(first)];
+        if (run.begin != first || !run.frozen || run.frozen->size() != end - first) return false;
+        runs_.push_back({size(), run.frozen, {}});
+        index_.insert(index_.end(), previous.index_.begin() + first, previous.index_.begin() + end);
+        return true;
+    }
+
+    // Cross-block inheritance can require a different target or region in
+    // this revision. Always detach before editing an already published run.
+    T& edit(size_t i) {
+        Run& run = runs_[runAt(i)];
+        if (run.frozen) {
+            run.draft = *run.frozen;
+            for (size_t j = 0; j < run.draft.size(); ++j) index_[run.begin + j] = &run.draft[j];
+            run.frozen.reset();
+        }
+        return run.draft[i - run.begin];
+    }
+
+    void freeze() {
+        for (auto& run : runs_) {
+            if (!run.frozen) run.frozen = std::make_shared<const Buffer>(std::move(run.draft));
+        }
+    }
+};
+
 class RenderSnapshot final {
 public:
     struct BuildProfile final {
@@ -109,11 +207,12 @@ public:
 
     static std::shared_ptr<const RenderSnapshot> build(const RenderNode& root, BuildProfile* profile = nullptr, const RenderSnapshot* previous = nullptr, size_t nodeCount = 0);
 
-    const std::vector<FrameRenderItem>& fragments() const { return fragments_; }
+    const SnapshotBlocks<FrameRenderItem>& fragments() const { return fragments_; }
     const std::vector<FragmentTextScope>& fragmentTextScopes() const { return fragmentTextScopes_; }
+    bool reusedHost(size_t index, const RenderSnapshot& previous) const;
     const std::vector<BlockContainerPlacement>& blockContainerPlacements() const { return blockContainerPlacements_; }
     const std::vector<InteractionRegion>& interactionRegions() const { return interactionRegions_; }
-    const std::vector<LayoutNodeRecord>& nodes() const { return nodes_; }
+    const SnapshotBlocks<LayoutNodeRecord>& nodes() const { return nodes_; }
     const std::vector<DocumentHeading>& headings() const { return headings_; }
     double layoutWidth() const { return layoutWidth_; }
     double layoutHeight() const { return layoutHeight_; }
@@ -141,12 +240,12 @@ private:
     const FrameRenderItem* fragmentAt(double x, double y) const;
 
     std::shared_ptr<const BlockProjectionIndex> blockProjectionIndex_;
-    std::vector<FrameRenderItem> fragments_;
+    SnapshotBlocks<FrameRenderItem> fragments_;
     std::vector<FragmentTextScope> fragmentTextScopes_;
     void buildTextScopes();
     std::vector<BlockContainerPlacement> blockContainerPlacements_;
     std::vector<InteractionRegion> interactionRegions_;
-    std::vector<LayoutNodeRecord> nodes_;
+    SnapshotBlocks<LayoutNodeRecord> nodes_;
     std::vector<DocumentHeading> headings_;
     std::unordered_map<int, size_t> nodeIndex_;
     std::unordered_map<std::string, int> interactionOwnerIndex_;

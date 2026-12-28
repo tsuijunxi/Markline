@@ -22,6 +22,7 @@
 #include "RenderPlan.h"
 #include "ParagraphRenderNode.h"
 #include "CodeBlockRenderNode.h"
+#include "TableCellRenderNode.h"
 #include "ParagraphSyntaxNode.h"
 #include "ParagraphFragmentBuilder.h"
 
@@ -91,17 +92,46 @@ RenderReuseFailure environmentReuseFailure(const LayoutEnvironment& current, con
     return samePaintInputs(current, before) ? RenderReuseFailure::None : RenderReuseFailure::PaintChanged;
 }
 
-// Only a freshly constructed top-level code block is eligible. Other
-// containers can change their child environment independently of the root.
-void retainCodeLines(RenderNode& root, const RenderNode& previous, size_t stableBlocks) {
+// Top-level table only. Always recompute column maxima and placement.
+// Custom content and interactive paragraphs stay on the full layout path.
+void retainTableCells(RenderNode& table, const RenderNode& previous) {
+    if (previous.kind() != RenderNodeKind::Table || !table.sourceRange().isValid() ||
+        table.sourceRange().start != previous.sourceRange().start) return;
+    const auto& sections = table.children();
+    const auto oldSections = previous.children();
+    for (size_t i = 0; i < std::min(sections.size(), oldSections.size()); ++i) {
+        const auto& rows = sections[i]->children();
+        const auto priorRows = oldSections[i]->children();
+        for (size_t j = 0; j < std::min(rows.size(), priorRows.size()); ++j) {
+            const auto& cells = rows[j]->children();
+            const auto priorCells = priorRows[j]->children();
+            for (size_t k = 0; k < std::min(cells.size(), priorCells.size()); ++k) {
+                auto* cell = dynamic_cast<TableCellRenderNode*>(cells[k].get());
+                const auto* prior = dynamic_cast<const TableCellRenderNode*>(priorCells[k]);
+                if (!cell || !prior || cell->alignment() != prior->alignment() || cell->semantic() != prior->semantic() ||
+                    cell->children().size() != 1 || prior->children().size() != 1) continue;
+                auto* text = dynamic_cast<ParagraphRenderNode*>(cell->children().front().get());
+                const auto* old = dynamic_cast<const ParagraphRenderNode*>(prior->children().front());
+                if (text && old && text->retainTableMeasurement(*old)) cell->retainIntrinsicSize(*prior);
+            }
+        }
+    }
+}
+
+void retainPartialBlocks(RenderNode& root, const RenderNode& previous, size_t stableBlocks) {
     const auto before = previous.children();
     const auto& after = root.children();
     for (size_t i = stableBlocks; i < std::min(before.size(), after.size()); ++i) {
+        if (after[i]->kind() == RenderNodeKind::Table && !after[i]->reusesCommittedLayout()) {
+            retainTableCells(*after[i], *before[i]);
+            continue;
+        }
         auto* block = dynamic_cast<CodeBlockRenderNode*>(after[i].get());
         if (!block || block->reusesCommittedLayout()) continue;
         const auto* prior = dynamic_cast<const CodeBlockRenderNode*>(before[i]);
         if (!prior || !block->sourceRange().isValid() || block->sourceRange().start != prior->sourceRange().start ||
             block->language() != prior->language()) continue;
+        block->retainLineNumbers(*prior);
         const auto lines = prior->children();
         const auto& current = block->children();
         for (size_t j = 0; j < std::min(lines.size(), current.size()); ++j) {
@@ -124,7 +154,7 @@ public:
 
     std::unique_ptr<RenderNode> buildRenderNode(const RenderNodeMetadata& = {}) const override {
         const DiagnosticTimer timer;
-        std::unique_ptr<RenderNode> block = prototype_->clone();
+        std::unique_ptr<RenderNode> block = prototype_->cloneForReuse();
         block->setReusesCommittedLayout(true);
 #if defined(DEBUG) && DEBUG
         profile_->cloneNanoseconds += timer.elapsedNanoseconds();
@@ -264,7 +294,7 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
         std::unique_ptr<RenderNode> root = createRenderRoot(inputs);
         const auto* previous = inputs.previousRoot && inputs.previousTree && inputs.previousTree->layoutRoot() == inputs.previousRoot
             ? inputs.previousTree.get() : nullptr;
-        if (root && previous) retainCodeLines(*root, *inputs.previousRoot, inputs.reusableBlockCount);
+        if (root && previous) retainPartialBlocks(*root, *inputs.previousRoot, inputs.reusableBlockCount);
 #if defined(DEBUG) && DEBUG
         buildProfile_.renderObjectBuildNanoseconds = constructionTimer.elapsedNanoseconds();
 #endif
@@ -274,7 +304,7 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
         buildProfile_.measureLayoutNanoseconds = layoutTimer.elapsedNanoseconds();
 #endif
         const DiagnosticTimer publicationTimer;
-        std::shared_ptr<RenderDocument> document = publish(tree);
+        std::shared_ptr<RenderDocument> document = publish(tree, previous ? inputs.previousSplit.get() : nullptr);
 #if defined(DEBUG) && DEBUG
         buildProfile_.publicationNanoseconds = publicationTimer.elapsedNanoseconds();
 #endif
@@ -285,7 +315,7 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
     }
 }
 
-std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared_ptr<const RenderTree>& tree) {
+std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared_ptr<const RenderTree>& tree, const BlockContainerRenderPlanSplit* previous) {
 #if MARKLINE_STREAM_PROFILING_ENABLED
     const diagnostics::StreamWorkScope work(diagnostics::StreamWorkStage::Publish);
 #endif
@@ -304,7 +334,7 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
     if (prefersSplitPlan_ && tree->renderSnapshot() && !tree->renderSnapshot()->blockContainerPlacements().empty()) {
         plan = RenderPlanBuilder::metadata(*tree);
         configure(plan);
-        split = BlockContainerPlanner::buildSplit(plan);
+        split = BlockContainerPlanner::buildSplit(plan, previous);
     }
     if (!split) {
         plan = tree->buildRenderPlan();
@@ -430,7 +460,7 @@ std::unique_ptr<RenderNode> RenderDocumentBuilder::createRenderRoot(const Render
 #endif
         }
         if (reusable) {
-            // Keep the published root alive until the referenced block is cloned.
+            // This alias is temporary. The new tree retains only the block content.
             children.push_back(std::make_shared<ReusedBlockSpecNode>(std::shared_ptr<const RenderNode>(previousRoot, prototype), buildProfile_));
             ++reusedBlockRenderObjectCount_;
         } else {

@@ -10,19 +10,20 @@
 #define BreakOpportunity_h
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace md {
 
-enum class BreakStrength {
+enum class BreakStrength : uint8_t {
     None,
     Allow,
     Must,
     Avoid
 };
 
-enum class BreakSource {
+enum class BreakSource : uint8_t {
     Manual,
     UnicodeLineBreak,
     UnicodeWordBreak,

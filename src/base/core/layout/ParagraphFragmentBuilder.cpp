@@ -107,7 +107,7 @@ void appendDecorationFragment(ParagraphFragmentProjection& projection, const Inl
     const double y = text.rect.y + (underline ? std::max(0.0, text.rect.height - offset) : std::max(0.0, (text.rect.height - thickness) * 0.55));
     const FrameRect rect = {text.rect.x, y, text.rect.width, thickness};
     for (auto fragment = projection.fragments.rbegin(); fragment != projection.fragments.rend(); ++fragment) {
-        if (fragment->type != FrameTypeRule || fragment->semantic != semantic || fragment->lineIndex != text.lineIndex || fragment->interactionOwnerId != frame.item.semantics().interactionOwnerId || fragment->rect.height != thickness || fragment->foregroundColor != color) continue;
+        if (fragment->type != FrameTypeRule || fragment->semantic != semantic || fragment->lineIndex != text.lineIndex || fragment->interactionData().interactionOwnerId != frame.item.semantics().interactionOwnerId || fragment->rect.height != thickness || fragment->foregroundColor != color) continue;
         if (std::abs(fragment->rect.y - rect.y) > 0.5 || rect.x > fragment->rect.x + fragment->rect.width + 0.5) break;
         const double right = std::max(fragment->rect.x + fragment->rect.width, rect.x + rect.width);
         fragment->rect.x = std::min(fragment->rect.x, rect.x);
@@ -129,9 +129,7 @@ void appendDecorationFragment(ParagraphFragmentProjection& projection, const Inl
     rule.lineIndex = text.lineIndex;
     rule.paintOrder = rule.id;
     rule.role = frame.item.semantics().role;
-    rule.url = frame.item.semantics().url;
-    rule.taskMark = frame.item.semantics().taskMark;
-    rule.interactionOwnerId = frame.item.semantics().interactionOwnerId;
+    rule.setInteractionData(frame.item.semantics().interactionOwnerId, frame.item.semantics().url, frame.item.semantics().taskMark);
 #if defined(DEBUG) && DEBUG
     rule.styleToken = style;
 #endif
@@ -166,9 +164,7 @@ void appendInlineCodeBackgrounds(ParagraphFragmentProjection& projection, const 
 #endif
         background.semantic = RenderSemantic::InlineCodeBackground;
         background.role = first.item.semantics().role;
-        background.url = first.item.semantics().url;
-        background.taskMark = first.item.semantics().taskMark;
-        background.interactionOwnerId = first.item.semantics().interactionOwnerId;
+        background.setInteractionData(first.item.semantics().interactionOwnerId, first.item.semantics().url, first.item.semantics().taskMark);
         background.sourceRange = first.item.sourceRange;
         for (size_t index = start + 1; index < end; ++index) {
             const SourceRange& range = line.children[index].item.sourceRange;
@@ -316,14 +312,12 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
                 item.baseline = frame.baseline;
                 item.lineIndex = static_cast<int>(lineIndex);
                 item.sourceRange = frame.item.sourceRange;
-                item.interactionOwnerId = frame.item.semantics().interactionOwnerId;
                 item.role = frame.item.semantics().role;
-                item.url = frame.item.semantics().url;
-                if (frame.item.type == InlineItemType::InlineImage) {
-                    const auto source = frame.item.semantics().metadata.find("src");
-                    if (source != frame.item.semantics().metadata.end()) item.imageResourceId = source->second;
-                }
-                item.taskMark = frame.item.semantics().taskMark;
+                const auto& data = frame.item.semantics();
+                const auto source = frame.item.type == InlineItemType::InlineImage
+                    ? data.metadata.find("src") : data.metadata.end();
+                item.setInteractionData(data.interactionOwnerId, data.url, data.taskMark, {},
+                                        source == data.metadata.end() ? std::string() : source->second);
                 allSourceRangesReady = allSourceRangesReady && frame.item.sourceRange.isValid();
                 projection.fragments.push_back(std::move(item));
                 continue;
@@ -384,9 +378,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             item.lineIndex = static_cast<int>(lineIndex);
             item.paintOrder = item.id;
             item.role = frame.item.semantics().role;
-            item.url = frame.item.semantics().url;
-            item.taskMark = frame.item.semantics().taskMark;
-            item.interactionOwnerId = frame.item.semantics().interactionOwnerId;
+            item.setInteractionData(frame.item.semantics().interactionOwnerId, frame.item.semantics().url, frame.item.semantics().taskMark);
 #if defined(DEBUG) && DEBUG
             item.styleToken = styleTokenFor(frame.item.semantics().style);
 #endif

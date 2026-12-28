@@ -20,6 +20,13 @@ namespace md {
 namespace {
 
 CodeTokenKind kindForCapture(const std::string& name) {
+    // The built-in queries emit these frequently. Preserve the generic
+    // case-insensitive mapping for composite and third-party capture names.
+    if (name == "type") return CodeTokenKind::Type;
+    if (name == "number") return CodeTokenKind::Number;
+    if (name == "keyword") return CodeTokenKind::Keyword;
+    if (name == "operator") return CodeTokenKind::Operator;
+    if (name == "delimiter") return CodeTokenKind::Plain;
     std::string normalized = name;
     for (char& value : normalized) value = static_cast<char>(std::tolower(static_cast<unsigned char>(value)));
     if (normalized.find("keyword") != std::string::npos || normalized.find("constant.builtin") != std::string::npos) return CodeTokenKind::Keyword;
@@ -92,11 +99,12 @@ std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokensFromCaptures(const std:
             result.push_back(token);
         }
     }
-    std::sort(result.begin(), result.end(), [](const CodeTokenInput& left, const CodeTokenInput& right) {
+    const auto earlier = [](const CodeTokenInput& left, const CodeTokenInput& right) {
         if (left.sourceRange.start != right.sourceRange.start) return left.sourceRange.start < right.sourceRange.start;
         if (left.sourceRange.end != right.sourceRange.end) return left.sourceRange.end < right.sourceRange.end;
         return static_cast<int>(left.kind) < static_cast<int>(right.kind);
-    });
+    };
+    if (!std::is_sorted(result.begin(), result.end(), earlier)) std::sort(result.begin(), result.end(), earlier);
     return result;
 }
 

@@ -132,6 +132,14 @@ std::unique_ptr<RenderNode> CodeBlockRenderNode::clone() const {
     return result;
 }
 
+std::unique_ptr<RenderNode> CodeBlockRenderNode::cloneForReuse() const {
+    auto result = std::make_unique<CodeBlockRenderNode>();
+    result->language_ = language_;
+    result->codeText_ = codeText_;
+    cloneInto(*result, true);
+    return result;
+}
+
 IntrinsicSize CodeBlockRenderNode::measure(const MeasureContext& context) {
     const MarkdownLayoutStyle& style = RenderNodeLayoutSupport::style(context);
     if (style.codeBackgroundColor) setBackgroundColor(style.codeBackgroundColor);
@@ -156,6 +164,19 @@ IntrinsicSize CodeBlockRenderNode::measure(const MeasureContext& context) {
     intrinsicSize_.ascent = headerHeight + insets.top + (children_.empty() ? metrics.baseline : children_.front()->intrinsicSize().ascent);
     intrinsicSize_.descent = std::max(0.0, intrinsicSize_.height - intrinsicSize_.ascent);
     return intrinsicSize_;
+}
+
+// Keep only immutable number paint, never the prior block or its children.
+// Geometry, source extent, gutter and color are still resolved on each pass.
+void CodeBlockRenderNode::retainLineNumbers(const CodeBlockRenderNode& previous) {
+    const auto& local = previous.localRenderItems();
+    if (local.size() < 2) return;
+    numberPaint_.reserve(std::min(children_.size(), local.size() - 1));
+    for (size_t i = 1; i < local.size() && i <= children_.size(); ++i) {
+        const auto& item = local[i];
+        if (item.semantic != RenderSemantic::CodeLineNumber || item.lineIndex != static_cast<int>(i - 1)) break;
+        numberPaint_.push_back(item);
+    }
 }
 
 void CodeBlockRenderNode::layout(const LayoutContext& context) {
@@ -206,6 +227,7 @@ void CodeBlockRenderNode::layout(const LayoutContext& context) {
     background.semantic = RenderSemantic::CodeBlock;
     background.sourceRange = sourceRange_;
     setLocalRenderItems(std::move(paintItems));
+    std::vector<FrameTextPaintStorage>().swap(numberPaint_);
     updateBlockContainer(childContext, viewportWidth, gutterWidth, headerHeight);
 }
 
@@ -213,8 +235,18 @@ FrameRenderItem CodeBlockRenderNode::makeLineNumberItem(size_t lineIndex, size_t
     const RenderNode& line = *children_[lineIndex];
     const auto& style = RenderNodeLayoutSupport::style(context);
     const auto& insets = style.codeContentInsets;
-    std::string number = std::to_string(lineIndex + 1);
     FrameRenderItem item;
+    if (lineIndex < numberPaint_.size() && numberPaint_[lineIndex].textData().fontName == context.fontName &&
+        numberPaint_[lineIndex].textData().fontSize == context.fontSize) {
+        item.shareTextData(numberPaint_[lineIndex]);
+    } else {
+        auto& textPaint = item.editTextData();
+        textPaint.text = std::to_string(lineIndex + 1);
+        textPaint.fontName = context.fontName;
+        textPaint.fontSize = context.fontSize;
+        textPaint.fontStyle = Font::PLAIN;
+    }
+    const auto& number = item.textData().text;
     item.type = FrameTypeText;
     const double numberWidth = static_cast<double>(number.size()) * context.codeCharWidth;
     const double numberX = insets.left + static_cast<double>(digits - number.size()) * context.codeCharWidth;
@@ -222,15 +254,10 @@ FrameRenderItem CodeBlockRenderNode::makeLineNumberItem(size_t lineIndex, size_t
                  std::min(line.rect().height, RenderNodeLayoutSupport::lineHeight(context))};
     item.baseline = line.rect().y + line.baseline();
     item.lineIndex = static_cast<int>(lineIndex);
-    auto& textPaint = item.editTextData();
-    textPaint.text = std::move(number);
 #if defined(DEBUG) && DEBUG
     item.styleToken = "code.block.line-number";
 #endif
     item.semantic = RenderSemantic::CodeLineNumber;
-    textPaint.fontName = context.fontName;
-    textPaint.fontSize = context.fontSize;
-    textPaint.fontStyle = Font::PLAIN;
     item.foregroundRGBA = style.codeLineNumberRGBA;
     item.hasForegroundColor = true;
     item.sourceRange = sourceRange_;

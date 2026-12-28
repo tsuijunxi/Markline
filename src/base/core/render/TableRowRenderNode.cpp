@@ -22,7 +22,7 @@ IntrinsicSize TableRowRenderNode::measure(const MeasureContext& context) {
     const MeasureContext childContext = resolveEnvironment(context);
     intrinsicSize_ = {};
     for (const auto& child : children_) {
-        const IntrinsicSize size = child->measure(childContext);
+        const IntrinsicSize size = child->reusesCommittedLayout() ? child->intrinsicSize() : child->measure(childContext);
         intrinsicSize_.minContentWidth += size.minContentWidth;
         intrinsicSize_.maxContentWidth += size.maxContentWidth;
         intrinsicSize_.height = std::max(intrinsicSize_.height, size.height);

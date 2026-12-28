@@ -104,6 +104,7 @@ FrameRect FrameRenderCommand::paintBounds() const {
 FrameRect RenderPlan::damageFrom(const RenderPlan& previous) const {
     FrameRect damage;
     const bool sameEnvironment = layoutWidth == previous.layoutWidth && fontName == previous.fontName && fontSize == previous.fontSize;
+    if (sameEnvironment && commands.data() == previous.commands.data()) return {};
     const size_t count = std::max(commands.size(), previous.commands.size());
     for (size_t index = 0; index < count; ++index) {
         if (sameEnvironment && index < commands.size() && index < previous.commands.size() && samePaint(commands[index], previous.commands[index])) continue;
@@ -317,8 +318,8 @@ bool FrameRenderCommand::canRenderDirectly() const {
 
 
 std::string RenderCommandFactory::resourceId(const FrameRenderItem& item) {
-    if (!item.imageResourceId.empty()) return item.imageResourceId;
-    if (!item.url.empty()) return item.url;
+    if (!item.interactionData().imageResourceId.empty()) return item.interactionData().imageResourceId;
+    if (!item.interactionData().url.empty()) return item.interactionData().url;
     std::string id;
     id.reserve(72);
     id.append("frame:").append(std::to_string(item.id));
@@ -331,12 +332,12 @@ std::string RenderCommandFactory::resourceId(const FrameRenderItem& item) {
 ResourceSizingRequest RenderCommandFactory::resourceSizing(const FrameRenderItem& item) {
     ResourceSizingRequest request;
     request.resourceId = resourceId(item);
-    request.kind = !item.imageResourceId.empty() || item.role == HitRegionRoleImage ? ResourceSizingKind::Image : ResourceSizingKind::CustomView;
+    request.kind = !item.interactionData().imageResourceId.empty() || item.role == HitRegionRoleImage ? ResourceSizingKind::Image : ResourceSizingKind::CustomView;
     request.placeholderSize.width = item.rect.width;
     request.placeholderSize.height = item.rect.height;
     request.placeholderSize.depth = 0.0;
     request.sourceRange = item.sourceRange;
-    request.url = item.imageResourceId.empty() ? item.url : item.imageResourceId;
+    request.url = item.interactionData().imageResourceId.empty() ? item.interactionData().url : item.interactionData().imageResourceId;
     return request;
 }
 
@@ -387,7 +388,7 @@ FrameRenderCommand RenderCommandFactory::commandForHost(const FrameRenderItem& i
 
 FrameRenderCommand RenderCommandFactory::commandFor(const FrameRenderItem& item) {
     auto command = commandForHost(item);
-    command.blockContainerId = item.blockContainerId;
+    command.blockContainerId = item.blockContainerId();
     return command;
 }
 

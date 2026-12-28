@@ -20,6 +20,10 @@ namespace md { namespace adapters {
 
 enum class SyntaxLanguage { JavaScript, TypeScript, Json, Python, C, Cpp };
 
+// Only opt in for queries confined to one translation-unit child.
+// A pattern matching the root or siblings must use the full query.
+enum class QueryScope { Full, IndependentDeclarations };
+
 class SyntaxTree {
 public:
     explicit SyntaxTree(SyntaxLanguage language);
@@ -28,7 +32,8 @@ public:
     SyntaxTree& operator=(const SyntaxTree&) = delete;
 
     std::vector<CodeBlockSyntaxCapture> parse(const std::string& code, const std::string& query);
-    std::vector<CodeBlockSyntaxCapture> update(const std::string& code, const std::string& query);
+    std::vector<CodeBlockSyntaxCapture> update(const std::string& code, const std::string& query,
+                                               QueryScope scope = QueryScope::Full);
     // Debug diagnostic; returns zero in Release.
     size_t parseCount() const;
     bool reusedPreviousTree() const;
@@ -43,6 +48,7 @@ private:
 void clearThreadSyntaxTrees();
 #endif
 
-std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const std::string& code, const std::string& query);
+std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const std::string& code, const std::string& query,
+                                                QueryScope scope = QueryScope::Full);
 
 }}

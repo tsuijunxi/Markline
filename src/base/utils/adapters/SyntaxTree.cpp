@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <cstdlib>
 
 namespace md { namespace adapters {
 
@@ -41,6 +42,7 @@ struct SyntaxTree::Impl {
     TSQuery* query = nullptr;
     std::string queryText;
     std::string previousCode;
+    std::vector<CodeBlockSyntaxCapture> previousCaptures;
 #if defined(DEBUG) && DEBUG
     size_t count = 0;
 #endif
@@ -105,10 +107,41 @@ static TSQuery* compiledQuery(TSQuery*& cachedQuery, std::string& cachedText, co
     return cachedQuery;
 }
 
-static std::vector<CodeBlockSyntaxCapture> collect(TSTree* tree, TSQuery* query) {
-    std::vector<CodeBlockSyntaxCapture> result;
-    if (!query) return result;
+// A textual append may reinterpret earlier code (comments, templates,
+// incomplete declarations). Keep only unedited, syntactically unchanged
+// top-level declarations. Never cut through an enclosing query pattern.
+static uint32_t unchangedDeclarations(TSTree* oldTree, TSTree* tree, uint32_t editStart) {
+    const TSNode oldRoot = ts_tree_root_node(oldTree);
+    const TSNode root = ts_tree_root_node(tree);
+    if (ts_node_symbol(oldRoot) != ts_node_symbol(root) ||
+        std::strcmp(ts_node_type(root), "translation_unit") != 0) return 0;
+    uint32_t count = 0;
+    TSRange* ranges = ts_tree_get_changed_ranges(oldTree, tree, &count);
+    if (count) editStart = std::min(editStart, ranges[0].start_byte);
+    std::free(ranges);
+    if (!editStart) return 0;
+    // Back up at least one byte, even for an edit at EOF. A token still
+    // being typed need not produce any structural change in Tree-sitter.
+    const auto child = ts_node_first_child_for_byte(root, editStart - 1);
+    const auto oldChild = ts_node_first_child_for_byte(oldRoot, editStart - 1);
+    if (ts_node_is_null(child) || ts_node_is_null(oldChild) ||
+        ts_node_start_byte(child) != ts_node_start_byte(oldChild)) return 0;
+    return std::min(ts_node_start_byte(child), editStart - 1);
+}
+
+static std::vector<CodeBlockSyntaxCapture> collect(TSTree* tree, TSQuery* query,
+                                                   std::vector<CodeBlockSyntaxCapture> result = {}, uint32_t startByte = 0) {
+    if (!query) return {};
     TSQueryCursor* cursor = ts_query_cursor_new();
+    if (startByte) {
+        ts_query_cursor_set_byte_range(cursor, startByte, UINT32_MAX);
+        const auto first = std::lower_bound(result.begin(), result.end(), startByte,
+            [](const CodeBlockSyntaxCapture& item, uint32_t start) { return item.startByte < start; });
+        result.erase(first, result.end());
+    } else {
+        result.clear();
+    }
+    const auto retained = result.size();
     ts_query_cursor_exec(cursor, query, ts_tree_root_node(tree));
     TSQueryMatch match;
     uint32_t captureIndex = 0;
@@ -123,12 +156,12 @@ static std::vector<CodeBlockSyntaxCapture> collect(TSTree* tree, TSQuery* query)
         result.push_back({std::string(name, nameLength), start, end});
     }
     ts_query_cursor_delete(cursor);
-    std::sort(result.begin(), result.end(), [](const CodeBlockSyntaxCapture& lhs, const CodeBlockSyntaxCapture& rhs) {
+    std::sort(result.begin() + retained, result.end(), [](const CodeBlockSyntaxCapture& lhs, const CodeBlockSyntaxCapture& rhs) {
         if (lhs.startByte != rhs.startByte) return lhs.startByte < rhs.startByte;
         if (lhs.endByte != rhs.endByte) return lhs.endByte < rhs.endByte;
         return lhs.captureName < rhs.captureName;
     });
-    result.erase(std::unique(result.begin(), result.end(), [](const CodeBlockSyntaxCapture& lhs, const CodeBlockSyntaxCapture& rhs) {
+    result.erase(std::unique(result.begin() + retained, result.end(), [](const CodeBlockSyntaxCapture& lhs, const CodeBlockSyntaxCapture& rhs) {
         return lhs.startByte == rhs.startByte && lhs.endByte == rhs.endByte;
     }), result.end());
     return result;
@@ -155,6 +188,7 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::parse(const std::string& code, c
     ++impl_->count;
 #endif
     impl_->previousCode = code;
+    impl_->previousCaptures.clear();
     impl_->reused = false;
     return collect(impl_->tree, compiledQuery(impl_->query, impl_->queryText, language, query));
 #else
@@ -163,26 +197,64 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::parse(const std::string& code, c
 #endif
 }
 
-static auto& threadSyntaxTrees() {
-    constexpr size_t languageCount = static_cast<size_t>(SyntaxLanguage::Cpp) + 1;
-    thread_local std::array<std::unique_ptr<SyntaxTree>, languageCount> trees;
-    return trees;
+namespace {
+constexpr size_t languageCount = static_cast<size_t>(SyntaxLanguage::Cpp) + 1;
+
+#if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
+// Keep incremental parsing for the active language. A frozen capture contains
+// only UTF-8 offsets and owned names, so it never pins the parser or its DSO.
+struct FrozenCaptures {
+    std::string code;
+    std::string query;
+    std::vector<CodeBlockSyntaxCapture> captures;
+};
+
+struct ThreadHighlightState {
+    size_t active = languageCount;
+    std::unique_ptr<SyntaxTree> tree;
+    std::array<FrozenCaptures, languageCount> frozen;
+};
+
+ThreadHighlightState& threadHighlights() {
+    thread_local ThreadHighlightState state;
+    return state;
 }
+#endif
+} // namespace
 
 #if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
 void clearThreadSyntaxTrees() {
-    for (auto& tree : threadSyntaxTrees()) tree.reset();
+    threadHighlights() = ThreadHighlightState{};
 }
 #endif
 
-std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const std::string& code, const std::string& query) {
-    auto& trees = threadSyntaxTrees();
+std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const std::string& code, const std::string& query, QueryScope scope) {
     const size_t index = static_cast<size_t>(language);
+#if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
+    auto& state = threadHighlights();
+    auto& saved = state.frozen[index];
+    if (!saved.captures.empty() && saved.code == code && saved.query == query) return saved.captures;
+    if (!state.tree || state.active != index) {
+        // Release the previous grammar before mapping the next one.
+        state.tree.reset();
+        state.tree = std::make_unique<SyntaxTree>(language);
+        state.active = index;
+    }
+    auto result = state.tree->update(code, query, scope);
+    // Bound retained data even for generated files or pathological captures.
+    // Empty results can also mean a missing language or a failed query.
+    if (!result.empty() && code.size() <= 8192 && query.size() <= 8192 && result.size() <= 256) {
+        saved = FrozenCaptures{code, query, result};
+    }
+    return result;
+#else
+    thread_local std::array<std::unique_ptr<SyntaxTree>, languageCount> trees;
     if (!trees[index]) trees[index] = std::make_unique<SyntaxTree>(language);
-    return trees[index]->update(code, query);
+    return trees[index]->update(code, query, scope);
+#endif
 }
 
-std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, const std::string& query) {
+std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, const std::string& query, QueryScope scope) {
 #if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
 #if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
     const auto* language = impl_->grammar.get();
@@ -195,8 +267,8 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, 
     TSTree* oldTree = impl_->tree;
     // An empty document still owns a tree that must receive the insertion edit.
     impl_->reused = oldTree != nullptr;
+    size_t prefix = 0;
     if (impl_->reused) {
-        size_t prefix = 0;
         while (prefix < impl_->previousCode.size() && prefix < code.size() && impl_->previousCode[prefix] == code[prefix]) ++prefix;
         size_t suffix = 0;
         while (suffix < impl_->previousCode.size() - prefix && suffix < code.size() - prefix &&
@@ -211,15 +283,32 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, 
         ts_tree_edit(oldTree, &edit);
     }
     impl_->tree = ts_parser_parse_string(impl_->parser, oldTree, code.data(), static_cast<uint32_t>(code.size()));
+    std::vector<CodeBlockSyntaxCapture> captures;
+    captures.swap(impl_->previousCaptures);
+    uint32_t start = 0;
+    // md4c may replace a synthetic final newline when a partial line grows.
+    const bool growing = prefix && code.size() >= impl_->previousCode.size() &&
+        (prefix == impl_->previousCode.size() ||
+         (prefix + 1 == impl_->previousCode.size() && impl_->previousCode.back() == '\n'));
+    if (growing && oldTree && impl_->tree && !captures.empty() && scope == QueryScope::IndependentDeclarations &&
+        query == impl_->queryText && prefix <= UINT32_MAX) {
+        start = unchangedDeclarations(oldTree, impl_->tree, static_cast<uint32_t>(prefix));
+    }
     if (oldTree && oldTree != impl_->tree) ts_tree_delete(oldTree);
     if (!impl_->tree) return {};
     impl_->previousCode = code;
 #if defined(DEBUG) && DEBUG
     ++impl_->count;
 #endif
-    return collect(impl_->tree, compiledQuery(impl_->query, impl_->queryText, language, query));
+    auto result = collect(impl_->tree, compiledQuery(impl_->query, impl_->queryText, language, query),
+                          std::move(captures), start);
+    // Limit extra storage per worker and language. Never pin a document.
+    constexpr size_t maxCachedCaptures = 2048;
+    if (scope == QueryScope::IndependentDeclarations && result.size() <= maxCachedCaptures)
+        impl_->previousCaptures = result;
+    return result;
 #else
-    (void)code; (void)query;
+    (void)code; (void)query; (void)scope;
     return {};
 #endif
 }

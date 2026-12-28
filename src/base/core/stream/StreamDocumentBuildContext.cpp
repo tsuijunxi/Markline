@@ -161,6 +161,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     inputs.previousRoot = renderObjectReuseEnabled_ ? publishedRenderRoot_ : nullptr;
     if (inputs.previousRoot && previousPublication && publishedParserGeneration_ == prepared.parsedDocument.parserGeneration)
         inputs.previousTree = previousPublication->tree;
+    if (inputs.previousTree) inputs.previousSplit = previousPublication->blockContainers;
     inputs.reusableBlockCount = renderObjectReuseEnabled_ ? reusableSourceBlocks : 0;
     size_t paragraphPrefix = reusableSourceBlocks;
     for (size_t index = 0; index < reusableSourceBlocks; ++index) {

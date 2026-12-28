@@ -22,6 +22,7 @@
 namespace md {
 
 struct ParagraphLayoutTransactionResult;
+struct LayoutNodeRecord;
 
 struct IntrinsicSize {
     double minContentWidth = 0.0;
@@ -103,9 +104,12 @@ public:
 
     RenderNodeKind kind() const { return kind_; }
 
-    const std::vector<std::unique_ptr<RenderNode>>& children() { return children_; }
+    const std::vector<std::unique_ptr<RenderNode>>& children() {
+        detachBlock();
+        return children_;
+    }
 
-    ConstChildren children() const { return ConstChildren(children_); }
+    ConstChildren children() const { return ConstChildren(frozen_ ? frozen_->children : children_); }
 
     const IntrinsicSize& intrinsicSize() const { return intrinsicSize_; }
 
@@ -164,7 +168,7 @@ public:
 
     const std::shared_ptr<View>& platformView() const { return platformView_; }
 
-    const std::vector<FrameRenderItem>& localRenderItems() const { return localRenderItems_; }
+    const std::vector<FrameRenderItem>& localRenderItems() const { return frozen_ ? frozen_->local : localRenderItems_; }
 
     const std::shared_ptr<const BlockContainerPlacement>& blockContainerPlacement() const { return blockContainerPlacement_; }
 
@@ -232,7 +236,7 @@ public:
 
     void setPlatformView(std::shared_ptr<View> view) { platformView_ = std::move(view); }
 
-    void setLocalRenderItems(std::vector<FrameRenderItem> items) { localRenderItems_ = std::move(items); }
+    void setLocalRenderItems(std::vector<FrameRenderItem> items) { detachBlock(); localRenderItems_ = std::move(items); }
 
     void setBlockContainerPlacement(BlockContainerPlacement placement) {
         blockContainerPlacement_ = std::make_shared<const BlockContainerPlacement>(std::move(placement));
@@ -243,6 +247,16 @@ public:
     void appendChild(std::unique_ptr<RenderNode> child);
 
     virtual std::unique_ptr<RenderNode> clone() const = 0;
+    // Only the stream builder may reuse an unchanged, previously placed block.
+    // Ordinary clone() still returns an independent, mutable subtree.
+    virtual std::unique_ptr<RenderNode> cloneForReuse() const { return clone(); }
+    void freezeBlock();
+    void detachBlock();
+    bool hasFrozenBlock() const { return bool(frozen_); }
+    bool originalBlockPosition() const;
+    std::shared_ptr<const std::vector<LayoutNodeRecord>> frozenRecords() const {
+        return frozen_ ? frozen_->records : nullptr;
+    }
 
     virtual bool supportsStructuralReuse() const;
 
@@ -265,7 +279,20 @@ protected:
 
     LayoutEnvironment resolveEnvironment(const LayoutEnvironment& inherited);
 
-    void cloneInto(RenderNode& target) const;
+    void cloneInto(RenderNode& target, bool reuse = false) const;
+
+private:
+    // Own the children, never an alias to the previous document root. Records
+    // are separately owned so a display snapshot can release the entire tree.
+    struct FrozenBlock {
+        FrameRect rect;
+        std::vector<std::unique_ptr<RenderNode>> children;
+        std::vector<FrameRenderItem> local;
+        std::shared_ptr<const std::vector<LayoutNodeRecord>> records;
+    };
+    std::shared_ptr<const FrozenBlock> frozen_;
+
+protected:
 
     // Keep 8-byte-aligned members together; scalar flags occupy the tail.
     FrameRect rect_ = {0, 0, 0, 0};

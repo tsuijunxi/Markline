@@ -32,7 +32,7 @@ public:
     // Display-only publications have a snapshot but no reusable layout root.
     const std::shared_ptr<const RenderNode>& layoutRoot() const { return root_; }
     const std::shared_ptr<const RenderSnapshot>& renderSnapshot() const { return renderSnapshot_; }
-    const std::vector<FrameRenderItem>& queryIndex() const { return renderSnapshot_->fragments(); }
+    const SnapshotBlocks<FrameRenderItem>& queryIndex() const { return renderSnapshot_->fragments(); }
     const FrameRenderItem* fragment(int fragmentId) const;
 
     std::vector<FrameRenderItem> collectRenderItems() const;

@@ -13,6 +13,12 @@
 #include "RenderDocument.h"
 #include "BlockContainerMountSpec.h"
 #include "RenderNode.h"
+#include "ContainerRenderNode.h"
+#include "LeafRenderNode.h"
+#include "CodeBlockRenderNode.h"
+#include "RenderNodeLayoutSupport.h"
+#include "FriBidiResolver.h"
+#include "SyntaxTree.h"
 #include "ParagraphRenderNode.h"
 #include "StreamDocumentBuildContext.h"
 #include "StreamRenderSession.h"
@@ -28,6 +34,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
@@ -174,6 +181,199 @@ void verify(Fixture& f, const StreamPreparedDocument& prepared, bool paint = fal
     if (paint) samePaint(prepared.document, full, f.fonts);
 }
 
+void fragmentDataContracts() {
+    FrameRenderItem old;
+    old.setInteractionData("owner", "action", "x", "label", "resource");
+    old.containerIdentity = std::make_shared<const std::string>("host");
+    auto copy = old;
+    check(&old.interactionData() == &copy.interactionData(), "interaction payload copied");
+    copy.setAccessibilityLabel("updated");
+    check(old.interactionData().accessibilityLabel == "label" && !old.sameInteractionData(copy),
+          "changing label affected retained copy");
+    check(copy.interactionData().url == "action" && copy.interactionData().imageResourceId == "resource" &&
+          copy.interactionData().taskMark == "x" && copy.interactionData().interactionOwnerId == "owner",
+          "changing label lost interaction data");
+    old = {};
+    check(copy.blockContainerId() == "host", "detached fragment lost container");
+    copy.setInteractionData({}, {}, {});
+    check(copy.sameInteractionData(old), "cleared payload should be empty");
+}
+
+void sharedFragmentContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    SnapshotBlocks<FrameRenderItem> old, next;
+    std::vector<FrameRenderItem> seed(2);
+    seed[1].nodeId = 19;
+    old.append(std::move(seed));
+    old.freeze();
+    check(!next.share(old, 0, 1), "accepted a partial block");
+    check(next.share(old, 0, 2) && &next[1] == &old[1], "missed frozen block");
+    next.edit(1).nodeId = 25;
+    next.freeze();
+    check(old[1].nodeId == 19 && next[1].nodeId == 25 && &old[0] != &next[0], "edited a shared block");
+
+    Fixture f(fonts);
+    f.builder->setPrefersSplitPlan(true);
+    f.param->maxWidth = 135;
+    const std::string source = "~~~cpp\nint a = 123456789;\n~~~\n\n| one | two |\n|---|---|\n| 123456789 | 123456789 |\n\nTail";
+    auto first = f.prepare(source);
+    check(f.context->commit(first), "first snapshot not committed");
+    auto prior = first.document->getRenderTree()->renderSnapshot();
+    std::weak_ptr<const RenderSnapshot> weak = prior;
+    auto second = f.prepare(source + " grows");
+    check(f.context->commit(second), "second snapshot not committed");
+    auto current = second.document->getRenderTree()->renderSnapshot();
+    size_t shared = 0;
+    for (size_t i = 0; i < std::min(prior->fragments().size(), current->fragments().size()); ++i)
+        if (&prior->fragments()[i] == &current->fragments()[i]) ++shared;
+    check(shared > 0, "stable host copied its fragments");
+    const auto before = first.document->getRenderTree()->layoutRoot()->children();
+    const auto after = second.document->getRenderTree()->layoutRoot()->children();
+    for (size_t i : {size_t(0), size_t(1)}) {
+        check(before[i] != after[i] && before[i]->hasFrozenBlock() && after[i]->hasFrozenBlock(),
+              "expected independent code/table placement shells");
+        check(before[i]->children().front() == after[i]->children().front(), "copied immutable descendants");
+        check(&prior->nodes()[before[i]->nodeId()] == &current->nodes()[after[i]->nodeId()], "copied node records");
+        auto mutableCopy = after[i]->clone();
+        check(!mutableCopy->hasFrozenBlock() && mutableCopy->children().front().get() != before[i]->children().front(),
+              "ordinary clone exposed frozen nodes");
+    }
+    std::weak_ptr<const RenderNode> oldRoot = first.document->getRenderTree()->layoutRoot();
+    first = {};
+    prior.reset();
+    check(weak.expired() && oldRoot.expired(), "shared block retained the prior tree or snapshot");
+    verify(f, second, true);
+    f.param->maxWidth = 175;
+    auto changed = f.prepare(source + " grows again");
+    verify(f, changed, true);
+    f.param->maxWidth = 135;
+    verify(f, second, true);
+}
+
+void growingFenceSyntaxContracts() {
+    using namespace md::adapters;
+    const std::string query = "(primitive_type) @type (number_literal) @number (comment) @comment "
+                              "(string_literal) @string (function_declarator declarator: (identifier) @function)";
+    for (auto language : {SyntaxLanguage::C, SyntaxLanguage::Cpp}) {
+        SyntaxTree incremental(language), reference(language);
+        const std::string prefix = "int a = 1;\nint b = 2;\n";
+        const std::string source = prefix + "/* a\nb */\nconst char *s = \"test\";\nint f(int x) {\nreturn x + 12;\n}\n";
+        auto compare = [&](const std::string& text, const std::string& pattern) {
+            const auto actual = incremental.update(text, pattern, QueryScope::IndependentDeclarations);
+            const auto expected = reference.parse(text, pattern);
+            check(actual.size() == expected.size(), "incremental capture count changed");
+            for (size_t i = 0; i < actual.size(); ++i) {
+                check(actual[i].startByte == expected[i].startByte && actual[i].endByte == expected[i].endByte &&
+                      actual[i].captureName == expected[i].captureName, "incremental syntax capture changed");
+            }
+        };
+        for (size_t n = 0; n <= source.size(); ++n) {
+            auto partial = source.substr(0, n);
+            if (n && partial.back() != '\n') partial += '\n';
+            compare(partial, query);
+        }
+        compare(source + "int q = 45;", "(number_literal) @constant");
+        compare(source + "int q = 46;", query);
+        compare(prefix, query);
+        compare(prefix + "int c = 30;\n", query);
+        compare("", query);
+    }
+    for (const std::string text : {"", "123+!?", "123abc", "abc אב", "12 אב", "أ hello", "\u2067abc\u2069 אב"}) {
+        CodeBlockRenderNode block;
+        auto line = std::make_unique<CodeLineRenderNode>();
+        line->setText(text);
+        block.appendChild(std::move(line));
+        LayoutEnvironment environment;
+        check(RenderNodeLayoutSupport::resolvesRightToLeft(block, environment) ==
+              (FriBidiResolver().resolve(text).baseDirection == TextDirection::RightToLeft), "code block direction changed");
+        environment.rtl = true;
+        check(RenderNodeLayoutSupport::resolvesRightToLeft(block, environment), "forced RTL ignored");
+    }
+}
+
+void growingBlockContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    Fixture f(fonts);
+    f.builder->setPrefersSplitPlan(true);
+    f.param->maxWidth = 346;
+    auto block = [](const StreamPreparedDocument& version) {
+        return version.document->getRenderTree()->layoutRoot()->children().front();
+    };
+    auto firstCell = [&](const StreamPreparedDocument& version) {
+        return block(version)->children()[1]->children()[0]->children()[0]->children()[0];
+    };
+    const std::string table = "| x | y |\n|---|---|\n| hello | world |\n| a | b |\n";
+    auto prior = f.prepare(table);
+    check(f.context->commit(prior), "table not committed");
+    // A playback reader can hold the prior publication as the writer builds
+    // new rows. Read the published data without touching the mutable fixture.
+    const auto snapshot = prior.document->getRenderTree()->renderSnapshot();
+    auto reader = std::async(std::launch::async, [snapshot] {
+        size_t total = 0;
+        for (int pass = 0; pass < 128; ++pass) {
+            size_t sum = 0;
+            for (const auto& item : snapshot->fragments())
+                sum += item.textData().text.size() + item.nodeId;
+            for (const auto& node : snapshot->nodes()) sum += node.stableNodeId.size();
+            if (pass && sum != total) return false;
+            total = sum;
+            std::this_thread::yield();
+        }
+        return total != 0;
+    });
+    auto grown = f.prepare(table + "| new | tail |\n");
+    check(firstCell(prior)->paragraphTransaction() &&
+          firstCell(prior)->paragraphTransaction() == firstCell(grown)->paragraphTransaction(),
+          "unchanged cell was measured again");
+    check(reader.get(), "old snapshot mutated during table growth");
+    verify(f, grown, true);
+    check(f.context->commit(grown), "table update not committed");
+    for (const auto& edit : {std::string(table).replace(table.find("hello"), 5, "jello"),
+                             std::string(table).replace(table.find("---"), 3, "--:"),
+                             std::string(table).replace(table.find("hello"), 5, "[hello](url)")}) {
+        auto changed = f.prepare(edit);
+        check(firstCell(grown)->paragraphTransaction() != firstCell(changed)->paragraphTransaction(),
+              "changed cell reused stale measurement");
+        verify(f, changed, true);
+    }
+    f.param->maxWidth = 68;
+    auto narrow = f.prepare(table + "| long text that wraps | more |\n");
+    check(firstCell(grown)->paragraphTransaction() != firstCell(narrow)->paragraphTransaction(),
+          "width change reused stale measurement");
+    verify(f, narrow, true);
+    f.param->maxWidth = 346;
+    verify(f, prior, true);
+    const std::string code = "~~~cpp\nint a = 1;\nint b = 2;\n";
+    auto open = f.prepare(code);
+    check(f.context->commit(open), "fence not committed");
+    const auto& oldItems = block(open)->localRenderItems();
+    auto more = f.prepare(code + "3\n4\n5\n6\n7\n8\n9\n10\n");
+    const auto& newItems = block(more)->localRenderItems();
+    check(oldItems.size() > 1 && newItems.size() > 10 && &oldItems[1].textData() == &newItems[1].textData(),
+          "number paint copied during fence growth");
+    verify(f, more, true);
+    verify(f, open, true);
+}
+
+void stableIdGrowthContracts() {
+    auto root = std::make_unique<ContainerRenderNode>();
+    root->setStableNodeId("root");
+    for (size_t i = 0; i < 256; ++i) {
+        auto child = std::make_unique<LeafRenderNode>();
+        // Force duplicate IDs, generated IDs, a fallback collision and resizes.
+        if (i == 0) child->setStableNodeId("root/render-2");
+        else if (i % 2 == 1) child->setStableNodeId("root");
+        root->appendChild(std::move(child));
+    }
+    const auto tree = RenderTree::build(std::move(root));
+    check(tree && tree->layoutRoot(), "missing indexed tree");
+    const auto children = tree->layoutRoot()->children();
+    check(children.size() == 256, "identity pass dropped children");
+    for (size_t i = 0; i < children.size(); ++i) {
+        auto expected = i == 0 ? std::string("root/render-2") : "root/render-" + std::to_string(i);
+        if (i == 2) expected += "-3";
+        check(children[i]->stableNodeId() == expected, "unstable generated identity");
+    }
+}
+
 void projectionReuseContracts(const std::shared_ptr<const PortableFontCollection>& fonts, bool systemFonts) {
     for (bool wrap : {false, true}) {
         Fixture f(fonts);
@@ -195,7 +395,7 @@ void projectionReuseContracts(const std::shared_ptr<const PortableFontCollection
                 const auto& y = b[i];
                 check(x.id == y.id && x.nodeId == y.nodeId && x.parentId == y.parentId &&
                       x.paintOrder == y.paintOrder && x.stableNodeId == y.stableNodeId &&
-                      x.blockContainerId == y.blockContainerId && x.foregroundRGBA == y.foregroundRGBA &&
+                      x.blockContainerId() == y.blockContainerId() && x.foregroundRGBA == y.foregroundRGBA &&
                       x.codeTokenKind == y.codeTokenKind && x.interactionTargetId == y.interactionTargetId &&
                       x.textData().text == y.textData().text && sameRect(x.rect, y.rect), "stale code/table fragment");
                 check(bool(x.markdownRegion) == bool(y.markdownRegion) &&
@@ -263,6 +463,52 @@ void checkSplitPlans(const std::shared_ptr<RenderDocument>& doc) {
 }
 
 void splitPublicationContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    {
+        Fixture stream(fonts);
+        stream.style = std::make_shared<MarkdownLayoutStyle>();
+        stream.style->showsCodeBlockLineNumbers = true;
+        stream.style->wrapsCodeBlockLines = false;
+        stream.builder->setLayoutStyle(*stream.style);
+        stream.builder->setPrefersSplitPlan(true);
+        stream.param->maxWidth = 165;
+        const std::string prefix = "~~~cpp\nint a_very_long_variable_name = 22;\n~~~\n\n"
+            "| alpha | beta |\n| --- | --- |\n| abc | abcdefghijklmnopqrstuvwxyz |\n\n";
+        std::weak_ptr<const RenderSnapshot> prior;
+        StreamPreparedDocument next;
+        {
+            auto first = stream.prepare(prefix + "tail");
+            check(stream.context->commit(first), "first baseline");
+            auto before = first.document->getBlockContainerRenderPlanSplit();
+            check(before && before->containers.size() == 2, "expected two hosts");
+            prior = before->mainPlan.sourceRenderSnapshot;
+            next = stream.prepare(prefix + "tail plus more");
+            check(stream.context->commit(next), "second baseline");
+            auto after = next.document->getBlockContainerRenderPlanSplit();
+            check(after && after->containers.size() == 2, "second publication missing hosts");
+            for (size_t i = 0; i < 2; ++i) {
+                const auto& a = before->containers[i];
+                const auto& b = after->containers[i];
+                check(a.renderPlan.commands.data() == b.renderPlan.commands.data(), "stable host commands not shared");
+                check(a.pinnedPlan.commands.data() == b.pinnedPlan.commands.data(), "pinned commands not shared");
+                check(b.renderPlan.sourceRenderSnapshot == after->mainPlan.sourceRenderSnapshot &&
+                      b.renderPlan.damageFrom(a.renderPlan).height == 0, "stale host metadata or damage");
+                auto edited = b.renderPlan;
+                edited.commands.clear();
+                check(!b.renderPlan.empty() && !a.renderPlan.empty(), "mutable copy edited committed host");
+            }
+        }
+        check(prior.expired(), "commands retained the previous snapshot");
+        checkSplitPlans(next.document);
+        verify(stream, next, true);
+        auto changed = stream.prepare("~~~cpp\nint a_very_long_variable_name = 99;\n~~~\n\nnew");
+        auto replacement = changed.document->getBlockContainerRenderPlanSplit();
+        check(replacement && !replacement->containers.empty() &&
+              replacement->containers.front().renderPlan.commands.data() !=
+              next.document->getBlockContainerRenderPlanSplit()->containers.front().renderPlan.commands.data(),
+              "changed host incorrectly shared");
+        verify(stream, changed, true);
+    }
+
     Fixture f(fonts);
     f.style = std::make_shared<MarkdownLayoutStyle>();
     f.style->showsCodeBlockLineNumbers = true;
@@ -915,6 +1161,11 @@ int main(int argc, char** argv) {
         } else {
             projectionReuseContracts(fonts, std::string(argv[1]) == "system");
             splitPublicationContracts(fonts);
+            sharedFragmentContracts(fonts);
+            growingFenceSyntaxContracts();
+            growingBlockContracts(fonts);
+            fragmentDataContracts();
+            stableIdGrowthContracts();
             growingFencePlaybackContracts(fonts);
             playbackBoundaryContracts(fonts);
             playbackBudgetContracts(fonts);

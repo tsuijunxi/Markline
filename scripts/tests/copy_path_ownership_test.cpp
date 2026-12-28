@@ -27,7 +27,7 @@ std::shared_ptr<const md::RenderTree> linkTree(const std::string& text) {
     root->setSourceRange({0, static_cast<int>(text.size())});
     root->setInteraction(md::HitRegionRoleLink, "https://example.com/" + std::string(128, 'u'), {0, static_cast<int>(text.size())}, "owner");
     md::FrameRenderItem item;
-    item.type = md::FrameTypeText; item.editTextData().text = text; item.accessibilityLabel = text;
+    item.type = md::FrameTypeText; item.editTextData().text = text; item.setAccessibilityLabel(text);
     item.rect = {0, 0, 320, 20}; item.sourceRange = {0, static_cast<int>(text.size())};
     root->setLocalRenderItems({item});
     return md::RenderTree::build(std::move(root));

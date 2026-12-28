@@ -25,7 +25,7 @@ class Color;
 class View;
 struct GlyphRunPaintContract;
 
-enum FrameType {
+enum FrameType : uint8_t {
     FrameTypeUnknown = 0,
     FrameTypeHorizontal,
     FrameTypeVertical,
@@ -53,7 +53,7 @@ struct FrameRect {
 };
 
 // Behavioral identity travels with fragments; styleToken is only a diagnostic label.
-enum class RenderSemantic {
+enum class RenderSemantic : uint8_t {
     None,
     InlineCode,
     InlineCodeBackground,
@@ -77,13 +77,13 @@ struct FrameRenderTextRun {
     // UTF-8 byte offsets into the owning text item.
     size_t startByte = 0;
     size_t endByte = 0;
-    CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
 #if defined(DEBUG) && DEBUG
     std::string styleToken;
 #endif
     uint32_t foregroundRGBA = 0;
-    bool hasForegroundColor = false;
     uint32_t backgroundRGBA = 0;
+    CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
+    bool hasForegroundColor = false;
     bool hasBackgroundColor = false;
     std::shared_ptr<Color> foregroundColor;
     std::shared_ptr<Color> backgroundColor;
@@ -133,6 +133,17 @@ private:
     std::shared_ptr<const FrameTextPaintData> textData_;
 };
 
+// Activation and accessibility strings are sparse. Retained snapshots can
+// share this immutable payload, including across a copy of one fragment.
+struct FragmentInteractionData {
+    std::string interactionOwnerId;
+    std::string url;
+    std::string taskMark;
+    std::string accessibilityLabel;
+    // Image resource identity is independent of the activation URL.
+    std::string imageResourceId;
+};
+
 struct FrameRenderItem : FrameTextPaintStorage {
     // Group naturally aligned storage before 4-byte fields and byte flags.
     FrameRect rect;
@@ -142,13 +153,8 @@ struct FrameRenderItem : FrameTextPaintStorage {
     size_t decodedTextOffset = std::numeric_limits<size_t>::max();
 
     std::string stableNodeId;
-    std::string interactionOwnerId;
-    std::string url;
-    // Image resource identity is independent of the activation URL.
-    std::string imageResourceId;
-    std::string taskMark;
-    std::string accessibilityLabel;
-    std::string blockContainerId;
+    // One identifier per host. A detached item must outlive its snapshot.
+    std::shared_ptr<const std::string> containerIdentity;
 #if defined(DEBUG) && DEBUG
     std::string styleToken;
 #endif
@@ -163,16 +169,16 @@ struct FrameRenderItem : FrameTextPaintStorage {
     int parentId = -1;
     int nodeId = -1;
     int interactionTargetId = -1;
-    FrameType type = FrameTypeUnknown;
     int lineIndex = -1;
     int paintOrder = 0;
-    HitRegionRole role = HitRegionRoleNone;
-    RenderSemantic semantic = RenderSemantic::None;
-    CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
     uint32_t foregroundRGBA = 0;
     uint32_t backgroundRGBA = 0;
     SourceRange sourceRange;
 
+    FrameType type = FrameTypeUnknown;
+    HitRegionRole role = HitRegionRoleNone;
+    RenderSemantic semantic = RenderSemantic::None;
+    CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
     bool inlineCodePaddingResolved = false;
     bool inlineCodeLeadingPadding = false;
     bool inlineCodeTrailingPadding = false;
@@ -181,29 +187,67 @@ struct FrameRenderItem : FrameTextPaintStorage {
     // Visual-only chrome; the body remains selectable child fragments.
     bool isContainerChrome = false;
 
+    const std::string& blockContainerId() const {
+        static const std::string empty;
+        return containerIdentity ? *containerIdentity : empty;
+    }
+
+    const FragmentInteractionData& interactionData() const {
+        static const FragmentInteractionData empty;
+        return interactionData_ ? *interactionData_ : empty;
+    }
+
+    bool sameInteractionData(const FrameRenderItem& other) const {
+        if (interactionData_ == other.interactionData_) return true;
+        if (!interactionData_ || !other.interactionData_) return false;
+        const auto& a = *interactionData_;
+        const auto& b = *other.interactionData_;
+        return a.interactionOwnerId == b.interactionOwnerId && a.url == b.url && a.taskMark == b.taskMark &&
+               a.accessibilityLabel == b.accessibilityLabel && a.imageResourceId == b.imageResourceId;
+    }
+
+    void setInteractionData(const std::string& owner, const std::string& url, const std::string& task,
+                            const std::string& label = {}, const std::string& resource = {}) {
+        if (owner.empty() && url.empty() && task.empty() && label.empty() && resource.empty()) {
+            interactionData_.reset();
+            return;
+        }
+        interactionData_ = std::make_shared<const FragmentInteractionData>(
+            FragmentInteractionData{owner, url, task, label, resource});
+    }
+
+    void setAccessibilityLabel(const std::string& value) {
+        const auto& data = interactionData();
+        if (value != data.accessibilityLabel)
+            setInteractionData(data.interactionOwnerId, data.url, data.taskMark, value, data.imageResourceId);
+    }
+
     bool hasPayload() const {
         return role != HitRegionRoleNone;
     }
+
+private:
+    std::shared_ptr<const FragmentInteractionData> interactionData_;
 };
 
-enum class BlockContainerKind {
+enum class BlockContainerKind : uint8_t {
     None = 0,
     CodeBlock = 1,
     Table = 2
 };
 
 struct BlockContainerPlacement {
-    BlockContainerKind kind = BlockContainerKind::None;
     FrameRect viewport;
     FrameRect content;
     std::string identifier;
-    bool rightToLeft = false;
     double pinnedLeadingWidth = 0.0;
     double headerHeight = 0.0;
-    bool showsCodeLanguage = false;
-    bool showsCodeCopyButton = false;
     std::string codeLanguage;
     std::shared_ptr<const std::string> codeTextStorage;
+    BlockContainerKind kind = BlockContainerKind::None;
+    bool rightToLeft = false;
+    bool showsCodeLanguage = false;
+    bool showsCodeCopyButton = false;
     const std::string& codeText() const {
         static const std::string empty;
         return codeTextStorage ? *codeTextStorage : empty;

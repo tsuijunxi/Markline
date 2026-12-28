@@ -298,9 +298,33 @@ typedef Array(AnalysisSubgraph) AnalysisSubgraphArray;
  * This is used during query analysis to determine which parse states can lead
  * to which reduce actions.
  */
+#if defined(__ANDROID__)
+// Markline Android: keep short rows inline during query compilation. Only
+// states with more predecessors need the full fixed-limit row.
+typedef struct {
+  TSStateId count;
+  TSStateId local[7];
+  TSStateId *extended;
+} StatePredecessors;
+
+// Overflow rows have the same lifetime. Keep their addresses stable and
+// release them together instead of allocating individually for each state.
+typedef struct StatePredecessorBlock {
+  struct StatePredecessorBlock *next;
+  TSStateId ids[][MAX_STATE_PREDECESSOR_COUNT];
+} StatePredecessorBlock;
+
+typedef struct {
+  StatePredecessors *rows;
+  StatePredecessorBlock *blocks;
+  uint32_t used;
+  uint32_t rows_per_block;
+} StatePredecessorMap;
+#else
 typedef struct {
   TSStateId *contents;
 } StatePredecessorMap;
+#endif
 
 /*
  * TSQuery - A tree query, compiled from a string of S-expressions. The query
@@ -1009,6 +1033,63 @@ static void query_step__remove_capture(QueryStep *self, uint16_t capture_id) {
  * StatePredecessorMap
  **********************/
 
+#if defined(__ANDROID__)
+static inline StatePredecessorMap state_predecessor_map_new(
+  const TSLanguage *language
+) {
+  // About one in six C++ states overflows. Cap each block at 256 KiB
+  // of IDs and scale it down for smaller grammars.
+  uint32_t rows = (language->state_count + 5) / 6;
+  return (StatePredecessorMap) {
+    .rows = ts_calloc(language->state_count, sizeof(StatePredecessors)),
+    .rows_per_block = rows < 512 ? rows : 512,
+  };
+}
+
+static inline void state_predecessor_map_delete(StatePredecessorMap *self) {
+  while (self->blocks) {
+    StatePredecessorBlock *block = self->blocks;
+    self->blocks = block->next;
+    ts_free(block);
+  }
+  ts_free(self->rows);
+}
+
+static inline void state_predecessor_map_add(
+  StatePredecessorMap *self,
+  TSStateId state,
+  TSStateId predecessor
+) {
+  StatePredecessors *row = &self->rows[state];
+  TSStateId *ids = row->extended ? row->extended : row->local;
+  if (row->count == MAX_STATE_PREDECESSOR_COUNT) return;
+  if (row->count && ids[row->count - 1] == predecessor) return;
+  if (row->count == sizeof(row->local) / sizeof(row->local[0])) {
+    if (!self->blocks || self->used == self->rows_per_block) {
+      StatePredecessorBlock *block = ts_malloc(
+        sizeof(*block) + self->rows_per_block * sizeof(block->ids[0])
+      );
+      block->next = self->blocks;
+      self->blocks = block;
+      self->used = 0;
+    }
+    row->extended = self->blocks->ids[self->used++];
+    memcpy(row->extended, row->local, sizeof(row->local));
+    ids = row->extended;
+  }
+  ids[row->count++] = predecessor;
+}
+
+static inline const TSStateId *state_predecessor_map_get(
+  const StatePredecessorMap *self,
+  TSStateId state,
+  unsigned *count
+) {
+  const StatePredecessors *row = &self->rows[state];
+  *count = row->count;
+  return row->extended ? row->extended : row->local;
+}
+#else
 static inline StatePredecessorMap state_predecessor_map_new(
   const TSLanguage *language
 ) {
@@ -1049,6 +1130,7 @@ static inline const TSStateId *state_predecessor_map_get(
   *count = self->contents[index];
   return &self->contents[index + 1];
 }
+#endif
 
 /****************
  * AnalysisState

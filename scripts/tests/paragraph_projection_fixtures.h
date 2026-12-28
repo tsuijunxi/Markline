@@ -178,7 +178,7 @@ inline bool combinedDecorationsConsumeStyle() {
             }
             continue;
         }
-        if (item.interactionOwnerId != "same-owner" || !close(item.rect.width, 20.0)) return false;
+        if (item.interactionData().interactionOwnerId != "same-owner" || !close(item.rect.width, 20.0)) return false;
         if (item.semantic == md::RenderSemantic::Underline) {
             ++underlines;
             if (!close(item.rect.y, 18.0) || !close(item.rect.height, 3.0) || item.foregroundColor != style->underlineColor) return false;

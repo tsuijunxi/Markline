@@ -8,9 +8,11 @@
 
 #pragma once
 
+#include <cstdint>
+
 namespace md {
 
-enum HitRegionRole {
+enum HitRegionRole : uint8_t {
     HitRegionRoleNone = 0,
     HitRegionRoleLink = 1,
     HitRegionRoleImage = 2,

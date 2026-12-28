@@ -40,6 +40,7 @@ public:
     bool usesTransactionLayout() const { return static_cast<bool>(transactionResult_); }
     const std::shared_ptr<const ParagraphLayoutTransactionResult>& transactionResult() const { return transactionResult_; }
     // Called only while the tree is privately owned, before RenderTree publishes it.
+    bool retainTableMeasurement(const ParagraphRenderNode& previous);
     bool prepareFragmentProjection(double x, double y, bool allowReuse);
     const std::shared_ptr<const ParagraphFragmentProjection>& fragmentProjection() const { return fragmentProjection_; }
     std::unique_ptr<RenderNode> clone() const override;

@@ -28,7 +28,7 @@ class RenderTree;
 class RenderSnapshot;
 class View;
 
-enum class FrameRenderCommandType {
+enum class FrameRenderCommandType : uint8_t {
     DrawText,
     DrawRule,
     DrawCustomView,
@@ -57,14 +57,14 @@ struct FrameRenderPayload : FrameTextPaintStorage {
     std::shared_ptr<const GlyphRunPaintContract> retainedGlyphRun;
     std::shared_ptr<View> platformView;
 
-    RenderSemantic semantic = RenderSemantic::None;
-    CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
     // Resolved cross-platform paint colors. Platform backends only materialize them.
     uint32_t foregroundRGBA = 0;
     uint32_t backgroundRGBA = 0;
     uint32_t tableBackgroundRGBA = 0;
     uint32_t tableBorderRGBA = 0;
 
+    RenderSemantic semantic = RenderSemantic::None;
+    CodeTokenKind codeTokenKind = CodeTokenKind::Plain;
     bool inlineCodePaddingResolved = false;
     bool inlineCodeLeadingPadding = false;
     bool inlineCodeTrailingPadding = false;
@@ -136,8 +136,57 @@ struct RenderPlanValidationResult {
     bool ready() const { return status == RenderPlanValidationStatus::Ready; }
 };
 
+// Only the split planner shares storage, and only from an already frozen host.
+// Ordinary copies remain independent (including edits via a previously borrowed
+// reference). A buffer never owns a snapshot, tree or previous publication.
+class RenderCommandBuffer {
+    using Storage = std::vector<FrameRenderCommand>;
+    std::shared_ptr<Storage> storage_;
+    const Storage& read() const {
+        static const Storage empty;
+        return storage_ ? *storage_ : empty;
+    }
+    Storage& write() {
+        if (!storage_) storage_ = std::make_shared<Storage>();
+        else if (!storage_.unique()) storage_ = std::make_shared<Storage>(*storage_);
+        return *storage_;
+    }
+    friend class BlockContainerPlanner;
+    void shareFrozen(const RenderCommandBuffer& other) { storage_ = other.storage_; }
+public:
+    RenderCommandBuffer() = default;
+    RenderCommandBuffer(RenderCommandBuffer&&) noexcept = default;
+    RenderCommandBuffer& operator=(RenderCommandBuffer&&) noexcept = default;
+    RenderCommandBuffer(const RenderCommandBuffer& other) {
+        if (!other.empty()) storage_ = std::make_shared<Storage>(other.read());
+    }
+    RenderCommandBuffer& operator=(const RenderCommandBuffer& other) {
+        if (this != &other) *this = RenderCommandBuffer(other);
+        return *this;
+    }
+    operator const Storage&() const { return read(); }
+    size_t size() const { return read().size(); }
+    size_t capacity() const { return read().capacity(); }
+    bool empty() const { return read().empty(); }
+    const FrameRenderCommand* data() const { return read().data(); }
+    const FrameRenderCommand& operator[](size_t i) const { return read()[i]; }
+    FrameRenderCommand& operator[](size_t i) { return write()[i]; }
+    const FrameRenderCommand& front() const { return read().front(); }
+    const FrameRenderCommand& back() const { return read().back(); }
+    FrameRenderCommand& front() { return write().front(); }
+    FrameRenderCommand& back() { return write().back(); }
+    auto begin() const { return read().begin(); }
+    auto end() const { return read().end(); }
+    auto begin() { return write().begin(); }
+    auto end() { return write().end(); }
+    void push_back(FrameRenderCommand command) { write().push_back(std::move(command)); }
+    void reserve(size_t count) { if (count) write().reserve(count); }
+    void pop_back() { write().pop_back(); }
+    void clear() { storage_.reset(); }
+};
+
 struct RenderPlan {
-    std::vector<FrameRenderCommand> commands;
+    RenderCommandBuffer commands;
     std::vector<BlockContainerPlacement> blockContainerPlacements;
     double layoutWidth = 0;
     // Layout and platform paint must use the same text size.

@@ -82,7 +82,7 @@ struct MarklineDocument {
             if (auto product = std::dynamic_pointer_cast<md::PortablePreparedElementView>(hosted)) {
                 ElementSnapshot snapshot;
                 snapshot.product = std::move(product); snapshot.rect = item.rect;
-                snapshot.baseline = item.baseline; snapshot.block = item.blockContainerId;
+                snapshot.baseline = item.baseline; snapshot.block = item.blockContainerId();
                 for (const auto& attr : snapshot.product->request.attributes)
                     snapshot.attributes.push_back({attr.first.data(), attr.first.size(), attr.second.data(), attr.second.size()});
                 elementSnapshots.push_back(std::move(snapshot));
@@ -117,6 +117,17 @@ struct MarklineStream {
     std::shared_ptr<const md::MLBuildParam> parameters;
     md::StreamRenderSession session;
     std::unique_ptr<md::StreamDocumentBuildContext> context;
+    bool preparesPlayback = false;
+
+    // Declaration changes replace the context but keep the stream's playback policy.
+    std::unique_ptr<md::StreamDocumentBuildContext> makeContext(
+        std::shared_ptr<md::RenderDocumentBuilder> builder, std::shared_ptr<md::ParagraphLayoutRuntime> runtime) const {
+        const int fontSize = static_cast<int>(parameters->fontSize);
+        return std::unique_ptr<md::StreamDocumentBuildContext>(new md::StreamDocumentBuildContext(
+            std::move(builder), std::move(runtime),
+            [collection = fonts, fontSize] { return collection->createLayoutRuntime(fontSize); },
+            {}, /*renderObjectReuseEnabled=*/true, preparesPlayback));
+    }
 };
 
 namespace md {
@@ -166,8 +177,8 @@ void prepareImages(const MarklineDocument& document) {
             const auto& items = tree->queryIndex();
             for (size_t i = 0; i < items.size(); ++i) {
                 const auto& item = items[i];
-                if (std::dynamic_pointer_cast<md::PortableImageElement>(md::customElementHostView(item.platformView)) && (!item.imageResourceId.empty() ||
-                    (item.role == md::HitRegionRoleImage && !item.url.empty()))) indices.push_back(i);
+                if (std::dynamic_pointer_cast<md::PortableImageElement>(md::customElementHostView(item.platformView)) && (!item.interactionData().imageResourceId.empty() ||
+                    (item.role == md::HitRegionRoleImage && !item.interactionData().url.empty()))) indices.push_back(i);
             }
         }
         document.imageTree = tree;
@@ -179,7 +190,7 @@ const md::FrameRenderItem* imageFor(const MarklineDocument& document, size_t ind
     return index < document.imageIndices.size() ? &document.imageTree->queryIndex()[document.imageIndices[index]] : nullptr;
 }
 const std::string& imageUrl(const md::FrameRenderItem& image) {
-    return image.imageResourceId.empty() ? image.url : image.imageResourceId;
+    return image.interactionData().imageResourceId.empty() ? image.interactionData().url : image.interactionData().imageResourceId;
 }
 bool validOptions(const MarklineOptions* options) {
     return options && std::isfinite(options->width) && options->width > 0 &&
@@ -292,10 +303,7 @@ MarklineStatus updateStream(MarklineStream* stream, const uint8_t* bytes, size_t
             builder->setLayoutStyle(*stream->style);
             builder->setRootColors(optionalColor(stream->appearanceMask,1,stream->foreground),optionalColor(stream->appearanceMask,2,stream->background));
             md::configurePortableCustomElements(*builder,*elements);
-            const auto fonts = stream->fonts;
-            const int fontSize = static_cast<int>(stream->parameters->fontSize);
-            candidate.reset(new md::StreamDocumentBuildContext(std::move(builder), runtime,
-                [fonts, fontSize] { return fonts->createLayoutRuntime(fontSize); }));
+            candidate = stream->makeContext(std::move(builder), std::move(runtime));
         }
         auto* context = candidate ? candidate.get() : stream->context.get();
         md::StreamRenderRequest request;
@@ -356,6 +364,28 @@ MarklineStatus rebuildDocument(const MarklineDocument* document, double width, M
     });
 }
 } // namespace
+
+MarklineStatus md::portableCreateStream(const MarklineEngine* engine, const MarklineOptions* options,
+    const MarklineLayoutStyle* style, bool preparesPlayback, MarklineStream** stream) {
+    if (stream) *stream = nullptr;
+    if (!engine || !stream || !validOptions(options) || !validStyle(style)) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        md::PortablePlatformScope scope(engine->fonts);
+        std::shared_ptr<md::ParagraphLayoutRuntime> runtime;
+        auto builder = builderFor(engine->fonts, *options, runtime);
+        auto owned = std::unique_ptr<MarklineStream>(new MarklineStream());
+        owned->style = layoutStyle(style); builder->setLayoutStyle(*owned->style);
+        owned->foreground=options->foreground_argb; owned->background=options->background_argb; owned->appearanceMask=options->appearance_mask;
+        owned->customElements=md::copyPortableCustomElements(options->custom_elements, options->custom_element_count);
+        md::configurePortableCustomElements(*builder,owned->customElements);
+        owned->fonts = engine->fonts;
+        owned->parameters = builder->buildParam();
+        owned->preparesPlayback = preparesPlayback;
+        owned->context = owned->makeContext(std::move(builder), std::move(runtime));
+        *stream = owned.release();
+        return MARKLINE_OK;
+    });
+}
 
 extern "C" {
 uint32_t markline_abi_version(void) { return 9; }
@@ -739,10 +769,10 @@ MarklineStatus markline_document_image(const MarklineDocument* document, size_t 
         const auto* n = imageFor(*document, index);
         if (!n) return MARKLINE_INVALID_ARGUMENT;
         const auto& url = imageUrl(*n);
-        const auto& label = n->accessibilityLabel.empty() ? n->textData().text : n->accessibilityLabel;
+        const auto& label = n->interactionData().accessibilityLabel.empty() ? n->textData().text : n->interactionData().accessibilityLabel;
         *image = {n->rect.x, n->rect.y, n->rect.width, n->rect.height,
             url.data(), url.size(), label.data(), label.size(),
-            n->blockContainerId.data(), n->blockContainerId.size(), n->sourceRange.start, n->sourceRange.end};
+            n->blockContainerId().data(), n->blockContainerId().size(), n->sourceRange.start, n->sourceRange.end};
         return MARKLINE_OK;
     });
 }
@@ -832,26 +862,7 @@ MarklineStatus markline_stream_create(const MarklineEngine* engine, const Markli
 }
 MarklineStatus markline_stream_create_styled(const MarklineEngine* engine, const MarklineOptions* options,
     const MarklineLayoutStyle* style, MarklineStream** stream) {
-    if (stream) *stream = nullptr;
-    if (!engine || !stream || !validOptions(options) || !validStyle(style)) return MARKLINE_INVALID_ARGUMENT;
-    return protect([&]() -> MarklineStatus {
-        md::PortablePlatformScope scope(engine->fonts);
-        std::shared_ptr<md::ParagraphLayoutRuntime> runtime;
-        auto builder = builderFor(engine->fonts, *options, runtime);
-        auto owned = std::unique_ptr<MarklineStream>(new MarklineStream());
-        owned->style = layoutStyle(style); builder->setLayoutStyle(*owned->style);
-        owned->foreground=options->foreground_argb; owned->background=options->background_argb; owned->appearanceMask=options->appearance_mask;
-        owned->customElements=md::copyPortableCustomElements(options->custom_elements, options->custom_element_count);
-        md::configurePortableCustomElements(*builder,owned->customElements);
-        owned->fonts = engine->fonts;
-        owned->parameters = builder->buildParam();
-        auto fonts = engine->fonts;
-        const int fontSize = static_cast<int>(builder->buildParam()->fontSize);
-        owned->context.reset(new md::StreamDocumentBuildContext(std::move(builder), runtime,
-            [fonts, fontSize] { return fonts->createLayoutRuntime(fontSize); }));
-        *stream = owned.release();
-        return MARKLINE_OK;
-    });
+    return md::portableCreateStream(engine, options, style, false, stream);
 }
 MarklineStatus markline_stream_append(MarklineStream* stream, const uint8_t* bytes, size_t length, MarklineStreamUpdate* update) {
     return updateStream(stream, bytes, length, md::StreamUpdateKind::Append, update);

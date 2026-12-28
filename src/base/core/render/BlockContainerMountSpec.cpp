@@ -101,7 +101,7 @@ void appendLocal(BlockContainerRenderPlan& host, FrameRenderCommand local) {
 
 } // namespace
 
-std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buildSplit(const RenderPlan& metadata) {
+std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buildSplit(const RenderPlan& metadata, const BlockContainerRenderPlanSplit* previous) {
     if (!metadata.sourceRenderSnapshot || metadata.blockContainerPlacements.empty() || !metadata.commands.empty()) return {};
     auto split = std::make_shared<BlockContainerRenderPlanSplit>();
     split->mainPlan = emptyPlanLike(metadata);
@@ -131,7 +131,7 @@ std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buil
     routes.reserve(items.size());
     size_t mainCount = 0;
     for (const auto& item : items) {
-        const auto it = item.blockContainerId.empty() ? index.end() : index.find(item.blockContainerId);
+        const auto it = item.blockContainerId().empty() ? index.end() : index.find(item.blockContainerId());
         if (it == index.end()) {
             ++mainCount;
             routes.push_back(count);
@@ -148,11 +148,29 @@ std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buil
         }
     }
     split->mainPlan.commands.reserve(mainCount);
+    std::vector<bool> reused(count);
     for (size_t i = 0; i < count; ++i) {
+        auto& host = split->containers[i];
+        if (previous && i < previous->containers.size() && previous->mainPlan.sourceRenderSnapshot &&
+            metadata.sourceRenderSnapshot->reusedHost(i, *previous->mainPlan.sourceRenderSnapshot)) {
+            const auto& old = previous->containers[i];
+            if (host.spec.identifier == old.spec.identifier && host.spec.kind == old.spec.kind &&
+                host.spec.frame.x == old.spec.frame.x && host.spec.frame.y == old.spec.frame.y &&
+                host.spec.pinnedLeadingWidth == old.spec.pinnedLeadingWidth &&
+                sizes[i].scrolling == old.renderPlan.commands.size() && sizes[i].pinned == old.pinnedPlan.commands.size()) {
+                host.renderPlan.commands.shareFrozen(old.renderPlan.commands);
+                host.pinnedPlan.commands.shareFrozen(old.pinnedPlan.commands);
+                host.renderPlan.directCommandCount = old.renderPlan.directCommandCount;
+                host.pinnedPlan.directCommandCount = old.pinnedPlan.directCommandCount;
+                reused[i] = true;
+                continue;
+            }
+        }
         split->containers[i].renderPlan.commands.reserve(sizes[i].scrolling);
         split->containers[i].pinnedPlan.commands.reserve(sizes[i].pinned);
     }
     for (size_t i = 0; i < items.size(); ++i) {
+        if (routes[i] != count && reused[routes[i]]) continue;
         auto command = routes[i] == count ? RenderCommandFactory::commandFor(items[i])
                                           : RenderCommandFactory::commandForHost(items[i]);
         // Validate document-space commands before translating to local space.

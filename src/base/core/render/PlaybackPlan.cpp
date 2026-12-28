@@ -18,8 +18,11 @@
 
 namespace md {
 
-using textgeometry::TextGeometryUnit;
-using textgeometry::collectUnits;
+#if defined(__ANDROID__)
+using PlaybackScratch = textgeometry::PlaybackGeometryUnit;
+#else
+using PlaybackScratch = textgeometry::TextGeometryUnit;
+#endif
 using textgeometry::isSelectable;
 
 namespace {
@@ -31,7 +34,7 @@ constexpr double rowOverlapTolerance = 0.01;
 // A fallback font can put an accent in another shaped run, sometimes with a
 // nonzero advance. Keep that Unicode grapheme atomic without changing layout
 // or splitting a larger shaping cluster. Table cells remain separate scopes.
-void joinGraphemes(std::vector<size_t>& indices, std::vector<TextGeometryUnit>& units) {
+void joinGraphemes(std::vector<size_t>& indices, std::vector<PlaybackScratch>& units) {
     // Compact indices in place. Each unit belongs to one row, so joining a
     // grapheme can update its first unit without relocating any geometry.
     size_t kept = 0;
@@ -75,10 +78,6 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
     plan.width_ = layout.layoutWidth();
     plan.height_ = layout.layoutHeight();
     plan.paintWidth_ = plan.width_;
-    // Completed rows in a local foreground mask must include scrollable text
-    // beyond the host viewport, not just the currently visible columns.
-    for (const auto& item : layout.fragments())
-        plan.paintWidth_ = std::max(plan.paintWidth_, item.rect.x + item.rect.width);
     for (const auto& block : layout.blockContainerPlacements()) {
         if (block.kind != BlockContainerKind::CodeBlock && block.kind != BlockContainerKind::Table) continue;
         const double width = block.viewport.width;
@@ -104,17 +103,33 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
         }
         if (sharedRows) minimumTop = reusableBottom;
     }
-    auto textUnits = collectUnits(layout, std::numeric_limits<double>::infinity(), false, minimumTop);
+    const auto& fragments = layout.fragments();
+    const auto isAttachment = [minimumTop](const auto& item) {
+        return item.type == FrameTypeCustomView && !item.isContainerChrome && item.rect.y >= minimumTop;
+    };
+    // Completed rows in a local foreground mask must include scrollable text
+    // beyond the host viewport, not just the currently visible columns.
+    size_t attachments = 0;
+    for (const auto& item : fragments) {
+        plan.paintWidth_ = std::max(plan.paintWidth_, item.rect.x + item.rect.width);
+        if (isAttachment(item)) ++attachments;
+    }
+#if defined(__ANDROID__)
+    auto textUnits = textgeometry::collectPlaybackUnits(layout, minimumTop, attachments);
+#else
+    auto textUnits = textgeometry::collectUnits(layout, std::numeric_limits<double>::infinity(), false, minimumTop, attachments);
+#endif
 #if MARKLINE_STREAM_PROFILING_ENABLED
     collectWork.finish();
     diagnostics::StreamWorkScope rowsWork(diagnostics::StreamWorkStage::PlaybackRows);
 #endif
-    for (const auto& item : layout.fragments()) if (item.type == FrameTypeCustomView && !item.isContainerChrome && item.rect.y >= minimumTop) {
-        TextGeometryUnit unit;
+    for (const auto& item : fragments) {
+        if (!isAttachment(item)) continue;
+        PlaybackScratch unit;
         unit.rect = item.rect;
         unit.attachment = true;
         unit.sourceRange = item.sourceRange;
-        unit.text = item.accessibilityLabel;
+        unit.text = item.interactionData().accessibilityLabel;
         textUnits.push_back(std::move(unit));
     }
     struct Row { FrameRect rect; bool atomic = false; std::vector<size_t> unitIndices; int sourceEnd = 0; double cost = 1.0; std::vector<FrameRect> decorations; std::string blockContainerId; };
@@ -130,7 +145,7 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
         if ((!isSelectable(item) && !tableCell && !attachment && !code && !rule) || item.rect.height <= 0.0) continue;
         // Glyph-bearing code and cells use the same cluster pacing as prose.
         // Empty code rows take one step; attachments/rules remain atomic.
-        rows.push_back({item.rect, (attachment && item.blockContainerId.empty()) || rule, {}, std::max(0, item.markdownRegion ? item.markdownRegion->ownerRange.end : item.sourceRange.end), attachment || rule ? 4.0 : 1.0, {}, item.blockContainerId});
+        rows.push_back({item.rect, (attachment && item.blockContainerId().empty()) || rule, {}, std::max(0, item.markdownRegion ? item.markdownRegion->ownerRange.end : item.sourceRange.end), attachment || rule ? 4.0 : 1.0, {}, item.blockContainerId()});
     }
     const auto rowOrder = [](const Row& a, const Row& b) { return a.rect.y < b.rect.y; };
     if (!std::is_sorted(rows.begin(), rows.end(), rowOrder))

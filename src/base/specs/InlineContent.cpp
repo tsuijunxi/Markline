@@ -25,7 +25,16 @@ struct InlineSemanticContext {
 };
 
 void applyNodeSemantics(SyntaxNode& node, InlineSemanticContext& context) {
-    context.metadata.insert(node.mAttributes.begin(), node.mAttributes.end());
+    // Table dimensions belong to the table syntax node. Inheriting them
+    // would change every cell's shaping request whenever a row is appended.
+    if (node.getName() == "table") {
+        for (const auto& entry : node.mAttributes) {
+            if (entry.first != "col_count" && entry.first != "head_row_count" && entry.first != "body_row_count")
+                context.metadata.insert(entry);
+        }
+    } else {
+        context.metadata.insert(node.mAttributes.begin(), node.mAttributes.end());
+    }
     if (node.getNodeCode() == NodeCode::Text) return;
     if (node.getName() == "sub") context.style.scriptPosition = InlineScriptPosition::Subscript;
     if (node.getName() == "sup") context.style.scriptPosition = InlineScriptPosition::Superscript;

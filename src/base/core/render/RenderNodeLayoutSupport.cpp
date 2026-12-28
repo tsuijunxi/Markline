@@ -85,6 +85,22 @@ void RenderNodeLayoutSupport::appendBlockDirectionText(const RenderNode& object,
 
 bool RenderNodeLayoutSupport::resolvesRightToLeft(const RenderNode& object, const LayoutEnvironment& environment) {
     if (environment.rtl) return true;
+    if (object.kind() == RenderNodeKind::CodeBlock && object.text().empty()) {
+        // The block only needs the base direction. Before any non-ASCII
+        // character, an ASCII letter is the first strong LTR character.
+        // Preserve FriBidi's handling of isolates, marks and mixed scripts.
+        bool ascii = true;
+        for (const auto* line : object.children()) {
+            if (!line || line->kind() != RenderNodeKind::Text || !line->children().empty() ||
+                line->semantic() == RenderSemantic::ListMarker) { ascii = false; break; }
+            for (unsigned char c : line->text()) {
+                if (c >= 0x80) { ascii = false; break; }
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) return false;
+            }
+            if (!ascii) break;
+        }
+        if (ascii) return false;
+    }
     std::string text;
     appendBlockDirectionText(object, text);
     if (text.empty()) return false;

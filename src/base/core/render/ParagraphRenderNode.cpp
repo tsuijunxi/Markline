@@ -68,6 +68,46 @@ void ParagraphRenderNode::setInlineItems(std::vector<InlineItem> items) {
     projectionStyle_.reset();
 }
 
+// Compare the actual shaping and source inputs. A cell may have the same
+// range but different text, link metadata, style, or decoded source mapping.
+bool ParagraphRenderNode::retainTableMeasurement(const ParagraphRenderNode& prior) {
+    const auto& items = inlineItems();
+    if (!prior.transactionResult_ || !prior.transactionResult_->ready() || !prior.fragmentProjection_ ||
+        !prior.fragmentProjection_->ready() || items.empty() || items.size() != prior.inlineItems().size() ||
+        !sourceRange_.isValid() || sourceRange_.start != prior.sourceRange_.start || sourceRange_.end != prior.sourceRange_.end ||
+        stableNodeId_.empty() || stableNodeId_ != prior.stableNodeId_ || paragraphSpacing_ != prior.paragraphSpacing_ ||
+        fontStyleMask_ != prior.fontStyleMask_ || fontSizeScale_ != prior.fontSizeScale_ ||
+        !textRuns_.empty() || !prior.textRuns_.empty() || !supportsStructuralReuse() || !prior.supportsStructuralReuse()) return false;
+
+    for (size_t i = 0; i < items.size(); ++i) {
+        const auto& a = items[i];
+        const auto& b = prior.inlineItems()[i];
+        if (a.type != b.type || a.isAttachment() || a.shapedText || b.shapedText ||
+            a.role != HitRegionRoleNone || b.role != HitRegionRoleNone || a.text != b.text || !(a.style == b.style) ||
+            a.stableNodeId != b.stableNodeId || a.interactionOwnerId != b.interactionOwnerId ||
+            a.sourceRange.start != b.sourceRange.start || a.sourceRange.end != b.sourceRange.end ||
+            a.width != b.width || a.height != b.height || a.depth != b.depth ||
+            a.url != b.url || a.taskMark != b.taskMark || a.metadata != b.metadata ||
+            a.breakOpportunity.offset != b.breakOpportunity.offset || a.breakOpportunity.strength != b.breakOpportunity.strength ||
+            a.breakOpportunity.source != b.breakOpportunity.source || a.breakOpportunity.penalty != b.breakOpportunity.penalty ||
+            a.textSourceRanges.size() != b.textSourceRanges.size()) return false;
+        for (size_t j = 0; j < a.textSourceRanges.size(); ++j) {
+            if (a.textSourceRanges[j].start != b.textSourceRanges[j].start ||
+                a.textSourceRanges[j].end != b.textSourceRanges[j].end) return false;
+        }
+    }
+    transactionResult_ = prior.transactionResult_;
+    intrinsicSize_ = prior.intrinsicSize_;
+    resolvedEnvironment_ = prior.resolvedEnvironment_;
+    hasResolvedEnvironment_ = prior.hasResolvedEnvironment_;
+    fragmentProjection_ = prior.fragmentProjection_;
+    projectionStyle_ = prior.projectionStyle_;
+    projectionX_ = prior.projectionX_;
+    projectionY_ = prior.projectionY_;
+    setReusesCommittedLayout(true);
+    return true;
+}
+
 bool ParagraphRenderNode::prepareFragmentProjection(double x, double y, bool allowReuse) {
     if (!transactionResult_) { fragmentProjection_.reset(); projectionStyle_.reset(); return false; }
     const bool coalesceText = textRuns().empty();
@@ -84,6 +124,7 @@ bool ParagraphRenderNode::requiresTransactionLayout() const {
 }
 
 IntrinsicSize ParagraphRenderNode::measure(const MeasureContext& context) {
+    setReusesCommittedLayout(false);
     const MeasureContext resolved = resolveEnvironment(context);
     transactionResult_.reset();
     fragmentProjection_.reset();
