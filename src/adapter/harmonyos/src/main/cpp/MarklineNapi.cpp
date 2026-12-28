@@ -28,6 +28,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace {
 void check(napi_status status) { if (status != napi_ok) throw std::runtime_error("Native API operation failed"); }
@@ -85,7 +87,19 @@ struct NativeNodeOwner {
     }
 };
 #endif
-enum class Kind { Engine, Document, Stream, Paint, Search, Selection, Activation
+struct Resource;
+using Owner = std::shared_ptr<Resource>;
+struct PaintBatch {
+    Owner document;
+    uint32_t foreground = 0;
+    bool playback = false;
+    size_t reused = 0;
+    // Previous indices only. Never retain a JS value or an older batch on a worker.
+    std::vector<uint32_t> readingSources;
+    size_t previousReadingCount = 0;
+    std::vector<Owner> layers;
+};
+enum class Kind { PaintBatch, Engine, Document, Stream, Paint, Search, Selection, Activation
 #ifndef MARKLINE_NODE_HOST_TEST
     , NativePaint, NativeNode
 #endif
@@ -94,6 +108,7 @@ struct Resource {
     Resource(Kind kind, void* pointer) : kind(kind), pointer(pointer) {}
     ~Resource() {
         switch (kind) {
+            case Kind::PaintBatch: delete static_cast<PaintBatch*>(pointer); break;
             case Kind::Engine: markline_engine_release(static_cast<MarklineEngine*>(pointer)); break;
             case Kind::Document: markline_document_release(static_cast<MarklineDocument*>(pointer)); break;
             case Kind::Stream: markline_stream_release(static_cast<MarklineStream*>(pointer)); break;
@@ -111,7 +126,6 @@ struct Resource {
     void* pointer;
     std::atomic<bool> busy{false};
 };
-using Owner = std::shared_ptr<Resource>;
 Owner adopt(Kind kind, void* pointer) {
     Resource guard(kind, pointer);
     auto owner = std::make_shared<Resource>(kind, pointer);
@@ -142,12 +156,14 @@ napi_value wrap(napi_env env, Owner resource) {
     check(napi_wrap(env, value, owner.get(), [](napi_env, void* data, void*) { delete static_cast<Owner*>(data); }, nullptr, nullptr));
     owner.release(); return value;
 }
-enum class Operation { NativePaint, CreateEngine, Build, CreateStream, Append, Replace, Finish, UpdateCustomElements, Paint, RebuildResources, Relayout, Headings, Search, PreparePlayback, Selection, Summary, RenderRevision };
+enum class Operation { PaintBatch, NativePaint, CreateEngine, Build, CreateStream, Append, Replace, Finish, UpdateCustomElements, Paint, RebuildResources, Relayout, Headings, Search, PreparePlayback, Selection, Summary, RenderRevision };
 struct Job {
     Operation operation;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
-    Owner input, result;
+    Owner input, result, previous;
+    bool playback = false;
+    std::unordered_set<std::string> hidden;
     std::vector<md::HarfBuzzFontBlob> fonts;
     std::vector<markline_harmony::CustomElementInput> customElements;
     MarklineOptions options{};
@@ -168,6 +184,161 @@ struct Job {
     std::vector<char> summaryText;
     ~Job() { if (holdsStream && input) input->busy.store(false); }
 };
+// A job borrows only the immediately preceding snapshot. Reusing a layer shares
+// the immutable recording, never a chain of snapshots or global message state.
+Owner prepareLayer(MarklineDocument* document, int32_t block, bool pinned, uint32_t foreground, int32_t layer) {
+#ifdef MARKLINE_NODE_HOST_TEST
+    MarklinePaintList* list = nullptr;
+    nativeCheck(markline_document_create_paint_list(document, block, pinned, layer, foreground, &list));
+    return adopt(Kind::Paint, list);
+#else
+    auto publication = md::portableRenderPublication(document, block, pinned, layer);
+    std::unique_ptr<md::HarmonyGraphics> graphics(new md::HarmonyGraphics(std::move(publication), foreground));
+    if (!graphics->prepare().publishable) throw std::runtime_error("Native drawing publication rejected");
+    return adopt(Kind::NativePaint, graphics.release());
+#endif
+}
+
+bool sameBlock(const MarklineBlockView& a, const MarklineBlockView& b) {
+    return a.identifier_length && a.identifier_length == b.identifier_length &&
+        std::memcmp(a.identifier, b.identifier, a.identifier_length) == 0 && a.kind == b.kind &&
+        a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
+        a.content_width == b.content_width && a.content_height == b.content_height &&
+        a.pinned_leading_width == b.pinned_leading_width && a.header_height == b.header_height;
+}
+
+bool reusablePlan(MarklineDocument* current, MarklineDocument* previous, int32_t index, bool pinned) {
+    // Compare the complete plan before splitting it into playback layers. A
+    // resource-backed command may change pixels without changing geometry.
+    const auto a = md::portableRenderPublication(current, index, pinned, 0);
+    const auto b = md::portableRenderPublication(previous, index, pinned, 0);
+    if (a.fonts != b.fonts || a.plan->commands.size() != b.plan->commands.size() ||
+        a.plan->layoutWidth != b.plan->layoutWidth || a.plan->fontName != b.plan->fontName ||
+        a.plan->fontSize != b.plan->fontSize || !a.plan->validationForPaint().ready()) return false;
+    for (size_t i = 0; i < a.plan->commands.size(); ++i) {
+        const auto& x = a.plan->commands[i];
+        const auto& y = b.plan->commands[i];
+        if (x.type != y.type || x.payload.platformView || y.payload.platformView ||
+            x.payload.resourceSizing || y.payload.resourceSizing ||
+            x.type == md::FrameRenderCommandType::DrawCustomView) return false;
+    }
+    const auto damage = a.plan->damageFrom(*b.plan);
+    return damage.width == 0 && damage.height == 0;
+}
+
+bool sameReadingNode(const MarklineAccessibilityNodeView& a, const MarklineAccessibilityNodeView& b) {
+    const auto same = [](const char* x, size_t nx, const char* y, size_t ny) {
+        return nx == ny && (nx == 0 || std::memcmp(x, y, nx) == 0);
+    };
+    return a.identifier == b.identifier && a.role == b.role && a.heading_level == b.heading_level &&
+        a.checked == b.checked && a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
+        same(a.label, a.label_length, b.label, b.label_length) &&
+        same(a.url, a.url_length, b.url, b.url_length) &&
+        same(a.block_identifier, a.block_identifier_length, b.block_identifier, b.block_identifier_length);
+}
+
+// The append-only document check belongs to the caller. A stable identifier can
+// still move or change its meaning, for example when the final link closes.
+void prepareReadingReuse(PaintBatch& batch, MarklineDocument* document, size_t count, MarklineDocument* old) {
+    if (!old || !count || count >= UINT32_MAX) return;
+    size_t priorCount = 0;
+    nativeCheck(markline_document_accessibility_count(old, &priorCount));
+    if (!priorCount || priorCount >= UINT32_MAX) return;
+    std::unordered_map<int32_t, uint32_t> indices;
+    indices.reserve(priorCount);
+    for (uint32_t i = 0; i < priorCount; ++i) {
+        MarklineAccessibilityNodeView n{};
+        nativeCheck(markline_document_accessibility_node(old, i, &n));
+        if (!indices.emplace(n.identifier, i).second) return;
+    }
+    std::unordered_set<int32_t> seen;
+    seen.reserve(count);
+    std::vector<uint32_t> sources(count, UINT32_MAX);
+    for (size_t i = 0; i < count; ++i) {
+        MarklineAccessibilityNodeView n{}, prior{};
+        nativeCheck(markline_document_accessibility_node(document, i, &n));
+        if (!seen.insert(n.identifier).second) return;
+        const auto pos = indices.find(n.identifier);
+        if (pos == indices.end()) continue;
+        nativeCheck(markline_document_accessibility_node(old, pos->second, &prior));
+        if (sameReadingNode(n, prior)) sources[i] = pos->second;
+    }
+    batch.previousReadingCount = priorCount;
+    batch.readingSources = std::move(sources);
+}
+
+void prepareBatch(Job& job) {
+    auto* document = static_cast<MarklineDocument*>(job.input->pointer);
+    const auto* previous = job.previous ? static_cast<const PaintBatch*>(job.previous->pointer) : nullptr;
+    const bool single = job.block >= 0;
+    size_t count = 0;
+    nativeCheck(markline_document_block_count(document, &count));
+    require(count <= static_cast<size_t>(INT32_MAX / 4) && (!single || static_cast<size_t>(job.block) < count),
+            "Invalid paint block");
+    std::unique_ptr<PaintBatch> batch(new PaintBatch);
+    batch->document = job.input;
+    batch->foreground = job.foreground;
+    batch->playback = job.playback;
+    // main, then body / pinned / background / pinned background per block.
+    batch->layers.resize(1 + 4 * (single ? 1 : count));
+    MarklineDocument* old = nullptr;
+    if (!single) {
+        if (previous && previous->foreground == job.foreground && previous->playback == job.playback) {
+            auto* candidate = static_cast<MarklineDocument*>(previous->document->pointer);
+            int32_t extends = 0;
+            nativeCheck(markline_document_source_extends(document, candidate, &extends));
+            if (extends) old = candidate;
+        }
+        if (job.playback) nativeCheck(markline_document_prepare_playback(document));
+        batch->layers[0] = prepareLayer(document, -1, false, job.foreground, 0);
+        size_t readingCount = 0;
+        nativeCheck(markline_document_accessibility_count(document, &readingCount));
+        prepareReadingReuse(*batch, document, readingCount, old);
+    }
+    for (size_t i = 0; i < (single ? 1 : count); ++i) {
+        const int32_t index = single ? job.block : static_cast<int32_t>(i);
+        MarklineBlockView info{}, prior{};
+        nativeCheck(markline_document_block(document, index, &info));
+        const size_t base = 1 + 4 * i;
+        if (old && !job.hidden.empty() && info.identifier_length &&
+            job.hidden.count(std::string(info.identifier, info.identifier_length))) continue;
+        bool match = old && base < previous->layers.size() && previous->layers[base];
+        if (match) {
+            nativeCheck(markline_document_block(old, index, &prior));
+            match = sameBlock(info, prior);
+        }
+        for (size_t pin = 0; pin < (info.pinned_leading_width > 0 ? 2u : 1u); ++pin) {
+            const bool reuse = match && reusablePlan(document, old, index, pin != 0);
+            for (size_t bg = 0; bg < (job.playback ? 2u : 1u); ++bg) {
+                const size_t slot = base + pin + 2 * bg;
+                if (reuse && previous->layers[slot]) {
+                    batch->layers[slot] = previous->layers[slot];
+                    ++batch->reused;
+                } else {
+                    batch->layers[slot] = prepareLayer(document, index, pin != 0, job.foreground,
+                        job.playback ? (bg ? 1 : 2) : 0);
+                }
+            }
+        }
+    }
+    job.result = adopt(Kind::PaintBatch, batch.release());
+}
+
+napi_value paintBatchValue(napi_env env, const Owner& owner) {
+    const auto& batch = *static_cast<const PaintBatch*>(owner->pointer);
+    napi_value layers, empty;
+    check(napi_get_null(env, &empty));
+    check(napi_create_array_with_length(env, batch.layers.size(), &layers));
+    for (size_t i = 0; i < batch.layers.size(); ++i) {
+        check(napi_set_element(env, layers, i, batch.layers[i] ? wrap(env, batch.layers[i]) : empty));
+    }
+    auto result = object(env);
+    set(env, result, "layers", layers);
+    set(env, result, "cache", wrap(env, owner));
+    set(env, result, "reused", number(env, static_cast<double>(batch.reused)));
+    return result;
+}
+
 void execute(napi_env, void* context) {
     auto& job = *static_cast<Job*>(context);
     try {
@@ -226,8 +397,8 @@ void execute(napi_env, void* context) {
             case Operation::CreateStream: {
                 MarklineStream* out = nullptr;
                 const auto elements=markline_harmony::elementDefinitions(job.customElements);job.options.custom_elements=elements.data();job.options.custom_element_count=elements.size();
-                nativeCheck(markline_stream_create_styled(static_cast<MarklineEngine*>(job.input->pointer), &job.options, job.hasStyle ? &job.style : nullptr,
-                    &out));
+                nativeCheck(md::portableCreateStream(static_cast<MarklineEngine*>(job.input->pointer), &job.options,
+                    job.hasStyle ? &job.style : nullptr, job.playback, &out));
                 job.result = adopt(Kind::Stream, out); break;
             }
             case Operation::Append: case Operation::Replace: case Operation::Finish: case Operation::UpdateCustomElements: {
@@ -248,19 +419,14 @@ void execute(napi_env, void* context) {
                 if (out.document) job.result = adopt(Kind::Document, out.document);
                 job.revision = out.revision; job.finalUpdate = out.final_update != 0; break;
             }
+            case Operation::PaintBatch: prepareBatch(job); break;
             case Operation::NativePaint: {
-#ifndef MARKLINE_NODE_HOST_TEST
-                auto publication = md::portableRenderPublication(static_cast<MarklineDocument*>(job.input->pointer), job.block, job.pinned != 0, job.layer);
-                auto graphics = std::unique_ptr<md::HarmonyGraphics>(new md::HarmonyGraphics(std::move(publication), job.foreground));
-                if (!graphics->prepare().publishable) throw std::runtime_error("Native render plan preparation failed");
-                job.result = adopt(Kind::NativePaint, graphics.release());
+                auto* document = static_cast<MarklineDocument*>(job.input->pointer);
+                job.result = prepareLayer(document, job.block, job.pinned != 0, job.foreground, job.layer);
                 if (job.block == -1) {
                     size_t count = 0;
-                    nativeCheck(markline_document_accessibility_count(static_cast<MarklineDocument*>(job.input->pointer), &count));
+                    nativeCheck(markline_document_accessibility_count(document, &count));
                 }
-#else
-                throw std::runtime_error("Native Drawing is unavailable in host tests");
-#endif
                 break;
             }
             case Operation::Paint: {
@@ -361,7 +527,8 @@ void complete(napi_env env, napi_status status, void* context) {
             nativeCheck(markline_stream_is_published_revision(static_cast<MarklineStream*>(job->input->pointer),job->revision,&published));
             if (!published) { job->result.reset();job->renderStatus=1; }
         }
-        auto value = job->operation == Operation::PreparePlayback ? undefined(env) :
+        auto value = job->operation == Operation::PaintBatch ? paintBatchValue(env, job->result) :
+            job->operation == Operation::PreparePlayback ? undefined(env) :
             job->operation == Operation::Summary ? summaryValues(env, *job) :
             job->operation == Operation::Headings ? headingValues(env, job->headings) :
             job->operation == Operation::Selection ? selectionValues(env, static_cast<MarklineSelection*>(job->result->pointer)) :
@@ -496,8 +663,17 @@ napi_value build(napi_env env, napi_callback_info info) { return guarded(env, [&
     job->source = string(env, args[1]); options(env, args[2], *job); return submit(env, std::move(job));
 }); }
 napi_value createStream(napi_env env, napi_callback_info info) { return guarded(env, [&] {
-    auto args = arguments(env, info, 2); std::unique_ptr<Job> job(new Job);
+    napi_value args[3];
+    size_t count = 3;
+    check(napi_get_cb_info(env, info, &count, args, nullptr, nullptr));
+    require(count == 2 || count == 3, "Incorrect argument count");
+    std::unique_ptr<Job> job(new Job);
     job->operation = Operation::CreateStream; job->input = get(env, args[0], Kind::Engine);
+    if (count == 3) {
+        napi_valuetype type;
+        check(napi_typeof(env, args[2], &type));
+        if (type != napi_undefined) job->playback = boolean(env, args[2]);
+    }
     options(env, args[1], *job); return submit(env, std::move(job));
 }); }
 napi_value update(napi_env env, napi_callback_info info) { return guarded(env, [&] {
@@ -559,6 +735,27 @@ napi_value isPublishedRevision(napi_env env, napi_callback_info info) { return g
 napi_value cancelStream(napi_env env, napi_callback_info info) { return guarded(env, [&] {
     auto args=arguments(env,info,1);auto owner=get(env,args[0],Kind::Stream);
     nativeCheck(markline_stream_cancel(static_cast<MarklineStream*>(owner->pointer)));return undefined(env);
+}); }
+napi_value preparePaintBatch(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 6);
+    std::unique_ptr<Job> job(new Job);
+    job->operation = Operation::PaintBatch;
+    job->input = get(env, args[0], Kind::Document);
+    job->foreground = integer<uint32_t>(env, args[1]);
+    job->playback = boolean(env, args[2]);
+    napi_valuetype type;
+    check(napi_typeof(env, args[3], &type));
+    if (type != napi_null) job->previous = get(env, args[3], Kind::PaintBatch);
+    uint32_t count = 0;
+    check(napi_get_array_length(env, args[4], &count));
+    for (uint32_t i = 0; i < count; ++i) {
+        napi_value id;
+        check(napi_get_element(env, args[4], i, &id));
+        job->hidden.insert(string(env, id));
+    }
+    job->block = integer<int32_t>(env, args[5]);
+    require(job->block >= -1 && (job->block < 0 || !job->previous), "Invalid batch mode");
+    return submit(env, std::move(job));
 }); }
 napi_value preparePaint(napi_env env, napi_callback_info info) { return guarded(env, [&] {
     auto args = arguments(env, info, 5); std::unique_ptr<Job> job(new Job);
@@ -809,12 +1006,24 @@ napi_value hitLink(napi_env env, napi_callback_info info) { return guarded(env, 
     set(env, out, "label", string(env, n.label, n.label_length));
     return out;
 }); }
-napi_value accessibility(napi_env env, napi_callback_info info) { return guarded(env, [&] {
-    auto args = arguments(env, info, 1); auto owner = get(env, args[0], Kind::Document);
-    auto* document = static_cast<MarklineDocument*>(owner->pointer);
+napi_value readingValues(napi_env env, MarklineDocument* document, const PaintBatch* batch, napi_value previous) {
     size_t count = 0; nativeCheck(markline_document_accessibility_count(document, &count));
+    bool reuse = batch && previous && !batch->readingSources.empty() && batch->readingSources.size() == count;
+    if (reuse) {
+        bool isArray = false;
+        check(napi_is_array(env, previous, &isArray));
+        uint32_t length = 0;
+        if (isArray) check(napi_get_array_length(env, previous, &length));
+        reuse = isArray && length == batch->previousReadingCount;
+    }
     napi_value out; check(napi_create_array_with_length(env, count, &out));
     for (size_t i = 0; i < count; ++i) {
+        if (reuse && batch->readingSources[i] != UINT32_MAX) {
+            napi_value retained;
+            check(napi_get_element(env, previous, batch->readingSources[i], &retained));
+            check(napi_set_element(env, out, i, retained));
+            continue;
+        }
         MarklineAccessibilityNodeView n{};
         nativeCheck(markline_document_accessibility_node(document, i, &n));
         auto value = object(env);
@@ -828,6 +1037,19 @@ napi_value accessibility(napi_env env, napi_callback_info info) { return guarded
         check(napi_set_element(env, out, i, value));
     }
     return out;
+}
+
+napi_value paintAccessibility(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 2);
+    auto owner = get(env, args[0], Kind::PaintBatch);
+    const auto* batch = static_cast<const PaintBatch*>(owner->pointer);
+    return readingValues(env, static_cast<MarklineDocument*>(batch->document->pointer), batch, args[1]);
+}); }
+
+napi_value accessibility(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 1); auto owner = get(env, args[0], Kind::Document);
+    auto* document = static_cast<MarklineDocument*>(owner->pointer);
+    return readingValues(env, document, nullptr, nullptr);
 }); }
 napi_value preparePlayback(napi_env env, napi_callback_info info) { return guarded(env, [&] {
     auto args = arguments(env, info, 1); std::unique_ptr<Job> job(new Job);
@@ -885,14 +1107,14 @@ napi_value init(napi_env env, napi_value exports) {
 #define METHOD(name) {#name, nullptr, name, nullptr, nullptr, nullptr, napi_default, nullptr}
             METHOD(createEngine), METHOD(build), METHOD(createStream), METHOD(configureScheduling), METHOD(submitInput), METHOD(buildDecision), METHOD(setBuildDemand), METHOD(renderRevision), METHOD(isPublishedRevision), METHOD(cancelStream), METHOD(update), METHOD(updateCustomElements), METHOD(dispose), METHOD(retain),
             METHOD(preparePlayback), METHOD(playbackFrame), METHOD(advancePlayback), METHOD(sourceExtends),
-            METHOD(prepareNativePaint),
+            METHOD(prepareNativePaint), METHOD(preparePaintBatch),
 #ifndef MARKLINE_NODE_HOST_TEST
             METHOD(createNativeNode), METHOD(updateNativeNode),
 #endif
 #ifdef MARKLINE_NODE_HOST_TEST
             METHOD(preparePaint), METHOD(paintData),
 #endif
-            METHOD(completeCustomElement), METHOD(measureCustomElement), METHOD(customElementHosts), METHOD(documentInfo), METHOD(blocks), METHOD(accessibility), METHOD(hitLink), METHOD(activate), METHOD(activateReadingNode), METHOD(activationInfo), METHOD(completeActivation), METHOD(headings), METHOD(summarize), METHOD(findText), METHOD(select), METHOD(images),  METHOD(publishImageSize), METHOD(rebuildResources), METHOD(relayout)
+            METHOD(completeCustomElement), METHOD(measureCustomElement), METHOD(customElementHosts), METHOD(documentInfo), METHOD(blocks), METHOD(accessibility), METHOD(paintAccessibility), METHOD(hitLink), METHOD(activate), METHOD(activateReadingNode), METHOD(activationInfo), METHOD(completeActivation), METHOD(headings), METHOD(summarize), METHOD(findText), METHOD(select), METHOD(images),  METHOD(publishImageSize), METHOD(rebuildResources), METHOD(relayout)
 #undef METHOD
         };
         check(napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods)); return exports;

@@ -83,6 +83,13 @@ RenderPlanPaintResult HarmonyGraphics::prepare() {
             throw std::runtime_error("Native command recording failed");
     } catch (...) { canvas_ = nullptr; OH_Drawing_RecordCmdUtilsDestroy(recorder); throw; }
     OH_Drawing_RecordCmdUtilsDestroy(recorder);
+    // A block plan may alias the entire old document split. Text blobs own their
+    // glyph runs and faces; only resource-backed recordings need the source views.
+    const auto& commands = publication_.plan->commands;
+    if (std::none_of(commands.begin(), commands.end(), [](const FrameRenderCommand& item) {
+        return item.payload.platformView || item.payload.resourceSizing ||
+            item.type == FrameRenderCommandType::DrawCustomView;
+    })) publication_.plan.reset();
     return preparedResult_;
 }
 RenderPlanPaintResult HarmonyGraphics::drawTo(OH_Drawing_Canvas* canvas, const FrameRect&) {

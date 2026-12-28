@@ -19,6 +19,30 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
   const {MarklineEngine,MarklineStreamSchedulingPolicy,MarklineStreamRenderStatus}=require(path.join(temp,'Markline.js'));
   engine=await MarklineEngine.create([{family:'Body',data:fs.readFileSync(path.resolve(__dirname,'../../../../sample/android/src/main/assets/fonts/Roboto-Regular.ttf'))}]);
   stream=await engine.createStream({width:240});assert.equal(stream.schedulingPolicy,MarklineStreamSchedulingPolicy.PlaybackBuffered);
+  assert.equal(stream.preparesPlayback,false);
+  // Same scheduling, different index policy. Replacing declarations rebuilds
+  // the native context. Compare the cursor and clip rectangles after each step.
+  const eager=await engine.createStream({width:240},MarklineStreamSchedulingPolicy.PlaybackBuffered,undefined,true);
+  const lazy=await engine.createStream({width:240});
+  try {
+   assert.equal(eager.preparesPlayback,true);
+   for(const update of [
+    s=>s.append('# Title\n\nStable block.\n\nLast'),
+    s=>s.append(' line.'),
+    s=>s.updateCustomElements([]),
+    s=>s.append('\n\nAnother tail.'),
+    s=>s.replace('New text.'),
+    s=>s.finish()
+   ]){
+    const pair=await Promise.all([update(eager),update(lazy)]);
+    for(const u of pair){assert(u.published);documents.push(u.document);}
+    const [a,b]=pair.map(u=>u.document);
+    const end=b.advancePlayback(0,1e6);
+    assert(end>0);
+    assert.equal(a.advancePlayback(0,1e6),end);
+    for(const progress of [0,end*0.5,end])assert.deepEqual(a.playbackFrame(progress),b.playbackFrame(progress));
+   }
+  }finally{eager.dispose();lazy.dispose();}
   stream.setBuildDemand(false);
   const first=await stream.append('Alpha.');assert(first.published);documents.push(first.document);
   const older=stream.append(' More.');const newer=stream.append(' More.');

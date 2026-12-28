@@ -17,6 +17,15 @@ export class PlaybackState {
   private fullHeight: number = 0;
   private minimumHeight: number = 0;
   private lastTime: number = -1;
+  // Learn the display cadence only while actually advancing, never from packet gaps.
+  private frameInterval: number = 0;
+  private continuing: boolean = false;
+
+  private resetClock(): void {
+    this.lastTime = -1;
+    this.frameInterval = 0;
+    this.continuing = false;
+  }
   private active: boolean = false;
   private paused: boolean = false;
   private rate: number = 60;
@@ -31,17 +40,20 @@ export class PlaybackState {
     const resume: number = this.document !== null && this.frame !== null && document.sourceExtends(this.document)
       ? this.frame.sourceEnd : -1;
     const oldHeight: number = this.height;
+    const canContinue = resume >= 0 && this.frame?.complete === true && this.active &&
+      !this.paused && this.lastTime >= 0 && this.frameInterval > 0;
     this.document = document; this.fullHeight = fullHeight;
     this.minimumHeight = resume >= 0 ? Math.min(oldHeight, fullHeight) : 0;
     this.frame = document.playbackFrame(0, resume, this.includeText);
-    this.cursor = this.frame.progress; this.lastTime = -1;
+    this.cursor = this.frame.progress;
+    if (canContinue) this.continuing = true;
+    else this.resetClock();
   }
 
   configure(active: boolean, paused: boolean, rate: number, includeText: boolean): boolean {
     if (!Number.isFinite(rate) || rate <= 0 || rate > 10000) throw new Error('Invalid playback rate');
-    const wasRunning: boolean = this.running;
+    if (!active || paused || !this.active || this.paused || this.rate !== rate) this.resetClock();
     this.active = active; this.paused = paused; this.rate = rate;
-    if (!this.running || !wasRunning) this.lastTime = -1;
     if (this.includeText === includeText) return false;
     this.includeText = includeText;
     if (this.document !== null) this.frame = this.document.playbackFrame(this.cursor, -1, includeText);
@@ -54,7 +66,16 @@ export class PlaybackState {
     if (!this.running || this.document === null || this.frame === null || !Number.isFinite(timeInNano) || timeInNano < 0) return false;
     const previous: number = this.lastTime; this.lastTime = timeInNano;
     if (previous < 0) return false;
-    const seconds: number = Math.max(0, Math.min(0.15, (timeInNano - previous) / 1000000000));
+    let elapsed = timeInNano - previous;
+    if (this.continuing) {
+      this.continuing = false;
+      // Do not replay time spent waiting for input. After a stall start with a fresh anchor.
+      if (elapsed > 100000000 || elapsed <= 0) return false;
+      elapsed = Math.min(elapsed, this.frameInterval);
+    } else if (elapsed >= 1000000000 / 250 && elapsed <= 1000000000 / 25) {
+      this.frameInterval = elapsed;
+    }
+    const seconds: number = Math.max(0, Math.min(0.15, elapsed / 1000000000));
     if (seconds === 0) return false;
     this.cursor = this.document.advancePlayback(this.cursor, seconds * this.rate, viewports);
     if (this.cursor < this.frame.nextProgress && this.cursor < this.frame.total) return false;
@@ -70,7 +91,7 @@ export class PlaybackState {
 
   clear(): void {
     this.document = null; this.frame = null; this.cursor = 0;
-    this.fullHeight = 0; this.minimumHeight = 0; this.lastTime = -1;
+    this.fullHeight = 0; this.minimumHeight = 0; this.resetClock();
   }
 }
 

@@ -6,6 +6,9 @@ export { NativePaintFrame };
 export class MarklineNativePaint {
   private handle: NativeHandle | null;
   private constructor(handle: NativeHandle) { this.handle = handle; }
+  static adopt(handle: NativeHandle | null): MarklineNativePaint | null {
+    return handle === null ? null : new MarklineNativePaint(handle);
+  }
   static async prepare(document: NativeHandle, block: number, pinned: boolean,
     foreground: number, layer: number): Promise<MarklineNativePaint> {
     return new MarklineNativePaint(await native.prepareNativePaint(document, block, pinned, foreground, layer));

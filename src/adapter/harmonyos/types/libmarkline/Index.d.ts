@@ -173,7 +173,14 @@ export interface NativePaintFrame {
   originX: number; originY: number; offsetX: number; clipLeft: number; clipTop: number;
   revealing: boolean; clips: Float64Array;
 }
+export interface NativePaintBatch {
+  cache: NativeHandle;
+  layers: (NativeHandle | null)[];
+  reused: number;
+}
 interface NativeApi {
+  preparePaintBatch(document: NativeHandle, foreground: number, playback: boolean,
+    previous: NativeHandle | null, hidden: string[], block: number): Promise<NativePaintBatch>;
   prepareNativePaint(document: NativeHandle, block: number, pinned: boolean, foreground: number, layer: number): Promise<NativeHandle>;
   createNativeNode(content: NodeContent): NativeHandle;
   updateNativeNode(node: NativeHandle, paint: NativeHandle | null, frame: NativePaintFrame): void;
@@ -187,7 +194,7 @@ interface NativeApi {
   sourceExtends(document: NativeHandle, previous: NativeHandle): boolean;
   createEngine(fonts: FontAsset[]): Promise<NativeHandle>;
   build(engine: NativeHandle, source: string, options: BuildOptions): Promise<NativeHandle>;
-  createStream(engine: NativeHandle, options: BuildOptions): Promise<NativeHandle>;
+  createStream(engine: NativeHandle, options: BuildOptions, preparesPlayback?: boolean): Promise<NativeHandle>;
   configureScheduling(stream: NativeHandle, policy: number, intervalMilliseconds: number): void;
   submitInput(stream: NativeHandle, operation: number, source: string): number;
   buildDecision(stream: NativeHandle): StreamBuildDecision;
@@ -214,6 +221,7 @@ interface NativeApi {
   relayout(document: NativeHandle, width: number): Promise<NativeHandle>;
   /** Call after preparePaint(document, -1, ...) to keep first preparation on a worker. */
   accessibility(document: NativeHandle): ReadingNode[];
+  paintAccessibility(batch: NativeHandle, previous: ReadingNode[] | null): ReadingNode[];
   hitLink(document: NativeHandle, x: number, y: number): LinkInfo | null;
   select(document: NativeHandle, anchorX: number, anchorY: number, focusX: number, focusY: number, mode: SelectionMode, clamp: boolean): Promise<DocumentSelection>;
 }

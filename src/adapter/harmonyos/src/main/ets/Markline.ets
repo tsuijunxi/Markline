@@ -6,7 +6,7 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-import native, { NativeHandle, FontAsset, LayoutStyle, LayoutInsets, DocumentInfo, BlockInfo, ReadingNode, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, ActivationInfo, ActionDecision, TextFragment, SearchMatch, StreamUpdate, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition } from 'libmarkline.so';
+import native, { NativePaintBatch, NativeHandle, FontAsset, LayoutStyle, LayoutInsets, DocumentInfo, BlockInfo, ReadingNode, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, ActivationInfo, ActionDecision, TextFragment, SearchMatch, StreamUpdate, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition } from 'libmarkline.so';
 
 import { MarklineNativePaint } from './NativeDrawing';
 import { BuildOptions, CustomElementHost, CustomElementRegistration, customElementDefinitions, customElementOptions } from './CustomElement';
@@ -71,10 +71,12 @@ export class MarklineEngine {
     return new MarklineDocument(await native.build(this.requireOpen(), source, customElementOptions(options)));
   }
 
+  // Enable only for streams consumed by a player. Buffered scheduling alone
+  // does not imply that a view needs a playback index.
   async createStream(options: BuildOptions, policy: MarklineStreamSchedulingPolicy = MarklineStreamSchedulingPolicy.PlaybackBuffered,
-    intervalMilliseconds: number = 80): Promise<MarklineStream> {
-    const handle = await native.createStream(this.requireOpen(), customElementOptions(options));
-    return new MarklineStream(handle, policy, intervalMilliseconds);
+    intervalMilliseconds: number = 80, preparesPlayback: boolean = false): Promise<MarklineStream> {
+    const handle = await native.createStream(this.requireOpen(), customElementOptions(options), preparesPlayback);
+    return new MarklineStream(handle, policy, intervalMilliseconds, preparesPlayback);
   }
 
   private requireOpen(): NativeHandle {
@@ -93,17 +95,40 @@ export class MarklineBlockPaint {
   images: DocumentImage[] = [];
   customElements: CustomElementHost[] = [];
   info: BlockInfo;
-  body: MarklineNativePaint;
-  pinned: MarklineNativePaint;
+  body: MarklineNativePaint | null;
+  pinned: MarklineNativePaint | null;
   bodyBackground: MarklineNativePaint | null;
   pinnedBackground: MarklineNativePaint | null;
-  constructor(info: BlockInfo, body: MarklineNativePaint, pinned: MarklineNativePaint, bodyBackground: MarklineNativePaint | null, pinnedBackground: MarklineNativePaint | null) {
+  constructor(info: BlockInfo, body: MarklineNativePaint | null, pinned: MarklineNativePaint | null, bodyBackground: MarklineNativePaint | null, pinnedBackground: MarklineNativePaint | null) {
     this.info = info; this.body = body; this.pinned = pinned;
     this.bodyBackground = bodyBackground; this.pinnedBackground = pinnedBackground;
   }
+  dispose(): void {
+    this.body?.dispose(); this.pinned?.dispose();
+    this.bodyBackground?.dispose(); this.pinnedBackground?.dispose();
+  }
+}
+
+function adoptBlock(info: BlockInfo, batch: NativePaintBatch, index: number): MarklineBlockPaint {
+  const start = 1 + 4 * index;
+  return new MarklineBlockPaint(info, MarklineNativePaint.adopt(batch.layers[start]),
+    MarklineNativePaint.adopt(batch.layers[start + 1]), MarklineNativePaint.adopt(batch.layers[start + 2]),
+    MarklineNativePaint.adopt(batch.layers[start + 3]));
+}
+
+function discardBatch(batch: NativePaintBatch): void {
+  for (const layer of batch.layers) {
+    if (layer !== null) native.dispose(layer);
+  }
+  native.dispose(batch.cache);
 }
 
 export class MarklinePaintSnapshot {
+  // Only the currently displayed snapshot is passed to the next preparation.
+  cache: NativeHandle | null = null;
+  reusedLayers: number = 0;
+  foreground: number = 0xff1f2937;
+  private loading: Set<number> = new Set<number>();
   mainReadingNodes: ReadingNode[] = [];
   mainImages: DocumentImage[] = [];
   mainCustomElements: CustomElementHost[] = [];
@@ -111,6 +136,7 @@ export class MarklinePaintSnapshot {
   height: number;
   main: MarklineNativePaint;
   blocks: MarklineBlockPaint[];
+  // Treat the nodes and their frames as immutable snapshot data.
   readingNodes: ReadingNode[];
   images: DocumentImage[];
   readonly source: MarklineDocument;
@@ -136,12 +162,31 @@ export class MarklinePaintSnapshot {
     }
 
   }
-  dispose(): void {
-    this.main.dispose();
-    for (const block of this.blocks) {
-      block.body.dispose(); block.pinned.dispose();
-      block.bodyBackground?.dispose(); block.pinnedBackground?.dispose();
+  // Preserve the measured slot, accessibility, activation and scroll state while
+  // its recording is deferred. Never attach a late result to another snapshot.
+  async materialize(index: number): Promise<MarklineBlockPaint | null> {
+    const block = this.blocks[index];
+    if (!block || block.body !== null || this.cache === null || this.loading.has(index)) return null;
+    this.loading.add(index);
+    try {
+      const next = await this.source.prepareBlock(block.info, index, this.foreground, this.playbackPrepared);
+      if (this.cache === null) {
+        next.dispose();
+        return null;
+      }
+      next.readingNodes = block.readingNodes;
+      next.images = block.images;
+      next.customElements = block.customElements;
+      this.blocks[index] = next;
+      return next;
+    } finally {
+      this.loading.delete(index);
     }
+  }
+  dispose(): void {
+    if (this.cache !== null) { native.dispose(this.cache); this.cache = null; }
+    this.main.dispose();
+    for (const block of this.blocks) block.dispose();
     this.source.dispose();
   }
 }
@@ -237,33 +282,44 @@ export class MarklineDocument {
     return new MarklineDocument(await native.relayout(this.requireOpen(), width));
   }
 
-  // Keep a native reference across all awaited block preparations, including
-  // when the caller disposes this wrapper during a stream update.
-  async preparePaint(foreground: number = 0xff1f2937, playback: boolean = false): Promise<MarklinePaintSnapshot> {
+  async prepareBlock(info: BlockInfo, index: number, foreground: number, playback: boolean): Promise<MarklineBlockPaint> {
+    const batch = await native.preparePaintBatch(this.requireOpen(), foreground, playback, null, [], index);
+    try {
+      const block = adoptBlock(info, batch, 0);
+      native.dispose(batch.cache);
+      return block;
+    } catch (error) {
+      discardBatch(batch);
+      throw error as Error;
+    }
+  }
+
+  async preparePaint(foreground: number = 0xff1f2937, playback: boolean = false,
+    previous: MarklinePaintSnapshot | null = null, hidden: string[] = []): Promise<MarklinePaintSnapshot> {
     const retained = this.retain();
     const handle = retained.requireOpen();
-    const owned: MarklineNativePaint[] = [];
-    const read = async (block: number, pinned: boolean, layer: number = 0): Promise<MarklineNativePaint> => {
-      const paint = await MarklineNativePaint.prepare(handle, block, pinned, foreground, layer);
-      owned.push(paint); return paint;
-    };
+    let batch: NativePaintBatch | null = null;
     try {
-      if (playback) await native.preparePlayback(handle);
-      const info: DocumentInfo = native.documentInfo(handle, false);
-      const blocks: BlockInfo[] = native.blocks(handle);
-      const main = await read(-1, false);
+      const prior = previous?.cache ?? null;
+      const priorNodes = prior === null ? null : (previous?.readingNodes ?? null);
+      batch = await native.preparePaintBatch(handle, foreground, playback, prior, hidden, -1);
+      const info = native.documentInfo(handle, false);
+      const blocks = native.blocks(handle);
+      const main = MarklineNativePaint.adopt(batch.layers[0]);
+      if (main === null || batch.layers.length !== 1 + 4 * blocks.length) throw new Error('Incomplete native paint batch');
       const paints: MarklineBlockPaint[] = [];
-      for (let i = 0; i < blocks.length; i++) {
-        const body = await read(i, false, playback ? 2 : 0);
-        const pinned = await read(i, true, playback ? 2 : 0);
-        const background = playback ? await read(i, false, 1) : null;
-        const pinnedBackground = playback ? await read(i, true, 1) : null;
-        paints.push(new MarklineBlockPaint(blocks[i], body, pinned, background, pinnedBackground));
-      }
-      return new MarklinePaintSnapshot(info, main, paints, native.accessibility(handle), native.images(handle), retained, playback, native.customElementHosts(handle));
+      for (let i = 0; i < blocks.length; i++) paints.push(adoptBlock(blocks[i], batch, i));
+      const nodes = native.paintAccessibility(batch.cache, priorNodes);
+      const snapshot = new MarklinePaintSnapshot(info, main, paints, nodes, native.images(handle),
+        retained, playback, native.customElementHosts(handle));
+      snapshot.cache = batch.cache;
+      snapshot.reusedLayers = batch.reused;
+      snapshot.foreground = foreground;
+      return snapshot;
     } catch (error) {
-      for (const paint of owned) paint.dispose();
-      retained.dispose(); throw error as Error;
+      if (batch !== null) discardBatch(batch);
+      retained.dispose();
+      throw error as Error;
     }
   }
 
@@ -315,6 +371,7 @@ class StreamInput {
 export class MarklineStream {
   private handle: NativeHandle | null;
   readonly schedulingPolicy: MarklineStreamSchedulingPolicy;
+  readonly preparesPlayback: boolean;
   private ingestion: Promise<void> = Promise.resolve();
   private rendering: Promise<void> | null = null;
   private pending: StreamInput | null = null;
@@ -323,8 +380,9 @@ export class MarklineStream {
   private barrier: boolean = false;
   private wake: number = -1;
   constructor(handle: NativeHandle, policy: MarklineStreamSchedulingPolicy = MarklineStreamSchedulingPolicy.PlaybackBuffered,
-    intervalMilliseconds: number = 80) {
+    intervalMilliseconds: number = 80, preparesPlayback: boolean = false) {
     this.handle = handle; this.schedulingPolicy = policy;
+    this.preparesPlayback = preparesPlayback;
     try { native.configureScheduling(handle, policy, intervalMilliseconds); }
     catch (error) { native.dispose(handle); this.handle = null; throw error as Error; }
   }

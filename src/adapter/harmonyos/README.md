@@ -542,6 +542,12 @@ a HarmonyOS target.
 `engine.createStream(options)` defaults to
 `MarklineStreamSchedulingPolicy.PlaybackBuffered`; optional second/third arguments
 select policy and the coalescing interval in milliseconds (default 80).
+The fourth argument, `preparesPlayback`, defaults to `false`. Pass `true` for
+a player consuming successive documents, for example
+`engine.createStream(options, MarklineStreamSchedulingPolicy.PlaybackBuffered, undefined, true)`.
+The build worker can then share stable rows of the previous playback index.
+Changing custom elements replaces the build context but retains this setting.
+Choosing a scheduling policy alone does not enable index preparation.
 Input is serialized independently of a single Native API layout job. Consume
 append promises separately from the input producer; awaiting each one prevents
 input from accumulating during a build. Await `finish()` after the last input.
@@ -703,3 +709,31 @@ The ordinary streaming fixture was also replayed independently after the holder
 fix. Its stage table displayed the header and all five data rows (Parse, Build,
 Layout, Publish, Event), replacing the earlier header/Parse-only stale view.
 The table was inspected after playback completion on the Phone emulator.
+
+### Incremental Harmony paint preparation
+
+The view submits the main canvas and hosted layers to one native worker per
+snapshot. Pinned layers exist only for a positive pinned width. A successful
+append can share an immutable recording with the preceding publication when
+the block identity, bounds, font collection, foreground, playback mode and
+paint plan agree. Commands referring to platform views or resources rebuild.
+The cache belongs to one snapshot and does not point at prior caches.
+Overlay metadata and interaction always use the new document.
+
+For three or more hosted blocks, ArkUI visibility callbacks identify which
+slots should stay warm on the next update. The visible slots and their direct
+neighbours keep their recordings. A deferred block retains its measurements
+and metadata. Returning to it prepares its missing layers on a worker. The
+view drops the result if the corresponding snapshot has been retired.
+The first publication and the main canvas remain eager.
+
+Playback learns the display interval from advancing frames. When the previous
+publication has finished, a contiguous append can spend at most one measured
+interval on its first callback. A gap longer than 100 ms, a replacement, a rate
+change or a suspension resets time accounting. No background time accrues.
+
+Run `node tests/paint_batch_test.cjs` with TypeScript available to Node and
+`MARKLINE_TEST_NAPI` set to the host library. The test compares portable paint
+commands, exercises re-entry and disposal, and uses 60, 90 and 120 Hz input.
+The device backend records Harmony Drawing commands and requires separate
+device checks for pixels and actual frame timing.
