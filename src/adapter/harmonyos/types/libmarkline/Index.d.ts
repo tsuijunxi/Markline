@@ -1,4 +1,4 @@
-import { NodeContent } from '@kit.ArkUI';
+import { NodeContent, UIContext } from '@kit.ArkUI';
 //
 //  Index.d.ts
 //  Markline
@@ -9,6 +9,7 @@ import { NodeContent } from '@kit.ArkUI';
 
 /** Opaque native object. Never construct or serialize a handle. */
 export interface NativeHandle { readonly __marklineHandle?: string; }
+export interface SystemFontAsset { family: string; fileName: string; }
 export interface FontAsset { family: string; data: Uint8Array; faceIndex?: number; style?: number; }
 export interface LayoutInsets { top?: number; left?: number; bottom?: number; right?: number; }
 export interface LayoutStyle {
@@ -168,7 +169,13 @@ export interface PlaybackFrame {
   sourceEnd: number; complete: boolean; activeBlock: string; text: string;
   clips: Float64Array; chromeClips: Float64Array;
 }
+export interface PlaybackTick { complete: boolean; sourceEnd: number; visibleHeight: number; text?: string; changes?: PlaybackChange[]; }
+export interface PlaybackSession { handle: NativeHandle; frame: PlaybackTick; }
+export interface PlaybackRegion { block: string; plain: boolean; x: number; y: number; width: number; height: number; }
+export interface PlaybackChange { index: number; clips?: Float64Array; chromeClips?: Float64Array; }
+export interface ViewBatch extends NativePaintBatch { document: NativeHandle; }
 export interface NativePaintFrame {
+  playback?: NativeHandle;
   width: number; height: number; density: number;
   originX: number; originY: number; offsetX: number; clipLeft: number; clipTop: number;
   revealing: boolean; clips: Float64Array;
@@ -177,22 +184,40 @@ export interface NativePaintBatch {
   cache: NativeHandle;
   layers: (NativeHandle | null)[];
   reused: number;
+  reusedCommands: number;
   reusedBlocks: Uint8Array;
 }
 interface NativeApi {
+  createRenderSession(): NativeHandle;
+  prepareViewBatch(document: NativeHandle, foreground: number, playback: boolean,
+    session: NativeHandle, hidden: string[], block: number): Promise<NativeHandle>;
+  stagePaint(session: NativeHandle, batch: NativeHandle | null, hold: boolean): boolean;
+  projectPaint(session: NativeHandle): ViewBatch;
+  commitPaint(session: NativeHandle, batch: NativeHandle): void;
+  copyPlaybackFrame(session: NativeHandle): PlaybackFrame;
+  playbackChanges(session: NativeHandle, regions: PlaybackRegion[] | null): PlaybackChange[] | undefined;
   preparePaintBatch(document: NativeHandle, foreground: number, playback: boolean,
     previous: NativeHandle | null, hidden: string[], block: number): Promise<NativePaintBatch>;
   prepareNativePaint(document: NativeHandle, block: number, pinned: boolean, foreground: number, layer: number): Promise<NativeHandle>;
-  createNativeNode(content: NodeContent): NativeHandle;
+  createNativeNode(content: NodeContent, body: boolean): NativeHandle;
   updateNativeNode(node: NativeHandle, paint: NativeHandle | null, frame: NativePaintFrame): void;
   activateReadingNode(document: NativeHandle, identifier: number): NativeHandle | null;
   activate(document: NativeHandle, x: number, y: number, target: number, origin: number): NativeHandle | null;
   activationInfo(event: NativeHandle): ActivationInfo;
   completeActivation(document: NativeHandle, event: NativeHandle, disposition: number): ActionDecision;
+  openPlayback(batch: NativeHandle, append: boolean, includeText: boolean, previous: NativeHandle | null,
+    fullHeight: number, carryClock: boolean): PlaybackSession;
+  drivePlayback(session: NativeHandle, ui: UIContext, notify: (tick?: PlaybackTick, error?: string) => void,
+    rate: number, demandBudget: number, offsets: PlaybackViewport[], running: boolean,
+    observe: boolean, includeText: boolean, dirty: boolean): void;
+  configurePlayback(session: NativeHandle, reset: boolean, refresh: boolean, includeText: boolean): PlaybackTick | undefined;
+  stepPlayback(session: NativeHandle, time: number, rate: number, offsets: PlaybackViewport[], includeText: boolean): PlaybackTick | undefined;
+  playbackDemand(session: NativeHandle, budget: number, offsets: PlaybackViewport[]): boolean;
   preparePlayback(document: NativeHandle): Promise<void>;
   playbackFrame(document: NativeHandle, progress: number, resumeSource: number, includeText: boolean): PlaybackFrame;
   advancePlayback(document: NativeHandle, progress: number, budget: number, viewports: PlaybackViewport[]): number;
   sourceExtends(document: NativeHandle, previous: NativeHandle): boolean;
+  createSystemEngine(fonts: SystemFontAsset[]): Promise<NativeHandle>;
   createEngine(fonts: FontAsset[]): Promise<NativeHandle>;
   build(engine: NativeHandle, source: string, options: BuildOptions): Promise<NativeHandle>;
   createStream(engine: NativeHandle, options: BuildOptions, preparesPlayback?: boolean): Promise<NativeHandle>;

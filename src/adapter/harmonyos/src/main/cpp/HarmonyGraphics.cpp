@@ -1,4 +1,5 @@
 #include "HarmonyGraphics.h"
+#include "HarmonySystemFont.h"
 #include "PortablePlatform.h"
 #include "PortableImageElement.h"
 #include "PortableCustomElementProvider.h"
@@ -28,24 +29,32 @@
 namespace md {
 struct HarmonyGraphics::Face {
     HarfBuzzFontBlob backing;
-    OH_Drawing_Typeface* native = nullptr;
+    harmony_fonts::DrawingFaces* system = nullptr;
+    std::unique_ptr<OH_Drawing_Typeface, decltype(&OH_Drawing_TypefaceDestroy)> owned{
+        nullptr, OH_Drawing_TypefaceDestroy};
     explicit Face(HarfBuzzFontBlob font) : backing(std::move(font)) {
         if (!backing.bytes() || !backing.byteSize()) throw std::runtime_error("Native Drawing requires font bytes");
+        if (!backing.faceIndex && !backing.fontStyle)
+            system = harmony_fonts::SystemFonts::instance().typeface(backing.backing);
+    }
+    std::mutex streamMutex;
+    OH_Drawing_Typeface* select(const GlyphRunPaintContract& run) {
+        if (system) {
+            if (auto* face = system->select(run.glyphs)) return face;
+        }
+        std::lock_guard<std::mutex> lock(streamMutex);
+        if (owned) return owned.get();
         auto* stream = OH_Drawing_MemoryStreamCreate(backing.bytes(), backing.byteSize(), true);
         if (!stream) throw std::bad_alloc();
         // Typeface owns the stream and its bytes, including deferred render-thread use.
-        native = OH_Drawing_TypefaceCreateFromStream(stream, static_cast<int32_t>(backing.faceIndex));
-        if (!native) throw std::runtime_error("Native Drawing rejected font asset");
+        owned.reset(OH_Drawing_TypefaceCreateFromStream(stream, static_cast<int32_t>(backing.faceIndex)));
+        if (!owned) throw std::runtime_error("Native Drawing rejected font asset");
+        return owned.get();
     }
-    ~Face() { if (native) OH_Drawing_TypefaceDestroy(native); }
 };
-struct HarmonyGraphics::Blob {
-    std::shared_ptr<const GlyphRunPaintContract> run;
-    std::shared_ptr<Face> face;
-    OH_Drawing_TextBlob* native = nullptr;
-    double stroke = 0;
-    ~Blob() { if (native) OH_Drawing_TextBlobDestroy(native); }
-};
+void HarmonyGraphics::BlobDeleter::operator()(OH_Drawing_TextBlob* blob) const noexcept {
+    OH_Drawing_TextBlobDestroy(blob);
+}
 HarmonyGraphics::HarmonyGraphics(PortableRenderPublication publication, uint32_t foreground)
     : publication_(std::move(publication)), color_(std::make_shared<PortableColor>(foreground)) {
     brush_ = OH_Drawing_BrushCreate(); pen_ = OH_Drawing_PenCreate();
@@ -83,8 +92,9 @@ RenderPlanPaintResult HarmonyGraphics::prepare() {
             throw std::runtime_error("Native command recording failed");
     } catch (...) { canvas_ = nullptr; OH_Drawing_RecordCmdUtilsDestroy(recorder); throw; }
     OH_Drawing_RecordCmdUtilsDestroy(recorder);
-    // A block plan may alias the entire old document split. Text blobs own their
-    // glyph runs and faces; only resource-backed recordings need the source views.
+    // Replay uses the native glyph buffers and faces, not the source runs.
+    blobIndices_.clear();
+    // Only resource-backed recordings need the source views.
     const auto& commands = publication_.plan->commands;
     for (size_t i = 0; i < commands.size(); ++i) {
         const auto& item = commands.publishedAt(i);
@@ -94,12 +104,59 @@ RenderPlanPaintResult HarmonyGraphics::prepare() {
     publication_.plan.reset();
     return preparedResult_;
 }
-RenderPlanPaintResult HarmonyGraphics::drawTo(OH_Drawing_Canvas* canvas, const FrameRect&) {
-    auto result = preparedResult_;
-    if (!recording_ || !canvas || OH_Drawing_CanvasDrawRecordCmdNesting(canvas, recording_) != OH_DRAWING_SUCCESS) {
-        result.publishable = false; result.stableLineFailureReason = "native-command-replay-failed";
+namespace {
+bool externalCommand(const FrameRenderCommand& item) {
+    return item.payload.platformView || item.payload.resourceSizing ||
+           item.type == FrameRenderCommandType::DrawCustomView;
+}
+}
+
+// The caller keeps the preceding batch alive during comparison. A segment
+// owns its native drawing, never a comparison plan or an older graphics root.
+size_t HarmonyGraphics::prepareStream(const HarmonyGraphics* previous, const RenderPlan* previousPlan,
+                                       uint32_t foreground, HarmonyRecordingLayer layer) {
+    const auto& source = *publication_.plan;
+    if (source.commands.size() <= recordingThreshold(layer)) {
+        prepare();
+        return 0;
     }
-    return result;
+    if (!source.validationForPaint().ready()) throw std::runtime_error("Invalid stream drawing");
+    if (previous && previous->publication_.fonts != publication_.fonts) previous = nullptr;
+    size_t reused = 0;
+    for (size_t first = 0; first < source.commands.size();) {
+        // Never replay stale platform views, images or mutable resource state.
+        const bool external = externalCommand(source.commands.publishedAt(first));
+        const size_t end = first + recordingSpan(layer, source.commands.size() - first);
+        size_t next = first + 1;
+        while (next < end && externalCommand(source.commands.publishedAt(next)) == external) ++next;
+        const size_t index = segments_.size();
+        const auto* old = !external && previous && index < previous->segments_.size()
+            ? &previous->segments_[index] : nullptr;
+        const auto count = next - first;
+        if (old && previousPlan && old->count == count &&
+            source.matchesRecording(first, count, *previousPlan, old->first)) {
+            segments_.push_back({first, count, old->drawing});
+            reused += count;
+        } else {
+            auto part = source.recordingSlice(first, count, {});
+            auto drawing = std::make_shared<HarmonyGraphics>(
+                PortableRenderPublication{std::move(part), publication_.fonts}, foreground);
+            drawing->prepare();
+            segments_.push_back({first, external ? 0 : count, std::move(drawing)});
+        }
+        first = next;
+    }
+    publication_.plan.reset();
+    return reused;
+}
+
+bool HarmonyGraphics::drawTo(OH_Drawing_Canvas* canvas, const FrameRect& clip) {
+    if (!canvas) return false;
+    if (recording_) return OH_Drawing_CanvasDrawRecordCmdNesting(canvas, recording_) == OH_DRAWING_SUCCESS;
+    for (const auto& segment : segments_) {
+        if (!segment.drawing->drawTo(canvas, clip)) return false;
+    }
+    return !segments_.empty();
 }
 
 RenderPlanPaintResult HarmonyGraphics::paint(const std::shared_ptr<const RenderPlan>& plan,
@@ -140,8 +197,8 @@ void HarmonyGraphics::fillRoundedRect(double x, double y, double width, double h
     OH_Drawing_CanvasDetachBrush(canvas_); OH_Drawing_RectDestroy(rect);
 }
 HarmonyGraphics::Blob* HarmonyGraphics::glyphBlob(const GlyphRunPaintRequest& request) {
-    const auto found = blobs_.find(request.run.get());
-    if (found != blobs_.end()) return found->second.get();
+    const auto found = blobIndices_.find(request.run);
+    if (found != blobIndices_.end()) return &blobs_[found->second];
     if (!request.valid() || !request.run || request.fontGeneration != publication_.fonts->generation()) return nullptr;
     const auto& text = request.run->textPaint;
     PlatformFontBridgeRequest fontRequest;
@@ -166,10 +223,10 @@ HarmonyGraphics::Blob* HarmonyGraphics::glyphBlob(const GlyphRunPaintRequest& re
         if (!shared) { shared = std::make_shared<Face>(std::move(asset)); activeFaces[key] = shared; }
         face = faces_.emplace(key, std::move(shared)).first;
     }
-    auto result = std::unique_ptr<Blob>(new Blob);
-    result->run = request.run; result->face = face->second;
-    const auto& resolved = result->face->backing;
-    result->stroke = !request.containsColorGlyphs && (text.fontStyle & Font::BOLD) && !(resolved.fontStyle & Font::BOLD) ? text.fontSize * 0.025 : 0;
+    Blob result;
+    const auto& resolved = face->second->backing;
+    result.stroke = !request.containsColorGlyphs && (text.fontStyle & Font::BOLD) && !(resolved.fontStyle & Font::BOLD) ? text.fontSize * 0.025 : 0;
+    auto* typeface = face->second->select(*request.run);
     auto* font = OH_Drawing_FontCreate();
     auto* builder = OH_Drawing_TextBlobBuilderCreate();
     if (!font || !builder) {
@@ -177,7 +234,7 @@ HarmonyGraphics::Blob* HarmonyGraphics::glyphBlob(const GlyphRunPaintRequest& re
         if (builder) OH_Drawing_TextBlobBuilderDestroy(builder);
         throw std::bad_alloc();
     }
-    OH_Drawing_FontSetTypeface(font, resolved.isValid() ? result->face->native : nullptr);
+    OH_Drawing_FontSetTypeface(font, typeface);
     OH_Drawing_FontSetTextSize(font, text.fontSize);
     OH_Drawing_FontSetSubpixel(font, true); OH_Drawing_FontSetLinearText(font, true);
     OH_Drawing_FontSetBaselineSnap(font, false);
@@ -190,10 +247,12 @@ HarmonyGraphics::Blob* HarmonyGraphics::glyphBlob(const GlyphRunPaintRequest& re
         buffer->glyphs[i] = static_cast<uint16_t>(glyph.glyphId);
         buffer->pos[i * 2] = glyph.x; buffer->pos[i * 2 + 1] = glyph.y;
     }
-    if (valid) result->native = OH_Drawing_TextBlobBuilderMake(builder);
+    if (valid) result.native.reset(OH_Drawing_TextBlobBuilderMake(builder));
     OH_Drawing_TextBlobBuilderDestroy(builder); OH_Drawing_FontDestroy(font);
-    if (!result->native) return nullptr;
-    auto* pointer = result.get(); blobs_.emplace(request.run.get(), std::move(result)); return pointer;
+    if (!result.native) return nullptr;
+    blobs_.push_back(std::move(result));
+    blobIndices_.emplace(request.run, blobs_.size() - 1);
+    return &blobs_.back();
 }
 GlyphPaintResult HarmonyGraphics::drawGlyphRun(const GlyphRunPaintRequest& request, PaintMode mode) {
     GlyphPaintResult result;
@@ -203,7 +262,7 @@ GlyphPaintResult HarmonyGraphics::drawGlyphRun(const GlyphRunPaintRequest& reque
     if (mode == PaintMode::Draw && canvas_) {
         OH_Drawing_CanvasAttachBrush(canvas_, brush_);
         if (blob->stroke > 0) { OH_Drawing_PenSetWidth(pen_, blob->stroke); OH_Drawing_CanvasAttachPen(canvas_, pen_); }
-        OH_Drawing_CanvasDrawTextBlob(canvas_, blob->native, request.originX, request.originY);
+        OH_Drawing_CanvasDrawTextBlob(canvas_, blob->native.get(), request.originX, request.originY);
         if (blob->stroke > 0) OH_Drawing_CanvasDetachPen(canvas_);
         OH_Drawing_CanvasDetachBrush(canvas_);
     }

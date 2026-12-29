@@ -6,92 +6,95 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-import { MarklineDocument, PlaybackFrame, PlaybackViewport } from './Markline';
+import { UIContext } from '@kit.ArkUI';
+import native, { NativeHandle, PlaybackTick, PlaybackRegion, PlaybackChange } from 'libmarkline.so';
+import { MarklineDocument, MarklinePaintSnapshot, PlaybackFrame, PlaybackViewport } from './Markline';
 
-// Borrow the document from the view's owned snapshot. No clock, renderer or
-// source text is duplicated here; all reveal geometry comes from PlaybackPlan.
+// One session per accepted main paint. Only its native cursor advances on
+// display ticks. Detached frames are for callbacks, attachments and semantics.
 export class PlaybackState {
   private document: MarklineDocument | null = null;
-  frame: PlaybackFrame | null = null;
-  private cursor: number = 0;
-  private fullHeight: number = 0;
-  private minimumHeight: number = 0;
-  private lastTime: number = -1;
-  // Learn the display cadence only while actually advancing, never from packet gaps.
-  private frameInterval: number = 0;
-  private continuing: boolean = false;
+  private session: NativeHandle | null = null;
+  get handle(): NativeHandle | undefined { return this.session ?? undefined; }
+  tick: PlaybackTick | null = null;
+  private detached: PlaybackFrame | null = null;
 
-  private resetClock(): void {
-    this.lastTime = -1;
-    this.frameInterval = 0;
-    this.continuing = false;
+  // The UI consumes a scalar tick and sparse mask changes. Only an explicit
+  // observer needs a full, mutable copy of the current native frame.
+  get frame(): PlaybackFrame | null {
+    if (this.session === null) return null;
+    if (this.detached === null) this.detached = native.copyPlaybackFrame(this.session);
+    return this.detached;
+  }
+
+  changes(regions: PlaybackRegion[] | null): PlaybackChange[] | undefined {
+    return this.session === null ? undefined : native.playbackChanges(this.session, regions);
   }
   private active: boolean = false;
   private paused: boolean = false;
   private rate: number = 60;
   private includeText: boolean = false;
 
-  get running(): boolean { return this.active && !this.paused && this.frame !== null && !this.frame.complete; }
+  get running(): boolean { return this.active && !this.paused && this.tick !== null && !this.tick.complete; }
   get height(): number {
-    return this.frame === null || this.frame.complete ? this.fullHeight : Math.max(this.frame.contentHeight, this.minimumHeight);
+    return this.tick?.visibleHeight ?? 0;
   }
 
-  bind(document: MarklineDocument, fullHeight: number): void {
-    const resume: number = this.document !== null && this.frame !== null && document.sourceExtends(this.document)
-      ? this.frame.sourceEnd : -1;
-    const oldHeight: number = this.height;
-    const canContinue = resume >= 0 && this.frame?.complete === true && this.active &&
-      !this.paused && this.lastTime >= 0 && this.frameInterval > 0;
-    this.document = document; this.fullHeight = fullHeight;
-    this.minimumHeight = resume >= 0 ? Math.min(oldHeight, fullHeight) : 0;
-    this.frame = document.playbackFrame(0, resume, this.includeText);
-    this.cursor = this.frame.progress;
-    if (canContinue) this.continuing = true;
-    else this.resetClock();
+  bind(snapshot: MarklinePaintSnapshot): void {
+    if (snapshot.cache === null) throw new Error('Playback snapshot is disposed');
+    const append = this.document !== null && this.session !== null && snapshot.source.sourceExtends(this.document);
+    const old = this.session;
+    const next = native.openPlayback(snapshot.cache, append, this.includeText, old,
+      snapshot.height, this.active && !this.paused);
+    this.document = snapshot.source;
+    this.session = next.handle;
+    this.tick = next.frame; this.detached = null;
+    if (old !== null) native.dispose(old);
   }
 
   configure(active: boolean, paused: boolean, rate: number, includeText: boolean): boolean {
     if (!Number.isFinite(rate) || rate <= 0 || rate > 10000) throw new Error('Invalid playback rate');
-    if (!active || paused || !this.active || this.paused || this.rate !== rate) this.resetClock();
-    this.active = active; this.paused = paused; this.rate = rate;
-    if (this.includeText === includeText) return false;
-    this.includeText = includeText;
-    if (this.document !== null) this.frame = this.document.playbackFrame(this.cursor, -1, includeText);
-    return this.frame !== null;
+    const reset = !active || paused || !this.active || this.paused || this.rate !== rate;
+    const refresh = this.includeText !== includeText;
+    this.active = active; this.paused = paused; this.rate = rate; this.includeText = includeText;
+    if (this.session === null || (!reset && !refresh)) return false;
+    const frame = native.configurePlayback(this.session, reset, refresh, includeText);
+    if (frame === undefined) return false;
+    this.tick = frame; this.detached = null;
+    return true;
   }
 
-  // SDK FrameCallback timestamps are nanoseconds. Clamp stalls like the native
-  // adapters; pausing/resetting never accumulates hidden/background time.
+  // Called on input, viewport or scheduling changes. The UI thread's native
+  // frame callback owns subsequent requests, including frames with no changes.
+  drive(ui: UIContext, notify: (tick?: PlaybackTick, error?: string) => void,
+    viewports: PlaybackViewport[], observe: boolean, lead: number, dirty: boolean): void {
+    if (this.session === null) return;
+    native.drivePlayback(this.session, ui, notify, this.rate, lead < 0 ? -1 : this.rate * lead,
+      viewports, this.running, observe, this.includeText, this.active && dirty);
+  }
+
+  receive(tick: PlaybackTick): void {
+    this.tick = tick;
+    this.detached = null;
+  }
+
+  // Manual clock for deterministic host tests. MarklineView only uses drive().
   step(timeInNano: number, viewports: PlaybackViewport[] = []): boolean {
-    if (!this.running || this.document === null || this.frame === null || !Number.isFinite(timeInNano) || timeInNano < 0) return false;
-    const previous: number = this.lastTime; this.lastTime = timeInNano;
-    if (previous < 0) return false;
-    let elapsed = timeInNano - previous;
-    if (this.continuing) {
-      this.continuing = false;
-      // Do not replay time spent waiting for input. After a stall start with a fresh anchor.
-      if (elapsed > 100000000 || elapsed <= 0) return false;
-      elapsed = Math.min(elapsed, this.frameInterval);
-    } else if (elapsed >= 1000000000 / 250 && elapsed <= 1000000000 / 25) {
-      this.frameInterval = elapsed;
-    }
-    const seconds: number = Math.max(0, Math.min(0.15, elapsed / 1000000000));
-    if (seconds === 0) return false;
-    this.cursor = this.document.advancePlayback(this.cursor, seconds * this.rate, viewports);
-    if (this.cursor < this.frame.nextProgress && this.cursor < this.frame.total) return false;
-    this.frame = this.document.playbackFrame(this.cursor, -1, this.includeText);
+    if (!this.running || this.session === null || !Number.isFinite(timeInNano)) return false;
+    const frame = native.stepPlayback(this.session, timeInNano, this.rate, viewports, this.includeText);
+    if (frame === undefined) return false;
+    this.tick = frame; this.detached = null;
     return true;
   }
 
   needsBuild(leadSeconds: number, viewports: PlaybackViewport[] = []): boolean {
     if (!this.active || this.paused) return false;
-    return this.document === null || this.frame === null ||
-      this.document.advancePlayback(this.cursor, this.rate * leadSeconds, viewports) >= this.frame.total;
+    return this.session === null || native.playbackDemand(this.session, this.rate * leadSeconds, viewports);
   }
 
   clear(): void {
-    this.document = null; this.frame = null; this.cursor = 0;
-    this.fullHeight = 0; this.minimumHeight = 0; this.resetClock();
+    if (this.session !== null) native.dispose(this.session);
+    this.session = null; this.document = null; this.tick = null; this.detached = null;
   }
 }
 
@@ -168,4 +171,20 @@ export function hostedPlaybackFrame(frame: PlaybackFrame | null, block: string,
     ? hostedClips(frame.chromeClips, bounds) : clips;
   if (previous !== null && sameHostedClips(previous.clips, clips) && sameHostedClips(previous.chromeClips, chromeClips)) return previous;
   return { clips: clips, chromeClips: chromeClips };
+}
+
+// null = fully visible, empty = hidden. Completed attachments stay unclipped
+// across packet boundaries. Main attachments never consume block chrome.
+export function attachmentClips(frame: PlaybackFrame | null, x: number, y: number, width: number,
+  height: number, previous: Float64Array | null): Float64Array | null {
+  if (frame === null || frame.complete) return null;
+  const rects = frame.clips;
+  const right = x + width;
+  const bottom = y + height;
+  for (let i = 0; i < rects.length; i += 4) {
+    if (rects[i] <= x && rects[i + 1] <= y &&
+        rects[i] + rects[i + 2] >= right && rects[i + 1] + rects[i + 3] >= bottom) return null;
+  }
+  const local = hostedClips(rects, new Float64Array([x, y, width, height]));
+  return previous !== null && sameHostedClips(local, previous) ? previous : local;
 }

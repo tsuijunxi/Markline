@@ -1,10 +1,12 @@
 #pragma once
 
 #include "Graphics2D.h"
+#include "HarmonyRecording.h"
 #include "PortableRenderAccess.h"
 #include <native_drawing/drawing_types.h>
 #include <map>
 #include <memory>
+#include <vector>
 
 namespace md {
 
@@ -15,7 +17,10 @@ public:
     HarmonyGraphics(PortableRenderPublication publication, uint32_t foreground);
     ~HarmonyGraphics() override;
     RenderPlanPaintResult prepare();
-    RenderPlanPaintResult drawTo(OH_Drawing_Canvas* canvas, const FrameRect& clip);
+    bool segmented() const { return !segments_.empty(); }
+    size_t prepareStream(const HarmonyGraphics* previous, const RenderPlan* previousPlan,
+                         uint32_t foreground, HarmonyRecordingLayer layer);
+    bool drawTo(OH_Drawing_Canvas* canvas, const FrameRect& clip);
     RenderPlanPaintResult paint(const std::shared_ptr<const RenderPlan>& plan, double x, double y,
         const FrameRect* clip, PaintMode mode) override;
     bool clipBounds(FrameRect& bounds) const override;
@@ -31,14 +36,29 @@ public:
     bool drawRasterImage(const std::shared_ptr<const CustomElementRasterImage>& image, double x, double y, double width, double height) override;
 
 private:
+    struct Segment {
+        // Offsets refer to the owning batch's layer. Zero count marks a resource segment.
+        size_t first;
+        size_t count;
+        std::shared_ptr<HarmonyGraphics> drawing;
+    };
+    std::vector<Segment> segments_;
     struct Face;
-    struct Blob;
+    struct BlobDeleter {
+        void operator()(OH_Drawing_TextBlob* blob) const noexcept;
+    };
+    struct Blob {
+        std::unique_ptr<OH_Drawing_TextBlob, BlobDeleter> native;
+        double stroke = 0;
+    };
     Blob* glyphBlob(const GlyphRunPaintRequest& request);
     PortableRenderPublication publication_;
     std::shared_ptr<Color> color_;
     std::shared_ptr<Font> font_;
     std::map<std::string, std::shared_ptr<Face>> faces_;
-    std::map<const GlyphRunPaintContract*, std::unique_ptr<Blob>> blobs_;
+    // The map pins a run only during recording. Indices survive vector growth.
+    std::map<std::shared_ptr<const GlyphRunPaintContract>, size_t> blobIndices_;
+    std::vector<Blob> blobs_;
     OH_Drawing_Canvas* canvas_ = nullptr;
     OH_Drawing_Brush* brush_ = nullptr;
     OH_Drawing_Pen* pen_ = nullptr;

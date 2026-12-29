@@ -24,6 +24,58 @@ View inputs use ArkUI V2 reference parameters: native resource wrappers and
 TypedArray buffers must not be deep-copied by V1 `@Prop`. The shared C++ layout,
 render plan and native ownership model remain unchanged by this view fix.
 
+## System font reuse
+
+For installed fonts, pass an ordered array of `SystemFontAsset` entries
+to `MarklineEngine.createSystemEngine(fonts)`. Each entry has a `family`
+alias and a `fileName` basename (for example `HarmonyOS_Sans_SC.ttf`).
+The native worker opens only files listed in `HarmonySystemFont.h`. It
+maps each file read-only without loading a Uint8Array, copying a vector,
+or comparing the entire file. This path uses face index 0 and default style.
+Absolute paths and arbitrary files are rejected. The returned Promise rejects
+if any entry is unavailable, so callers may retry with their own byte assets.
+
+`MarklineEngine.create(fonts)` still accepts byte-based assets. For default
+style and face index zero, it checks the length and complete contents against
+the known read-only files listed in `HarmonySystemFont.h`. An exact match
+shares a read-only mapping for shaping. Pages touched by comparison are
+discardable. For the default faces in `HarmonyOS_Sans_SC.ttf` and
+`HarmonyOS_Sans.ttf`, first paint requests a regular system typeface by
+family. It checks every nominal Unicode mapping in the source font against
+Native Drawing, using the mapped file as the HarfBuzz reference. It checks
+the advance and outline bounds of representative and actually used glyph IDs
+in design units. The check is for glyph compatibility, not byte identity of
+the opaque system face. Successful checks are cached while the mapping lives.
+No file typeface is opened just to run the check.
+
+For `HMOSColorEmojiCompat.ttf` and `HMOSColorEmojiFlags.ttf`, the descriptor
+lookup must resolve to one family, installed path and PostScript name matching
+the mapped file. The same nominal mapping check applies. For these color
+bitmaps the adapter shapes a ZWJ or flag sequence and requires one glyph.
+For each used ID it verifies the source PNG signature, nonempty strike bounds
+and agreement of Drawing width with the bitmap width. The nominal hmtx
+advance can differ from the rounded strike width. This verifies compatibility
+for direct glyph-ID drawing. Pixel parity is tested separately.
+
+A missing candidate, ambiguous descriptor, mismatched ID, metric mismatch or failed check uses
+the exact file face for that run and all subsequent runs on the same mapping.
+Previously recorded blobs retain the earlier face. Other system files
+continue to use the exact file. If Native Drawing cannot
+open the file, painting uses the original memory stream. Non-default faces
+and unrelated custom bytes do not participate in system matching.
+
+Only the compatibility path reads the input bytes in ArkTS. Both paths share
+the same backing and lazy typeface cache. Ship the ArkTS wrapper and native
+library together when using the new entry point.
+
+For device verification, build `tests/system_font_test.cpp` as a standalone
+C++14 executable with the HarmonyOS NDK, include `src/main/cpp` and
+`src/base/platform/font` and `src/base/thirdparty/harfbuzz/src` (from the repository
+root for the latter two), and link `libnative_drawing.so` and the same
+`libmarkline_core.a` as the adapter. Run with assertions enabled and one or more supported
+system font paths. The test checks exact matches, mismatches of equal size,
+cmap and metric checks, invalid glyph fallback, shared faces, release and reopening.
+
 ## CustomElement providers
 
 `BuildOptions.customElements` is the extension entry point for custom tags,
@@ -37,6 +89,16 @@ A provider returns `CustomElementPreparation` with a `PreparedCustomElement`.
 ArkUI mounts the publication. A factory returns `CustomElementView`, which owns
 its FrameNode and a release callback (for example, disposing its BuilderNode).
 The SDK does not create business UI on the native build worker.
+
+Use `CustomElementRegistration.cachedImage(provider)` when image preparation depends only
+on the request and layout inputs. Native retains up to 32 recently used, ready hosted
+products per registration in a stream or document family. Each publication still gets
+its own wrapper and each mount creates its own node. A cache hit skips the provider
+callback, including its revision calculation. Use `stream.updateCustomElements(...)`
+with a new provider to refresh external state, or keep `CustomElementRegistration.image`
+for dynamic preparation. Pending, failed and drawable results are never cached.
+Resolve expiring URLs and perform downloads in the mounted view. Factory closures
+must not capture a mounted view, a document or a live layout context.
 
 ```typescript
 function badgeProvider(factory: CustomElementViewFactory): CustomElementRegistration {
@@ -265,6 +327,29 @@ including forward/backward reveal, gutters, wide fragments and link-coordinate
 conversion. SDK semantic checks include the adapter and sample. These checks do
 not instantiate Scroller/native drawing nodes; ArkUI runtime behavior remains unverified. Strict ArkTS HAR/HAP builds pass separately.
 
+## Streaming view controller
+
+Create one stable `MarklineViewController` per view. Mount
+`MarklineView({ controller: this.controller, playbackEnabled: true })` once.
+On the UI thread, call `this.controller.updateDocument(next, isFinal)` from the
+stream publication callback. Document and finality arrive together. Repeating
+an identical pair is a no-op. A final-only change on the same document wakes
+completion handling without preparing a second snapshot.
+
+The controller borrows the latest document. Keep it open across detach and
+remount. After replacement, dispose the old wrapper if its identity changed.
+Call `controller.clear()` before disposing the last wrapper. The view retains
+its own paint resources and discards superseded asynchronous preparations.
+An unattached controller keeps only the latest input. Sharing a controller
+between simultaneous views is an error. For existing declarative callers
+`document` and `playbackFinal` still work when no controller is supplied.
+
+With accessibility enabled, the main reading tree follows accepted paints.
+During streaming without an active service, it refreshes on the final paint,
+on service activation or after 350 ms without an accepted paint. The outer
+container hides unrevealed descendants. Touch and activation guards still
+apply independently of the reading tree.
+
 ## Native glyph playback
 
 `MarklineDocument.preparePlayback()` prepares the existing PlaybackPlan on a
@@ -286,13 +371,61 @@ MARKLINE_TEST_NAPI=/tmp/markline_napi.node node src/adapter/harmonyos/tests/play
 
 `MarklineView` now accepts `playbackEnabled`, `playbackPaused`, `playbackRate`
 (default 60), `playbackFinal`, `onPlaybackChanged` and `onPlaybackComplete`.
-Its SDK `postFrameCallback` spends elapsed nanoseconds as a time budget, pauses
-outside the viewport or inactive window, and caps stalls at 150 ms. No glyph
-progress is accumulated during pause/background time. Native foreground and
-row-chrome layers are prepared only for playback; image path masks convert vp
-coordinates to physical pixels. Accessibility prefix text is requested only
-when assistive services are active. A current and newest pending snapshot
-preserve source-boundary continuity; the owned snapshot retains its document.
+The native cursor schedules its own UI-thread frames with
+`OH_ArkUI_PostFrameCallback`. ArkTS supplies hosted viewport offsets and
+playback settings when they change. Each pending frame holds a weak reference
+to its cursor so a replaced paint cannot drive the new document. The cursor caps stalls at 150 ms
+and resets on pause or suspension. It holds a weak reference to the main
+drawing node. A tick updates the viewport, reveal clip and drawing only
+while the paint owner still matches. The cursor retains the current native frame.
+Only a subscribed playback callback needs a complete detached frame. Its
+mutable buffers cannot change the native cursor or subsequent hit testing.
+The native loop notifies ArkTS on initial visibility, hosted mask changes,
+build demand and completion. Progress subscribers and accessible text can
+request updates on every changed frame. The detached frame keeps the original content height.
+Each hosted region receives a clip only when it changes.
+An empty mask hides content and an absent mask reveals it completely.
+
+### View publications and child ownership
+
+Each mounted view has a native render session with one active and at most
+one staged paint batch. A worker reads the immutable active batch and returns
+an opaque handle. Superseded results are released before creating UI objects.
+An append may wait for the active cursor. A replacement can commit immediately.
+The view projects the accepted batch for interaction, selection, reading and
+hosted content. Committing checks the exact pending handle. Clearing or
+unmounting releases both references. A worker already in flight owns its
+inputs until completion. The public document API retains its own independent
+paint preparation path.
+
+The main ContentSlot stays mounted across publications. Its native Stack
+clips a top-start drawing node with full document dimensions. The cursor
+owns the visible height. A prefix extension carries the previous visible
+height up to the new document height, even while paused. Replacement starts
+with no carried height, and completion restores the exact document height.
+A static document uses its full height. A collapsed summary still constrains
+the outer content clip.
+
+The ArkUI body supplies width and takes its height from the native Stack.
+The business overlay uses LayoutPolicy.matchParent so it follows the measured
+body. A percentage height on that overlay can reserve the scroll viewport
+before the first glyph appears. The outer Stack clips overlay content and
+leaves selection handles outside that clip. Stack updaters manage focus,
+input and accessibility. FrameNode containers manage ordered child roots.
+Plain hosted products use a wrapper around the factory node. Images with built-in retry, composite elements with
+Markdown holes and horizontally scrolling blocks use keyed BuilderNode
+subtrees. Removing a child detaches its root before releasing its provider
+or builder. Reuse checks product revision, provider, request, style and
+geometry. A translation moves the wrapper without replacing its product.
+The host retains control of image loading and failure handling.
+
+The semantic overlay exposes an ArkUI virtual tree in the same coordinate
+space as the visual content. Visibility belongs to its parent so a change in
+interaction state does not rebuild that tree. Prefix text is requested only
+when assistive services are active.
+
+The native library and ArkTS wrappers must be released together. The
+application-facing playback parameters and callbacks are unchanged.
 
 The example keeps source arrival, follow scrolling and fresh-session component
 identity outside the SDK. Pause stops glyph playback while source arrival can
@@ -690,8 +823,8 @@ probes were removed from the final Release source.
 
 ### Streaming hosted-block publication replacement
 
-A keyed ArkUI ForEach child can retain the first immutable block captured by its
-builder. Replacing the block array alone did not reliably replace that captured
+The previous keyed ArkUI ForEach implementation could retain the first
+immutable block captured by its builder. Replacing the block array alone did not reliably replace that captured
 paint resource: the document reserved six code lines while the hosted view still
 showed the early two-line publication. The per-block observed holder now carries
 both the latest block publication and its reveal frame. Only the frame/publication
@@ -726,6 +859,29 @@ neighbours keep their recordings. A deferred block retains its measurements
 and metadata. Returning to it prepares its missing layers on a worker. The
 view drops the result if the corresponding snapshot has been retired.
 The first publication and the main canvas remain eager.
+
+Playback batches split the main plan above 32 commands and ordinary hosted
+layers above 64 commands into ordered recordings of up to 32 commands.
+Pinned code line numbers often grow one command at a time. Their foreground
+splits above 16 commands to keep short blocks in one recording. Each full
+page keeps 32 commands. Only the last partial page uses smaller segments,
+with at most four recordings. For example,
+31 commands form segments of 16, 8, 4 and 3. The next append merges them into
+one full page. The scrolling body and pinned background keep the ordinary
+hosted threshold. Hosted layers check whole-layer reuse first.
+When the same block grows, its scrolling and pinned
+layers compare their own segments independently in local coordinates. Platform views and resource commands
+have separate recordings that are always rebuilt. Only the immediately preceding compatible
+append can supply reusable recordings. The renderer checks the font collection,
+provider rollover, foreground, command count and RenderPlan paint damage.
+During comparison the worker borrows the previous batch's matching layer.
+Segments retain the native drawing and command range only. Once recording
+finishes, glyph lookup keys are released. Native text blobs and font faces
+live until the recording is destroyed.
+`MarklinePaintSnapshot.reusedCommands` counts reused main commands separately
+from `reusedLayers` for hosted blocks. Partial reuse inside a hosted layer
+does not increment either counter. Short plans, individually materialized
+blocks and non-playback plans remain single recordings.
 
 Playback learns the display interval from advancing frames. When the previous
 publication has finished, a contiguous append can spend at most one measured

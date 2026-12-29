@@ -25,7 +25,9 @@ export class MarklineNativePaint {
 // The native node retains its current paint publication across parent disposal.
 export class MarklineNativeSurface {
   private handle: NativeHandle | null;
-  constructor(content: NodeContent) { this.handle = native.createNativeNode(content); }
+  constructor(content: NodeContent, body: boolean = false) {
+    this.handle = native.createNativeNode(content, body);
+  }
   setPaint(paint: MarklineNativePaint, frame: NativePaintFrame): void {
     if (this.handle === null) throw new Error('Native surface is disposed');
     paint.apply(this.handle, frame);

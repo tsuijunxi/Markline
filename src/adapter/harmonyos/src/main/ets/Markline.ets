@@ -6,13 +6,13 @@
 //  Copyright © 2026 tsuijunxi. All rights reserved.
 //
 
-import native, { NativePaintBatch, NativeHandle, FontAsset, LayoutStyle, LayoutInsets, DocumentInfo, BlockInfo, ReadingNode, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, ActivationInfo, ActionDecision, TextFragment, SearchMatch, StreamUpdate, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition } from 'libmarkline.so';
+import native, { NativePaintBatch, NativeHandle, FontAsset, SystemFontAsset, LayoutStyle, LayoutInsets, DocumentInfo, BlockInfo, ReadingNode, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, ActivationInfo, ActionDecision, TextFragment, SearchMatch, StreamUpdate, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition } from 'libmarkline.so';
 
 import { MarklineNativePaint } from './NativeDrawing';
 import { BuildOptions, CustomElementHost, CustomElementRegistration, customElementDefinitions, customElementOptions } from './CustomElement';
 export { BuildOptions } from './CustomElement';
 
-export { FontAsset, LayoutStyle, LayoutInsets, DocumentInfo, BlockInfo, ReadingNode, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, ActivationInfo, ActionDecision, TextFragment, SearchMatch, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition };
+export { FontAsset, SystemFontAsset, LayoutStyle, LayoutInsets, DocumentInfo, BlockInfo, ReadingNode, DocumentImage, LinkInfo, DocumentHeading, DocumentSummary, ActivationInfo, ActionDecision, TextFragment, SearchMatch, PlaybackFrame, PlaybackViewport, DocumentSelection, SelectionPosition };
 
 /** Natural follows base direction; justified expansion retains native limitations. */
 export enum MarklineAlignment { Natural = 0, Left = 1, Right = 2, Center = 3, Justified = 4 }
@@ -62,6 +62,10 @@ export function uniqueSelectionActions(actions: MarklineSelectionAction[]): Mark
 export class MarklineEngine {
   private handle: NativeHandle | null;
   private constructor(handle: NativeHandle) { this.handle = handle; }
+
+  static async createSystemEngine(fonts: SystemFontAsset[]): Promise<MarklineEngine> {
+    return new MarklineEngine(await native.createSystemEngine(fonts));
+  }
 
   static async create(fonts: FontAsset[]): Promise<MarklineEngine> {
     return new MarklineEngine(await native.createEngine(fonts));
@@ -147,6 +151,7 @@ export class MarklinePaintSnapshot {
   // Only the currently displayed snapshot is passed to the next preparation.
   cache: NativeHandle | null = null;
   reusedLayers: number = 0;
+  reusedCommands: number = 0;
   foreground: number = 0xff1f2937;
   private loading: Set<number> = new Set<number>();
   mainReadingNodes: ReadingNode[] = [];
@@ -325,36 +330,61 @@ export class MarklineDocument {
       const prior = previous?.cache ?? null;
       const priorNodes = prior === null ? null : (previous?.readingNodes ?? null);
       batch = await native.preparePaintBatch(handle, foreground, playback, prior, hidden, -1);
-      const info = native.documentInfo(handle, false);
-      const blocks = native.blocks(handle);
-      const main = MarklineNativePaint.adopt(batch.layers[0]);
-      if (main === null || batch.layers.length !== 1 + 4 * blocks.length) throw new Error('Incomplete native paint batch');
-      const paints: MarklineBlockPaint[] = [];
-      for (let i = 0; i < blocks.length; i++) paints.push(adoptBlock(blocks[i], batch, i));
-      const nodes = native.paintAccessibility(batch.cache, priorNodes);
-      const snapshot = new MarklinePaintSnapshot(info, main, paints, nodes, native.images(handle),
-        retained, playback, native.customElementHosts(handle));
-      snapshot.cache = batch.cache;
-      snapshot.reusedLayers = batch.reused;
-      snapshot.foreground = foreground;
-      // The baseline may have been disposed while the worker was running.
-      // Its batch still owns the native layers, but its ArkTS handles are closed.
-      if (previous !== null && prior !== null && previous.cache === prior) {
-        for (let i = 0; i < batch.reusedBlocks.length; i++) {
-          if (!batch.reusedBlocks[i]) continue;
-          const block = previous.blocks[i];
-          if (block.shareIfUnchanged(paints[i])) {
-            paints[i].dispose();
-            paints[i] = block;
-          }
-        }
-      }
-      return snapshot;
+      return MarklineDocument.project(retained, handle, batch, previous, prior, priorNodes, playback, foreground);
     } catch (error) {
       if (batch !== null) discardBatch(batch);
       retained.dispose();
       throw error as Error;
     }
+  }
+
+  /** @internal View-owned batches stay opaque until the playback gate opens. */
+  prepareViewBatch(session: NativeHandle, playback: boolean, hidden: string[]): Promise<NativeHandle> {
+    return native.prepareViewBatch(this.requireOpen(), 0xff1f2937, playback, session, hidden, -1);
+  }
+
+  /** @internal The projection borrows the recording through reference-counted handles. */
+  static projectView(session: NativeHandle, previous: MarklinePaintSnapshot | null,
+    playback: boolean): MarklinePaintSnapshot {
+    const batch = native.projectPaint(session);
+    const source = new MarklineDocument(batch.document);
+    try {
+      return MarklineDocument.project(source, batch.document, batch, previous, previous?.cache ?? null,
+        previous?.readingNodes ?? null, playback, 0xff1f2937);
+    } catch (error) {
+      discardBatch(batch); source.dispose(); throw error as Error;
+    }
+  }
+
+  private static project(retained: MarklineDocument, handle: NativeHandle, batch: NativePaintBatch,
+    previous: MarklinePaintSnapshot | null, prior: NativeHandle | null, priorNodes: ReadingNode[] | null,
+    playback: boolean, foreground: number): MarklinePaintSnapshot {
+    const info = native.documentInfo(handle, false);
+    const blocks = native.blocks(handle);
+    const main = MarklineNativePaint.adopt(batch.layers[0]);
+    if (main === null || batch.layers.length !== 1 + 4 * blocks.length) throw new Error('Incomplete native paint batch');
+    const paints: MarklineBlockPaint[] = [];
+    for (let i = 0; i < blocks.length; i++) paints.push(adoptBlock(blocks[i], batch, i));
+    const nodes = native.paintAccessibility(batch.cache, priorNodes);
+    const snapshot = new MarklinePaintSnapshot(info, main, paints, nodes, native.images(handle),
+      retained, playback, native.customElementHosts(handle));
+    snapshot.cache = batch.cache;
+    snapshot.reusedLayers = batch.reused;
+    snapshot.reusedCommands = batch.reusedCommands;
+    snapshot.foreground = foreground;
+    // The baseline may have been disposed while the worker was running.
+    // Its batch still owns the native layers, but its ArkTS handles are closed.
+    if (previous !== null && prior !== null && previous.cache === prior) {
+      for (let i = 0; i < batch.reusedBlocks.length; i++) {
+        if (!batch.reusedBlocks[i]) continue;
+        const block = previous.blocks[i];
+        if (block.shareIfUnchanged(paints[i])) {
+          paints[i].dispose();
+          paints[i] = block;
+        }
+      }
+    }
+    return snapshot;
   }
 
   private requireOpen(): NativeHandle {

@@ -10,22 +10,22 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { KeyCode } from '@ohos.multimodalInput.keyCode';
 import accessibility from '@ohos.accessibility';
-import { PlaybackState, PlaybackBuildBudget, HostedPlaybackFrame, hostedPlaybackFrame } from './PlaybackState';
+import { PlaybackState, PlaybackBuildBudget, HostedPlaybackFrame } from './PlaybackState';
 import { DisplayFrameCallback } from './DisplayFrameCallback';
 import { MarklineSelectionScrollHost, SelectionEdgeScroll } from './SelectionEdgeScroll';
 import { MarklineDocument, MarklinePaintSnapshot, MarklineBlockPaint, ReadingNode, DocumentImage, LinkInfo, SearchMatch, TextFragment, PlaybackFrame, PlaybackViewport, DocumentSelection, DocumentSummary, MarklineActivation, ActivationInfo, ActionDecision, ActivationKind, EventOrigin, EventDisposition, SelectionPosition, SelectionMode, MarklineSelectionAction, streamPreparationSeconds } from './Markline';
-import { NodeContent } from '@kit.ArkUI';
+import { AttributeUpdater, NodeContent } from '@kit.ArkUI';
 import { MarklineNativePaint, MarklineNativeSurface, NativePaintFrame } from './NativeDrawing';
-import { MarklineImage, hasImageReadingLabel } from './MarklineImage';
+import native, { NativeHandle, PlaybackRegion, PlaybackTick, PlaybackChange } from 'libmarkline.so';
+import { AttachmentContainer, BuiltChild, ChildContainer, ImageEvents } from './RenderChildren';
 import { MarklineSearchHighlights, hasSearchHighlights } from './MarklineSearchHighlights';
 import { searchRevealOffset, searchVisibleFrame } from './SearchViewport';
 import { SelectionState, selectionContentPoint, selectionCaretFrame } from './SelectionState';
 import { MarklineSelectionOverlay } from './MarklineSelectionOverlay';
 
+import { MarklineViewController, attachViewController, detachViewController } from './MarklineViewController';
 import { MarklineSelectionController, SelectionControllerBinding, attachSelectionController, detachSelectionController } from './MarklineSelectionController';
 
-import { MarklineCustomElementHost } from './MarklineCustomElementHost';
-import { CustomElementHost } from './CustomElement';
 import { ReadingGroup, ReadingTree } from './ReadingTree';
 
 // ForEach keeps the old child for an unchanged key. A streamed node can
@@ -45,6 +45,7 @@ function readingKey(node: ReadingNode): string {
 // A hosted block observes only its own clip state, never the global cursor.
 @ObservedV2
 class HostedPlaybackState {
+  readonly attachments: AttachmentContainer = new AttachmentContainer();
   @Trace block: MarklineBlockPaint;
   readonly reading: ReadingTree = new ReadingTree();
   constructor(block: MarklineBlockPaint) {
@@ -60,13 +61,119 @@ class HostedPlaybackState {
   @Trace frame: HostedPlaybackFrame | null = null;
 }
 
+// Publish paint to one stable slot, independently of ArkUI layout. The slot
+// may mount after the first publication or remount when summary mode changes.
+@ObservedV2
+class BodyPresentation {
+  @Trace ready: boolean = false;
+  @Trace prepared: boolean = false;
+  @Trace width: number = 0;
+  @Trace height: number = 0;
+  private paint: MarklineNativePaint | null = null;
+  private surface: MarklineNativeSurface | null = null;
+  private density: number = 1;
+  private empty: Float64Array = new Float64Array();
+  private playback: PlaybackState;
+  constructor(playback: PlaybackState) { this.playback = playback; }
+
+  attach(surface: MarklineNativeSurface, density: number): void {
+    this.surface = surface; this.density = density;
+    this.present();
+  }
+  detach(surface: MarklineNativeSurface): void {
+    if (this.surface === surface) this.surface = null;
+  }
+  private present(): void {
+    if (this.paint === null || this.surface === null) return;
+    this.surface.setPaint(this.paint, { width: this.width, height: this.height, density: this.density,
+      originX: 0, originY: 0, offsetX: 0, clipLeft: 0, clipTop: 0,
+      playback: this.playback.handle, revealing: false, clips: this.empty });
+  }
+  publish(snapshot: MarklinePaintSnapshot): void {
+    this.paint = snapshot.main;
+    if (this.width !== snapshot.width) this.width = snapshot.width;
+    if (this.height !== snapshot.height) this.height = snapshot.height;
+    if (this.prepared !== snapshot.playbackPrepared) this.prepared = snapshot.playbackPrepared;
+    this.ready = true;
+    this.present();
+  }
+  clear(): void {
+    this.paint = null; this.ready = false; this.prepared = false;
+  }
+}
+
+@ComponentV2
+struct MarklineBody {
+  @Require @Param body: BodyPresentation;
+  @Event onError: (error: Error) => void = (error: Error): void => { throw error; };
+  private content: NodeContent = new NodeContent();
+  private surface: MarklineNativeSurface | null = null;
+  aboutToAppear(): void {
+    try {
+      this.surface = new MarklineNativeSurface(this.content, true);
+      this.body.attach(this.surface, this.getUIContext().vp2px(1));
+    } catch (error) { this.release(); this.onError(error as Error); }
+  }
+  private release(): void {
+    if (this.surface === null) return;
+    this.body.detach(this.surface);
+    this.surface.dispose(); this.surface = null;
+  }
+  aboutToDisappear(): void { this.release(); }
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) { ContentSlot(this.content) }.width(this.body.width)
+      .hitTestBehavior(HitTestMode.None)
+  }
+}
+
+// Playback changes interaction gates imperatively. Geometry comes from
+// the native body root, except for an explicitly collapsed summary.
+enum StackRole { Host, Content, Attachments }
+
+class PlaybackStack extends AttributeUpdater<StackAttribute> {
+  private role: StackRole;
+  private revealing: boolean = false;
+  private collapsed: boolean = false;
+  private selectable: boolean = true;
+  constructor(role: StackRole) { super(); this.role = role; }
+
+  private gate(node: StackAttribute): void {
+    const blocked = this.revealing || this.collapsed;
+    if (this.role === StackRole.Host) {
+      node.focusable(this.selectable && !blocked).accessibilityGroup(blocked)
+        .hitTestBehavior(blocked ? HitTestMode.None : HitTestMode.Default);
+    } else if (this.role === StackRole.Content) {
+      node.accessibilityLevel(blocked ? 'no-hide-descendants' : 'auto');
+    } else {
+      node.hitTestBehavior(this.revealing ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.None);
+    }
+  }
+  initializeModifier(node: StackAttribute): void {
+    this.gate(node);
+  }
+  applyNormalAttribute(node: StackAttribute): void { this.initializeModifier(node); }
+  publish(revealing: boolean, collapsed: boolean, selectable: boolean): void {
+    if (this.revealing === revealing && this.collapsed === collapsed && this.selectable === selectable) return;
+    this.revealing = revealing; this.collapsed = collapsed; this.selectable = selectable;
+    const node = this.attribute;
+    if (node !== undefined && node !== null) this.gate(node);
+  }
+}
+
 // The host supplies a document laid out at the view's available vp width.
 // Reference inputs preserve native resource identity and TypedArray buffers.
 @ComponentV2
 export struct MarklineView {
   // Native-owned resources must retain identity across publications.
   @Param document: MarklineDocument | null = null;
-  @Local private snapshot: MarklinePaintSnapshot | null = null;
+  // When a controller is supplied, it is the sole source of document and
+  // finality. Both entry points use the same non-observed mount transaction.
+  @Param controller: MarklineViewController | null = null;
+  private boundController: MarklineViewController | null = null;
+  private inputDocument: MarklineDocument | null = null;
+  private inputFinal: boolean = true;
+  private readonly receiveInput: () => void = (): void => this.mountInput(false);
+  private snapshot: MarklinePaintSnapshot | null = null;
   private readonly mainReading: ReadingTree = new ReadingTree();
   @Param summaryLineLimit: number = 0;
   @Param summaryExpanded: boolean = false;
@@ -93,18 +200,30 @@ export struct MarklineView {
   @Param playbackPaused: boolean = false;
   @Param playbackRate: number = 60;
   @Param playbackFinal: boolean = true;
-  @Event onPlaybackChanged: (frame: PlaybackFrame, height: number) => void = (_frame: PlaybackFrame, _height: number): void => {};
+  @Event onPlaybackChanged: ((frame: PlaybackFrame, height: number) => void) | undefined = undefined;
   @Event onPlaybackComplete: () => void = (): void => {};
-  @Local private playbackFrame: PlaybackFrame | null = null;
-  @Local private displayHeight: number = 0;
+
+  private revealActive: boolean = false;
+  private readonly hostStack: PlaybackStack = new PlaybackStack(StackRole.Host);
+  private readonly contentStack: PlaybackStack = new PlaybackStack(StackRole.Content);
+  private readonly attachmentStack: PlaybackStack = new PlaybackStack(StackRole.Attachments);
+  @Local private revealText: string = '';
+  private readonly attachments: AttachmentContainer = new AttachmentContainer();
+  private readonly blockContainer: ChildContainer = new ChildContainer();
+  private blockNodes: Map<string, BuiltChild<BlockInput>> = new Map<string, BuiltChild<BlockInput>>();
+  private regionCount: number = 0;
+  private blockTargets: HostedPlaybackState[] = [];
+  private displayHeight: number = 0;
   // Connect this callback to stream.setBuildDemand; only changed values dispatch.
   @Event onBuildDemandChanged: ((needed: boolean) => void) | undefined = undefined;
   private lastBuildDemand: boolean | undefined = undefined;
   private buildBudget: PlaybackBuildBudget = new PlaybackBuildBudget();
   private playback: PlaybackState = new PlaybackState();
-  private pendingSnapshot: MarklinePaintSnapshot | null = null;
+  private readonly body: BodyPresentation = new BodyPresentation(this.playback);
+  private renderSession: NativeHandle | null = null;
   private pendingDocument: MarklineDocument | null = null;
-  private postedFrame: boolean = false;
+  private preparationSeconds: number = -1;
+  private selectionFramePosted: boolean = false;
   private frameDirty: boolean = false;
   private completionNotified: boolean = false;
   private inViewport: boolean = true;
@@ -115,9 +234,13 @@ export struct MarklineView {
   private accessibilityListening: boolean = false;
   private accessibilityEnabled: boolean = false;
   @Local private blockOffsets: Map<string, number> = new Map<string, number>();
-  private frameCallback: DisplayFrameCallback = new DisplayFrameCallback((time: number): void => this.advanceFrame(time));
+  private selectionFrame: DisplayFrameCallback = new DisplayFrameCallback((time: number): void => this.advanceSelection(time));
   private accessibilityChanged: (enabled: boolean) => void = (enabled: boolean): void => {
-    this.accessibilityEnabled = enabled; this.syncPlayback();
+    if (!this.visible || !this.accessibilityListening) return;
+    this.accessibilityEnabled = enabled;
+    if (enabled) this.syncReading();
+    this.syncPlayback();
+    this.syncRevealText();
   };
   private windowChanged: (event: window.WindowEventType) => void = (event: window.WindowEventType): void => {
     if (event === window.WindowEventType.WINDOW_ACTIVE || event === window.WindowEventType.WINDOW_SHOWN) this.windowActive = true;
@@ -169,17 +292,46 @@ export struct MarklineView {
   aboutToAppear(): void {
     if (this.selectionController !== null) attachSelectionController(this.selectionController, this.selectionBinding);
     this.expandedSummary = this.summaryExpanded;
-    this.visible = true; this.prepare();
+    this.visible = true; this.bindInput();
+  }
+
+  private bindInput(): void {
+    if (!this.visible) return;
+    if (this.boundController !== this.controller) {
+      if (this.controller !== null) attachViewController(this.controller, this.receiveInput);
+      if (this.boundController !== null) detachViewController(this.boundController, this.receiveInput);
+      this.boundController = this.controller;
+    }
+    this.mountInput(true);
+  }
+
+  private mountInput(force: boolean): void {
+    if (!this.visible) return;
+    const controller = this.boundController;
+    const next = controller === null ? this.document : controller.document;
+    const last = controller === null ? this.playbackFinal : controller.playbackFinal;
+    const changed = this.inputDocument !== next;
+    const finalChanged = this.inputFinal !== last;
+    this.inputDocument = next;
+    this.inputFinal = last;
+    if (changed || force) this.prepare();
+    else if (finalChanged) {
+      this.playbackCompletionChanged();
+      if (last && this.snapshotDocument === next) this.syncReading();
+    }
   }
   aboutToDisappear(): void {
     this.visible = false;
+    if (this.boundController !== null) detachViewController(this.boundController, this.receiveInput);
+    this.boundController = null;
+    this.inputDocument = null;
     if (this.selectionController !== null) detachSelectionController(this.selectionController, this.selectionBinding);
     this.updateBuildDemand(); this.generation++; this.searchGeneration++;
     this.clearSelection(); this.selection.bind(null);
-    this.stopEnvironment(); this.playback.clear(); this.playbackFrame = null;
-    this.pendingSnapshot?.dispose(); this.pendingSnapshot = null; this.pendingDocument = null;
+    this.stopEnvironment(); this.clearPlayback();
+    this.cancelPending();
     this.visibleBlocks.clear(); this.hiddenBlocks.clear();
-    this.hostedFrames.clear(); this.mainReading.update([]); this.snapshot?.dispose(); this.snapshot = null; this.snapshotDocument = null;
+    this.clearPresentation();
   }
 
   private startEnvironment(): void {
@@ -214,7 +366,69 @@ export struct MarklineView {
     this.windowActive = true;
   }
 
-  private revealing(): boolean { return this.playbackEnabled && this.playbackFrame !== null && !this.playbackFrame.complete; }
+  // Keep one outstanding idle timer per stream. If playback stalls or is
+  // cancelled without a final packet, expose the last accepted tree as well.
+  private readingTimer: number = -1;
+  private readingDeadline: number = 0;
+  private cancelReading(): void {
+    if (this.readingTimer !== -1) clearTimeout(this.readingTimer);
+    this.readingTimer = -1;
+  }
+  private syncReading(): void {
+    this.cancelReading();
+    if (this.snapshot !== null) this.mainReading.update(this.snapshot.mainReadingNodes);
+  }
+  private flushReadingWhenIdle(): void {
+    const remaining = this.readingDeadline - Date.now();
+    if (remaining > 0) {
+      this.readingTimer = setTimeout((): void => this.flushReadingWhenIdle(), Math.min(remaining, 350));
+      return;
+    }
+    this.readingTimer = -1;
+    this.syncReading();
+  }
+  private publishReading(append: boolean): void {
+    if (!this.playbackEnabled || this.inputFinal || !this.accessibilityListening || this.accessibilityEnabled) {
+      this.syncReading();
+      return;
+    }
+    // The outer container suppresses descendants while revealing. Discard
+    // old identities even when a replacement and append land in one frame.
+    if (!append || this.mainReading.groups.length > 0) this.mainReading.update([]);
+    this.readingDeadline = Date.now() + 350;
+    if (this.readingTimer === -1) this.flushReadingWhenIdle();
+  }
+  private syncRevealText(): void {
+    const text = this.revealActive && (this.accessibilityEnabled || !this.accessibilityListening) ?
+      (this.playback.tick?.text ?? '') : '';
+    if (this.revealText !== text) this.revealText = text;
+  }
+  private revealing(): boolean { return this.revealActive; }
+  private clearPresentation(): void {
+    this.cancelReading();
+    this.clearBlocks();
+    this.mainReading.update([]); this.attachments.clear();
+    if (this.renderSession !== null) native.dispose(this.renderSession);
+    this.renderSession = null; this.regionCount = 0;
+    this.body.clear(); this.snapshot?.dispose(); this.snapshot = null; this.snapshotDocument = null;
+  }
+  private clearPlayback(): void {
+    this.playback.clear();
+    this.revealActive = false; this.revealText = ''; this.publishStacks();
+    this.resetMasks();
+  }
+  private resetMasks(): void {
+    for (const target of this.attachments.targets) target.setMask(null);
+    for (const state of this.blockTargets) {
+      state.frame = null;
+      for (const target of state.attachments.targets) target.setMask(null);
+    }
+  }
+  private cancelPending(): void {
+    if (this.renderSession !== null) native.stagePaint(this.renderSession, null, false);
+    this.pendingDocument = null;
+  }
+
   private summaryCollapsed(): boolean {
     return !this.playbackEnabled && this.summaryLineLimit > 0 && !this.expandedSummary && this.summary?.truncated === true;
   }
@@ -226,13 +440,22 @@ export struct MarklineView {
     if (snapshot === null || this.summaryLineLimit <= 0 || this.playbackEnabled) return;
     try {
       const summary: DocumentSummary = await snapshot.source.summarize(this.summaryLineLimit);
-      if (this.visible && generation === this.summaryGeneration && snapshot === this.snapshot && this.snapshotDocument === this.document)
+      if (this.visible && generation === this.summaryGeneration && snapshot === this.snapshot && this.snapshotDocument === this.inputDocument)
         this.summary = summary;
     } catch (error) { if (this.visible && generation === this.summaryGeneration) this.onError(error as Error); }
   }
+  @Monitor('summary', 'summaryLineLimit', 'expandedSummary', 'selectionEnabled')
+  private publishStacks(): void {
+    if (!this.visible) return;
+    const collapsed = this.summaryCollapsed();
+    this.hostStack.publish(this.revealActive, collapsed, this.selectionEnabled);
+    this.contentStack.publish(this.revealActive, collapsed, this.selectionEnabled);
+    this.attachmentStack.publish(this.revealActive, collapsed, this.selectionEnabled);
+  }
+
   private visibleHeight(): number {
     if (this.summaryCollapsed()) return this.summary?.contentHeight ?? 0;
-    return this.playbackEnabled ? this.displayHeight : (this.snapshot?.height ?? 0);
+    return this.playbackEnabled ? this.displayHeight : this.body.height;
   }
 
   private syncPlayback(): void {
@@ -258,22 +481,25 @@ export struct MarklineView {
     const handler = this.onBuildDemandChanged;
     if (handler === undefined) return;
     const needed = !this.playbackEnabled || (this.visible && this.windowActive && this.inViewport &&
-      this.pendingSnapshot === null && this.preparing === 0 && this.playback.needsBuild(this.buildBudget.leadSeconds, this.playbackViewports()));
+      this.pendingDocument === null && this.preparing === 0 && this.playback.needsBuild(this.buildBudget.leadSeconds, this.playbackViewports()));
     if (needed === this.lastBuildDemand) return;
     this.lastBuildDemand = needed;
     try { handler(needed); } catch (error) { this.onError(error as Error); }
   }
 
   private playbackCompletionChanged(): void {
-    if (!this.playbackFinal) this.completionNotified = false;
+    if (!this.inputFinal) this.completionNotified = false;
     this.frameDirty = true; this.requestFrame();
   }
 
-  private hostedOffsetChanged: (id: string, offset: number) => void = (id: string, offset: number): void => { this.blockOffsets.set(id, Math.max(0, offset)); };
+  private hostedOffsetChanged: (id: string, offset: number) => void = (id: string, offset: number): void => {
+    this.blockOffsets.set(id, Math.max(0, offset));
+    this.updateBuildDemand(); this.requestFrame();
+  };
   private hostedReadingActivated: (identifier: number) => void = (identifier: number): void => this.activatePoint(0, 0, EventOrigin.Accessibility, identifier);
   private hostedActivated: (x: number, y: number, origin: EventOrigin) => void = (x: number, y: number, origin: EventOrigin): void => this.activatePoint(x, y, origin);
   private hostedImageSized: (info: DocumentImage, width: number, height: number) => void = (info: DocumentImage, width: number, height: number): void => this.imageSize(info, width, height);
-  @Local private hostedGeneration: number = 0;
+
   private hostedFrames: Map<string, HostedPlaybackState> = new Map<string, HostedPlaybackState>();
   // Track the actual ArkUI slots, not an assumed screen height. Keep a neighbour
   // on each side of visible blocks ready for scrolling. Unknown slots start eager.
@@ -331,33 +557,130 @@ export struct MarklineView {
     return state;
   }
 
-  private publishPlayback(): void {
-    this.playbackFrame = this.playbackEnabled ? this.playback.frame : null;
-    this.displayHeight = this.playbackEnabled ? this.playback.height : (this.snapshot?.height ?? 0);
-    // This runs in the frame callback, outside child parameter evaluation. Reading
-    // the global frame here must not subscribe every hosted component to it.
-    for (const block of this.snapshot?.blocks ?? []) {
-      const info = block.info; const state = this.hostedState(block);
-      state.publish(block);
-      const bounds = new Float64Array([info.frame[0], info.frame[1], Math.max(info.frame[2], info.contentWidth), info.frame[3]]);
-      // Images and custom views also use reveal state for interaction.
-      state.frame = hostedPlaybackFrame(this.playbackFrame, info.id, bounds, state.frame,
-        block.images.length === 0 && block.customElements.length === 0);
-    }
+  private clearBlocks(): void {
+    this.blockContainer.clear();
+    this.blockNodes.clear();
+    this.hostedFrames.forEach((state: HostedPlaybackState): void => state.attachments.clear());
+    this.hostedFrames.clear();
+    this.blockTargets = [];
+  }
 
+  private blockInput(state: HostedPlaybackState): BlockInput {
+    return new BlockInput(state, this.selectionValue, this.selectionColor, this.hostedOffsetChanged,
+      this.blockVisibility, this.hostedReadingActivated, this.hostedActivated, this.searchMatches,
+      this.activeSearchMatch, this.revealActiveSearchMatch, this.onRevealSearchMatch,
+      this.searchHighlight, this.activeSearchHighlight, this.onError);
+  }
+
+  @Monitor('selectionValue', 'selectionColor', 'searchMatches', 'activeSearchMatch',
+    'revealActiveSearchMatch', 'searchHighlight', 'activeSearchHighlight')
+  private refreshBlockInputs(): void {
+    this.blockNodes.forEach((child: BuiltChild<BlockInput>, id: string): void => {
+      const state = this.hostedFrames.get(id);
+      if (state !== undefined) child.update(this.blockInput(state));
+    });
+  }
+
+  @Monitor('imageSource')
+  private refreshImageSource(): void {
+    if (this.snapshot !== null && this.visible) {
+      this.syncChildren(this.snapshot);
+      this.registerRegions(this.snapshot);
+    }
+  }
+
+  private syncChildren(snapshot: MarklinePaintSnapshot): void {
+    const ui = this.getUIContext();
+    const events: ImageEvents = { source: this.imageSource, error: this.onError, size: this.hostedImageSized,
+      activate: this.hostedActivated };
+    this.attachments.reconcile(ui, snapshot.mainCustomElements, snapshot.mainImages, snapshot.readingNodes, events);
+    const ordered: BuiltChild<BlockInput>[] = [];
+    this.blockTargets = [];
+    const active = new Set<string>();
+    for (const block of snapshot.blocks) {
+      const state = this.hostedState(block);
+      state.publish(block);
+      const rect = block.info.frame;
+      state.attachments.reconcile(ui, block.customElements, block.images, block.readingNodes, events, rect[0], rect[1]);
+      let child = this.blockNodes.get(block.info.id);
+      if (child === undefined) {
+        child = new BuiltChild<BlockInput>(ui, wrapBuilder<[BlockInput]>(hostedChild), this.blockInput(state));
+        this.blockNodes.set(block.info.id, child);
+      }
+      ordered.push(child);
+      this.blockTargets.push(state); active.add(block.info.id);
+    }
+    this.blockContainer.reconcile(ui, ordered);
+    this.hostedFrames.forEach((state: HostedPlaybackState, id: string): void => {
+      if (active.has(id)) return;
+      state.attachments.clear();
+      this.blockNodes.delete(id); this.hostedFrames.delete(id);
+      this.visibleBlocks.delete(id); this.hiddenBlocks.delete(id); this.blockOffsets.delete(id);
+    });
+  }
+
+  private registerRegions(snapshot: MarklinePaintSnapshot): void {
+    const regions: PlaybackRegion[] = [];
+    for (const element of snapshot.mainCustomElements) {
+      const r = element.rect;
+      regions.push({ block: '', plain: false, x: r.x, y: r.y, width: r.width, height: r.height });
+    }
+    for (const image of snapshot.mainImages) {
+      const r = image.frame;
+      regions.push({ block: '', plain: false, x: r[0], y: r[1], width: r[2], height: r[3] });
+    }
+    for (const block of snapshot.blocks) {
+      const r = block.info.frame;
+      regions.push({ block: block.info.id, plain: block.images.length === 0 && block.customElements.length === 0,
+        x: r[0], y: r[1], width: Math.max(r[2], block.info.contentWidth), height: r[3] });
+    }
+    this.regionCount = regions.length;
+    if (!this.playbackEnabled) this.resetMasks();
+    else this.publishMasks(regions);
+  }
+
+  private publishMasks(regions: PlaybackRegion[] | null): void {
+    if (this.regionCount === 0) return;
+    this.applyMasks(this.playback.changes(regions));
+  }
+
+  private applyMasks(changes: PlaybackChange[] | undefined): void {
+    if (changes === undefined) return;
+    const targets = this.attachments.targets;
+    for (const change of changes) {
+      const mask = change.clips ?? null;
+      if (change.index < targets.length) {
+        targets[change.index].setMask(mask);
+      } else {
+        const state = this.blockTargets[change.index - targets.length];
+        state.frame = mask === null ? null : { clips: mask, chromeClips: change.chromeClips ?? mask };
+        for (const target of state.attachments.targets) target.setMask(mask);
+      }
+    }
+  }
+
+  private publishPlayback(initial: boolean = false): void {
+    const tick = this.playback.tick;
+    const revealing = tick !== null && !tick.complete;
+    if (this.revealActive !== revealing) this.revealActive = revealing;
+    this.syncRevealText();
+    if (!initial) this.publishMasks(null);
+    const height = this.playbackEnabled ? this.playback.height : (this.snapshot?.height ?? 0);
+    this.displayHeight = height;
+    this.publishStacks();
     this.frameDirty = true;
   }
 
-  private requestFrame(): void {
-    if (!this.visible || !this.windowActive || !this.inViewport || this.postedFrame ||
-        (!this.selectionEdge.running && (!this.playbackEnabled || (!this.playback.running && !this.frameDirty)))) return;
-    this.postedFrame = true;
-    try { this.getUIContext().postFrameCallback(this.frameCallback); }
-    catch (error) { this.postedFrame = false; this.onError(error as Error); }
+  private requestSelectionFrame(): void {
+    if (!this.visible || !this.windowActive || !this.inViewport ||
+      this.selectionFramePosted || !this.selectionEdge.running) return;
+    this.selectionFramePosted = true;
+    try { this.getUIContext().postFrameCallback(this.selectionFrame); }
+    catch (error) { this.selectionFramePosted = false; this.onError(error as Error); }
   }
 
-  private advanceFrame(time: number): void {
-    this.postedFrame = false;
+  private advanceSelection(time: number): void {
+    this.selectionFramePosted = false;
     if (!this.visible || !this.windowActive || !this.inViewport) { this.selectionEdge.stop(); return; }
     if (this.selectionDragging && this.selectionEdge.running) {
       try {
@@ -365,47 +688,99 @@ export struct MarklineView {
         if (point !== null) this.resolveSelectionPoint(point[0], point[1], this.selectionHandle === 0 ? SelectionMode.Word : SelectionMode.Grapheme);
       } catch (error) { this.selectionEdge.stop(); this.onError(error as Error); }
     }
-    if (!this.playbackEnabled) { this.requestFrame(); return; }
-    const viewports = this.playbackViewports();
-    if (this.playback.step(time, viewports)) this.publishPlayback();
-    if (this.playbackFrame?.complete && this.pendingSnapshot !== null) {
-      const next = this.pendingSnapshot; const input = this.pendingDocument;
-      this.pendingSnapshot = null; this.pendingDocument = null;
-      this.replaceSnapshot(next, input, true);
+    this.requestSelectionFrame();
+  }
+
+  private requestFrame(): void {
+    this.requestSelectionFrame();
+    if (!this.playbackEnabled || this.playback.handle === undefined) return;
+    const lead = this.onBuildDemandChanged !== undefined && this.lastBuildDemand === false &&
+      this.pendingDocument === null && this.preparing === 0 ? this.buildBudget.leadSeconds : -1;
+    const observe = this.onPlaybackChanged !== undefined;
+    const dirty = this.frameDirty && (observe || this.playback.tick?.complete === true);
+    try {
+      this.playback.drive(this.getUIContext(), this.playbackEvent, this.playbackViewports(), observe, lead, dirty);
+    } catch (error) { this.onError(error as Error); }
+  }
+
+  private readonly playbackEvent = (tick?: PlaybackTick, error?: string): void => {
+    if (!this.visible || !this.playbackEnabled) return;
+    if (tick === undefined) { this.onError(new Error(error ?? 'Native playback failed')); return; }
+    try {
+      this.playback.receive(tick);
+      this.applyMasks(tick.changes);
+      this.publishPlayback(true);
+      this.dispatchPlayback();
+    } catch (failure) { this.onError(failure as Error); }
+  };
+
+  private dispatchPlayback(): void {
+    if (this.playback.tick?.complete && this.pendingDocument !== null) {
+      try { this.commitPending(this.pendingDocument); }
+      catch (error) { this.cancelPending(); this.onError(error as Error); }
     }
-    if (this.frameDirty && this.playbackFrame !== null) {
+    if (this.frameDirty && this.playback.tick !== null) {
       this.frameDirty = false;
-      this.onPlaybackChanged(this.playbackFrame, this.displayHeight);
-      if (!this.completionNotified && this.playbackFinal && this.playbackFrame.complete &&
-          this.pendingSnapshot === null && this.preparing === 0 && this.snapshotDocument === this.document) {
+      if (this.onPlaybackChanged !== undefined) {
+        const frame = this.playback.frame;
+        if (frame !== null) this.onPlaybackChanged(frame, this.displayHeight);
+      }
+      if (!this.completionNotified && this.inputFinal && this.playback.tick?.complete &&
+          this.pendingDocument === null && this.preparing === 0 && this.snapshotDocument === this.inputDocument) {
         this.completionNotified = true; this.onPlaybackComplete();
       }
     }
-    this.updateBuildDemand(); this.requestFrame();
+    this.updateBuildDemand();
   }
 
-  private replaceSnapshot(snapshot: MarklinePaintSnapshot, input: MarklineDocument | null, immediate: boolean = false): void {
+  private session(): NativeHandle {
+    if (this.renderSession === null) this.renderSession = native.createRenderSession();
+    return this.renderSession;
+  }
 
+  private stageBatch(batch: NativeHandle, input: MarklineDocument, immediate: boolean): void {
+    let hold: boolean;
+    try {
+      hold = native.stagePaint(this.session(), batch, !immediate && this.playback.tick?.complete === false);
+    } finally { native.dispose(batch); }
+    // Measure when the worker finishes. Time spent waiting for the previous
+    // playback cursor must not inflate the stream preparation budget.
+    this.preparationSeconds = immediate ? -1 : streamPreparationSeconds(input);
+    if (hold) { this.pendingDocument = input; return; }
+    this.commitPending(input);
+  }
+
+  private commitPending(input: MarklineDocument): void {
     const previous = this.snapshot;
-    const append: boolean = previous !== null && snapshot.source.sourceExtends(previous.source);
-    if (!append) this.buildBudget = new PlaybackBuildBudget();
-    // Pending-playback wait and resource relayout are not stream preparation.
-    if (!immediate) this.buildBudget.observePreparation(streamPreparationSeconds(snapshot.source));
-    if (this.playbackEnabled && append && !immediate && this.playbackFrame !== null && !this.playbackFrame.complete) {
-      this.pendingSnapshot?.dispose(); this.pendingSnapshot = snapshot; this.pendingDocument = input; return;
+    const session = this.session();
+    this.pendingDocument = null;
+    let snapshot: MarklinePaintSnapshot;
+    try { snapshot = MarklineDocument.projectView(session, previous, this.playbackEnabled); }
+    catch (error) { this.cancelPending(); throw error as Error; }
+    const append = previous !== null && snapshot.source.sourceExtends(previous.source);
+    try {
+      if (this.playbackEnabled) this.playback.bind(snapshot); else this.playback.clear();
+      native.commitPaint(session, snapshot.cache!);
+    } catch (error) {
+      snapshot.dispose(); this.cancelPending(); throw error as Error;
     }
-    if (!append) { this.visibleBlocks.clear(); this.hiddenBlocks.clear(); this.completionNotified = false; this.blockOffsets.clear(); this.hostedFrames.clear(); this.hostedGeneration++; }
+    if (!append) {
+      this.visibleBlocks.clear(); this.hiddenBlocks.clear(); this.completionNotified = false;
+      this.blockOffsets.clear(); this.clearBlocks();
+      this.buildBudget = new PlaybackBuildBudget();
+    }
+    this.buildBudget.observePreparation(this.preparationSeconds);
     this.clearSelection(); this.selection.bind(snapshot.source);
-    if (this.playbackEnabled) this.playback.bind(snapshot.source, snapshot.height); else this.playback.clear();
-    const blockIds = new Set<string>(snapshot.blocks.map((block: MarklineBlockPaint): string => block.info.id));
-    this.hostedFrames.forEach((_state: HostedPlaybackState, id: string): void => {
-      if (!blockIds.has(id)) {
-        this.hostedFrames.delete(id); this.visibleBlocks.delete(id); this.hiddenBlocks.delete(id);
-      }
-    });
     // Mutate only after the pending-playback gate has accepted this snapshot.
-    this.mainReading.update(snapshot.mainReadingNodes);
-    this.snapshot = snapshot; this.snapshotDocument = input; this.publishPlayback(); previous?.dispose();
+    this.snapshot = snapshot; this.snapshotDocument = input;
+    this.publishReading(append);
+    try {
+      this.syncChildren(snapshot);
+      this.registerRegions(snapshot);
+      this.body.publish(snapshot);
+      this.publishPlayback(true);
+    }
+    finally { previous?.dispose(); }
     this.restoreVisibleBlocks();
     this.refreshSummary(); this.search(); this.syncPlayback();
     if (this.resourcesDirty) this.rebuildResources();
@@ -424,16 +799,16 @@ export struct MarklineView {
   private async rebuildResources(): Promise<void> {
     const current = this.snapshot;
     if (!this.visible || current === null || this.preparing > 0 || this.resourceRebuilding ||
-      !this.resourcesDirty || this.snapshotDocument !== this.document) return;
+      !this.resourcesDirty || this.snapshotDocument !== this.inputDocument) return;
     this.resourcesDirty = false; this.resourceRebuilding = true;
     const generation = this.generation;
     let rebuilt: MarklineDocument | null = null;
     try {
       rebuilt = await current.source.rebuildResources();
       if (!this.visible || generation !== this.generation || current !== this.snapshot) return;
-      const next = await rebuilt.preparePaint(0xff1f2937, this.playbackEnabled, current, this.deferredBlocks());
-      if (!this.visible || generation !== this.generation || current !== this.snapshot) { next.dispose(); return; }
-      this.replaceSnapshot(next, this.snapshotDocument, true);
+      const next = await rebuilt.prepareViewBatch(this.session(), this.playbackEnabled, this.deferredBlocks());
+      if (!this.visible || generation !== this.generation || current !== this.snapshot || this.snapshotDocument === null) { native.dispose(next); return; }
+      this.stageBatch(next, this.snapshotDocument, true);
     } catch (error) {
       if (this.visible && generation === this.generation) this.onError(error as Error);
     } finally {
@@ -447,12 +822,12 @@ export struct MarklineView {
     const snapshot = this.snapshot;
     // Keep the empty input stable across stream publications.
     if (this.searchMatches.length > 0) this.searchMatches = [];
-    if (!this.visible || snapshot === null || this.snapshotDocument !== this.document) return;
+    if (!this.visible || snapshot === null || this.snapshotDocument !== this.inputDocument) return;
     try {
       const matches = this.searchQuery.length === 0 ? await Promise.resolve<SearchMatch[]>([]) :
         await snapshot.source.findText(this.searchQuery, this.searchCaseSensitive);
       if (!this.visible || generation !== this.searchGeneration || snapshot !== this.snapshot ||
-          this.snapshotDocument !== this.document) return;
+          this.snapshotDocument !== this.inputDocument) return;
       if (matches.length > 0) this.searchMatches = matches;
       this.onSearchResults(matches);
     } catch (error) {
@@ -463,25 +838,25 @@ export struct MarklineView {
   private async prepare(): Promise<void> {
     if (!this.visible) return;
     if (this.playbackEnabled || this.selectionEnabled) this.startEnvironment(); else this.stopEnvironment();
-    if (!this.playbackEnabled) { this.playback.clear(); this.playbackFrame = null; }
+    if (!this.playbackEnabled) { this.clearPlayback(); }
     this.clearSelection(); this.selection.bind(null);
-    if (!this.playbackFinal || !this.playbackEnabled) this.completionNotified = false;
-    this.pendingSnapshot?.dispose(); this.pendingSnapshot = null; this.pendingDocument = null;
+    if (!this.inputFinal || !this.playbackEnabled) this.completionNotified = false;
+    this.cancelPending();
     this.searchGeneration++;
     const generation = ++this.generation;
-    const document = this.document;
+    const document = this.inputDocument;
     if (document === null) {
       this.visibleBlocks.clear(); this.hiddenBlocks.clear();
-      this.playback.clear(); this.playbackFrame = null; this.hostedFrames.clear(); this.mainReading.update([]); this.snapshot?.dispose(); this.snapshot = null; this.snapshotDocument = null; return;
+      this.clearPlayback(); this.clearPresentation(); return;
     }
     this.preparing++; this.updateBuildDemand();
     const mountStarted = Date.now();
     try {
-      const snapshot = await document.preparePaint(0xff1f2937, this.playbackEnabled, this.snapshot, this.deferredBlocks());
+      const batch = await document.prepareViewBatch(this.session(), this.playbackEnabled, this.deferredBlocks());
       if (this.visible && generation === this.generation) {
-        this.replaceSnapshot(snapshot, document);
+        this.stageBatch(batch, document, false);
         this.buildBudget.observeMount((Date.now() - mountStarted) / 1000);
-      } else { snapshot.dispose(); }
+      } else { native.dispose(batch); }
     } catch (error) {
       if (this.visible && generation === this.generation) this.onError(error as Error);
     } finally {
@@ -601,8 +976,8 @@ export struct MarklineView {
 
   private selectAllText(): Promise<boolean> {
     if (!this.visible || !this.selectionEnabled || this.revealing() || this.summaryCollapsed() ||
-      this.snapshot === null || this.preparing !== 0 || this.pendingSnapshot !== null ||
-      this.snapshotDocument !== this.document) return Promise.resolve(false);
+      this.snapshot === null || this.preparing !== 0 || this.pendingDocument !== null ||
+      this.snapshotDocument !== this.inputDocument) return Promise.resolve(false);
     this.clearSelection(); this.selectionMenuVisible = false;
     return this.selection.selectAllText();
   }
@@ -615,13 +990,13 @@ export struct MarklineView {
     if (this.revealing() || this.summaryCollapsed()) return;
     if (this.selectionValue !== null) { this.clearSelection(); return; }
     const snapshot = this.snapshot;
-    if (snapshot === null || this.snapshotDocument !== this.document) return;
+    if (snapshot === null || this.snapshotDocument !== this.inputDocument) return;
     let event: MarklineActivation | null = null;
     try {
       event = readingNode >= 0 ? snapshot.source.activationForReadingNode(readingNode) : snapshot.source.activationAt(x, y, origin);
       if (event === null) return;
       const disposition: EventDisposition = this.onActivate(event.info);
-      if (!this.visible || this.snapshot !== snapshot || this.snapshotDocument !== this.document) return;
+      if (!this.visible || this.snapshot !== snapshot || this.snapshotDocument !== this.inputDocument) return;
       const decision: ActionDecision = snapshot.source.completeActivation(event, disposition);
       if (decision.shouldExecute) {
         if (this.onDefaultAction !== undefined) this.onDefaultAction(event.info, decision);
@@ -631,8 +1006,13 @@ export struct MarklineView {
     finally { event?.dispose(); }
   }
 
-  @Monitor('document', 'playbackEnabled')
-  private prepareInputsChanged(): void { this.prepare(); }
+  @Monitor('controller', 'playbackEnabled')
+  private prepareInputsChanged(): void { this.bindInput(); }
+
+  @Monitor('document', 'playbackFinal')
+  private legacyInputsChanged(): void {
+    if (this.controller === null && this.boundController === null) this.mountInput(false);
+  }
 
   @Monitor('summaryLineLimit')
   private refreshSummaryInputsChanged(): void { this.refreshSummary(); }
@@ -646,63 +1026,50 @@ export struct MarklineView {
   @Monitor('playbackPaused', 'playbackRate')
   private syncPlaybackInputsChanged(): void { this.syncPlayback(); }
 
-  @Monitor('playbackFinal')
-  private playbackCompletionChangedInputsChanged(): void { this.playbackCompletionChanged(); }
-
   @Monitor('selectionEnabled')
   private selectionSettingChangedInputsChanged(): void { this.selectionSettingChanged(); }
 
   build() {
-    if (this.snapshot !== null && (!this.playbackEnabled || this.snapshot.playbackPrepared) &&
+    if (this.body.ready && (!this.playbackEnabled || this.body.prepared) &&
       (this.playbackEnabled || this.summaryLineLimit <= 0 || this.summary !== null)) {
       Column() {
       Stack({ alignContent: Alignment.TopStart }) {
       Stack({ alignContent: Alignment.TopStart }) {
-        MarklineLayer({ data: this.snapshot.main, layerWidth: this.snapshot.width,
-          layerHeight: this.snapshot.height, revealEnabled: this.revealing(), revealClips: this.playbackFrame?.clips ?? new Float64Array(), onError: this.onError })
-        MarklineReadingOverlay({ groups: this.mainReading.groups, hidden: this.revealing(),
-          onActivate: this.hostedReadingActivated })
-        ForEach(this.snapshot!.mainCustomElements,(info:CustomElementHost)=> {
-          MarklineCustomElementHost({info:info,revealEnabled:this.revealing(),revealClips:this.playbackFrame?.clips??new Float64Array()})
-        },(info:CustomElementHost):string=>info.request.identifier)
-        ForEach(this.snapshot!.mainImages, (info: DocumentImage) => {
-          MarklineImage({ info: info, imageSource: this.imageSource, onError: this.onError,
-            onActivate: (origin: EventOrigin): void => this.activatePoint(info.frame[0] + info.frame[2] / 2, info.frame[1] + info.frame[3] / 2, origin),
-            semanticsProvidedByParent: hasImageReadingLabel(this.snapshot!.readingNodes, info),
-            revealEnabled: this.revealing(), revealClips: this.playbackFrame?.clips ?? new Float64Array(),
-            onSize: (image: DocumentImage, width: number, height: number): void => this.imageSize(image, width, height) })
-            .position({ x: info.frame[0], y: info.frame[1] })
-        }, (info: DocumentImage) => info.sourceStart.toString() + ':' + info.url)
-        if (hasSearchHighlights(this.searchMatches, '')) {
-          MarklineSearchHighlights({ matches: this.searchMatches,
-            layerWidth: this.snapshot.width, layerHeight: this.snapshot.height,
-            activeMatch: this.activeSearchMatch, color: this.searchHighlight, activeColor: this.activeSearchHighlight,
-            revealActiveMatch: this.revealActiveSearchMatch,
-            onReveal: (fragment: TextFragment): void => this.onRevealSearchMatch(new Float64Array(fragment.frame)) })
-            .hitTestBehavior(HitTestMode.None)
-        }
-        if (this.selectionValue !== null) {
-          MarklineSearchHighlights({ matches: [this.selectionValue!], color: this.selectionColor,
-            layerWidth: this.snapshot.width, layerHeight: this.snapshot.height }).hitTestBehavior(HitTestMode.None)
-        }
-        ForEach(this.snapshot.blocks, (block: MarklineBlockPaint) => {
-          MarklineHostedBlock({ playbackState: this.hostedState(block), selection: this.selectionValue, selectionColor: this.selectionColor,
-            onOffset: this.hostedOffsetChanged, onVisibility: this.blockVisibility,
-            onActivateReadingNode: this.hostedReadingActivated, onActivate: this.hostedActivated,
-            searchMatches: this.searchMatches, activeSearchMatch: this.activeSearchMatch,
-            revealActiveSearchMatch: this.revealActiveSearchMatch, onRevealSearchMatch: this.onRevealSearchMatch,
-            searchHighlight: this.searchHighlight, activeSearchHighlight: this.activeSearchHighlight,
-            imageSource: this.imageSource,
-            onImageSize: this.hostedImageSized,
-            onError: this.onError })
-        }, (block: MarklineBlockPaint): string => this.hostedGeneration.toString() + ':' + block.info.id)
-      }.width(this.snapshot.width).height(this.visibleHeight()).clip(true)
+        MarklineBody({ body: this.body, onError: this.onError })
+        // Keep percentage-sized overlay nodes out of intrinsic measurement.
+        // Otherwise even an empty cursor can reserve the entire viewport.
+        Stack({ alignContent: Alignment.TopStart }) {
+          MarklineReadingOverlay({ groups: this.mainReading.groups,
+            onActivate: this.hostedReadingActivated })
+          // Gate input once for the entire attachment layer. The outer stack
+          // already hides all semantic descendants during reveal. Keep scrolling
+          // code/table blocks outside this gate so viewport pacing still works.
+          Stack({ alignContent: Alignment.TopStart }) {
+            ContentSlot(this.attachments.content)
+          }.width('100%').height('100%')
+            .attributeModifier(this.attachmentStack)
+          if (hasSearchHighlights(this.searchMatches, '')) {
+            MarklineSearchHighlights({ matches: this.searchMatches,
+              layerWidth: this.body.width, layerHeight: this.body.height,
+              activeMatch: this.activeSearchMatch, color: this.searchHighlight, activeColor: this.activeSearchHighlight,
+              revealActiveMatch: this.revealActiveSearchMatch,
+              onReveal: (fragment: TextFragment): void => this.onRevealSearchMatch(new Float64Array(fragment.frame)) })
+              .hitTestBehavior(HitTestMode.None)
+          }
+          if (this.selectionValue !== null) {
+            MarklineSearchHighlights({ matches: [this.selectionValue!], color: this.selectionColor,
+              layerWidth: this.body.width, layerHeight: this.body.height }).hitTestBehavior(HitTestMode.None)
+          }
+          ContentSlot(this.blockContainer.content)
+        }.width('100%').height(LayoutPolicy.matchParent)
+      }.width(this.body.width).clip(true)
+        .height(this.summaryCollapsed() ? this.summary?.contentHeight : undefined)
         // The outer group reads the revealed text. Keep all descendants
         // hidden even when an earlier block no longer needs a drawing clip.
-        .accessibilityLevel(this.revealing() || this.summaryCollapsed() ? 'no-hide-descendants' : 'auto')
+        .attributeModifier(this.contentStack)
       if (this.selectionValue !== null) {
         MarklineSelectionOverlay({ startFrame: this.handleFrame(true), endFrame: this.handleFrame(false),
-          layerWidth: this.snapshot.width, layerHeight: this.visibleHeight(), color: this.selectionColor | 0xff000000,
+          layerWidth: this.body.width, layerHeight: this.visibleHeight(), color: this.selectionColor | 0xff000000,
           anchorX: this.selectionMenuX, anchorY: this.selectionMenuY, menuVisible: this.selectionMenuVisible,
           onMenuDismiss: (): void => { this.selectionMenuVisible = false; },
           onCopy: (): void => { this.copySelection(); }, onSelectAll: (): void => this.selectAll(),
@@ -710,8 +1077,8 @@ export struct MarklineView {
           onHandleStart: (start: boolean): void => this.beginHandleDrag(start),
           onHandleMove: (x: number, y: number): void => this.moveHandle(x, y), onHandleEnd: (): void => this.endSelectionDrag() })
       }
-      }.width(this.snapshot.width).height(this.visibleHeight()).clip(false)
-        .focusable(this.selectionEnabled && !this.revealing() && !this.summaryCollapsed())
+      }.width(this.body.width).clip(false)
+        .attributeModifier(this.hostStack)
         .focusOnTouch(true)
         .onKeyEvent((event: KeyEvent): void => this.selectionKey(event))
         .gesture(GestureGroup(GestureMode.Sequence,
@@ -727,9 +1094,7 @@ export struct MarklineView {
           if (event.type === TouchType.Down) this.selectionPressRecognized = false;
           if (event.type === TouchType.Up || event.type === TouchType.Cancel) this.endSelectionDrag();
         })
-        .accessibilityGroup(this.revealing() || this.summaryCollapsed())
-        .accessibilityText(this.summaryCollapsed() ? (this.summary?.text ?? '') : (this.revealing() ? (this.playbackFrame?.text ?? '') : ''))
-        .hitTestBehavior(this.revealing() || this.summaryCollapsed() ? HitTestMode.None : HitTestMode.Default)
+        .accessibilityText(this.summaryCollapsed() ? (this.summary?.text ?? '') : this.revealText)
         // Crossing below 100% can report false even while the tail is visible.
         .onVisibleAreaChange([0, 1], (_increasing: boolean, ratio: number): void => {
           this.inViewport = ratio > 0 || (this.playbackEnabled && this.visibleHeight() === 0);
@@ -746,7 +1111,7 @@ export struct MarklineView {
         })
       if (!this.playbackEnabled && this.summaryLineLimit > 0 && this.summary?.truncated === true) {
         Button(this.summaryCollapsed() ? this.summaryExpandLabel : this.summaryCollapseLabel)
-          .width(this.snapshot.width).height(44)
+          .width(this.body.width).height(44)
           .onClick((): void => {
             this.expandedSummary = !this.expandedSummary;
             this.clearSelection(); this.onSummaryExpandedChanged(this.expandedSummary);
@@ -755,6 +1120,55 @@ export struct MarklineView {
       }.alignItems(HorizontalAlign.Start)
     }
   }
+}
+
+class BlockInput {
+  state: HostedPlaybackState;
+  selection: DocumentSelection | null;
+  color: number;
+  offset: (id: string, offset: number) => void;
+  visibility: (state: HostedPlaybackState, visible: boolean) => void;
+  reading: (identifier: number) => void;
+  activate: (x: number, y: number, origin: EventOrigin) => void;
+  matches: SearchMatch[];
+  active: number;
+  reveal: boolean;
+  onReveal: (frame: Float64Array) => void;
+  highlight: number;
+  activeHighlight: number;
+  error: (error: Error) => void;
+
+  constructor(state: HostedPlaybackState, selection: DocumentSelection | null, color: number,
+    offset: (id: string, offset: number) => void,
+    visibility: (state: HostedPlaybackState, visible: boolean) => void,
+    reading: (identifier: number) => void, activate: (x: number, y: number, origin: EventOrigin) => void,
+    matches: SearchMatch[], active: number, reveal: boolean,
+    onReveal: (frame: Float64Array) => void, highlight: number,
+    activeHighlight: number, error: (error: Error) => void) {
+    this.state = state;
+    this.selection = selection;
+    this.color = color;
+    this.offset = offset;
+    this.visibility = visibility;
+    this.reading = reading;
+    this.activate = activate;
+    this.matches = matches;
+    this.active = active;
+    this.reveal = reveal;
+    this.onReveal = onReveal;
+    this.highlight = highlight;
+    this.activeHighlight = activeHighlight;
+    this.error = error;
+  }
+}
+
+@Builder
+function hostedChild(input: BlockInput) {
+  MarklineHostedBlock({ playbackState: input.state, selection: input.selection, selectionColor: input.color,
+    onOffset: input.offset, onVisibility: input.visibility, onActivateReadingNode: input.reading, onActivate: input.activate,
+    searchMatches: input.matches, activeSearchMatch: input.active, revealActiveSearchMatch: input.reveal,
+    onRevealSearchMatch: input.onReveal, searchHighlight: input.highlight, activeSearchHighlight: input.activeHighlight,
+    onError: input.error })
 }
 
 @ComponentV2
@@ -773,18 +1187,11 @@ struct MarklineHostedBlock {
   @Param activeSearchHighlight: number = 0x99ff9800;
   @Event onActivate: (x: number, y: number, origin: EventOrigin) => void = (): void => {};
   @Event onActivateReadingNode: (identifier: number) => void = (): void => {};
-  @Param imageSource: (info: DocumentImage) => ResourceStr = (info: DocumentImage): ResourceStr => info.url;
-  @Event onImageSize: (info: DocumentImage, width: number, height: number) => void = (): void => {};
   @Local private offsetX: number = 0;
   private scroller: Scroller = new Scroller();
   @Event onError: (error: Error) => void = (error: Error): void => { throw error; };
 
-  // ForEach retains keyed children: read every new publication through the
-  // stable observed holder rather than the builder's first captured block.
   private get block(): MarklineBlockPaint { return this.playbackState.block; }
-  private get readingNodes(): ReadingNode[] { return this.block.readingNodes; }
-  private get images(): DocumentImage[] { return this.block.images; }
-
   private revealing(): boolean { return this.playbackState.frame !== null; }
   private chromeClips(): Float64Array {
     const frame = this.playbackState.frame;
@@ -819,16 +1226,7 @@ struct MarklineHostedBlock {
       }
       Scroll(this.scroller) {
         Stack({ alignContent: Alignment.TopStart }) {
-          ForEach(this.block.customElements,(info:CustomElementHost)=> {
-            MarklineCustomElementHost({info:info,originX:this.block.info.frame[0],originY:this.block.info.frame[1],revealEnabled:this.revealing(),revealClips:this.playbackState.frame?.clips??new Float64Array()})
-          },(info:CustomElementHost):string=>info.request.identifier)
-          ForEach(this.images, (info: DocumentImage) => {
-            MarklineImage({ info: info, imageSource: this.imageSource, onSize: this.onImageSize, onError: this.onError,
-              onActivate: (origin: EventOrigin): void => this.onActivate(info.frame[0] + info.frame[2] / 2, info.frame[1] + info.frame[3] / 2, origin),
-              revealEnabled: this.revealing(), revealClips: this.playbackState.frame?.clips ?? new Float64Array(),
-              semanticsProvidedByParent: hasImageReadingLabel(this.readingNodes, info) })
-              .position({ x: info.frame[0] - this.block.info.frame[0], y: info.frame[1] - this.block.info.frame[1] })
-          }, (info: DocumentImage) => info.sourceStart.toString() + ':' + info.url)
+          ContentSlot(this.playbackState.attachments.content)
           MarklineReadingOverlay({ groups: this.playbackState.reading.groups, hidden: this.revealing(),
             originX: this.block.info.frame[0], originY: this.block.info.frame[1],
             onActivate: this.onActivateReadingNode })
@@ -907,13 +1305,35 @@ struct MarklineReadingOverlay {
 
   build() {
     if (this.groups.length > 0) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ForEach(this.groups, (group: ReadingGroup) => {
-          MarklineReadingGroup({ group: group, originX: this.originX, originY: this.originY, onActivate: this.activate })
-        }, (group: ReadingGroup): string => group.key)
+      Stack() {
+        VirtualReadingTree({ groups: this.groups, originX: this.originX, originY: this.originY, onActivate: this.activate })
       }.width('100%').height('100%').hitTestBehavior(HitTestMode.None)
         .accessibilityLevel(this.hidden ? 'no-hide-descendants' : 'no')
     }
+  }
+}
+
+// Do not rebuild the virtual subtree when playback only changes its visibility.
+@ComponentV2
+struct VirtualReadingTree {
+  @Require @Param groups: ReadingGroup[];
+  @Param originX: number = 0;
+  @Param originY: number = 0;
+  @Event onActivate: (identifier: number) => void = (): void => {};
+  @Builder
+  private virtualTree() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      ForEach(this.groups, (group: ReadingGroup) => {
+        MarklineReadingGroup({ group: group, originX: this.originX, originY: this.originY, onActivate: this.onActivate })
+      }, (group: ReadingGroup): string => group.key)
+    }.width('100%').height('100%').accessibilityLevel('no')
+  }
+
+  build() {
+    Stack() {}
+      .width('100%').height('100%').hitTestBehavior(HitTestMode.None)
+      .accessibilityVirtualNode(this.virtualTree())
+      .accessibilityLevel('no')
   }
 }
 

@@ -17,9 +17,12 @@
 #include "CustomElementNapi.h"
 #ifndef MARKLINE_NODE_HOST_TEST
 #include "HarmonyGraphics.h"
+#include "HarmonySystemFont.h"
 #include "HarmonyRenderNode.h"
 #include <arkui/native_node_napi.h>
+#include <arkui/native_interface.h>
 #endif
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <cmath>
@@ -94,13 +97,63 @@ struct PaintBatch {
     uint32_t foreground = 0;
     bool playback = false;
     size_t reused = 0;
+    size_t reusedCommands = 0;
     // Previous indices only. Never retain a JS value or an older batch on a worker.
     std::vector<uint32_t> readingSources;
     size_t previousReadingCount = 0;
     std::vector<Owner> layers;
     std::vector<uint8_t> reusedBlocks;
 };
-enum class Kind { PaintBatch, Engine, Document, Stream, Paint, Search, Selection, Activation
+// UI-thread session. The stream worker may read the immutable paint batch, but
+// never sees the cursor, the node or its clock. Neither node nor previous batch
+// is kept alive by a session.
+struct PlaybackRegion {
+    double x, y, width, height;
+    std::string block;
+    bool plain = false, initialized = false, visible = false;
+    std::vector<double> body, chrome;
+};
+struct PlaybackLoop;
+struct PlaybackCursor {
+#ifndef MARKLINE_NODE_HOST_TEST
+    std::shared_ptr<PlaybackLoop> loop;
+#endif
+    std::unique_ptr<MarklinePlaybackFrame, decltype(&markline_playback_frame_release)>
+        current{nullptr, markline_playback_frame_release};
+    std::vector<PlaybackRegion> regions;
+    Owner document;
+    std::weak_ptr<Resource> paint, node;
+    // The visible box is shared by the native root and the ArkTS callback.
+    // Preserve the previous extent only across a source prefix extension.
+    double fullHeight = 0, minimumHeight = 0, visibleHeight = 0;
+    double progress = 0, next = 0, total = 0;
+    double last = -1, interval = 0;
+    // FrameCallback reports nanoseconds. Never spend time waiting for input
+    // as playback budget, or accumulate hidden/background time.
+    bool continuing = false, complete = false;
+    std::vector<double> clips;
+    void resetClock() { last = -1; interval = 0; continuing = false; }
+    double elapsed(double now) {
+        const double previous = last;
+        last = now;
+        if (previous < 0) return 0;
+        double delta = now - previous;
+        if (continuing) {
+            continuing = false;
+            if (delta > 1e8 || delta <= 0) return 0;
+            delta = std::min(delta, interval);
+        } else if (delta >= 1e9 / 250 && delta <= 1e9 / 25) {
+            interval = delta;
+        }
+        return std::max(0., std::min(.15, delta / 1e9));
+    }
+};
+// Single writer on the UI thread. Workers receive only an immutable baseline.
+// Keep queued layers and their source together, without any ArkTS projections.
+struct RenderSession {
+    Owner active, pending;
+};
+enum class Kind { RenderSession, PlaybackCursor, PaintBatch, Engine, Document, Stream, Paint, Search, Selection, Activation
 #ifndef MARKLINE_NODE_HOST_TEST
     , NativePaint, NativeNode
 #endif
@@ -109,6 +162,8 @@ struct Resource {
     Resource(Kind kind, void* pointer) : kind(kind), pointer(pointer) {}
     ~Resource() {
         switch (kind) {
+            case Kind::RenderSession: delete static_cast<RenderSession*>(pointer); break;
+            case Kind::PlaybackCursor: delete static_cast<PlaybackCursor*>(pointer); break;
             case Kind::PaintBatch: delete static_cast<PaintBatch*>(pointer); break;
             case Kind::Engine: markline_engine_release(static_cast<MarklineEngine*>(pointer)); break;
             case Kind::Document: markline_document_release(static_cast<MarklineDocument*>(pointer)); break;
@@ -163,9 +218,13 @@ struct Job {
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
     Owner input, result, previous;
+    bool opaqueBatch = false;
     bool playback = false;
     std::unordered_set<std::string> hidden;
     std::vector<md::HarfBuzzFontBlob> fonts;
+#ifndef MARKLINE_NODE_HOST_TEST
+    std::vector<std::string> systemFontFiles;
+#endif
     std::vector<markline_harmony::CustomElementInput> customElements;
     MarklineOptions options{};
     MarklineLayoutStyle style{};
@@ -187,44 +246,33 @@ struct Job {
 };
 // A job borrows only the immediately preceding snapshot. Reusing a layer shares
 // the immutable recording, never a chain of snapshots or global message state.
-Owner prepareLayer(MarklineDocument* document, int32_t block, bool pinned, uint32_t foreground, int32_t layer) {
+Owner prepareLayer(MarklineDocument* document, int32_t block, bool pinned, uint32_t foreground, int32_t layer,
+                   bool segmented = false, const Owner& previous = {}, const MarklineDocument* old = nullptr,
+                   size_t* reused = nullptr) {
 #ifdef MARKLINE_NODE_HOST_TEST
     MarklinePaintList* list = nullptr;
     nativeCheck(markline_document_create_paint_list(document, block, pinned, layer, foreground, &list));
     return adopt(Kind::Paint, list);
 #else
     auto publication = md::portableRenderPublication(document, block, pinned, layer);
+    // Only the pinned foreground carries line numbers. The gutter background
+    // and scrolling body retain the normal hosted-layer policy.
+    using Layer = md::HarmonyRecordingLayer;
+    const auto role = block < 0 ? Layer::Main : (pinned && layer == 2 ? Layer::LineNumbers : Layer::Hosted);
+    const bool longLayer = publication.plan->commands.size() > md::recordingThreshold(role);
     std::unique_ptr<md::HarmonyGraphics> graphics(new md::HarmonyGraphics(std::move(publication), foreground));
-    if (!graphics->prepare().publishable) throw std::runtime_error("Native drawing publication rejected");
+    if (segmented && longLayer) {
+        const auto* prior = previous ? static_cast<const md::HarmonyGraphics*>(previous->pointer) : nullptr;
+        // Reconstruct only the changed layer's previous view. Whole-layer hits
+        // bypass this path, and the borrowed selection dies before publication.
+        std::shared_ptr<const md::RenderPlan> previousPlan;
+        if (prior && prior->segmented() && old)
+            previousPlan = md::portableRenderPublication(old, block, pinned, layer).plan;
+        const auto count = graphics->prepareStream(prior, previousPlan.get(), foreground, role);
+        if (reused) *reused = count;
+    } else if (!graphics->prepare().publishable) throw std::runtime_error("Native drawing publication rejected");
     return adopt(Kind::NativePaint, graphics.release());
 #endif
-}
-
-bool sameBlock(const MarklineBlockView& a, const MarklineBlockView& b) {
-    return a.identifier_length && a.identifier_length == b.identifier_length &&
-        std::memcmp(a.identifier, b.identifier, a.identifier_length) == 0 && a.kind == b.kind &&
-        a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
-        a.content_width == b.content_width && a.content_height == b.content_height &&
-        a.pinned_leading_width == b.pinned_leading_width && a.header_height == b.header_height;
-}
-
-bool reusablePlan(MarklineDocument* current, MarklineDocument* previous, int32_t index, bool pinned) {
-    // Compare the complete plan before splitting it into playback layers. A
-    // resource-backed command may change pixels without changing geometry.
-    const auto a = md::portableRenderPublication(current, index, pinned, 0);
-    const auto b = md::portableRenderPublication(previous, index, pinned, 0);
-    if (a.fonts != b.fonts || a.plan->commands.size() != b.plan->commands.size() ||
-        a.plan->layoutWidth != b.plan->layoutWidth || a.plan->fontName != b.plan->fontName ||
-        a.plan->fontSize != b.plan->fontSize || !a.plan->validationForPaint().ready()) return false;
-    for (size_t i = 0; i < a.plan->commands.size(); ++i) {
-        const auto& x = a.plan->commands.publishedAt(i);
-        const auto& y = b.plan->commands.publishedAt(i);
-        if (x.type != y.type || x.payload.platformView || y.payload.platformView ||
-            x.payload.resourceSizing || y.payload.resourceSizing ||
-            x.type == md::FrameRenderCommandType::DrawCustomView) return false;
-    }
-    const auto damage = a.plan->damageFrom(*b.plan);
-    return damage.width == 0 && damage.height == 0;
 }
 
 bool sameReadingNode(const MarklineAccessibilityNodeView& a, const MarklineAccessibilityNodeView& b) {
@@ -291,7 +339,8 @@ void prepareBatch(Job& job) {
             if (extends) old = candidate;
         }
         if (job.playback) nativeCheck(markline_document_prepare_playback(document));
-        batch->layers[0] = prepareLayer(document, -1, false, job.foreground, 0);
+        batch->layers[0] = prepareLayer(document, -1, false, job.foreground, 0,
+            job.playback, old ? previous->layers[0] : Owner{}, old, &batch->reusedCommands);
         size_t readingCount = 0;
         nativeCheck(markline_document_accessibility_count(document, &readingCount));
         prepareReadingReuse(*batch, document, readingCount, old);
@@ -305,9 +354,15 @@ void prepareBatch(Job& job) {
         const bool deferred = old && !job.hidden.empty() && info.identifier_length &&
             job.hidden.count(std::string(info.identifier, info.identifier_length));
         bool match = old && base < previous->layers.size() && bool(previous->layers[base]) == !deferred;
+        bool sameHost = false;
         if (match) {
             nativeCheck(markline_document_block(old, index, &prior));
-            match = sameBlock(info, prior);
+            // A growing block loses whole-layer reuse when its bounds change.
+            // Only offer the same host and role to the local paint comparison.
+            sameHost = info.kind == prior.kind && info.identifier_length &&
+                info.identifier_length == prior.identifier_length &&
+                std::memcmp(info.identifier, prior.identifier, info.identifier_length) == 0;
+            match = md::sameBlock(info, prior);
         }
         // A deferred slot has geometry but no recording. ArkTS also verifies
         // that it has not materialized independently since this batch was made.
@@ -317,7 +372,7 @@ void prepareBatch(Job& job) {
         }
         bool complete = match;
         for (size_t pin = 0; pin < (info.pinned_leading_width > 0 ? 2u : 1u); ++pin) {
-            const bool reuse = match && reusablePlan(document, old, index, pin != 0);
+            const bool reuse = match && md::reusablePlan(document, old, index, pin != 0);
             for (size_t bg = 0; bg < (job.playback ? 2u : 1u); ++bg) {
                 const size_t slot = base + pin + 2 * bg;
                 if (reuse && previous->layers[slot]) {
@@ -326,7 +381,8 @@ void prepareBatch(Job& job) {
                 } else {
                     complete = false;
                     batch->layers[slot] = prepareLayer(document, index, pin != 0, job.foreground,
-                        job.playback ? (bg ? 1 : 2) : 0);
+                        job.playback ? (bg ? 1 : 2) : 0, job.playback && !single,
+                        job.playback && sameHost ? previous->layers[slot] : Owner{}, old);
                 }
             }
         }
@@ -348,6 +404,7 @@ napi_value paintBatchValue(napi_env env, const Owner& owner) {
     set(env, result, "layers", layers);
     set(env, result, "cache", wrap(env, owner));
     set(env, result, "reusedBlocks", array(env, napi_uint8_array, batch.reusedBlocks));
+    set(env, result, "reusedCommands", number(env, static_cast<double>(batch.reusedCommands)));
     set(env, result, "reused", number(env, static_cast<double>(batch.reused)));
     return result;
 }
@@ -357,8 +414,15 @@ void execute(napi_env, void* context) {
     try {
         switch (job.operation) {
             case Operation::CreateEngine: {
-                // ArkTS input was snapshotted before scheduling. Transfer that
-                // buffer rather than copying it again through the borrowed C ABI.
+#ifndef MARKLINE_NODE_HOST_TEST
+                // Only names cross the bridge. Map files on this worker before
+                // publishing any fonts, so a missing fallback rejects the set.
+                for (size_t i = 0; i < job.systemFontFiles.size(); ++i) {
+                    auto& font = job.fonts[i];
+                    font.backing = md::harmony_fonts::SystemFonts::instance().load(job.systemFontFiles[i]);
+                    if (!font.backing) throw std::runtime_error("Unavailable system font: " + job.systemFontFiles[i]);
+                }
+#endif
                 MarklineEngine* out = md::portableEngineFromFonts(std::move(job.fonts));
                 nativeCheck(out ? MARKLINE_OK : MARKLINE_INVALID_FONT);
                 job.result = adopt(Kind::Engine, out); break;
@@ -539,7 +603,7 @@ void complete(napi_env env, napi_status status, void* context) {
             nativeCheck(markline_stream_is_published_revision(static_cast<MarklineStream*>(job->input->pointer),job->revision,&published));
             if (!published) { job->result.reset();job->renderStatus=1; }
         }
-        auto value = job->operation == Operation::PaintBatch ? paintBatchValue(env, job->result) :
+        auto value = job->operation == Operation::PaintBatch && !job->opaqueBatch ? paintBatchValue(env, job->result) :
             job->operation == Operation::PreparePlayback ? undefined(env) :
             job->operation == Operation::Summary ? summaryValues(env, *job) :
             job->operation == Operation::Headings ? headingValues(env, job->headings) :
@@ -651,7 +715,7 @@ void options(napi_env env, napi_value value, Job& job) {
         job.options.font_family = job.family.c_str();
     }
 }
-napi_value createEngine(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+napi_value registerFonts(napi_env env, napi_callback_info info, bool system) { return guarded(env, [&] {
     auto args = arguments(env, info, 1); uint32_t count; check(napi_get_array_length(env, args[0], &count));
     require(count > 0 && count <= 256, "Register 1..256 fonts"); std::unique_ptr<Job> job(new Job); job->operation = Operation::CreateEngine;
     job->fonts.reserve(count);
@@ -659,16 +723,36 @@ napi_value createEngine(napi_env env, napi_callback_info info) { return guarded(
         napi_value value; check(napi_get_element(env, args[0], i, &value)); md::HarfBuzzFontBlob font;
         font.familyName = string(env, property(env, value, "family"));
         require(!font.familyName.empty() && font.familyName.find('\0') == std::string::npos, "Invalid font family");
+#ifndef MARKLINE_NODE_HOST_TEST
+        if (system) {
+            auto file = string(env, property(env, value, "fileName"));
+            require(!file.empty() && file.find('\0') == std::string::npos, "Invalid system font name");
+            job->systemFontFiles.push_back(std::move(file));
+            job->fonts.push_back(std::move(font));
+            continue;
+        }
+#else
+        (void)system;
+#endif
+        if (has(env, value, "faceIndex")) font.faceIndex = integer<uint32_t>(env, property(env, value, "faceIndex"));
+        if (has(env, value, "style")) font.fontStyle = integer<int32_t>(env, property(env, value, "style"));
         napi_typedarray_type type; size_t length, offset; void* data; napi_value buffer;
         check(napi_get_typedarray_info(env, property(env, value, "data"), &type, &length, &data, &buffer, &offset));
         require(type == napi_uint8_array && length > 0 && length <= UINT32_MAX, "Font data must be a nonempty Uint8Array");
-        font.data.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + length);
-        if (has(env, value, "faceIndex")) font.faceIndex = integer<uint32_t>(env, property(env, value, "faceIndex"));
-        if (has(env, value, "style")) font.fontStyle = integer<int32_t>(env, property(env, value, "style"));
+        const auto* bytes = static_cast<const uint8_t*>(data);
+#ifndef MARKLINE_NODE_HOST_TEST
+        if (!font.faceIndex && !font.fontStyle)
+            font.backing = md::harmony_fonts::SystemFonts::instance().match(bytes, length);
+#endif
+        if (!font.backing) font.data.assign(bytes, bytes + length);
         job->fonts.push_back(std::move(font));
     }
     return submit(env, std::move(job));
 }); }
+napi_value createEngine(napi_env env, napi_callback_info info) { return registerFonts(env, info, false); }
+#ifndef MARKLINE_NODE_HOST_TEST
+napi_value createSystemEngine(napi_env env, napi_callback_info info) { return registerFonts(env, info, true); }
+#endif
 napi_value build(napi_env env, napi_callback_info info) { return guarded(env, [&] {
     auto args = arguments(env, info, 3); std::unique_ptr<Job> job(new Job);
     job->operation = Operation::Build; job->input = get(env, args[0], Kind::Engine);
@@ -748,7 +832,46 @@ napi_value cancelStream(napi_env env, napi_callback_info info) { return guarded(
     auto args=arguments(env,info,1);auto owner=get(env,args[0],Kind::Stream);
     nativeCheck(markline_stream_cancel(static_cast<MarklineStream*>(owner->pointer)));return undefined(env);
 }); }
-napi_value preparePaintBatch(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+napi_value createRenderSession(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    (void)info;
+    return wrap(env, adopt(Kind::RenderSession, new RenderSession));
+}); }
+napi_value stagePaint(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 3);
+    auto session = get(env, args[0], Kind::RenderSession);
+    auto& view = *static_cast<RenderSession*>(session->pointer);
+    napi_valuetype type; check(napi_typeof(env, args[1], &type));
+    if (type == napi_null) { view.pending.reset(); return boolean(env, false); }
+    auto candidate = get(env, args[1], Kind::PaintBatch);
+    const auto& next = *static_cast<PaintBatch*>(candidate->pointer);
+    require(!next.layers.empty() && next.layers[0], "Expected main paint");
+    int32_t extends = 0;
+    if (view.active && next.playback && boolean(env, args[2])) {
+        const auto& previous = *static_cast<PaintBatch*>(view.active->pointer);
+        nativeCheck(markline_document_source_extends(static_cast<MarklineDocument*>(next.document->pointer),
+            static_cast<MarklineDocument*>(previous.document->pointer), &extends));
+    }
+    view.pending = std::move(candidate);
+    return boolean(env, extends != 0);
+}); }
+napi_value projectPaint(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 1);
+    auto session = get(env, args[0], Kind::RenderSession);
+    auto& view = *static_cast<RenderSession*>(session->pointer);
+    require(view.pending != nullptr, "No staged paint");
+    auto result = paintBatchValue(env, view.pending);
+    set(env, result, "document", wrap(env, static_cast<PaintBatch*>(view.pending->pointer)->document));
+    return result;
+}); }
+napi_value commitPaint(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 2);
+    auto session = get(env, args[0], Kind::RenderSession);
+    auto& view = *static_cast<RenderSession*>(session->pointer);
+    require(view.pending == get(env, args[1], Kind::PaintBatch), "Superseded paint");
+    view.active = std::move(view.pending);
+    return undefined(env);
+}); }
+napi_value submitBatch(napi_env env, napi_callback_info info, bool view) { return guarded(env, [&] {
     auto args = arguments(env, info, 6);
     std::unique_ptr<Job> job(new Job);
     job->operation = Operation::PaintBatch;
@@ -757,7 +880,11 @@ napi_value preparePaintBatch(napi_env env, napi_callback_info info) { return gua
     job->playback = boolean(env, args[2]);
     napi_valuetype type;
     check(napi_typeof(env, args[3], &type));
-    if (type != napi_null) job->previous = get(env, args[3], Kind::PaintBatch);
+    if (view) {
+        auto session = get(env, args[3], Kind::RenderSession);
+        job->opaqueBatch = true;
+        job->previous = static_cast<RenderSession*>(session->pointer)->active;
+    } else if (type != napi_null) job->previous = get(env, args[3], Kind::PaintBatch);
     uint32_t count = 0;
     check(napi_get_array_length(env, args[4], &count));
     for (uint32_t i = 0; i < count; ++i) {
@@ -769,6 +896,8 @@ napi_value preparePaintBatch(napi_env env, napi_callback_info info) { return gua
     require(job->block >= -1 && (job->block < 0 || !job->previous), "Invalid batch mode");
     return submit(env, std::move(job));
 }); }
+napi_value preparePaintBatch(napi_env env, napi_callback_info info) { return submitBatch(env, info, false); }
+napi_value prepareViewBatch(napi_env env, napi_callback_info info) { return submitBatch(env, info, true); }
 napi_value preparePaint(napi_env env, napi_callback_info info) { return guarded(env, [&] {
     auto args = arguments(env, info, 5); std::unique_ptr<Job> job(new Job);
     job->operation = Operation::Paint; job->input = get(env, args[0], Kind::Document);
@@ -788,11 +917,11 @@ napi_value prepareNativePaint(napi_env env, napi_callback_info info) { return gu
     return submit(env, std::move(job));
 }); }
 napi_value createNativeNode(napi_env env, napi_callback_info info) { return guarded(env, [&] {
-    auto args = arguments(env, info, 1); ArkUI_NodeContentHandle content = nullptr;
+    auto args = arguments(env, info, 2); ArkUI_NodeContentHandle content = nullptr;
     require(OH_ArkUI_GetNodeContentFromNapiValue(env, args[0], &content) == 0 && content, "Invalid ArkUI node content");
     std::unique_ptr<NativeNodeOwner> owner(new NativeNodeOwner);
     owner->env = env; check(napi_create_reference(env, args[0], 1, &owner->content));
-    owner->node = md::HarmonyRenderNode::create(content);
+    owner->node = md::HarmonyRenderNode::create(content, boolean(env, args[1]));
     return wrap(env, adopt(Kind::NativeNode, owner.release()));
 }); }
 napi_value updateNativeNode(napi_env env, napi_callback_info info) { return guarded(env, [&] {
@@ -805,24 +934,35 @@ napi_value updateNativeNode(napi_env env, napi_callback_info info) { return guar
     frame.density = number(env, property(env, value, "density")); frame.offsetX = number(env, property(env, value, "offsetX"));
     frame.originX = number(env, property(env, value, "originX")); frame.originY = number(env, property(env, value, "originY"));
     frame.clipLeft = number(env, property(env, value, "clipLeft")); frame.clipTop = number(env, property(env, value, "clipTop"));
+    frame.visibleHeight = frame.height;
     frame.revealing = boolean(env, property(env, value, "revealing"));
     for (double coordinate : {frame.originX, frame.originY, frame.offsetX, frame.clipLeft, frame.clipTop})
         require(std::isfinite(coordinate), "Invalid native frame coordinate");
-    napi_typedarray_type arrayType; size_t length, offset; void* data = nullptr; napi_value buffer;
-    check(napi_get_typedarray_info(env, property(env, value, "clips"), &arrayType, &length, &data, &buffer, &offset));
-    // HarmonyOS exports byte length here; Node's API returns element count.
-    require(arrayType == napi_float64_array && length % sizeof(double) == 0, "Invalid native playback clip bytes");
-    length /= sizeof(double);
-    require(length % 4 == 0, "Invalid native playback clips");
-    if (length) {
-        const auto* points = static_cast<const double*>(data);
-        require(points != nullptr, "Missing native playback clips");
-        void* arrayBytes = nullptr; size_t byteLength = 0;
-        check(napi_get_arraybuffer_info(env, buffer, &arrayBytes, &byteLength));
-        require(offset <= byteLength && length <= (byteLength - offset) / sizeof(double), "Invalid native clip buffer length");
-        frame.clips.assign(points, points + length);
-        for (size_t i = 0; i < frame.clips.size(); ++i) {
-            if (!std::isfinite(frame.clips[i])) throw std::invalid_argument("Invalid playback clip coordinate");
+    if (has(env, value, "playback")) {
+        auto session = get(env, property(env, value, "playback"), Kind::PlaybackCursor);
+        auto& cursor = *static_cast<PlaybackCursor*>(session->pointer);
+        require(paint && cursor.paint.lock() == paint, "Playback paint revision mismatch");
+        frame.visibleHeight = cursor.visibleHeight;
+        frame.revealing = !cursor.complete;
+        frame.clips = cursor.clips;
+        cursor.node = node;
+    } else {
+        napi_typedarray_type arrayType; size_t length, offset; void* data = nullptr; napi_value buffer;
+        check(napi_get_typedarray_info(env, property(env, value, "clips"), &arrayType, &length, &data, &buffer, &offset));
+        // HarmonyOS exports byte length here; Node's API returns element count.
+        require(arrayType == napi_float64_array && length % sizeof(double) == 0, "Invalid native playback clip bytes");
+        length /= sizeof(double);
+        require(length % 4 == 0, "Invalid native playback clips");
+        if (length) {
+            const auto* points = static_cast<const double*>(data);
+            require(points != nullptr, "Missing native playback clips");
+            void* arrayBytes = nullptr; size_t byteLength = 0;
+            check(napi_get_arraybuffer_info(env, buffer, &arrayBytes, &byteLength));
+            require(offset <= byteLength && length <= (byteLength - offset) / sizeof(double), "Invalid native clip buffer length");
+            frame.clips.assign(points, points + length);
+            for (size_t i = 0; i < frame.clips.size(); ++i) {
+                if (!std::isfinite(frame.clips[i])) throw std::invalid_argument("Invalid playback clip coordinate");
+            }
         }
     }
     static_cast<NativeNodeOwner*>(node->pointer)->node->update(paint,
@@ -1068,13 +1208,13 @@ napi_value preparePlayback(napi_env env, napi_callback_info info) { return guard
     job->operation = Operation::PreparePlayback; job->input = get(env, args[0], Kind::Document);
     return submit(env, std::move(job));
 }); }
-napi_value playbackFrame(napi_env env, napi_callback_info info) { return guarded(env, [&] {
-    auto args = arguments(env, info, 4); auto owner = get(env, args[0], Kind::Document);
-    MarklinePlaybackFrame* raw = nullptr;
-    nativeCheck(markline_document_playback_frame(static_cast<MarklineDocument*>(owner->pointer),
-        number(env, args[1]), integer<int32_t>(env, args[2]), boolean(env, args[3]) ? 1 : 0, &raw));
-    std::unique_ptr<MarklinePlaybackFrame, decltype(&markline_playback_frame_release)> frame(raw, markline_playback_frame_release);
-    MarklinePlaybackFrameView f{}; nativeCheck(markline_playback_frame_view(frame.get(), &f));
+std::vector<double> flattenClips(const MarklineRect* rects, size_t count) {
+    std::vector<double> flat; flat.reserve(count * 4);
+    for (size_t i = 0; i < count; ++i)
+        flat.insert(flat.end(), {rects[i].x, rects[i].y, rects[i].width, rects[i].height});
+    return flat;
+}
+napi_value detachedFrame(napi_env env, const MarklinePlaybackFrameView& f) {
     auto value = object(env);
     set(env, value, "progress", number(env, f.progress)); set(env, value, "total", number(env, f.total));
     set(env, value, "nextProgress", number(env, f.next_progress)); set(env, value, "contentHeight", number(env, f.content_height));
@@ -1082,29 +1222,334 @@ napi_value playbackFrame(napi_env env, napi_callback_info info) { return guarded
     set(env, value, "complete", boolean(env, f.complete != 0));
     set(env, value, "activeBlock", string(env, f.active_block_identifier, f.active_block_identifier_length));
     set(env, value, "text", string(env, f.text, f.text_length));
-    auto rectangles = [&](const MarklineRect* rects, size_t count) {
-        std::vector<double> flat; flat.reserve(count * 4);
-        for (size_t i = 0; i < count; ++i) flat.insert(flat.end(), {rects[i].x, rects[i].y, rects[i].width, rects[i].height});
-        return array(env, napi_float64_array, flat);
-    };
-    set(env, value, "clips", rectangles(f.clips, f.clip_count));
-    set(env, value, "chromeClips", rectangles(f.chrome_clips, f.chrome_clip_count));
+    auto clips = flattenClips(f.clips, f.clip_count);
+    set(env, value, "clips", array(env, napi_float64_array, clips));
+    set(env, value, "chromeClips", array(env, napi_float64_array, flattenClips(f.chrome_clips, f.chrome_clip_count)));
     return value;
+}
+napi_value copyPlaybackFrame(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 1);
+    auto session = get(env, args[0], Kind::PlaybackCursor);
+    const auto& cursor = *static_cast<PlaybackCursor*>(session->pointer);
+    MarklinePlaybackFrameView frame{};
+    nativeCheck(markline_playback_frame_view(cursor.current.get(), &frame));
+    return detachedFrame(env, frame);
 }); }
-napi_value advancePlayback(napi_env env, napi_callback_info info) { return guarded(env, [&] {
-    auto args = arguments(env, info, 4); auto owner = get(env, args[0], Kind::Document);
-    bool isArray = false; check(napi_is_array(env, args[3], &isArray)); require(isArray, "Expected playback viewport array");
-    uint32_t count = 0; check(napi_get_array_length(env, args[3], &count));
+
+// Clip only the hosted regions. Null means fully revealed, an empty buffer
+// means invisible. Preserve distinct chrome masks and wide block coordinates.
+bool intersectRegion(const PlaybackRegion& r, const MarklineRect* clips, size_t count,
+                     std::vector<double>& result, bool attachment) {
+    for (size_t i = 0; i < count; ++i) {
+        auto& c = clips[i];
+        const double x = std::max<double>(r.x, c.x), y = std::max<double>(r.y, c.y);
+        const double right = std::min<double>(r.x + r.width, c.x + c.width);
+        const double bottom = std::min<double>(r.y + r.height, c.y + c.height);
+        if (right <= x || bottom <= y) continue;
+        if (x == r.x && y == r.y && right == r.x+r.width && bottom == r.y+r.height) {
+            result.clear();
+            if (attachment) return true;
+            result.insert(result.end(), {x,y,r.width,r.height});
+            break;
+        }
+        result.insert(result.end(), {x,y,right-x,bottom-y});
+    }
+    return false;
+}
+napi_value collectMasks(napi_env env, PlaybackCursor& cursor) {
+    if (cursor.regions.empty()) return nullptr;
+    MarklinePlaybackFrameView f{};
+    nativeCheck(markline_playback_frame_view(cursor.current.get(), &f));
+    napi_value changes = nullptr;
+    uint32_t count = 0;
+    std::string active(f.active_block_identifier ? f.active_block_identifier : "", f.active_block_identifier_length);
+    std::vector<double> body, chrome;
+    for (size_t i = 0; i < cursor.regions.size(); ++i) {
+        auto& r = cursor.regions[i];
+        body.clear(); chrome.clear();
+        bool visible = cursor.complete;
+        if (!visible && r.plain && active != r.block && f.clip_count) {
+            const auto& c = f.clips[0];
+            visible = c.x <= r.x && c.y <= r.y && c.x+c.width >= r.x+r.width && c.y+c.height >= r.y+r.height;
+        }
+        if (!visible) visible = intersectRegion(r, f.clips, f.clip_count, body, r.block.empty());
+        const bool distinct = !visible && !r.block.empty() && active == r.block && f.chrome_clip_count;
+        if (distinct) intersectRegion(r, f.chrome_clips, f.chrome_clip_count, chrome, false);
+        if (!distinct) chrome = body;
+        if (r.initialized && visible == r.visible && body == r.body && chrome == r.chrome) continue;
+        if (!changes) check(napi_create_array(env, &changes));
+        auto item = object(env);
+        set(env, item, "index", number(env, static_cast<double>(i)));
+        if (!visible) {
+            auto mask = array(env, napi_float64_array, body);
+            set(env, item, "clips", mask);
+            set(env, item, "chromeClips", distinct ? array(env, napi_float64_array, chrome) : mask);
+        }
+        check(napi_set_element(env, changes, count++, item));
+        r.initialized = true; r.visible = visible;
+        r.body.swap(body); r.chrome.swap(chrome);
+    }
+    return changes;
+}
+napi_value playbackChanges(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 2);
+    auto session = get(env, args[0], Kind::PlaybackCursor);
+    auto& cursor = *static_cast<PlaybackCursor*>(session->pointer);
+    napi_valuetype type; check(napi_typeof(env, args[1], &type));
+    if (type != napi_null) {
+        uint32_t size; check(napi_get_array_length(env, args[1], &size));
+        std::vector<PlaybackRegion> regions;
+        for (uint32_t i = 0; i < size; ++i) {
+            napi_value item; check(napi_get_element(env, args[1], i, &item));
+            PlaybackRegion r{};
+            r.block = string(env, property(env,item,"block"));
+            r.plain = boolean(env, property(env,item,"plain"));
+            r.x = number(env, property(env,item,"x")); r.y = number(env, property(env,item,"y"));
+            r.width = number(env, property(env,item,"width")); r.height = number(env, property(env,item,"height"));
+            require(std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height),
+                    "Invalid playback region");
+            regions.push_back(std::move(r));
+        }
+        cursor.regions.swap(regions);
+    }
+    auto changes = collectMasks(env, cursor);
+    return changes ? changes : undefined(env);
+}); }
+napi_value playbackTick(napi_env env, PlaybackCursor* cursor, bool includeText) {
+    MarklinePlaybackFrameView f{};
+    nativeCheck(markline_playback_frame_view(cursor->current.get(), &f));
+    auto value = object(env);
+    set(env, value, "sourceEnd", number(env, f.source_end));
+    set(env, value, "visibleHeight", number(env, cursor->visibleHeight));
+    set(env, value, "complete", boolean(env, f.complete != 0));
+    if (includeText) set(env, value, "text", string(env, f.text, f.text_length));
+    return value;
+}
+napi_value readFrame(napi_env env, const Owner& owner, double progress, int32_t resume,
+                     bool includeText, PlaybackCursor* cursor = nullptr, bool initial = false) {
+    MarklinePlaybackFrame* raw = nullptr;
+    nativeCheck(markline_document_playback_frame(static_cast<MarklineDocument*>(owner->pointer),
+        progress, resume, includeText ? 1 : 0, &raw));
+    std::unique_ptr<MarklinePlaybackFrame, decltype(&markline_playback_frame_release)> frame(raw, markline_playback_frame_release);
+    MarklinePlaybackFrameView f{}; nativeCheck(markline_playback_frame_view(frame.get(), &f));
+    if (!cursor) return detachedFrame(env, f);
+    cursor->visibleHeight = f.complete ? cursor->fullHeight :
+        std::max(cursor->minimumHeight, static_cast<double>(f.content_height));
+    auto clips = flattenClips(f.clips, f.clip_count);
+    cursor->current = std::move(frame);
+    if (initial) cursor->progress = f.progress;
+    cursor->next = f.next_progress;
+    cursor->total = f.total;
+    cursor->complete = f.complete != 0;
+    if (cursor->complete) clips.clear();
+    cursor->clips = std::move(clips);
+#ifndef MARKLINE_NODE_HOST_TEST
+    if (auto target = cursor->node.lock()) {
+        auto& node = static_cast<NativeNodeOwner*>(target->pointer)->node;
+        node->reveal(cursor->paint.lock(), !cursor->complete, cursor->clips, cursor->visibleHeight);
+    }
+#endif
+    // The native frame loop passes no environment. Only published changes
+    // and explicit observers need an ArkTS object.
+    return env ? playbackTick(env, cursor, includeText) : nullptr;
+}
+napi_value playbackFrame(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 4);
+    return readFrame(env, get(env, args[0], Kind::Document), number(env, args[1]),
+        integer<int32_t>(env, args[2]), boolean(env, args[3]));
+}); }
+using Viewports = std::vector<MarklinePlaybackViewport>;
+Viewports readViewports(napi_env env, const Owner& owner, napi_value offsets) {
+    bool isArray = false; check(napi_is_array(env, offsets, &isArray)); require(isArray, "Expected playback viewport array");
+    uint32_t count = 0; check(napi_get_array_length(env, offsets, &count));
     size_t blocks = 0; auto* document = static_cast<MarklineDocument*>(owner->pointer);
     nativeCheck(markline_document_block_count(document, &blocks)); require(count <= blocks, "Too many playback viewports");
     std::vector<MarklinePlaybackViewport> viewports; viewports.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
-        napi_value v; check(napi_get_element(env, args[3], i, &v));
+        napi_value v; check(napi_get_element(env, offsets, i, &v));
         viewports.push_back({integer<uint32_t>(env, property(env, v, "blockIndex")), number(env, property(env, v, "offsetX"))});
     }
+    return viewports;
+}
+double advanceCursor(const Owner& owner, double cursor, double budget, const Viewports& viewports) {
+    auto* document = static_cast<MarklineDocument*>(owner->pointer);
     double progress = 0;
-    nativeCheck(markline_document_advance_playback(document, number(env, args[1]), number(env, args[2]), viewports.data(), viewports.size(), &progress));
-    return number(env, progress);
+    nativeCheck(markline_document_advance_playback(document, cursor, budget, viewports.data(), viewports.size(), &progress));
+    return progress;
+}
+double advance(napi_env env, const Owner& owner, double cursor, double budget, napi_value offsets) {
+    return advanceCursor(owner, cursor, budget, readViewports(env, owner, offsets));
+}
+napi_value advancePlayback(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 4);
+    return number(env, advance(env, get(env, args[0], Kind::Document), number(env, args[1]), number(env, args[2]), args[3]));
+}); }
+napi_value openPlayback(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 6);
+    auto cache = get(env, args[0], Kind::PaintBatch);
+    const auto& batch = *static_cast<PaintBatch*>(cache->pointer);
+    require(batch.playback && !batch.layers.empty() && batch.layers[0], "Missing prepared playback layer");
+    auto session = adopt(Kind::PlaybackCursor, new PlaybackCursor);
+    auto& cursor = *static_cast<PlaybackCursor*>(session->pointer);
+    cursor.document = batch.document;
+    cursor.paint = batch.layers[0];
+    const bool append = boolean(env, args[1]);
+    cursor.fullHeight = number(env, args[4]);
+    require(std::isfinite(cursor.fullHeight) && cursor.fullHeight >= 0, "Invalid playback height");
+    int32_t resume = -1;
+    if (append) {
+        auto old = get(env, args[3], Kind::PlaybackCursor);
+        const auto& prior = *static_cast<PlaybackCursor*>(old->pointer);
+        // The previous session can have advanced without crossing into ArkTS.
+        MarklinePlaybackFrameView previous{};
+        nativeCheck(markline_playback_frame_view(prior.current.get(), &previous));
+        resume = previous.source_end;
+        cursor.minimumHeight = std::min(prior.visibleHeight, cursor.fullHeight);
+        if (boolean(env, args[5]) && prior.complete && prior.last >= 0 && prior.interval > 0) {
+            cursor.last = prior.last; cursor.interval = prior.interval; cursor.continuing = true;
+        }
+    }
+    auto value = object(env);
+    set(env, value, "frame", readFrame(env, cursor.document, 0, resume, boolean(env, args[2]), &cursor, true));
+    set(env, value, "handle", wrap(env, session));
+    return value;
+}); }
+napi_value configurePlayback(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 4);
+    auto session = get(env, args[0], Kind::PlaybackCursor);
+    auto& cursor = *static_cast<PlaybackCursor*>(session->pointer);
+    if (boolean(env, args[1])) cursor.resetClock();
+    if (!boolean(env, args[2])) return undefined(env);
+    return readFrame(env, cursor.document, cursor.progress, -1, boolean(env, args[3]), &cursor);
+}); }
+bool stepCursor(PlaybackCursor& cursor, double now, double rate, const Viewports& viewports, bool includeText) {
+    if (cursor.complete) return false;
+    const double seconds = cursor.elapsed(now);
+    if (seconds == 0) return false;
+    cursor.progress = advanceCursor(cursor.document, cursor.progress, seconds * rate, viewports);
+    if (cursor.progress < cursor.next && cursor.progress < cursor.total) return false;
+    readFrame(nullptr, cursor.document, cursor.progress, -1, includeText, &cursor);
+    return true;
+}
+napi_value stepPlayback(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 5);
+    auto session = get(env, args[0], Kind::PlaybackCursor);
+    auto& cursor = *static_cast<PlaybackCursor*>(session->pointer);
+    const double now = number(env, args[1]), rate = number(env, args[2]);
+    require(std::isfinite(now) && rate > 0 && rate <= 10000, "Invalid playback clock");
+    const bool text = boolean(env, args[4]);
+    if (!stepCursor(cursor, now, rate, readViewports(env, cursor.document, args[3]), text)) return undefined(env);
+    return playbackTick(env, &cursor, text);
+}); }
+#ifndef MARKLINE_NODE_HOST_TEST
+// A posted frame holds a weak session ticket only. Rebinding the slot or
+// disposing a view before vsync must not keep the document or ArkTS alive.
+struct PlaybackLoop {
+    napi_env env = nullptr;
+    napi_ref notify = nullptr;
+    ArkUI_ContextHandle context = nullptr;
+    Viewports offsets;
+    double rate = 0, demandBudget = -1;
+    bool enabled = false, posted = false, dirty = false, observe = false, includeText = false;
+    ~PlaybackLoop() { if (notify) napi_delete_reference(env, notify); }
+
+    static void frame(uint64_t time, uint32_t, void* data) noexcept;
+    void schedule(const Owner& session) {
+        if (posted || (!enabled && !dirty)) return;
+        std::unique_ptr<std::weak_ptr<Resource>> ticket(new std::weak_ptr<Resource>(session));
+        const auto code = OH_ArkUI_PostFrameCallback(context, ticket.get(), frame);
+        if (code) throw std::runtime_error("Cannot post native playback frame " + std::to_string(code));
+        ticket.release();
+        posted = true;
+        // A frame callback alone can wait indefinitely on an idle ArkUI
+        // tree, especially after pause or a tick below the next boundary.
+        auto& cursor = *static_cast<PlaybackCursor*>(session->pointer);
+        if (auto target = cursor.node.lock()) {
+            static_cast<NativeNodeOwner*>(target->pointer)->node->requestFrame();
+        }
+    }
+};
+
+void PlaybackLoop::frame(uint64_t time, uint32_t, void* data) noexcept {
+    std::unique_ptr<std::weak_ptr<Resource>> ticket(static_cast<std::weak_ptr<Resource>*>(data));
+    auto session = ticket->lock();
+    if (!session) return;
+    auto& cursor = *static_cast<PlaybackCursor*>(session->pointer);
+    auto& loop = *cursor.loop;
+    loop.posted = false;
+    if (!loop.enabled && !loop.dirty) return;
+    napi_env env = loop.env;
+    napi_handle_scope scope = nullptr;
+    if (napi_open_handle_scope(env, &scope) != napi_ok) return;
+    napi_value callback = nullptr;
+    try {
+        const bool empty = cursor.visibleHeight == 0;
+        const bool changed = loop.enabled && stepCursor(cursor, time, loop.rate, loop.offsets, loop.includeText);
+        auto changes = changed ? collectMasks(env, cursor) : nullptr;
+        const bool demand = loop.enabled && loop.demandBudget >= 0 &&
+            advanceCursor(cursor.document, cursor.progress, loop.demandBudget, loop.offsets) >= cursor.total;
+        if (demand) loop.demandBudget = -1;
+        const bool publish = loop.dirty || changes || demand ||
+            (changed && (cursor.complete || (empty && cursor.visibleHeight > 0) || loop.observe || loop.includeText));
+        loop.dirty = false;
+        if (cursor.complete) loop.enabled = false;
+        // Queue before dispatch. A reentrant pause, disposal or replacement
+        // invalidates the work without posting a second callback.
+        loop.schedule(session);
+        if (publish) {
+            check(napi_get_reference_value(env, loop.notify, &callback));
+            if (callback) {
+                auto tick = playbackTick(env, &cursor, loop.includeText);
+                if (changes) set(env, tick, "changes", changes);
+                napi_call_function(env, undefined(env), callback, 1, &tick, nullptr);
+            } else loop.enabled = false;
+        }
+    } catch (const std::exception& e) {
+        loop.enabled = loop.dirty = false;
+        napi_value error = nullptr, receiver = nullptr;
+        if (napi_get_reference_value(env, loop.notify, &callback) == napi_ok && callback &&
+            napi_get_undefined(env, &receiver) == napi_ok &&
+            napi_create_string_utf8(env, e.what(), NAPI_AUTO_LENGTH, &error) == napi_ok) {
+            napi_value args[] = {receiver, error};
+            napi_call_function(env, receiver, callback, 2, args, nullptr);
+        }
+    } catch (...) { loop.enabled = loop.dirty = false; }
+    napi_close_handle_scope(env, scope);
+}
+napi_value drivePlayback(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 10);
+    auto session = get(env, args[0], Kind::PlaybackCursor);
+    auto& cursor = *static_cast<PlaybackCursor*>(session->pointer);
+    if (!cursor.loop) {
+        // First publication can precede ContentSlot mounting and its module lookup.
+        require(OH_ArkUI_QueryModuleInterfaceByName(ARKUI_NATIVE_NODE, "ArkUI_NativeNodeAPI_1"),
+            "ArkUI native node API unavailable");
+        auto loop = std::make_shared<PlaybackLoop>();
+        loop->env = env;
+        require(OH_ArkUI_GetContextFromNapiValue(env, args[1], &loop->context) == 0 && loop->context,
+            "Missing playback UI context");
+        check(napi_create_reference(env, args[2], 0, &loop->notify));
+        cursor.loop = std::move(loop);
+    }
+    auto& loop = *cursor.loop;
+    const double rate = number(env, args[3]), budget = number(env, args[4]);
+    require(rate > 0 && rate <= 10000 && std::isfinite(budget), "Invalid playback drive parameters");
+    loop.rate = rate;
+    loop.demandBudget = budget;
+    loop.offsets = readViewports(env, cursor.document, args[5]);
+    loop.enabled = boolean(env, args[6]) && !cursor.complete;
+    loop.observe = boolean(env, args[7]);
+    loop.includeText = boolean(env, args[8]);
+    loop.dirty = boolean(env, args[9]);
+    loop.schedule(session);
+    return undefined(env);
+}); }
+#endif
+napi_value playbackDemand(napi_env env, napi_callback_info info) { return guarded(env, [&] {
+    auto args = arguments(env, info, 3);
+    auto session = get(env, args[0], Kind::PlaybackCursor);
+    const auto& cursor = *static_cast<PlaybackCursor*>(session->pointer);
+    return boolean(env, advance(env, cursor.document, cursor.progress, number(env, args[1]), args[2]) >= cursor.total);
 }); }
 napi_value sourceExtends(napi_env env, napi_callback_info info) { return guarded(env, [&] {
     auto args = arguments(env, info, 2); auto owner = get(env, args[0], Kind::Document); auto previous = get(env, args[1], Kind::Document);
@@ -1118,10 +1563,12 @@ napi_value init(napi_env env, napi_value exports) {
         const napi_property_descriptor methods[] = {
 #define METHOD(name) {#name, nullptr, name, nullptr, nullptr, nullptr, napi_default, nullptr}
             METHOD(createEngine), METHOD(build), METHOD(createStream), METHOD(configureScheduling), METHOD(submitInput), METHOD(buildDecision), METHOD(setBuildDemand), METHOD(renderRevision), METHOD(isPublishedRevision), METHOD(cancelStream), METHOD(update), METHOD(updateCustomElements), METHOD(dispose), METHOD(retain),
+            METHOD(createRenderSession), METHOD(prepareViewBatch), METHOD(stagePaint), METHOD(projectPaint), METHOD(commitPaint),
+            METHOD(copyPlaybackFrame), METHOD(playbackChanges), METHOD(openPlayback), METHOD(configurePlayback), METHOD(stepPlayback), METHOD(playbackDemand),
             METHOD(preparePlayback), METHOD(playbackFrame), METHOD(advancePlayback), METHOD(sourceExtends),
             METHOD(prepareNativePaint), METHOD(preparePaintBatch),
 #ifndef MARKLINE_NODE_HOST_TEST
-            METHOD(createNativeNode), METHOD(updateNativeNode),
+            METHOD(drivePlayback), METHOD(createSystemEngine), METHOD(createNativeNode), METHOD(updateNativeNode),
 #endif
 #ifdef MARKLINE_NODE_HOST_TEST
             METHOD(preparePaint), METHOD(paintData),

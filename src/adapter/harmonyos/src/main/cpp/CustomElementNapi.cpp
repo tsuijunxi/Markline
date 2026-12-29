@@ -265,7 +265,10 @@ std::vector<CustomElementInput> readCustomElements(napi_env env, napi_value valu
         input.structure = structure;
         input.tag = string(env, get(env, v, "tag"), 128);
         const auto flags = token(env, get(env, v, "flags"));
-        require(flags <= 3, "Invalid CustomElement flags");
+        require(flags <= 3 || (kind == MARKLINE_CUSTOM_ELEMENT_IMAGE && structure == MARKLINE_CUSTOM_ELEMENT_INLINE &&
+                               (flags == MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE ||
+                                flags == (MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE | MARKLINE_CUSTOM_ELEMENT_HAS_DECLARATION))),
+                "Invalid CustomElement flags");
         input.flags = flags;
         input.handler = handler(env, get(env, v, "dispatch"));
         result.push_back(std::move(input));

@@ -24,7 +24,7 @@ async function main() {
     }
     require('./custom_element_fixtures.cjs').transpileElements(ts,temp);
   const {MarklineEngine} = require(path.join(temp,'Markline.js'));
-    const {PlaybackState,playbackClipPath,hostedPlaybackFrame} = require(path.join(temp,'PlaybackState.js'));
+    const {PlaybackState,playbackClipPath,hostedPlaybackFrame,attachmentClips} = require(path.join(temp,'PlaybackState.js'));
     const font = fs.readFileSync(path.resolve(__dirname,'../../../../sample/android/src/main/assets/fonts/Roboto-Regular.ttf'));
     assert(process.env.MARKLINE_TEST_FALLBACK_FONT, 'Unicode fallback font required');
     engine = await MarklineEngine.create([{family:'Body',data:font},
@@ -62,7 +62,18 @@ async function main() {
     assert.equal(hostedPlaybackFrame({...global,complete:true},'code',bounds,done),null);
     assert.equal(hostedPlaybackFrame(null,'code',bounds,done),null);
 
-    const state = () => {const s=new PlaybackState();s.bind(paint.source,paint.height);s.configure(true,false,60,true);return s;};
+    const clipped = (f,old=null) => attachmentClips(f,10,100,400,80,old);
+    const hidden = clipped(global);
+    assert.equal(hidden.length,0);
+    assert.equal(clipped(global,hidden),hidden);
+    const slice = clipped({...global,clips:new Float64Array([0,0,500,130])},hidden);
+    assert.deepEqual(Array.from(slice),[10,100,400,30]);
+    assert.equal(clipped({...active,clips:new Float64Array([0,0,500,130])},slice),slice);
+    assert.equal(clipped({...global,complete:true},slice),null);
+    assert.equal(clipped({...covered,activeBlock:''}),null);
+    assert.equal(clipped(null,slice),null);
+    assert.equal(clipped({...global,clips:new Float64Array([5,5,1,1,10,100,400,80])}),null);
+    const state = () => {const s=new PlaybackState();s.bind(paint);s.configure(true,false,60,true);return s;};
     const atRate = hz => {
       const s=state(); s.step(0);
       for (let i=1;i<=hz;i++) s.step(i*1e9/hz);
@@ -86,8 +97,40 @@ async function main() {
     const longer=await engine.build(source+'\n\nAn appended paragraph.',{width:240,fontFamily:'Body'}); documents.push(longer);
     await longer.preparePlayback();
     const oldSource=s.frame.sourceEnd, oldHeight=s.height;
-    s.bind(longer,longer.info.height);
+    const appended = await longer.preparePaint(0xff1f2937,true,paint);
+    s.bind(appended);
     assert(s.frame.sourceEnd>=oldSource);assert(s.height>=oldHeight);
+    // The native root and the public callback consume the same viewport.
+    const viewport = state();
+    assert.equal(viewport.height, 0);
+    viewport.step(0);
+    viewport.step(1e8);
+    assert.equal(viewport.height, viewport.frame.contentHeight);
+    assert(viewport.height > 0 && viewport.height < paint.height);
+    const pausedHeight = viewport.height;
+    viewport.configure(true, true, 60, true);
+    viewport.bind(appended);
+    assert.equal(viewport.height, Math.max(pausedHeight, viewport.frame.contentHeight));
+    assert.equal(viewport.step(2e9), false);
+    viewport.configure(true, false, 10000, false);
+    for (let i=0; i<32 && viewport.running; i++) viewport.step(3e9 + i * 1e8);
+    assert(viewport.frame.complete);
+    assert.equal(viewport.height, appended.height);
+    viewport.bind(paint); // shorter replacement must not inherit the old floor
+    assert.equal(viewport.height, 0);
+    viewport.clear();
+    assert.equal(viewport.height, 0);
+    // An append can arrive after native-only ticks with no ArkTS publication.
+    const silent = state();
+    const binding = require(process.env.MARKLINE_TEST_NAPI);
+    binding.stepPlayback(silent.handle, 0, 60, [], false);
+    binding.stepPlayback(silent.handle, 150000000, 60, [], false);
+    const advanced = binding.copyPlaybackFrame(silent.handle);
+    assert(advanced.sourceEnd > silent.tick.sourceEnd);
+    silent.bind(appended);
+    assert(silent.frame.sourceEnd >= advanced.sourceEnd);
+    assert(silent.height >= advanced.contentHeight);
+    silent.clear();
     const hiddenText=state();hiddenText.configure(true,false,60,false);
     assert.equal(hiddenText.frame.text,'');
     assert.equal(playbackClipPath(new Float64Array([100,200,20,10]),100,200,40,30,3),'M0 0H60V30H0Z');
@@ -104,7 +147,7 @@ async function main() {
     assert.equal(refill.frame.progress, 0);
     refill.clear();
     s.clear();assert.equal(s.running,false);assert.equal(s.frame,null);
-    paint.dispose();
+    appended.dispose();paint.dispose();
     console.log('Playback state passed: real native layers, 60/120 Hz, pause/background, stall cap, source resume, accessibility prefix, pixel clip coordinates');
   } finally {
     for(const doc of documents) doc.dispose();

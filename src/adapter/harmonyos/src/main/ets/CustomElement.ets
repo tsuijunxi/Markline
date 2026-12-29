@@ -74,9 +74,16 @@ export class CustomElementRegistration {
   readonly tag:string;
   readonly structure:CustomElementStructure;
   readonly provider:CustomElementProvider;
-  private constructor(kind:CustomElementKind,tag:string,structure:CustomElementStructure,provider:CustomElementProvider) {this.kind=kind;this.tag=tag;this.structure=structure;this.provider=provider;}
+  readonly cacheImage:boolean;
+  private constructor(kind:CustomElementKind,tag:string,structure:CustomElementStructure,provider:CustomElementProvider,cacheImage:boolean=false) {
+    this.kind=kind;this.tag=tag;this.structure=structure;this.provider=provider;this.cacheImage=cacheImage;
+  }
   static tag(tag:string,provider:CustomElementProvider,structure:CustomElementStructure=CustomElementStructure.Inline):CustomElementRegistration {return new CustomElementRegistration(CustomElementKind.Tag,tag,structure,provider);}
   static image(provider:CustomElementProvider):CustomElementRegistration {return new CustomElementRegistration(CustomElementKind.Image,'',CustomElementStructure.Inline,provider);}
+  /** Opt in only for deterministic hosted images. Replace the registration when external inputs change. */
+  static cachedImage(provider:CustomElementProvider):CustomElementRegistration {
+    return new CustomElementRegistration(CustomElementKind.Image,'',CustomElementStructure.Inline,provider,true);
+  }
   static latex(provider:CustomElementProvider):CustomElementRegistration {return new CustomElementRegistration(CustomElementKind.LaTeX,'',CustomElementStructure.Inline,provider);}
 }
 export interface BuildOptions {
@@ -153,7 +160,7 @@ function definition(registration:CustomElementRegistration):NativeCustomElementD
       }
     } catch(error) {try {native.completeCustomElement(handle,7);} catch(_) {}}
   };
-  return {kind:registration.kind,structure:registration.structure,tag:registration.tag,flags:provider.declare===null?0:1,
+  return {kind:registration.kind,structure:registration.structure,tag:registration.tag,flags:(provider.declare===null?0:1)|(registration.cacheImage?4:0),
     dispatch:(handle:NativeHandle|undefined,event:CustomElementEvent):void=> {dispatch(handle,event);}};
 }
 export function customElementDefinitions(registrations:CustomElementRegistration[]):NativeCustomElementDefinition[] {
