@@ -340,7 +340,9 @@ export struct MarklineView {
       const info = block.info; const state = this.hostedState(block);
       state.publish(block);
       const bounds = new Float64Array([info.frame[0], info.frame[1], Math.max(info.frame[2], info.contentWidth), info.frame[3]]);
-      state.frame = hostedPlaybackFrame(this.playbackFrame, info.id, bounds, state.frame);
+      // Images and custom views also use reveal state for interaction.
+      state.frame = hostedPlaybackFrame(this.playbackFrame, info.id, bounds, state.frame,
+        block.images.length === 0 && block.customElements.length === 0);
     }
 
     this.frameDirty = true;
@@ -405,7 +407,7 @@ export struct MarklineView {
     this.mainReading.update(snapshot.mainReadingNodes);
     this.snapshot = snapshot; this.snapshotDocument = input; this.publishPlayback(); previous?.dispose();
     this.restoreVisibleBlocks();
-    this.searchMatches = []; this.refreshSummary(); this.search(); this.syncPlayback();
+    this.refreshSummary(); this.search(); this.syncPlayback();
     if (this.resourcesDirty) this.rebuildResources();
   }
 
@@ -443,14 +445,16 @@ export struct MarklineView {
   private async search(): Promise<void> {
     const generation = ++this.searchGeneration;
     const snapshot = this.snapshot;
-    this.searchMatches = [];
+    // Keep the empty input stable across stream publications.
+    if (this.searchMatches.length > 0) this.searchMatches = [];
     if (!this.visible || snapshot === null || this.snapshotDocument !== this.document) return;
     try {
       const matches = this.searchQuery.length === 0 ? await Promise.resolve<SearchMatch[]>([]) :
         await snapshot.source.findText(this.searchQuery, this.searchCaseSensitive);
       if (!this.visible || generation !== this.searchGeneration || snapshot !== this.snapshot ||
           this.snapshotDocument !== this.document) return;
-      this.searchMatches = matches; this.onSearchResults(matches);
+      if (matches.length > 0) this.searchMatches = matches;
+      this.onSearchResults(matches);
     } catch (error) {
       if (this.visible && generation === this.searchGeneration) this.onError(error as Error);
     }
@@ -693,7 +697,9 @@ export struct MarklineView {
             onError: this.onError })
         }, (block: MarklineBlockPaint): string => this.hostedGeneration.toString() + ':' + block.info.id)
       }.width(this.snapshot.width).height(this.visibleHeight()).clip(true)
-        .accessibilityLevel(this.summaryCollapsed() ? 'no-hide-descendants' : 'auto')
+        // The outer group reads the revealed text. Keep all descendants
+        // hidden even when an earlier block no longer needs a drawing clip.
+        .accessibilityLevel(this.revealing() || this.summaryCollapsed() ? 'no-hide-descendants' : 'auto')
       if (this.selectionValue !== null) {
         MarklineSelectionOverlay({ startFrame: this.handleFrame(true), endFrame: this.handleFrame(false),
           layerWidth: this.snapshot.width, layerHeight: this.visibleHeight(), color: this.selectionColor | 0xff000000,

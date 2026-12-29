@@ -31,7 +31,7 @@ bool containsReferenceDefinition(const std::string& content) {
     return content.find("]:") != std::string::npos;
 }
 
-bool orderedTopLevelBlocks(const std::shared_ptr<SyntaxNode>& root, size_t contentSize, std::string& reason) {
+bool orderedTopLevelBlocks(const std::shared_ptr<const SyntaxNode>& root, size_t contentSize, std::string& reason) {
     if (!root || root->mChildren.empty()) {
         reason = "non-reusable-top-level-ast:empty-root";
         diagnostics::astReuseRejected(reason);
@@ -89,6 +89,9 @@ StreamParsedDocument StreamMarkdownDocument::prepare(const std::string& content,
 #if defined(DEBUG) && DEBUG
             incremental.profile.parseNanoseconds = start.elapsedNanoseconds();
 #endif
+            incremental.source_ = builder.parsedSourceSnapshot();
+            incremental.preparedFrom_ = baselineRoot_;
+            incremental.stableCount_ = incremental.profile.reusedAstBlockCount;
             return incremental;
         }
 #if defined(DEBUG) && DEBUG
@@ -104,6 +107,7 @@ StreamParsedDocument StreamMarkdownDocument::prepare(const std::string& content,
     document.profile.snapshotNanoseconds += attempted.snapshotNanoseconds;
     document.profile.parseNanoseconds = start.elapsedNanoseconds();
 #endif
+    document.source_ = builder.parsedSourceSnapshot();
     return document;
 }
 
@@ -140,7 +144,7 @@ StreamParsedDocument StreamMarkdownDocument::parseIncrementally(const std::strin
     StreamParsedDocument document;
     document.content = content;
     document.profile.inputBytes = content.size();
-    if (content == baselineContent_) {
+    if (content == *baselineContent_) {
         document.parserGeneration = builder.parserGeneration();
         const DiagnosticTimer cloneStart;
         document.root = baselineRoot_->cloneWithBuildParam(builder.buildParam());
@@ -169,7 +173,7 @@ StreamParsedDocument StreamMarkdownDocument::parseIncrementally(const std::strin
     }
     const size_t reusableBlockCount = previousBlockCount - 1;
     const SourceRange mutableRange = baselineRoot_->mChildren.back()->getSourceRange();
-    if (!mutableRange.isValid() || mutableRange.start < 0 || static_cast<size_t>(mutableRange.start) > baselineContent_.size()) {
+    if (!mutableRange.isValid() || mutableRange.start < 0 || static_cast<size_t>(mutableRange.start) > baselineContent_->size()) {
         document.profile.fallbackReason = "invalid-mutable-block-range";
         return document;
     }
@@ -256,11 +260,11 @@ bool StreamMarkdownDocument::canParseIncrementally(const std::string& content, c
         reason = "document-byte-budget-exceeded";
         return false;
     }
-    if (!startsWith(content, baselineContent_)) {
+    if (!startsWith(content, *baselineContent_)) {
         reason = "non-append-update";
         return false;
     }
-    if (content != baselineContent_ && baselineRoot_->mChildren.size() < 2) {
+    if (content != *baselineContent_ && baselineRoot_->mChildren.size() < 2) {
         reason = "no-stable-block-prefix";
         return false;
     }
@@ -276,7 +280,7 @@ bool StreamMarkdownDocument::canParseIncrementally(const std::string& content, c
         reason = "cross-block-reference-definition";
         return false;
     }
-    if (!orderedTopLevelBlocks(baselineRoot_, baselineContent_.size(), reason)) return false;
+    if (!orderedTopLevelBlocks(baselineRoot_, baselineContent_->size(), reason)) return false;
     return true;
 }
 
@@ -289,11 +293,24 @@ bool StreamMarkdownDocument::commit(const StreamParsedDocument& document) {
         if (!orderedTopLevelBlocks(document.root, document.content.size(), reason)) return false;
     }
     // Finish allocating before replacing any part of the committed baseline.
-    std::string baselineContent = document.content;
+    const bool sameSource = document.source_ && *document.source_ == document.content;
+    auto baselineContent = sameSource ? document.source_ : std::make_shared<const std::string>(document.content);
     StreamDocumentSnapshot baselineSnapshot = document.snapshot;
     std::shared_ptr<SyntaxNode> baselineRoot;
     try {
-        baselineRoot = document.root->clone();
+        // Only a prefix cloned from this exact private baseline is eligible.
+        // A delayed commit after another publication must copy its own tree.
+        const size_t count = document.stableCount_;
+        const auto& blocks = document.root->mChildren;
+        const bool reuse = count && sameSource && baselineRoot_ && document.preparedFrom_.lock() == baselineRoot_ &&
+            document.parserGeneration == baselineParserGeneration_ && count <= blocks.size() &&
+            count <= baselineRoot_->mChildren.size() && prefixMatches(document.snapshot, baselineSnapshot_, count);
+        baselineRoot = document.root->cloneShell(nullptr);
+        // Private top-level blocks stay detached. Never reparent a shared node.
+        // cloneWithBuildParam restores all links on the mutable builder copy.
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            baselineRoot->mChildren.push_back(reuse && i < count ? baselineRoot_->mChildren[i] : blocks[i]->clone());
+        }
     } catch (const UnsupportedSyntaxNodeClone&) {
         reset();
         return false;
@@ -306,7 +323,7 @@ bool StreamMarkdownDocument::commit(const StreamParsedDocument& document) {
 }
 
 void StreamMarkdownDocument::reset() {
-    baselineContent_.clear();
+    baselineContent_.reset();
     baselineRoot_.reset();
     baselineSnapshot_ = StreamDocumentSnapshot();
     baselineParserGeneration_ = 0;

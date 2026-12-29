@@ -72,7 +72,8 @@ public:
 
     // get raw content
     std::string getRawContent();
-    const std::string& sourceContent() const { return mSourceContent; }
+    const std::string& sourceContent() const { return *mSourceContent; }
+    std::shared_ptr<const std::string> sourceSnapshot() const { return mSourceContent; }
 
     std::shared_ptr<SyntaxNode> rootNode() const { return mRootNode; }
     void adoptRootNode(std::shared_ptr<SyntaxNode> rootNode, std::string sourceContent);
@@ -92,6 +93,8 @@ public:
     ~MarkdownParser() = default;
     
 private:
+    friend class RenderDocumentBuilder;
+    void adoptSnapshot(std::shared_ptr<SyntaxNode> rootNode, std::shared_ptr<const std::string> source);
     static MD_OFFSET customBlock(MD_OFFSET beg, void* userdata);
     static int enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata);
     static int leaveBlock(MD_BLOCKTYPE type, void* detail, void* userdata);
@@ -122,7 +125,7 @@ private:
     std::map<size_t, OpaqueBlock> opaqueBlocks_;
     bool readingOpaqueBlock_ = false;
     std::shared_ptr<SyntaxNode> mRootNode;
-    std::string mSourceContent;
+    std::shared_ptr<const std::string> mSourceContent = std::make_shared<const std::string>();
     std::shared_ptr<SyntaxNode> mCurrentNode;
     std::stack<std::shared_ptr<SyntaxNode>> mNodeStatck;
     CustomNodeFactory customNodeFactory_;

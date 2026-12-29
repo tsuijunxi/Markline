@@ -64,6 +64,8 @@ public:
     };
 
 private:
+    void setSourceSnapshot(std::shared_ptr<const std::string> source, size_t presentationSourceEnd);
+    std::shared_ptr<RenderDocument> withPendingSnapshot(const std::shared_ptr<const std::string>& source, size_t presentationSourceEnd) const;
     static bool directPlanGeometry(const std::shared_ptr<const RenderPlan>& plan, double& width, double& height);
     static bool renderTreeGeometry(const std::shared_ptr<const RenderTree>& tree, double& width, double& height);
     std::shared_ptr<const PublishedRenderDocument> publishedDocument;

@@ -76,7 +76,8 @@ void BlockContainerMountTarget_iOS::mountContainer(size_t index, const BlockCont
     if (old && (old->frame.x != spec.frame.x || old->frame.y != spec.frame.y)) [host updateVisiblePaintRect];
     if (stable && spec.headerHeight == 0) return;
     UIColor *background = nil;
-    for (const auto& command : renderPlan->commands) {
+    for (size_t i = 0; i < renderPlan->commands.size(); ++i) {
+        const auto& command = renderPlan->commands.publishedAt(i);
         if (command.frameType == FrameTypeCode) { background = ValueBridge::color(command.payload.backgroundColor); break; }
     }
     [host configureCodeHeaderWithLanguage:ValueBridge::string(spec.codeLanguage) showsLanguage:spec.showsCodeLanguage showsCopy:spec.showsCodeCopyButton

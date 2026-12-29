@@ -169,9 +169,16 @@ public:
     // the changed suffix of an old document.
     bool share(const SnapshotBlocks& previous, size_t first, size_t end) {
         if (first >= end || end > previous.size()) return false;
-        const Run& run = previous.runs_[previous.runAt(first)];
-        if (run.begin != first || !run.frozen || run.frozen->size() != end - first) return false;
-        runs_.push_back({size(), run.frozen, {}});
+        const size_t beginRun = previous.runAt(first);
+        const size_t lastRun = previous.runAt(end - 1);
+        const auto& last = previous.runs_[lastRun];
+        if (previous.runs_[beginRun].begin != first || !last.frozen || last.begin + last.frozen->size() != end)
+            return false;
+        for (size_t i = beginRun; i <= lastRun; ++i) if (!previous.runs_[i].frozen) return false;
+        for (size_t i = beginRun; i <= lastRun; ++i) {
+            const Run& run = previous.runs_[i];
+            runs_.push_back({size() + run.begin - first, run.frozen, {}});
+        }
         index_.insert(index_.end(), previous.index_.begin() + first, previous.index_.begin() + end);
         return true;
     }

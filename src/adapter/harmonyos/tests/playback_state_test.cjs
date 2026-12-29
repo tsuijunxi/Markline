@@ -47,6 +47,13 @@ async function main() {
     const done=hostedPlaybackFrame({...global,clips:new Float64Array([0,0,500,180])},'code',bounds,partial);
     assert.deepEqual(Array.from(done.clips),Array.from(bounds));
     assert.equal(hostedPlaybackFrame({...global,clips:new Float64Array([0,0,500,600])},'code',bounds,done),done);
+    // Plain completed blocks need no new clip after another packet arrives.
+    const covered = {...global, clips:new Float64Array([0,0,500,180])};
+    assert.equal(hostedPlaybackFrame(covered,'code',bounds,partial,true),null);
+    assert.equal(hostedPlaybackFrame({...covered, clips:new Float64Array([0,0,409,180])},'code',bounds,partial,true).clips[2],399);
+    assert.equal(hostedPlaybackFrame({...covered, clips:new Float64Array([0,0,500,179])},'code',bounds,partial,true).clips[3],79);
+    const active = {...covered, activeBlock:'code', chromeClips:new Float64Array([10,100,400,30])};
+    assert.equal(hostedPlaybackFrame(active,'code',bounds,done,true).chromeClips[3],30);
     const chrome=hostedPlaybackFrame({...global,activeBlock:'code',clips:new Float64Array([10,100,30,20]),chromeClips:new Float64Array([10,100,400,30])},'code',bounds,done);
     assert.deepEqual(Array.from(chrome.clips),[10,100,30,20]);
     assert.deepEqual(Array.from(chrome.chromeClips),[10,100,400,30]);

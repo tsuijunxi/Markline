@@ -19,7 +19,7 @@
 #include <cstdint>
 #include <atomic>
 
-namespace md { struct BlockContainerRenderPlanSplit; class RenderDocument; class ParagraphLayoutRuntime; class RenderTree; }
+namespace md { struct RenderPlan; struct BlockContainerRenderPlanSplit; class RenderDocument; class ParagraphLayoutRuntime; class RenderTree; }
 
 namespace md {
 // First incompatible environment input; source/provider/resource eligibility is checked
@@ -42,6 +42,7 @@ struct RenderBuildInputs final {
     // Optional immutable publication paired with previousRoot for this build only.
     std::shared_ptr<const RenderTree> previousTree;
     std::shared_ptr<const BlockContainerRenderPlanSplit> previousSplit;
+    std::shared_ptr<const RenderPlan> previousPlan;
 };
 
 // One mutable builder per serialized build sequence; independent builders may run in parallel.
@@ -101,6 +102,7 @@ public:
     /// Returns a mutable AST alias; do not modify it concurrently with builder operations.
     std::shared_ptr<SyntaxNode> parsedRootNode() const;
     /// Adopts an externally prepared root and matching original source; ownership isolation is the caller's responsibility.
+    std::shared_ptr<const std::string> parsedSourceSnapshot() const;
     void adoptParsedRootNode(std::shared_ptr<SyntaxNode> rootNode, std::string sourceContent);
     /// Borrows this parser's input/resource limits; do not retain across builder destruction.
     const ParserLimits& parserLimits() const { return parser->limits(); }
@@ -151,7 +153,7 @@ private:
     std::unique_ptr<RenderNode> createRenderRoot(const RenderBuildInputs& inputs);
     MeasureContext layoutEnvironment(int reusableSourcePrefixEnd) const;
     std::shared_ptr<const RenderTree> layout(std::unique_ptr<RenderNode> root, const MeasureContext& context, const RenderTree* previous);
-    std::shared_ptr<RenderDocument> publish(const std::shared_ptr<const RenderTree>& tree, const BlockContainerRenderPlanSplit* previous);
+    std::shared_ptr<RenderDocument> publish(const std::shared_ptr<const RenderTree>& tree, const BlockContainerRenderPlanSplit* previous, const RenderPlan* previousPlan);
     std::shared_ptr<RenderDocument> rejectBuild(const std::string& stage, const std::string& reason) const;
 };
 

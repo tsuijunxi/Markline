@@ -275,6 +275,11 @@ void growingFenceSyntaxContracts() {
         compare(source + "int q = 46;", query);
         compare(prefix, query);
         compare(prefix + "int c = 30;\n", query);
+        std::string many;
+        for (int n = 0; n < 900; ++n) many += "int value = 1;\r\n";
+        compare(many, query);
+        compare(many + " \t\n/* changes", query);
+        compare(many + " \t\n/* changes */ int z = 4;\n", query);
         compare("", query);
     }
     for (const std::string text : {"", "123+!?", "123abc", "abc אב", "12 אב", "أ hello", "\u2067abc\u2069 אב"}) {
@@ -323,6 +328,7 @@ void growingBlockContracts(const std::shared_ptr<const PortableFontCollection>& 
     check(firstCell(prior)->paragraphTransaction() &&
           firstCell(prior)->paragraphTransaction() == firstCell(grown)->paragraphTransaction(),
           "unchanged cell was measured again");
+    check(block(grown)->children()[1]->children()[0]->reusesCommittedLayout(), "stable row laid out again");
     check(reader.get(), "old snapshot mutated during table growth");
     verify(f, grown, true);
     check(f.context->commit(grown), "table update not committed");
@@ -334,6 +340,9 @@ void growingBlockContracts(const std::shared_ptr<const PortableFontCollection>& 
               "changed cell reused stale measurement");
         verify(f, changed, true);
     }
+    auto wider = f.prepare(table + "| new | tail |\n| a much longer entry changing column widths | y |\n");
+    check(!block(wider)->children()[1]->children()[0]->reusesCommittedLayout(), "resized columns kept old row geometry");
+    verify(f, wider, true);
     f.param->maxWidth = 68;
     auto narrow = f.prepare(table + "| long text that wraps | more |\n");
     check(firstCell(grown)->paragraphTransaction() != firstCell(narrow)->paragraphTransaction(),
@@ -460,6 +469,155 @@ void checkSplitPlans(const std::shared_ptr<RenderDocument>& doc) {
         compare(*doc->getBlockContainerRenderPlan(i, false), host.renderPlan);
         compare(*doc->getBlockContainerRenderPlan(i, true), host.pinnedPlan);
     }
+}
+
+void codeBatchContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    for (bool highlight : {false, true}) {
+        Fixture f(fonts);
+        f.builder->setPrefersSplitPlan(true);
+        f.style = std::make_shared<MarkdownLayoutStyle>();
+        f.style->showsCodeBlockLineNumbers = highlight;
+        f.style->wrapsCodeBlockLines = !highlight;
+        f.builder->setLayoutStyle(*f.style);
+        f.param->maxWidth = 155;
+        const std::string line = "int value = 1234;\n";
+        std::string text = highlight ? "~~~cpp\n" : "~~~\n";
+        const size_t count = highlight ? 98 : 156;
+        for (size_t i = 0; i < count; ++i) text += line;
+        auto first = f.prepare(text);
+        check(f.context->commit(first), "code baseline");
+        const auto before = first.document->getBlockContainerRenderPlan(0, false);
+        const auto original = first.document->getBlockContainerRenderPlanSplit();
+        const auto copy = original->containers.front().spec.codeText();
+        auto reader = std::async(std::launch::async, [before] {
+            const auto id = before->commands.publishedAt(80).fragmentId;
+            for (int pass = 0; pass < 64; ++pass) {
+                if (before->commands.data()[80].fragmentId != id ||
+                    before->commands.publishedAt(80).fragmentId != id) return false;
+                std::this_thread::yield();
+            }
+            return true;
+        });
+        text += line;
+        auto next = f.prepare(text);
+        const auto after = next.document->getBlockContainerRenderPlan(0, false);
+        const auto current = next.document->getBlockContainerRenderPlanSplit();
+        check(reader.get(), "old code page changed while building");
+        check(&before->sourceRenderSnapshot->fragments()[80] == &after->sourceRenderSnapshot->fragments()[80],
+              "stable code fragments not shared");
+        check(&before->commands.publishedAt(80) == &after->commands.publishedAt(80), "code page copied");
+        check(&before->commands.publishedAt(0) != &after->commands.publishedAt(0), "code background not updated");
+        check(original->containers.front().spec.codeText() == copy &&
+              current->containers.front().spec.codeText() == copy + line, "stale code copy text");
+        checkSplitPlans(next.document);
+        verify(f, next, true);
+        verify(f, first, true);
+        check(f.context->commit(next), "code batch commit");
+        text += line;
+        auto third = f.prepare(text);
+        auto plan = third.document->getBlockContainerRenderPlan(0, false);
+        if (highlight) {
+            check(&after->commands.publishedAt(80) != &plan->commands.publishedAt(80), "stale gutter at 100 lines");
+        } else {
+            check(&before->commands.publishedAt(80) == &plan->commands.publishedAt(80), "lost shared page on third revision");
+        }
+        checkSplitPlans(third.document);
+        verify(f, third, true);
+        check(f.context->commit(third), "third code batch commit");
+        auto edited = f.prepare(text.substr(0, text.find("int")) + "/*\n" + text.substr(text.find("int")) + "*/\n");
+        check(&plan->commands.publishedAt(80) != &edited.document->getBlockContainerRenderPlan(0, false)->commands.publishedAt(80),
+              "stale page after prefix change");
+        verify(f, edited, true);
+    }
+}
+
+void sourceSnapshotContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    Fixture f(fonts);
+    const std::string body = "stable **text**\n\nsecond\n\nlast";
+    auto first = f.prepare(body);
+    auto publication = first.document->presentationSnapshot();
+    check(&publication->sourceContent == f.builder->parsedSourceSnapshot().get(), "published source copied");
+    check(f.context->commit(first), "initial source commit");
+    const auto node = first.parsedDocument.root->mChildren.front();
+    node->setName("mutated");
+    auto reader = std::async(std::launch::async, [publication, body]() {
+        for (int i = 0; i < 1000; ++i) if (publication->sourceContent != body) return false;
+        return true;
+    });
+    auto next = f.prepare(body + " more");
+    check(next.parsedDocument.profile.reusedAstBlockCount == 2, "stable blocks reparsed");
+    const auto block = next.parsedDocument.root->mChildren.front();
+    check(block != node && block->getName() == "p" && block->getParent().lock() == next.parsedDocument.root,
+          "builder AST aliases previous revision or lost parent");
+    check(f.context->commit(next), "commit shared baseline");
+    block->setName("mutated");
+    const auto pending = body + " more\n\n![three](https://example.test/";
+    auto hidden = f.prepare(pending);
+    check(hidden.presentation.pending() && hidden.parsedDocument.root->mChildren.front()->getName() == "p",
+          "mutable syntax leaked into private baseline");
+    check(f.context->commit(hidden), "commit partial image");
+    auto extended = f.prepare(pending + "tail");
+    auto snapshot = extended.document->presentationSnapshot();
+    check(&snapshot->sourceContent == f.builder->parsedSourceSnapshot().get() &&
+          snapshot->sourceContent == pending + "tail" && hidden.document->presentationSnapshot()->sourceContent == pending,
+          "pending source was copied or replaced");
+    check(reader.get() && publication->sourceContent == body, "previous source changed");
+    verify(f, extended, true);
+
+    StreamMarkdownDocument stream;
+    auto base = stream.prepare(body, *f.builder);
+    check(stream.commit(base), "baseline for delayed commit");
+    auto delayed = stream.prepare(body + " delayed", *f.builder);
+    auto newer = stream.prepare("changed\n\nsecond\n\nthird", *f.builder);
+    check(stream.commit(newer) && stream.commit(delayed), "delayed commit failed");
+    auto result = stream.prepare(body + " delayed again", *f.builder);
+    check(result.profile.reusedAstBlockCount == 2 && result.root->mChildren.front()->getSourceRange().end ==
+          base.root->mChildren.front()->getSourceRange().end, "delayed commit borrowed unrelated blocks");
+}
+
+void segmentedPlanContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    {
+        Fixture stream(fonts);
+        std::string text;
+        for (int i = 0; i < 150; ++i) text += "retained paragraph\n\n";
+        auto first = stream.prepare(text);
+        check(stream.context->commit(first), "initial paragraph baseline");
+        auto second = stream.prepare(text + "second\n\n");
+        check(stream.context->commit(second), "second paragraph baseline");
+        auto third = stream.prepare(text + "second\n\nthird");
+        const auto a = second.document->getMainRenderPlan();
+        const auto b = third.document->getMainRenderPlan();
+        check(&a->commands.publishedAt(100) == &b->commands.publishedAt(100), "paragraph page not shared");
+        auto reader = std::async(std::launch::async, [a]() { return a->commands.data(); });
+        const auto* data = a->commands.data();
+        check(data == reader.get() && data[100].fragmentId == a->commands.publishedAt(100).fragmentId,
+              "legacy contiguous access inconsistent");
+        verify(stream, third, true);
+        verify(stream, second, true);
+    }
+    Fixture f(fonts);
+    f.builder->setPrefersSplitPlan(true);
+    std::string source = "| a | b |\n|---|---|\n";
+    for (int i = 0; i < 64; ++i) source += "| hello | world |\n";
+    auto first = f.prepare(source);
+    check(f.context->commit(first), "first long table");
+    const auto old = first.document->getBlockContainerRenderPlanSplit();
+    auto next = f.prepare(source + "| next | row |\n");
+    const auto after = next.document->getBlockContainerRenderPlanSplit();
+    const auto& before = old->containers.front().renderPlan;
+    const auto& plan = after->containers.front().renderPlan;
+    check(&before.sourceRenderSnapshot->fragments()[100] == &plan.sourceRenderSnapshot->fragments()[100],
+          "stable table row projection copied");
+    check(&before.commands.publishedAt(100) == &plan.commands.publishedAt(100), "stable command page copied");
+    auto detached = plan.commands;
+    detached.clear();
+    checkSplitPlans(next.document);
+    verify(f, next, true);
+    verify(f, first, true);
+    check(f.context->commit(next), "long table commit");
+    auto changed = f.prepare(source + "| longer than the previous column | row |\n");
+    checkSplitPlans(changed.document);
+    verify(f, changed, true);
 }
 
 void splitPublicationContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
@@ -589,6 +747,16 @@ void growingFencePlaybackContracts(const std::shared_ptr<const PortableFontColle
 }
 
 void playbackBoundaryContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    {
+        Fixture stream(fonts);
+        std::string source = "alpha\n\nbeta\n\n";
+        for (const auto* tail : {"gamma\n\n", "delta\n\n", "**bold**\n\n", "fin"}) {
+            source += tail;
+            auto next = stream.prepare(source);
+            verify(stream, next, true);
+            check(stream.context->commit(next), "paragraph spacing changed playback");
+        }
+    }
     Fixture f(fonts);
     f.param->maxWidth = 346;
     std::string prefix = "# Heading\n\n";
@@ -1166,6 +1334,9 @@ int main(int argc, char** argv) {
             growingBlockContracts(fonts);
             fragmentDataContracts();
             stableIdGrowthContracts();
+            codeBatchContracts(fonts);
+            sourceSnapshotContracts(fonts);
+            segmentedPlanContracts(fonts);
             growingFencePlaybackContracts(fonts);
             playbackBoundaryContracts(fonts);
             playbackBudgetContracts(fonts);

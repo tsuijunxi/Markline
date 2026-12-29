@@ -215,8 +215,9 @@ MarkdownParser::MarkdownParser(const std::shared_ptr<MLBuildParam>& param) {
     setBuildParam(param);
 }
 
-void MarkdownParser::parse(const std::string& content) {
-    mSourceContent = content;
+void MarkdownParser::parse(const std::string& inputContent) {
+    if (&inputContent != mSourceContent.get()) mSourceContent = std::make_shared<const std::string>(inputContent);
+    const auto& content = *mSourceContent;
     opaqueBlocks_.clear(); readingOpaqueBlock_ = false;
     mPendingHtmlTag.clear(); mPendingHtmlRange = {};
     const char *input = content.c_str();
@@ -341,7 +342,7 @@ void MarkdownParser::parse(const std::string& content) {
 
 MD_OFFSET MarkdownParser::customBlock(MD_OFFSET beg, void* userdata) {
     auto* parser = static_cast<MarkdownParser*>(userdata);
-    const auto& input = parser->mSourceContent;
+    const auto& input = parser->sourceContent();
     if ((!parser->customNodeFactory_ && !parser->customElements_) || beg >= input.size()) return 0;
     size_t end = beg; char quote = 0;
     for (; end < input.size(); ++end) {
@@ -475,7 +476,7 @@ int MarkdownParser::enterBlock(MD_BLOCKTYPE type, void* detail, void* userdata) 
                 const auto& block = found->second;
                 node = block.node;
                 node->setSourceRange({static_cast<int>(html->source_beg), static_cast<int>(html->source_end)});
-                node->prepareCustomContent(parser->mSourceContent.substr(block.bodyStart, block.bodyEnd - block.bodyStart),
+                node->prepareCustomContent(parser->sourceContent().substr(block.bodyStart, block.bodyEnd - block.bodyStart),
                     [parser](const std::string& source) {
                         if (parser->mCustomRegionDepth >= parser->mLimits.maxNestingDepth) throw std::runtime_error("Custom Markdown region nesting limit exceeded");
                         MarkdownParser nested(parser->mBuildParam);
@@ -992,8 +993,12 @@ std::shared_ptr<SpecNode> MarkdownParser::buildSpecNode() {
 }
 
 void MarkdownParser::adoptRootNode(std::shared_ptr<SyntaxNode> rootNode, std::string sourceContent) {
+    adoptSnapshot(std::move(rootNode), std::make_shared<const std::string>(std::move(sourceContent)));
+}
+
+void MarkdownParser::adoptSnapshot(std::shared_ptr<SyntaxNode> rootNode, std::shared_ptr<const std::string> source) {
     mRootNode = std::move(rootNode);
-    mSourceContent = std::move(sourceContent);
+    mSourceContent = std::move(source);
     mCurrentNode.reset();
     while (!mNodeStatck.empty()) mNodeStatck.pop();
     mNodeCount = mRootNode ? mRootNode->subtreeNodeCount() : 0;

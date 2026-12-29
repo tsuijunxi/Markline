@@ -98,6 +98,7 @@ struct PaintBatch {
     std::vector<uint32_t> readingSources;
     size_t previousReadingCount = 0;
     std::vector<Owner> layers;
+    std::vector<uint8_t> reusedBlocks;
 };
 enum class Kind { PaintBatch, Engine, Document, Stream, Paint, Search, Selection, Activation
 #ifndef MARKLINE_NODE_HOST_TEST
@@ -216,8 +217,8 @@ bool reusablePlan(MarklineDocument* current, MarklineDocument* previous, int32_t
         a.plan->layoutWidth != b.plan->layoutWidth || a.plan->fontName != b.plan->fontName ||
         a.plan->fontSize != b.plan->fontSize || !a.plan->validationForPaint().ready()) return false;
     for (size_t i = 0; i < a.plan->commands.size(); ++i) {
-        const auto& x = a.plan->commands[i];
-        const auto& y = b.plan->commands[i];
+        const auto& x = a.plan->commands.publishedAt(i);
+        const auto& y = b.plan->commands.publishedAt(i);
         if (x.type != y.type || x.payload.platformView || y.payload.platformView ||
             x.payload.resourceSizing || y.payload.resourceSizing ||
             x.type == md::FrameRenderCommandType::DrawCustomView) return false;
@@ -295,18 +296,26 @@ void prepareBatch(Job& job) {
         nativeCheck(markline_document_accessibility_count(document, &readingCount));
         prepareReadingReuse(*batch, document, readingCount, old);
     }
+    if (old) batch->reusedBlocks.resize(count);
     for (size_t i = 0; i < (single ? 1 : count); ++i) {
         const int32_t index = single ? job.block : static_cast<int32_t>(i);
         MarklineBlockView info{}, prior{};
         nativeCheck(markline_document_block(document, index, &info));
         const size_t base = 1 + 4 * i;
-        if (old && !job.hidden.empty() && info.identifier_length &&
-            job.hidden.count(std::string(info.identifier, info.identifier_length))) continue;
-        bool match = old && base < previous->layers.size() && previous->layers[base];
+        const bool deferred = old && !job.hidden.empty() && info.identifier_length &&
+            job.hidden.count(std::string(info.identifier, info.identifier_length));
+        bool match = old && base < previous->layers.size() && bool(previous->layers[base]) == !deferred;
         if (match) {
             nativeCheck(markline_document_block(old, index, &prior));
             match = sameBlock(info, prior);
         }
+        // A deferred slot has geometry but no recording. ArkTS also verifies
+        // that it has not materialized independently since this batch was made.
+        if (deferred) {
+            batch->reusedBlocks[i] = match;
+            continue;
+        }
+        bool complete = match;
         for (size_t pin = 0; pin < (info.pinned_leading_width > 0 ? 2u : 1u); ++pin) {
             const bool reuse = match && reusablePlan(document, old, index, pin != 0);
             for (size_t bg = 0; bg < (job.playback ? 2u : 1u); ++bg) {
@@ -315,15 +324,18 @@ void prepareBatch(Job& job) {
                     batch->layers[slot] = previous->layers[slot];
                     ++batch->reused;
                 } else {
+                    complete = false;
                     batch->layers[slot] = prepareLayer(document, index, pin != 0, job.foreground,
                         job.playback ? (bg ? 1 : 2) : 0);
                 }
             }
         }
+        if (complete) batch->reusedBlocks[i] = 1;
     }
     job.result = adopt(Kind::PaintBatch, batch.release());
 }
 
+template<class T> napi_value array(napi_env env, napi_typedarray_type type, const std::vector<T>& source);
 napi_value paintBatchValue(napi_env env, const Owner& owner) {
     const auto& batch = *static_cast<const PaintBatch*>(owner->pointer);
     napi_value layers, empty;
@@ -335,6 +347,7 @@ napi_value paintBatchValue(napi_env env, const Owner& owner) {
     auto result = object(env);
     set(env, result, "layers", layers);
     set(env, result, "cache", wrap(env, owner));
+    set(env, result, "reusedBlocks", array(env, napi_uint8_array, batch.reusedBlocks));
     set(env, result, "reused", number(env, static_cast<double>(batch.reused)));
     return result;
 }
@@ -445,7 +458,6 @@ void execute(napi_env, void* context) {
     } catch (const std::exception& error) { job.error = error.what(); }
     catch (...) { job.error = "Unknown native worker error"; }
 }
-template<class T> napi_value array(napi_env env, napi_typedarray_type type, const std::vector<T>& source);
 napi_value headingValues(napi_env env, const std::vector<MarklineHeadingView>& headings) {
     napi_value out; check(napi_create_array_with_length(env, headings.size(), &out));
     for (size_t i = 0; i < headings.size(); ++i) {

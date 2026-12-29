@@ -86,9 +86,8 @@ static const TSLanguage* languageFor(SyntaxLanguage language) {
 
 #endif
 
-static TSPoint pointAt(const std::string& text, size_t byte) {
-    TSPoint point = {0, 0};
-    for (size_t i = 0; i < std::min(byte, text.size()); ++i) {
+static TSPoint pointAt(const std::string& text, size_t byte, size_t from = 0, TSPoint point = {0, 0}) {
+    for (size_t i = from; i < std::min(byte, text.size()); ++i) {
         if (text[i] == '\n') { ++point.row; point.column = 0; }
         else ++point.column;
     }
@@ -278,8 +277,8 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, 
         edit.old_end_byte = static_cast<uint32_t>(impl_->previousCode.size() - suffix);
         edit.new_end_byte = static_cast<uint32_t>(code.size() - suffix);
         edit.start_point = pointAt(impl_->previousCode, prefix);
-        edit.old_end_point = pointAt(impl_->previousCode, edit.old_end_byte);
-        edit.new_end_point = pointAt(code, edit.new_end_byte);
+        edit.old_end_point = pointAt(impl_->previousCode, edit.old_end_byte, prefix, edit.start_point);
+        edit.new_end_point = pointAt(code, edit.new_end_byte, prefix, edit.start_point);
         ts_tree_edit(oldTree, &edit);
     }
     impl_->tree = ts_parser_parse_string(impl_->parser, oldTree, code.data(), static_cast<uint32_t>(code.size()));
@@ -292,7 +291,13 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, 
          (prefix + 1 == impl_->previousCode.size() && impl_->previousCode.back() == '\n'));
     if (growing && oldTree && impl_->tree && !captures.empty() && scope == QueryScope::IndependentDeclarations &&
         query == impl_->queryText && prefix <= UINT32_MAX) {
-        start = unchangedDeclarations(oldTree, impl_->tree, static_cast<uint32_t>(prefix));
+        // A trailing newline has no named child in the old tree. Locate the
+        // last actual declaration and requery it too, including any construct
+        // that changed earlier according to Tree-sitter.
+        size_t anchor = prefix;
+        while (anchor && (code[anchor - 1] == '\n' || code[anchor - 1] == '\r' ||
+                          code[anchor - 1] == ' ' || code[anchor - 1] == '\t')) --anchor;
+        start = unchangedDeclarations(oldTree, impl_->tree, static_cast<uint32_t>(anchor));
     }
     if (oldTree && oldTree != impl_->tree) ts_tree_delete(oldTree);
     if (!impl_->tree) return {};

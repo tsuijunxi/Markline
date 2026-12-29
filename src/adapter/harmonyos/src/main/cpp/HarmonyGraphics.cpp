@@ -86,10 +86,12 @@ RenderPlanPaintResult HarmonyGraphics::prepare() {
     // A block plan may alias the entire old document split. Text blobs own their
     // glyph runs and faces; only resource-backed recordings need the source views.
     const auto& commands = publication_.plan->commands;
-    if (std::none_of(commands.begin(), commands.end(), [](const FrameRenderCommand& item) {
-        return item.payload.platformView || item.payload.resourceSizing ||
-            item.type == FrameRenderCommandType::DrawCustomView;
-    })) publication_.plan.reset();
+    for (size_t i = 0; i < commands.size(); ++i) {
+        const auto& item = commands.publishedAt(i);
+        if (item.payload.platformView || item.payload.resourceSizing ||
+            item.type == FrameRenderCommandType::DrawCustomView) return preparedResult_;
+    }
+    publication_.plan.reset();
     return preparedResult_;
 }
 RenderPlanPaintResult HarmonyGraphics::drawTo(OH_Drawing_Canvas* canvas, const FrameRect&) {

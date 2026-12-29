@@ -112,7 +112,13 @@ void retainTableCells(RenderNode& table, const RenderNode& previous) {
                     cell->children().size() != 1 || prior->children().size() != 1) continue;
                 auto* text = dynamic_cast<ParagraphRenderNode*>(cell->children().front().get());
                 const auto* old = dynamic_cast<const ParagraphRenderNode*>(prior->children().front());
-                if (text && old && text->retainTableMeasurement(*old)) cell->retainIntrinsicSize(*prior);
+                if (text && old && text->retainTableMeasurement(*old)) {
+                    cell->retainIntrinsicSize(*prior);
+                    // Local coordinates only. The table verifies the final column
+                    // origins and widths after measuring the incoming rows.
+                    cell->setRect(prior->rect());
+                    text->setRect(old->rect());
+                }
             }
         }
     }
@@ -304,7 +310,8 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
         buildProfile_.measureLayoutNanoseconds = layoutTimer.elapsedNanoseconds();
 #endif
         const DiagnosticTimer publicationTimer;
-        std::shared_ptr<RenderDocument> document = publish(tree, previous ? inputs.previousSplit.get() : nullptr);
+        std::shared_ptr<RenderDocument> document = publish(tree, previous ? inputs.previousSplit.get() : nullptr,
+                                                           previous ? inputs.previousPlan.get() : nullptr);
 #if defined(DEBUG) && DEBUG
         buildProfile_.publicationNanoseconds = publicationTimer.elapsedNanoseconds();
 #endif
@@ -315,7 +322,7 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
     }
 }
 
-std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared_ptr<const RenderTree>& tree, const BlockContainerRenderPlanSplit* previous) {
+std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared_ptr<const RenderTree>& tree, const BlockContainerRenderPlanSplit* previous, const RenderPlan* previousPlan) {
 #if MARKLINE_STREAM_PROFILING_ENABLED
     const diagnostics::StreamWorkScope work(diagnostics::StreamWorkStage::Publish);
 #endif
@@ -337,7 +344,7 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
         split = BlockContainerPlanner::buildSplit(plan, previous);
     }
     if (!split) {
-        plan = tree->buildRenderPlan();
+        plan = RenderPlanBuilder::build(*tree, previousPlan);
         configure(plan);
     }
 #if defined(DEBUG) && DEBUG
@@ -346,7 +353,7 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::publish(const std::shared
 #endif
     const DiagnosticTimer sourceTimer;
     document->setRawContent(parser ? parser->getRawContent() : std::string());
-    if (parser) document->setSourceContent(parser->sourceContent(), presentationSourceEnd_);
+    if (parser) document->setSourceSnapshot(parser->sourceSnapshot(), presentationSourceEnd_);
     else document->setSourceContent({}, presentationSourceEnd_);
 #if defined(DEBUG) && DEBUG
     buildProfile_.metrics.sourceCopyNanoseconds = sourceTimer.elapsedNanoseconds();
@@ -482,6 +489,10 @@ std::shared_ptr<SyntaxNode> RenderDocumentBuilder::parsedRootNode() const {
     return parser ? parser->rootNode() : std::shared_ptr<SyntaxNode>();
 }
 
+std::shared_ptr<const std::string> RenderDocumentBuilder::parsedSourceSnapshot() const {
+    return parser ? parser->sourceSnapshot() : nullptr;
+}
+
 void RenderDocumentBuilder::adoptParsedRootNode(std::shared_ptr<SyntaxNode> rootNode, std::string sourceContent) {
     const BuildAccessGuard access(activeOperation_, "RenderDocumentBuilder");
     presentationSourceEnd_ = std::string::npos;
@@ -497,22 +508,21 @@ bool RenderDocumentBuilder::preparePresentationInternal(size_t sourceEnd) {
     if (!parsedDocumentReady()) return false;
     if (presentationSourceEnd_ != std::string::npos) {
         if (presentationSourceEnd_ == sourceEnd) return true;
-        const std::string source = parser->sourceContent();
-        parser->parse(source);
+        parser->parse(parser->sourceContent());
         presentationSourceEnd_ = std::string::npos;
         if (!parsedDocumentReady()) return false;
     }
     if (sourceEnd == std::string::npos || sourceEnd >= parser->sourceContent().size()) return true;
-    std::string source = parser->sourceContent();
-    auto prefix = sourceEnd == 0 ? std::shared_ptr<SyntaxNode>() : StreamPresentation::prefixRoot(parser->rootNode(), sourceEnd, mBuildParam, source);
+    auto source = parser->sourceSnapshot();
+    auto prefix = sourceEnd == 0 ? std::shared_ptr<SyntaxNode>() : StreamPresentation::prefixRoot(parser->rootNode(), sourceEnd, mBuildParam, *source);
     if (!prefix) {
         // Uncloneable extensions or synthetic text ranges use the same configured parser.
-        parser->parse(source.substr(0, sourceEnd));
+        parser->parse(source->substr(0, sourceEnd));
         if (!parsedDocumentReady()) return false;
         prefix = parser->rootNode();
         prefix->snapshotBuildParams(mBuildParam);
     }
-    parser->adoptRootNode(std::move(prefix), std::move(source));
+    parser->adoptSnapshot(std::move(prefix), std::move(source));
     presentationSourceEnd_ = sourceEnd;
     return true;
 }

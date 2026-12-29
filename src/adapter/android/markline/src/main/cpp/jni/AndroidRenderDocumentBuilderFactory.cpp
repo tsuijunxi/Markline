@@ -26,6 +26,7 @@ std::shared_ptr<RenderDocumentBuilder> AndroidRenderDocumentBuilderFactory::crea
     if (!buildParam || !customViewGenerator) return {};
     const std::shared_ptr<RenderDocumentBuilder> builder = std::make_shared<RenderDocumentBuilder>();
     builder->callback = [errorContent](const std::string& message) { JNIValueBridge::reportParseError(errorContent, message); };
+    builder->setPrefersSplitPlan(true);
     builder->setBuildParam(std::make_shared<MLBuildParam>(*buildParam));
     customViewGenerator->configureAppearance(*builder);
     builder->setLayoutStyle(style ? *style : MLLayoutConfig::Instance().snapshot());

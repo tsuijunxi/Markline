@@ -153,8 +153,16 @@ function sameHostedClips(a: Float64Array, b: Float64Array): boolean {
   return true;
 }
 export function hostedPlaybackFrame(frame: PlaybackFrame | null, block: string,
-  bounds: Float64Array, previous: HostedPlaybackFrame | null): HostedPlaybackFrame | null {
+  bounds: Float64Array, previous: HostedPlaybackFrame | null, allowUnclipped: boolean = false): HostedPlaybackFrame | null {
   if (frame === null || frame.complete) return null;
+  // Completed rows form a single leading rectangle. For a plain block wholly
+  // inside it, the regular viewport clip is sufficient, even across packet gaps.
+  // Include horizontally scrollable content and never bypass separate chrome.
+  const rects = frame.clips;
+  if (allowUnclipped && frame.activeBlock !== block && rects.length >= 4 &&
+      rects[0] <= bounds[0] && rects[1] <= bounds[1] &&
+      rects[0] + rects[2] >= bounds[0] + bounds[2] &&
+      rects[1] + rects[3] >= bounds[1] + bounds[3]) return null;
   const clips: Float64Array = hostedClips(frame.clips, bounds);
   const chromeClips: Float64Array = frame.activeBlock === block && frame.chromeClips.length > 0
     ? hostedClips(frame.chromeClips, bounds) : clips;

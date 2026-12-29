@@ -90,6 +90,9 @@ export class MarklineEngine {
 }
 
 export class MarklineBlockPaint {
+  // Each live snapshot owns one reference. Sibling preparations can share the
+  // same recording without keeping any of their parent snapshots alive.
+  private owners: number = 1;
   // Partition immutable overlay metadata once per publication, not per reveal.
   readingNodes: ReadingNode[] = [];
   images: DocumentImage[] = [];
@@ -103,7 +106,24 @@ export class MarklineBlockPaint {
     this.info = info; this.body = body; this.pinned = pinned;
     this.bodyBackground = bodyBackground; this.pinnedBackground = pinnedBackground;
   }
+  // Native has already matched all geometry and every recorded layer. Check
+  // overlays and the code header here, including the text used by Copy.
+  shareIfUnchanged(next: MarklineBlockPaint): boolean {
+    const a = this.info;
+    const b = next.info;
+    if (!this.owners || (this.body === null) !== (next.body === null) ||
+        a.id !== b.id || a.language !== b.language || a.code !== b.code ||
+        a.showLanguage !== b.showLanguage || a.showCopy !== b.showCopy ||
+        this.images.length || next.images.length || this.customElements.length || next.customElements.length ||
+        this.readingNodes.length !== next.readingNodes.length) return false;
+    for (let i = 0; i < this.readingNodes.length; i++) {
+      if (this.readingNodes[i] !== next.readingNodes[i]) return false;
+    }
+    this.owners++;
+    return true;
+  }
   dispose(): void {
+    if (this.owners === 0 || --this.owners > 0) return;
     this.body?.dispose(); this.pinned?.dispose();
     this.bodyBackground?.dispose(); this.pinnedBackground?.dispose();
   }
@@ -178,13 +198,15 @@ export class MarklinePaintSnapshot {
       next.images = block.images;
       next.customElements = block.customElements;
       this.blocks[index] = next;
+      block.dispose();
       return next;
     } finally {
       this.loading.delete(index);
     }
   }
   dispose(): void {
-    if (this.cache !== null) { native.dispose(this.cache); this.cache = null; }
+    if (this.cache === null) return;
+    native.dispose(this.cache); this.cache = null;
     this.main.dispose();
     for (const block of this.blocks) block.dispose();
     this.source.dispose();
@@ -315,6 +337,18 @@ export class MarklineDocument {
       snapshot.cache = batch.cache;
       snapshot.reusedLayers = batch.reused;
       snapshot.foreground = foreground;
+      // The baseline may have been disposed while the worker was running.
+      // Its batch still owns the native layers, but its ArkTS handles are closed.
+      if (previous !== null && prior !== null && previous.cache === prior) {
+        for (let i = 0; i < batch.reusedBlocks.length; i++) {
+          if (!batch.reusedBlocks[i]) continue;
+          const block = previous.blocks[i];
+          if (block.shareIfUnchanged(paints[i])) {
+            paints[i].dispose();
+            paints[i] = block;
+          }
+        }
+      }
       return snapshot;
     } catch (error) {
       if (batch !== null) discardBatch(batch);

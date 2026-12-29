@@ -15,6 +15,7 @@
 #include "TextPublicationOutcome.h"
 
 #include <functional>
+#include <mutex>
 #include <string>
 #include <memory>
 #include <cstdint>
@@ -136,23 +137,71 @@ struct RenderPlanValidationResult {
     bool ready() const { return status == RenderPlanValidationStatus::Ready; }
 };
 
-// Only the split planner shares storage, and only from an already frozen host.
+// Plan builders share only frozen host buffers or complete immutable pages.
 // Ordinary copies remain independent (including edits via a previously borrowed
 // reference). A buffer never owns a snapshot, tree or previous publication.
 class RenderCommandBuffer {
     using Storage = std::vector<FrameRenderCommand>;
     std::shared_ptr<Storage> storage_;
+    // Builders own the writable tail. Once published, only complete pages
+    // are shared. No page owns the preceding plan or snapshot.
+    // Keep even a complete page within 16 KiB of command storage.
+    static constexpr size_t pageSize = 16384 / sizeof(FrameRenderCommand);
+    static constexpr size_t pagingThreshold = 128;
+    struct Pages {
+        std::vector<std::shared_ptr<const Storage>> full;
+        Storage tail;
+        mutable std::once_flag once;
+        mutable Storage contiguous;
+    };
+    std::shared_ptr<Pages> pages_;
+    void startPages(size_t expected) {
+        pages_ = std::make_shared<Pages>();
+        pages_->full.reserve(expected / pageSize);
+    }
+    void appendPublished(FrameRenderCommand command) {
+        if (!pages_) return push_back(std::move(command));
+        auto& tail = pages_->tail;
+        if (tail.empty()) tail.reserve(pageSize);
+        tail.push_back(std::move(command));
+        if (tail.size() == pageSize) {
+            pages_->full.push_back(std::make_shared<const Storage>(std::move(tail)));
+            tail.clear();
+        }
+    }
+    bool sharePage(const RenderCommandBuffer& previous, size_t offset) {
+        if (!pages_ || !previous.pages_ || !pages_->tail.empty() || offset != size() ||
+            offset / pageSize >= previous.pages_->full.size()) return false;
+        pages_->full.push_back(previous.pages_->full[offset / pageSize]);
+        return true;
+    }
     const Storage& read() const {
+        if (pages_) {
+            // Legacy callers requesting a contiguous vector pay once.
+            std::call_once(pages_->once, [this] {
+                Storage values;
+                values.reserve(size());
+                for (const auto& page : pages_->full) values.insert(values.end(), page->begin(), page->end());
+                values.insert(values.end(), pages_->tail.begin(), pages_->tail.end());
+                pages_->contiguous.swap(values);
+            });
+            return pages_->contiguous;
+        }
         static const Storage empty;
         return storage_ ? *storage_ : empty;
     }
     Storage& write() {
+        if (pages_) {
+            storage_ = std::make_shared<Storage>(read());
+            pages_.reset();
+        }
         if (!storage_) storage_ = std::make_shared<Storage>();
         else if (!storage_.unique()) storage_ = std::make_shared<Storage>(*storage_);
         return *storage_;
     }
     friend class BlockContainerPlanner;
-    void shareFrozen(const RenderCommandBuffer& other) { storage_ = other.storage_; }
+    friend class RenderPlanBuilder;
+    void shareFrozen(const RenderCommandBuffer& other) { storage_ = other.storage_; pages_ = other.pages_; }
 public:
     RenderCommandBuffer() = default;
     RenderCommandBuffer(RenderCommandBuffer&&) noexcept = default;
@@ -165,9 +214,17 @@ public:
         return *this;
     }
     operator const Storage&() const { return read(); }
-    size_t size() const { return read().size(); }
-    size_t capacity() const { return read().capacity(); }
-    bool empty() const { return read().empty(); }
+    size_t size() const { return pages_ ? pages_->full.size() * pageSize + pages_->tail.size() : read().size(); }
+    size_t capacity() const { return pages_ ? pages_->full.size() * pageSize + pages_->tail.capacity() : read().capacity(); }
+    bool empty() const { return size() == 0; }
+    bool sharesStorage(const RenderCommandBuffer& other) const {
+        return pages_ ? pages_ == other.pages_ : !other.pages_ && storage_ == other.storage_;
+    }
+    const FrameRenderCommand& publishedAt(size_t i) const {
+        if (!pages_) return read()[i];
+        const size_t page = i / pageSize;
+        return page < pages_->full.size() ? (*pages_->full[page])[i % pageSize] : pages_->tail[i % pageSize];
+    }
     const FrameRenderCommand* data() const { return read().data(); }
     const FrameRenderCommand& operator[](size_t i) const { return read()[i]; }
     FrameRenderCommand& operator[](size_t i) { return write()[i]; }
@@ -182,7 +239,7 @@ public:
     void push_back(FrameRenderCommand command) { write().push_back(std::move(command)); }
     void reserve(size_t count) { if (count) write().reserve(count); }
     void pop_back() { write().pop_back(); }
-    void clear() { storage_.reset(); }
+    void clear() { storage_.reset(); pages_.reset(); }
 };
 
 struct RenderPlan {
@@ -234,7 +291,7 @@ private:
 
 class RenderPlanBuilder final {
 public:
-    static RenderPlan build(const RenderTree& tree);
+    static RenderPlan build(const RenderTree& tree, const RenderPlan* previous = nullptr);
     static RenderPlan metadata(const RenderTree& tree);
 };
 

@@ -177,6 +177,7 @@ export interface NativePaintBatch {
   cache: NativeHandle;
   layers: (NativeHandle | null)[];
   reused: number;
+  reusedBlocks: Uint8Array;
 }
 interface NativeApi {
   preparePaintBatch(document: NativeHandle, foreground: number, playback: boolean,

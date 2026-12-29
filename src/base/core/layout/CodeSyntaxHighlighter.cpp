@@ -74,15 +74,16 @@ std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokensFromCaptures(const std:
     std::vector<CodeTokenInput> result;
     const std::vector<LineRange> lines = lineRanges(code);
     result.reserve(captures.size());
+    size_t firstLineIndex = 0;
     for (const auto& capture : captures) {
         const size_t start = std::min(capture.startByte, code.size());
         const size_t end = std::min(capture.endByte, code.size());
         if (capture.captureName.empty() || end <= start) continue;
         const CodeTokenKind kind = kindForCapture(capture.captureName);
-        // Captures and line ranges are source ordered. Start at the first
-        // line that can intersect the capture instead of rescanning the prefix.
-        const auto firstLine = std::lower_bound(lines.begin(), lines.end(), start, [](const LineRange& line, size_t offset) { return line.end <= offset; });
-        const size_t firstLineIndex = static_cast<size_t>(firstLine - lines.begin());
+        // Incrementally advance the line cursor for source-ordered captures.
+        // External capture providers may also supply overlapping ranges out of order.
+        if (firstLineIndex && lines[firstLineIndex - 1].end > start) firstLineIndex = 0;
+        while (firstLineIndex < lines.size() && lines[firstLineIndex].end <= start) ++firstLineIndex;
         for (size_t line = firstLineIndex; line < lines.size(); ++line) {
             const LineRange& lineRange = lines[line];
             if (lineRange.start >= end) break;

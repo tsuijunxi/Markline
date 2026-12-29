@@ -48,15 +48,7 @@ public:
     }
 
     std::shared_ptr<SyntaxNode> cloneWithBuildParam(const std::shared_ptr<MLBuildParam>& buildParam) const {
-        auto node = cloneShallow();
-        const auto* clonedNode = node.get();
-        if (!clonedNode || typeid(*clonedNode) != typeid(*this)) {
-            throw UnsupportedSyntaxNodeClone();
-        }
-        node->mParent.reset();
-        node->mChildren.clear();
-        node->snapshotBuildParam(buildParam);
-        node->mChildren.reserve(mChildren.size());
+        auto node = cloneShell(buildParam);
         for (const auto& child : mChildren) {
             auto copy = child ? child->cloneWithBuildParam(buildParam) : nullptr;
             if (copy) copy->mParent = node;
@@ -108,6 +100,21 @@ public:
     
     virtual NodeCode getNodeCode();
     
+private:
+    friend class StreamMarkdownDocument;
+    std::shared_ptr<SyntaxNode> cloneShell(const std::shared_ptr<MLBuildParam>& buildParam) const {
+        auto node = cloneShallow();
+        const auto* clonedNode = node.get();
+        if (!clonedNode || typeid(*clonedNode) != typeid(*this)) {
+            throw UnsupportedSyntaxNodeClone();
+        }
+        node->mParent.reset();
+        node->mChildren.clear();
+        node->snapshotBuildParam(buildParam);
+        node->mChildren.reserve(mChildren.size());
+        return node;
+    }
+
 protected:
     virtual void snapshotBuildParam(const std::shared_ptr<MLBuildParam>&) {}
     // Derived nodes must preserve their concrete type and isolate mutable resources.

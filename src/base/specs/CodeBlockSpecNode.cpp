@@ -42,6 +42,10 @@ std::unique_ptr<RenderNode> CodeBlockSpecNode::buildRenderNode(const RenderNodeM
         auto line = std::make_unique<CodeLineRenderNode>();
         line->setSourceRange(sourceOffset_ >= 0 ? SourceRange{sourceOffset_ + static_cast<int>(lineStart), sourceOffset_ + static_cast<int>(lineEnd)}
             : sourceRange);
+        // A fence's end changes on every append. Identify a line by its
+        // source start instead of inheriting the mutable parent extent.
+        if (line->sourceRange().isValid())
+            line->setStableNodeId("code-line/" + std::to_string(line->sourceRange().start));
         line->setText(source_.substr(lineStart, lineEnd - lineStart));
         if (textSourceRanges_.size() == source_.size() && lineStart < lineEnd) {
             std::vector<SourceRange> ranges(textSourceRanges_.begin() + lineStart, textSourceRanges_.begin() + lineEnd);

@@ -112,6 +112,42 @@ async function readingReuse(engine, playback) {
   left.dispose()
   right.dispose()
 }
+async function sharedBlocks(engine, playback) {
+  const doc = await engine.build(text, options)
+  const baseline = await doc.preparePaint(color, playback)
+  const more = await engine.build(text + 'tail', options)
+  const hidden = [baseline.blocks[1].info.id]
+  const [left, right] = await Promise.all([
+    more.preparePaint(color, playback, baseline),
+    more.preparePaint(color, playback, baseline, hidden)
+  ])
+  assert.equal(left.blocks[0], baseline.blocks[0])
+  assert.equal(right.blocks[0], baseline.blocks[0])
+  assert.notEqual(right.blocks[1], baseline.blocks[1])
+  assert.equal(right.blocks[1].body, null)
+  const shared = left.blocks[0].body
+  baseline.dispose()
+  baseline.dispose()
+  left.dispose()
+  assert.ok(shared.handle)
+  assert.equal(right.blocks[1].body, null)
+  const again = await more.preparePaint(color, playback, right, hidden)
+  assert.equal(again.blocks[1], right.blocks[1])
+  await right.materialize(1)
+  assert.equal(again.blocks[1].body, null)
+  const deferred = await more.preparePaint(color, playback, right, hidden)
+  assert.equal(deferred.blocks[1].body, null)
+  assert.notEqual(deferred.blocks[1], right.blocks[1])
+  deferred.dispose()
+  await parity(right)
+  right.dispose()
+  await again.materialize(1)
+  await parity(again)
+  again.dispose()
+  assert.equal(shared.handle, null)
+  doc.dispose()
+  more.dispose()
+}
 async function batches(engine, codeLineNumbers) {
   options.layoutStyle = { codeLineNumbers }
   const stream = await engine.createStream(options)
@@ -135,6 +171,7 @@ async function batches(engine, codeLineNumbers) {
   await parity(next)
   const alternate = await doc.preparePaint(0xff111111, true, next)
   assert.equal(alternate.reusedLayers, 0)
+  assert.notEqual(alternate.blocks[0], next.blocks[0])
   alternate.dispose()
   const staticPaint = await doc.preparePaint(color, false, next)
   assert.equal(staticPaint.reusedLayers, 0)
@@ -157,6 +194,7 @@ async function batches(engine, codeLineNumbers) {
   })
   const fresh = await recolored.preparePaint(color, true, next)
   assert.equal(fresh.reusedLayers, 0)
+  assert.notEqual(fresh.blocks[0], next.blocks[0])
   await parity(fresh)
   fresh.dispose()
   recolored.dispose()
@@ -219,7 +257,9 @@ async function main() {
     await clock(engine)
     await readingReuse(engine, false)
     await readingReuse(engine, true)
+    await sharedBlocks(engine, false)
     await batches(engine, true)
+    await sharedBlocks(engine, true)
     await batches(engine, false)
   } finally { engine.dispose() }
   console.log('Passed: 60/90/120Hz, clock resets, layer and reading node parity, reuse, invalidation, deferral, re-entry, stale disposal')

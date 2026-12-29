@@ -384,7 +384,7 @@ RenderPlanPaintResult RenderPlanPainter::paint() {
         const size_t visible = plan_.visitVisibleCommands(clip_, [this](const FrameRenderCommand& command) { paintCommand(command); });
         result_.culledCommands = plan_.commands.size() - visible;
     } else {
-        for (const FrameRenderCommand& command : plan_.commands) paintCommand(command);
+        for (size_t i = 0; i < plan_.commands.size(); ++i) paintCommand(plan_.commands.publishedAt(i));
     }
     return result_;
 }

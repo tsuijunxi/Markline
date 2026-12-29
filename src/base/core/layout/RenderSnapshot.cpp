@@ -247,8 +247,8 @@ bool appendCommittedBlock(const RenderNode& node, const FrameRect& rect, const s
     const int shift = nextId - first.id;
     if (first.paintOrder + shift != nextPaintOrder || (shift && node.kind() != RenderNodeKind::Text)) return false;
     if (node.kind() == RenderNodeKind::Text) {
-        // Line numbers precede the text, so a growing gutter can shift IDs.
-        // Rebase each copy while it is hot, leaving the old snapshot untouched.
+        // Copy only the incomplete or changed batch. Its IDs, source region
+        // and stable identity may have changed since the previous publication.
         for (size_t i = span.begin; i < span.end; ++i) {
             projection.fragments.push_back(source[i]);
             auto& item = projection.fragments.back();
@@ -267,6 +267,51 @@ bool appendCommittedBlock(const RenderNode& node, const FrameRect& rect, const s
     projection.publicationReceipt = span.receipt;
 #if defined(DEBUG) && DEBUG
     if (projection.metrics) ++projection.metrics->reusedBlockProjectionCount;
+#endif
+    return true;
+}
+
+// Validate every retained transaction before borrowing a complete batch.
+// The host background and pinned numbers change with the fence's extent.
+// Aim for 4 KiB of plain text fragments per batch. Highlighted lines
+// typically produce several fragments each.
+constexpr size_t codeBatch = 4096 / sizeof(FrameRenderItem);
+bool shareCodeBatch(ConstChildren lines, size_t start, const FrameRect& origin, const std::string& container,
+                    int parent, int& nextId, int& nextPaintOrder, LayoutProjection& projection) {
+    if (!projection.previousIndex || lines.size() - start < codeBatch ||
+        projection.publicationOutcome != TextPublicationOutcome::Committed) return false;
+    const auto& spans = projection.previousIndex->byNode;
+    const auto& source = projection.previous->fragments();
+    const BlockProjectionIndex::Span* batch[codeBatch];
+    const size_t begin = projection.size();
+    size_t end = begin;
+    int id = nextId;
+    for (size_t i = 0; i < codeBatch; ++i) {
+        const auto* line = lines[start + i];
+        if (!line || !line->reusesCommittedLayout() || !line->paragraphTransaction()) return false;
+        const auto found = spans.find(line->nodeId());
+        if (found == spans.end()) return false;
+        const auto& span = found->second;
+        if (span.begin != end || span.transaction != line->paragraphTransaction() ||
+            span.x != origin.x + line->rect().x || span.y != origin.y + line->rect().y) return false;
+        const auto& first = source[span.begin];
+        if (first.id != id || first.paintOrder != nextPaintOrder + (id - nextId) || first.parentId != parent ||
+            first.markdownRegion || first.stableNodeId != line->stableNodeId() || first.blockContainerId() != container) return false;
+        batch[i] = &span;
+        id = span.nextId;
+        end = span.end;
+    }
+    if (!projection.completed.share(source, begin, end)) return false;
+    if (!projection.index) projection.index = std::make_shared<BlockProjectionIndex>();
+    for (size_t i = 0; i < codeBatch; ++i) {
+        projection.index->byNode.emplace(lines[start + i]->nodeId(), *batch[i]);
+        projection.documentGeneration = std::max(projection.documentGeneration, batch[i]->generation);
+    }
+    projection.publicationReceipt = batch[codeBatch - 1]->receipt;
+    nextPaintOrder += id - nextId;
+    nextId = id;
+#if defined(DEBUG) && DEBUG
+    if (projection.metrics) projection.metrics->reusedBlockProjectionCount += codeBatch;
 #endif
     return true;
 }
@@ -315,10 +360,13 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
     // projection only when the builder accepted the exact same source block.
     const bool paragraph = object.parentNodeId() == 0 && object.kind() == RenderNodeKind::Paragraph &&
         object.paragraphTransaction() && object.supportsStructuralReuse();
-    const bool indexed = projection.captureSpans && (codeLine || host || paragraph) &&
+    // Keep table rows independent. Only rows that retained all paragraph
+    // transactions and column geometry are marked reusable by TableRenderNode.
+    const bool row = object.kind() == RenderNodeKind::TableRow && blockContainerId;
+    const bool indexed = projection.captureSpans && (codeLine || host || paragraph || row) &&
         projection.publicationOutcome == TextPublicationOutcome::Committed;
     // Keep each complete host in an independently owned buffer.
-    if (indexed && (host || paragraph)) projection.flush();
+    if (indexed && (host || paragraph || row)) projection.flush();
     const size_t begin = projection.size();
     const size_t placements = projection.blockContainerPlacements.size();
     const size_t headings = projection.headings.size();
@@ -347,23 +395,55 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
             objectFragmentId = item.id;
             projection.fragments.push_back(std::move(item));
         } else {
-            for (const FrameRenderItem& local : object.localRenderItems()) {
+            const auto& locals = object.localRenderItems();
+            const auto emit = [&](const FrameRenderItem& local) {
                 FrameRenderItem item = object.renderLocalItem(absoluteRect, local, nextId++, nextPaintOrder++, inheritedStyle, true, semantic);
                 item.parentId = parentFragmentId;
                 item.containerIdentity = blockContainerId;
                 inheritEnvironment(item, foreground, hasForeground, foregroundColor);
                 if (objectFragmentId == parentFragmentId) objectFragmentId = item.id;
                 projection.fragments.push_back(std::move(item));
+            };
+            if (host && object.kind() == RenderNodeKind::CodeBlock && locals.front().type == FrameTypeCode) {
+                // Number fragments carry the entire fence range. Place them
+                // after the body so appending numbers cannot shift text IDs.
+                emit(locals.front());
+                const auto lines = object.children();
+                const bool batches = indexed && lines.size() >= codeBatch;
+                if (batches) projection.flush();
+                size_t hint = codeBatch;
+                for (size_t i = 0; i < lines.size();) {
+                    if (batches && shareCodeBatch(lines, i, absoluteRect, *blockContainerId, objectFragmentId,
+                                                  nextId, nextPaintOrder, projection)) {
+                        i += codeBatch;
+                        continue;
+                    }
+                    const size_t end = std::min(lines.size(), i + codeBatch);
+                    if (batches && end - i == codeBatch) projection.fragments.reserve(hint);
+                    for (; i < end; ++i) {
+                        if (lines[i]) collectFragments(*lines[i], absoluteRect, style, foreground, hasForeground,
+                            foregroundColor, blockContainerId, objectFragmentId, nextId, nextPaintOrder, projection,
+                            semantic, object.reusesCommittedLayout());
+                    }
+                    if (batches) {
+                        hint = std::min(projection.fragments.size(), 4 * codeBatch);
+                        projection.flush();
+                    }
+                }
+                if (batches) projection.fragments.reserve(locals.size() - 1);
+                for (size_t j = 1; j < locals.size(); ++j) emit(locals[j]);
+                return;
             }
+            for (const auto& local : locals) emit(local);
         }
         for (const auto& child : object.children()) {
             if (child) collectFragments(*child, absoluteRect, style, foreground, hasForeground, foregroundColor, blockContainerId, objectFragmentId, nextId, nextPaintOrder, projection, semantic, object.reusesCommittedLayout());
         }
     };
     if (!reused) {
-        // An open fence usually gains just a handful of fragments. Reuse
-        // its previous count as a capacity hint, never its writable buffer.
-        if (indexed && (host || paragraph) && projection.previousIndex) {
+        // Only unbatched projections need a whole-block capacity hint.
+        if (indexed && (paragraph || (host && object.kind() == RenderNodeKind::CodeBlock &&
+            object.children().size() < codeBatch)) && projection.previousIndex) {
             const auto& spans = projection.previousIndex->byNode;
             const auto last = spans.find(object.nodeId());
             if (last != spans.end()) {
@@ -373,7 +453,7 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
         }
         project();
     }
-    if (indexed && (host || paragraph)) projection.flush();
+    if (indexed && (host || paragraph || row)) projection.flush();
     if (indexed) {
         // Skip empty content and subtrees with additional publication side effects.
         if (projection.documentGeneration && begin < projection.size() &&

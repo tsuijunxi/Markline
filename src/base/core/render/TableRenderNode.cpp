@@ -76,6 +76,20 @@ void TableRenderNode::layout(const LayoutContext& context) {
         double sectionHeight = 0.0;
         for (const auto& row : section->children()) {
             if (!row) continue;
+            const auto& cells = row->children();
+            bool retained = !cells.empty() && cells.size() == columnWidths.size();
+            for (size_t column = 0; retained && column < cells.size(); ++column) {
+                const auto& cell = cells[column];
+                retained = cell && cell->reusesCommittedLayout() && cell->rect().height > 0 &&
+                    cell->rect().width == columnWidths[column] && cell->rect().x == columnOrigins[column];
+            }
+            row->setReusesCommittedLayout(retained);
+            if (retained) {
+                const double height = cells.front()->rect().height;
+                row->setRect({0.0, sectionHeight, width, height});
+                sectionHeight += height;
+                continue;
+            }
             double rowHeight = 0.0;
             for (size_t column = 0; column < row->children().size(); ++column) {
                 const auto& cell = row->children()[column];

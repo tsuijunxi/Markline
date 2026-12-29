@@ -23,6 +23,8 @@
 #include "JniScopedResource.h"
 #include "BlockContainerMountSpec.h"
 #include "RenderPlan.h"
+#include "RenderSnapshot.h"
+#include "RenderTree.h"
 #include "Graphics2D_Android.h"
 #include "View_Android.h"
 #include "CustomElementView.h"
@@ -150,7 +152,7 @@ public:
 
     static jlong documentGeneration(jlong handle) {
         const std::shared_ptr<RenderDocument> document = AndroidDocumentHandleRegistry::acquire(handle);
-        const std::shared_ptr<const RenderPlan> plan = document ? document->renderPlan() : nullptr;
+        const auto plan = document ? document->getMainRenderPlan() : nullptr;
         return plan ? static_cast<jlong>(plan->documentGeneration) : 0L;
     }
 
@@ -328,7 +330,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
 
 extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetCustomViews(JNIEnv* env, jobject, jlong handle) {
     const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
-    const auto plan = document ? document->renderPlan() : nullptr;
+    // Read the canonical fragment order across main and nested hosts without
+    // materializing a combined paint plan just to enumerate mounted views.
+    const auto publication = document ? document->presentationSnapshot() : nullptr;
+    const auto snapshot = publication && publication->tree ? publication->tree->renderSnapshot() : nullptr;
     md::JniScopedLocalRef<jclass> type(env, env->FindClass("java/util/ArrayList"));
     if (!type.get()) return nullptr;
     const auto init = env->GetMethodID(type.get(), "<init>", "()V");
@@ -338,11 +343,11 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_tsuijunxi_markline_api_MarklineDoc
     md::JniScopedLocalRef<jobject> result(env, env->NewObject(type.get(), init));
     if (!result.get()) return nullptr;
     std::unordered_set<const md::View*> seen;
-    if (plan) for (const auto& command : plan->commands) {
-        const auto* view = command.payload.platformView.get();
+    if (snapshot) for (const auto& item : snapshot->fragments()) {
+        const auto* view = item.platformView.get();
         if (!view || !seen.insert(view).second) continue;
         const auto* element = dynamic_cast<const md::CustomElementView*>(view);
-        auto* androidView = dynamic_cast<md::View_Android*>(element ? element->hostedView().get() : command.payload.platformView.get());
+        auto* androidView = dynamic_cast<md::View_Android*>(element ? element->hostedView().get() : item.platformView.get());
         if (!androidView) continue;
         const auto native = static_cast<jobject>(androidView->getNativeView());
         if (!native) continue;

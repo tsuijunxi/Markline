@@ -50,6 +50,12 @@ struct StreamParsedDocument final {
     StreamParseProfile profile;
 
     bool ready() const { return root != nullptr; }
+
+private:
+    friend class StreamMarkdownDocument;
+    std::shared_ptr<const std::string> source_;
+    std::weak_ptr<const SyntaxNode> preparedFrom_;
+    size_t stableCount_ = 0;
 };
 
 // Mutable parse baseline; prepare, commit, reset and snapshot reads require caller serialization.
@@ -66,8 +72,8 @@ private:
     StreamParsedDocument parseIncrementally(const std::string& content, RenderDocumentBuilder& builder) const;
     bool canParseIncrementally(const std::string& content, const RenderDocumentBuilder& builder, std::string& reason) const;
 
-    std::string baselineContent_;
-    std::shared_ptr<SyntaxNode> baselineRoot_; // Private snapshot, never exposed to builders or callers.
+    std::shared_ptr<const std::string> baselineContent_;
+    std::shared_ptr<const SyntaxNode> baselineRoot_; // Private snapshot, never exposed to builders or callers.
     StreamDocumentSnapshot baselineSnapshot_;
     uint64_t baselineParserGeneration_ = 0;
 };

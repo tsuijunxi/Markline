@@ -104,12 +104,12 @@ FrameRect FrameRenderCommand::paintBounds() const {
 FrameRect RenderPlan::damageFrom(const RenderPlan& previous) const {
     FrameRect damage;
     const bool sameEnvironment = layoutWidth == previous.layoutWidth && fontName == previous.fontName && fontSize == previous.fontSize;
-    if (sameEnvironment && commands.data() == previous.commands.data()) return {};
+    if (sameEnvironment && commands.sharesStorage(previous.commands)) return {};
     const size_t count = std::max(commands.size(), previous.commands.size());
     for (size_t index = 0; index < count; ++index) {
-        if (sameEnvironment && index < commands.size() && index < previous.commands.size() && samePaint(commands[index], previous.commands[index])) continue;
-        if (index < commands.size()) damage = united(damage, commands[index].paintBounds());
-        if (index < previous.commands.size()) damage = united(damage, previous.commands[index].paintBounds());
+        if (sameEnvironment && index < commands.size() && index < previous.commands.size() && samePaint(commands.publishedAt(index), previous.commands.publishedAt(index))) continue;
+        if (index < commands.size()) damage = united(damage, commands.publishedAt(index).paintBounds());
+        if (index < previous.commands.size()) damage = united(damage, previous.commands.publishedAt(index).paintBounds());
     }
     return damage;
 }
@@ -163,8 +163,9 @@ RenderPlanValidationResult RenderPlan::validate() const {
     if (publicationReceipt.documentGeneration != documentGeneration) {
         return {RenderPlanValidationStatus::PublicationReceiptMismatch, "publication-receipt-mismatch"};
     }
+    for (size_t i = 0; i < commands.size(); ++i)
+        if (!hasValidGeometry(commands.publishedAt(i))) return {RenderPlanValidationStatus::InvalidGeometry, "render-geometry-invalid"};
     if (!std::isfinite(layoutWidth) || layoutWidth < 0.0 || !std::isfinite(fontSize) || fontSize <= 0.0 ||
-        !std::all_of(commands.begin(), commands.end(), [](const FrameRenderCommand& command) { return hasValidGeometry(command); }) ||
         !std::all_of(blockContainerPlacements.begin(), blockContainerPlacements.end(), [](const BlockContainerPlacement& placement) { return hasValidGeometry(placement); })) {
         return {RenderPlanValidationStatus::InvalidGeometry, "render-geometry-invalid"};
     }
@@ -198,8 +199,8 @@ void RenderPlan::prepareForPainting(const RenderPlanValidationResult& validation
         node.begin = begin; node.end = end;
         if (end - begin <= 8) {
             for (size_t i = begin; i < end; ++i) {
-                node.bounds = united(node.bounds, commands[i].paintBounds());
-                node.native = node.native || commands[i].type == FrameRenderCommandType::DrawCustomView;
+                node.bounds = united(node.bounds, commands.publishedAt(i).paintBounds());
+                node.native = node.native || commands.publishedAt(i).type == FrameRenderCommandType::DrawCustomView;
             }
         } else {
             const size_t middle = begin + (end - begin) / 2;
@@ -234,7 +235,7 @@ size_t RenderPlan::visitVisibleCommands(const FrameRect& clip, const std::functi
         if (!node.native && !intersects(node.bounds)) return;
         if (node.end - node.begin <= 8) {
             for (size_t i = node.begin; i < node.end; ++i) {
-                const auto& command = commands[i];
+                const auto& command = commands.publishedAt(i);
                 if (command.type == FrameRenderCommandType::DrawCustomView || intersects(command.paintBounds())) { visitor(command); ++visited; }
             }
             return;
@@ -256,7 +257,8 @@ size_t RenderPlan::commandCount() const {
 RenderPlanGlyphSummary RenderPlan::retainedGlyphSummary() const {
     if (paintIndex_ && paintIndex_->owner == this) return paintIndex_->glyphSummary;
     RenderPlanGlyphSummary summary;
-    for (const FrameRenderCommand& command : commands) {
+    for (size_t i = 0; i < commands.size(); ++i) {
+        const auto& command = commands.publishedAt(i);
         if (!command.payload.hasRetainedGlyphPayload()) continue;
         if (summary.fontGeneration == 0) {
             summary.fontGeneration = command.payload.textData().fontGeneration;
@@ -404,17 +406,33 @@ bool FrameRenderCommand::validForPublication() const {
     return hasValidGeometry(*this) && !needsFallback(*this, canRenderDirectly());
 }
 
-RenderPlan RenderPlanBuilder::build(const RenderTree& tree) {
+RenderPlan RenderPlanBuilder::build(const RenderTree& tree, const RenderPlan* previous) {
     RenderPlan plan = metadata(tree);
     if (!plan.sourceRenderSnapshot) return plan;
     const auto& items = plan.sourceRenderSnapshot->fragments();
-    plan.commands.reserve(items.size());
-    for (const auto& item : items) {
-        auto command = RenderCommandFactory::commandFor(item);
+    constexpr size_t page = RenderCommandBuffer::pageSize;
+    const bool segmented = previous && previous->sourceRenderSnapshot && plan.blockContainerPlacements.empty() &&
+        items.size() >= RenderCommandBuffer::pagingThreshold;
+    if (segmented) plan.commands.startPages(items.size());
+    else plan.commands.reserve(items.size());
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (segmented && i % page == 0 && items.size() - i >= page && previous->commands.pages_ &&
+            previous->sourceRenderSnapshot->fragments().size() >= i + page) {
+            const auto& before = previous->sourceRenderSnapshot->fragments();
+            size_t count = 0;
+            while (count < page && &items[i + count] == &before[i + count]) ++count;
+            if (count == page && plan.commands.sharePage(previous->commands, i)) {
+                for (size_t j = i; j < i + page; ++j)
+                    if (previous->commands.publishedAt(j).canRenderDirectly()) ++plan.directCommandCount;
+                i += page - 1;
+                continue;
+            }
+        }
+        auto command = RenderCommandFactory::commandFor(items[i]);
         const bool direct = command.canRenderDirectly();
         if (direct) ++plan.directCommandCount;
         if (needsFallback(command, direct)) plan.requiresFallback = true;
-        plan.commands.push_back(std::move(command));
+        plan.commands.appendPublished(std::move(command));
     }
     return plan;
 }

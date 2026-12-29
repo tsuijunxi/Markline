@@ -193,11 +193,17 @@ std::shared_ptr<const RenderDocument::PublishedRenderDocument> RenderDocument::p
 }
 
 std::shared_ptr<RenderDocument> RenderDocument::withPendingSource(const std::string& source, size_t presentationSourceEnd) const {
+    return withPendingSnapshot(std::make_shared<const std::string>(source), presentationSourceEnd);
+}
+
+std::shared_ptr<RenderDocument> RenderDocument::withPendingSnapshot(const std::shared_ptr<const std::string>& snapshot, size_t presentationSourceEnd) const {
+    if (!snapshot) return {};
+    const auto& source = *snapshot;
     const auto publication = presentationSnapshot();
     if (!publication || publication->presentationSourceEnd == std::string::npos || publication->presentationSourceEnd != presentationSourceEnd ||
         presentationSourceEnd >= source.size() || publication->sourceContent.size() < presentationSourceEnd ||
         source.compare(0, presentationSourceEnd, publication->sourceContent, 0, presentationSourceEnd) != 0) return {};
-    return copyPublication(*publication, publication->tree, std::make_shared<const std::string>(source));
+    return copyPublication(*publication, publication->tree, snapshot);
 }
 
 std::shared_ptr<RenderDocument> RenderDocument::displayCopy() const {
@@ -338,9 +344,11 @@ bool RenderDocument::usesResource(const std::string& resourceId) const {
     const auto p = presentationSnapshot();
     if (!p) return false;
     const auto contains = [&resourceId](const RenderPlan& plan) {
-        return std::any_of(plan.commands.begin(), plan.commands.end(), [&resourceId](const FrameRenderCommand& command) {
-            return command.payload.resourceSizing && command.payload.resourceSizing->resourceId == resourceId;
-        });
+        for (size_t i = 0; i < plan.commands.size(); ++i) {
+            const auto& sizing = plan.commands.publishedAt(i).payload.resourceSizing;
+            if (sizing && sizing->resourceId == resourceId) return true;
+        }
+        return false;
     };
     if (p->plan) return contains(*p->plan);
     if (!p->blockContainers) return false;
@@ -484,8 +492,12 @@ void RenderDocument::setRawContent(std::string content) {
 }
 
 void RenderDocument::setSourceContent(std::string content, size_t presentationSourceEnd) {
+    setSourceSnapshot(std::make_shared<const std::string>(std::move(content)), presentationSourceEnd);
+}
+
+void RenderDocument::setSourceSnapshot(std::shared_ptr<const std::string> source, size_t presentationSourceEnd) {
     std::lock_guard<std::mutex> lock(publicationMutex);
-    pendingSourceContent_ = std::make_shared<const std::string>(std::move(content));
+    pendingSourceContent_ = std::move(source);
     pendingPresentationSourceEnd_ = presentationSourceEnd < pendingSourceContent_->size() ? presentationSourceEnd : std::string::npos;
 }
 
@@ -526,7 +538,13 @@ void RenderDocument::preparePlaybackFrom(const RenderDocument& previous, size_t 
         const auto* node = root->children()[i];
         const auto* prior = oldRoot->children()[i];
         if (!samePlaybackRect(node->rect(), prior->rect()) || node->sourceRange().start != prior->sourceRange().start ||
-            node->sourceRange().end != prior->sourceRange().end || !node->sourceRange().isValid()) return;
+            node->sourceRange().end != prior->sourceRange().end || !node->sourceRange().isValid()) {
+            // Appending a paragraph changes the former last paragraph's trailing
+            // spacing. Keep validating the prefix strictly before the first change.
+            if (!i) return;
+            stableBlocks = i;
+            break;
+        }
         bottom = std::max(bottom, node->rect().y + node->rect().height);
         sourceEnd = std::max(sourceEnd, node->sourceRange().end);
     }
@@ -547,6 +565,30 @@ void RenderDocument::preparePlaybackFrom(const RenderDocument& previous, size_t 
         publication->sourceContent.size() >= old->sourceContent.size() &&
         publication->sourceContent.compare(0, old->sourceContent.size(), old->sourceContent) == 0) {
         extendCodePrefix(*root, *oldRoot, stableBlocks, *snapshot, *oldSnapshot, bottom, sourceEnd);
+    }
+    // The table itself grows. Only its leading rows with retained cells
+    // and unchanged column geometry are candidates for playback reuse.
+    if (root->children().size() == stableBlocks + 1 && oldRoot->children().size() == stableBlocks + 1 &&
+        root->children()[stableBlocks]->kind() == RenderNodeKind::Table &&
+        oldRoot->children()[stableBlocks]->kind() == RenderNodeKind::Table &&
+        publication->sourceContent.size() >= old->sourceContent.size() &&
+        publication->sourceContent.compare(0, old->sourceContent.size(), old->sourceContent) == 0) {
+        const auto* table = root->children()[stableBlocks];
+        double edge = bottom;
+        bool done = false;
+        for (const auto* section : table->children()) {
+            for (const auto* row : section->children()) {
+                if (!row->reusesCommittedLayout()) { done = true; break; }
+                edge = table->rect().y + section->rect().y + row->rect().y + row->rect().height;
+            }
+            if (done) break;
+        }
+        // Preserve all source, glyph, geometry and interaction checks at the cut.
+        if (edge > bottom && old->sourceContent.size() <= static_cast<size_t>(std::numeric_limits<int>::max()) &&
+            samePlaybackPrefix(*oldSnapshot, *snapshot, edge)) {
+            bottom = edge;
+            sourceEnd = static_cast<int>(old->sourceContent.size());
+        }
     }
     if (!sourceEnd) return;
     std::shared_ptr<const PlaybackPlan> baseline;

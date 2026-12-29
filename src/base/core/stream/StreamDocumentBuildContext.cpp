@@ -107,7 +107,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
                 publishedResourceGeneration_ == ResourceSizeRegistry::shared().generation() &&
                 builder_->canReusePresentation(*publishedDocument_) && runtime_->fontGenerationIsCurrent() &&
                 !containsCustomSyntax(prepared.parsedDocument.root)) {
-                prepared.document = publishedDocument_->withPendingSource(content, prepared.presentation.sourceEnd);
+                prepared.document = publishedDocument_->withPendingSnapshot(builder_->parsedSourceSnapshot(), prepared.presentation.sourceEnd);
                 if (prepared.document) {
                     if (preparesPlayback_) preparePlaybackIndex(prepared, session);
                     prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
@@ -161,7 +161,10 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     inputs.previousRoot = renderObjectReuseEnabled_ ? publishedRenderRoot_ : nullptr;
     if (inputs.previousRoot && previousPublication && publishedParserGeneration_ == prepared.parsedDocument.parserGeneration)
         inputs.previousTree = previousPublication->tree;
-    if (inputs.previousTree) inputs.previousSplit = previousPublication->blockContainers;
+    if (inputs.previousTree) {
+        inputs.previousSplit = previousPublication->blockContainers;
+        if (!inputs.previousSplit) inputs.previousPlan = previousPublication->plan;
+    }
     inputs.reusableBlockCount = renderObjectReuseEnabled_ ? reusableSourceBlocks : 0;
     size_t paragraphPrefix = reusableSourceBlocks;
     for (size_t index = 0; index < reusableSourceBlocks; ++index) {

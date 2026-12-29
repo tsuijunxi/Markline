@@ -32,6 +32,10 @@ void appendTableCell(const std::shared_ptr<md::SpecNode>& element, md::TableRowR
 #endif
     cell->setSemantic(header ? RenderSemantic::TableHeader : RenderSemantic::TableCell);
     std::unique_ptr<md::RenderNode> content = element->buildRenderNode();
+    // The table's source end changes on append. Anchor synthetic row and
+    // cell IDs to the first content node instead of the mutable table range.
+    if (row.children().empty() && content && !content->stableNodeId().empty())
+        row.setStableNodeId(content->stableNodeId() + "/row");
     if (content) cell->appendChild(std::move(content));
     row.appendChild(std::move(cell));
 }

@@ -83,12 +83,13 @@ void translateCommandToHost(FrameRenderCommand& command, const FrameRect& hostFr
     command.payload.glyphOffsetY -= hostFrame.y;
 }
 
-void appendLocal(BlockContainerRenderPlan& host, FrameRenderCommand local) {
+// Emit any pinned copy and leave the scrolling command in host coordinates.
+bool prepareLocal(BlockContainerRenderPlan& host, FrameRenderCommand& local) {
     translateCommandToHost(local, host.spec.frame);
     if (host.spec.pinnedLeadingWidth > 0) {
         if (local.payload.semantic == RenderSemantic::CodeLineNumber) {
             appendCommand(host.pinnedPlan, std::move(local));
-            return;
+            return false;
         } else if (local.frameType == FrameTypeCode && local.payload.semantic == RenderSemantic::CodeBlock) {
             FrameRenderCommand background = local;
             background.payload.rect.width = host.spec.pinnedLeadingWidth;
@@ -96,7 +97,7 @@ void appendLocal(BlockContainerRenderPlan& host, FrameRenderCommand local) {
             appendCommand(host.pinnedPlan, std::move(background));
         }
     }
-    appendCommand(host.renderPlan, std::move(local));
+    return true;
 }
 
 } // namespace
@@ -147,7 +148,11 @@ std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buil
             if (pinned && item.type == FrameTypeCode && item.semantic == RenderSemantic::CodeBlock) ++sizes[i].pinned;
         }
     }
-    split->mainPlan.commands.reserve(mainCount);
+    const auto reserve = [](RenderCommandBuffer& buffer, size_t n) {
+        if (n >= RenderCommandBuffer::pagingThreshold) buffer.startPages(n);
+        else buffer.reserve(n);
+    };
+    reserve(split->mainPlan.commands, mainCount);
     std::vector<bool> reused(count);
     for (size_t i = 0; i < count; ++i) {
         auto& host = split->containers[i];
@@ -166,20 +171,55 @@ std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buil
                 continue;
             }
         }
-        split->containers[i].renderPlan.commands.reserve(sizes[i].scrolling);
+        reserve(host.renderPlan.commands, sizes[i].scrolling);
         split->containers[i].pinnedPlan.commands.reserve(sizes[i].pinned);
     }
     for (size_t i = 0; i < items.size(); ++i) {
         if (routes[i] != count && reused[routes[i]]) continue;
-        auto command = routes[i] == count ? RenderCommandFactory::commandFor(items[i])
-                                          : RenderCommandFactory::commandForHost(items[i]);
-        // Validate document-space commands before translating to local space.
-        if (!command.validForPublication()) return {};
-        if (routes[i] == count) {
-            appendCommand(split->mainPlan, std::move(command));
-        } else {
-            appendLocal(split->containers[routes[i]], std::move(command));
+        auto* host = routes[i] == count ? nullptr : &split->containers[routes[i]];
+        auto& plan = host ? host->renderPlan : split->mainPlan;
+        auto& buffer = plan.commands;
+        constexpr size_t page = RenderCommandBuffer::pageSize;
+        const bool pinned = host && host->spec.pinnedLeadingWidth > 0;
+        // A full page has an empty tail. Avoid re-indexing every command
+        // in an already contiguous frozen page on the hot append path.
+        if (previous && buffer.pages_ && buffer.pages_->tail.empty() && items.size() - i >= page &&
+            !(pinned && items[i].semantic == RenderSemantic::CodeLineNumber)) {
+            const RenderPlan* old = host ? nullptr : &previous->mainPlan;
+            if (host && routes[i] < previous->containers.size()) {
+                const auto& prior = previous->containers[routes[i]];
+                if (prior.spec.kind == host->spec.kind && prior.spec.identifier == host->spec.identifier &&
+                    prior.spec.frame.x == host->spec.frame.x && prior.spec.frame.y == host->spec.frame.y &&
+                    prior.spec.pinnedLeadingWidth == host->spec.pinnedLeadingWidth)
+                    old = &prior.renderPlan;
+            }
+            // Exact fragment identity also verifies the source, style and glyph
+            // placement. Reuse only complete pages with identical paint order.
+            const size_t slot = buffer.pages_->full.size();
+            if (old && old->sourceRenderSnapshot && old->commands.pages_ && slot < old->commands.pages_->full.size()) {
+                const auto& commands = *old->commands.pages_->full[slot];
+                const auto& before = old->sourceRenderSnapshot->fragments();
+                size_t matched = 0, direct = 0;
+                for (; matched < page; ++matched) {
+                    const auto& cmd = commands[matched];
+                    const size_t index = i + matched;
+                    if (routes[index] != routes[i] || index >= before.size() || &items[index] != &before[index] ||
+                        cmd.fragmentId != items[index].id ||
+                        (pinned && (items[index].semantic == RenderSemantic::CodeLineNumber || items[index].type == FrameTypeCode))) break;
+                    if (cmd.canRenderDirectly()) ++direct;
+                }
+                if (matched == page && buffer.sharePage(old->commands, slot * page)) {
+                    plan.directCommandCount += direct;
+                    i += page - 1;
+                    continue;
+                }
+            }
         }
+        auto command = host ? RenderCommandFactory::commandForHost(items[i]) : RenderCommandFactory::commandFor(items[i]);
+        if (!command.validForPublication()) return {};
+        if (host && !prepareLocal(*host, command)) continue;
+        if (command.canRenderDirectly()) ++plan.directCommandCount;
+        buffer.appendPublished(std::move(command));
     }
     // The general path keeps non-mountable hosts in the main plan.
     for (const auto& host : split->containers) if (!host.renderPlan.directCommandCount) return {};
@@ -188,7 +228,8 @@ std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buil
 
 RenderPlan BlockContainerPlanner::playbackLayer(const RenderPlan& plan, BlockPaintLayer layer) {
     RenderPlan result = emptyPlanLike(plan);
-    for (const auto& command : plan.commands) {
+    for (size_t i = 0; i < plan.commands.size(); ++i) {
+        const auto& command = plan.commands.publishedAt(i);
         // Inline decorations belong to the foreground, so hidden cell text does
         // not leave underlines/highlight backgrounds visible in advance.
         const bool background = command.type == FrameRenderCommandType::DrawTable ||
@@ -240,7 +281,7 @@ BlockContainerRenderPlanSplit BlockContainerPlanner::split(const RenderPlan& pla
             local.frameType = command->frameType;
             local.fragmentId = command->fragmentId;
             local.payload = command->payload;
-            appendLocal(host, std::move(local));
+            if (prepareLocal(host, local)) appendCommand(host.renderPlan, std::move(local));
         }
         if (host.renderPlan.directCommandCount == 0) continue;
         if (mountedHostIds.insert(host.spec.identifier).second) hostedCommandCount += commands->second.size();
