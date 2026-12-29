@@ -71,6 +71,8 @@ final class _NativeUpdate extends Struct {
 
 final class _NativePaintList extends Opaque {}
 
+final class _NativePaintCache extends Opaque {}
+
 final class _NativePathCommand extends Struct {
   @Double()
   external double x1;
@@ -318,6 +320,72 @@ final class _Bindings {
           Pointer<Int32>,
         )
       >('markline_document_source_extends');
+  // ABI 9 libraries built before incremental recording remain usable.
+  late final hasPaintCache = library.providesSymbol(
+    'markline_paint_cache_create',
+  );
+  late final createPaintCache = library
+      .lookupFunction<
+        Pointer<_NativePaintCache> Function(),
+        Pointer<_NativePaintCache> Function()
+      >('markline_paint_cache_create');
+  late final releasePaintCache = library
+      .lookupFunction<
+        Void Function(Pointer<_NativePaintCache>),
+        void Function(Pointer<_NativePaintCache>)
+      >('markline_paint_cache_release');
+  late final reusableBlock = library
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_NativeDocument>,
+          Pointer<_NativeDocument>,
+          UintPtr,
+          Pointer<Uint32>,
+        ),
+        int Function(
+          Pointer<_NativeDocument>,
+          Pointer<_NativeDocument>,
+          int,
+          Pointer<Uint32>,
+        )
+      >('markline_document_reusable_block');
+  late final hasCarryBlocks = library.providesSymbol(
+    'markline_paint_cache_carry_blocks',
+  );
+  late final carryBlocks = library
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_NativePaintCache>,
+          Pointer<_NativePaintCache>,
+          Pointer<Uint32>,
+          UintPtr,
+          Pointer<Pointer<Uint32>>,
+          Pointer<UintPtr>,
+        ),
+        int Function(
+          Pointer<_NativePaintCache>,
+          Pointer<_NativePaintCache>,
+          Pointer<Uint32>,
+          int,
+          Pointer<Pointer<Uint32>>,
+          Pointer<UintPtr>,
+        )
+      >('markline_paint_cache_carry_blocks');
+  late final cachedResource = library
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_NativePaintList>,
+          UintPtr,
+          Pointer<_NativeResource>,
+          Pointer<Uint32>,
+        ),
+        int Function(
+          Pointer<_NativePaintList>,
+          int,
+          Pointer<_NativeResource>,
+          Pointer<Uint32>,
+        )
+      >('markline_paint_list_cached_resource');
   late final createPaintList = library
       .lookupFunction<
         Int32 Function(
@@ -337,6 +405,64 @@ final class _Bindings {
           Pointer<Pointer<_NativePaintList>>,
         )
       >('markline_document_create_paint_list');
+  late final hasPaintPages =
+      library.providesSymbol('markline_document_create_paint_pages') &&
+      library.providesSymbol('markline_paint_pages_release');
+  late final createPaintPages = library
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_NativeDocument>,
+          Pointer<_NativeDocument>,
+          Int32,
+          Int32,
+          Uint32,
+          Pointer<_NativePaintCache>,
+          Pointer<_NativePaintCache>,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Pointer<_NativePaintList>>>,
+          Pointer<UintPtr>,
+        ),
+        int Function(
+          Pointer<_NativeDocument>,
+          Pointer<_NativeDocument>,
+          int,
+          int,
+          int,
+          Pointer<_NativePaintCache>,
+          Pointer<_NativePaintCache>,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Pointer<_NativePaintList>>>,
+          Pointer<UintPtr>,
+        )
+      >('markline_document_create_paint_pages');
+  late final releasePaintPages = library
+      .lookupFunction<
+        Void Function(Pointer<Void>),
+        void Function(Pointer<Void>)
+      >('markline_paint_pages_release');
+  late final createCachedPaintList = library
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_NativeDocument>,
+          Int32,
+          Int32,
+          Int32,
+          Uint32,
+          Pointer<_NativePaintCache>,
+          Pointer<_NativePaintCache>,
+          Pointer<Pointer<_NativePaintList>>,
+        ),
+        int Function(
+          Pointer<_NativeDocument>,
+          int,
+          int,
+          int,
+          int,
+          Pointer<_NativePaintCache>,
+          Pointer<_NativePaintCache>,
+          Pointer<Pointer<_NativePaintList>>,
+        )
+      >('markline_document_create_cached_paint_list');
   late final paintListRelease = library
       .lookupFunction<
         Void Function(Pointer<_NativePaintList>),
@@ -756,8 +882,15 @@ final class _Bindings {
           Pointer<UintPtr>,
         )
       >('markline_document_copy_text');
-  late final streamCreate = library
-      .lookupFunction<
+  late final streamCreate = _createStreamBinding(
+    'markline_stream_create_styled',
+  );
+  late final playbackStreamCreate =
+      library.providesSymbol('markline_stream_create_playback')
+      ? _createStreamBinding('markline_stream_create_playback')
+      : streamCreate;
+  _createStreamBinding(String symbol) =>
+      library.lookupFunction<
         Int32 Function(
           Pointer<_NativeEngine>,
           Pointer<_NativeOptions>,
@@ -770,7 +903,7 @@ final class _Bindings {
           Pointer<_NativeLayoutStyle>,
           Pointer<Pointer<_NativeStream>>,
         )
-      >('markline_stream_create_styled');
+      >(symbol);
   late final streamUpdateCustomElements = library
       .lookupFunction<
         Int32 Function(
@@ -1143,13 +1276,23 @@ int _rebuildDocumentNative(String path, int address, double? width) {
 Future<int> _rebuildDocumentWorker(String path, int address, [double? width]) =>
     Isolate.run(() => _rebuildDocumentNative(path, address, width));
 
-int _createStreamNative(String path, int engine, MarklineConfig config) {
+int _createStreamNative(
+  String path,
+  int engine,
+  MarklineConfig config,
+  bool preparesPlayback,
+) {
   final api = _Bindings.open(path);
   final result = calloc<Pointer<_NativeStream>>();
   try {
     return _withOptions(api, config, (options, style) {
       _check(
-        api.streamCreate(Pointer.fromAddress(engine), options, style, result),
+        (preparesPlayback ? api.playbackStreamCreate : api.streamCreate)(
+          Pointer.fromAddress(engine),
+          options,
+          style,
+          result,
+        ),
         'streamCreate',
       );
       return result.value.address;
@@ -1208,17 +1351,24 @@ Future<int> _buildPreparedWorker(
   MarklineConfig config,
   String source,
 ) => Isolate.run(() => _buildNative(path, engine, config, source));
-Future<int> _streamWorker(String path, int engine, MarklineConfig config) =>
-    _withCustomElementHandlers(
-      path,
-      config,
-      (prepared) => _streamPreparedWorker(path, engine, prepared),
-    );
+Future<int> _streamWorker(
+  String path,
+  int engine,
+  MarklineConfig config,
+  bool preparesPlayback,
+) => _withCustomElementHandlers(
+  path,
+  config,
+  (prepared) => _streamPreparedWorker(path, engine, prepared, preparesPlayback),
+);
 Future<int> _streamPreparedWorker(
   String path,
   int engine,
   MarklineConfig config,
-) => Isolate.run(() => _createStreamNative(path, engine, config));
+  bool preparesPlayback,
+) => Isolate.run(
+  () => _createStreamNative(path, engine, config, preparesPlayback),
+);
 Future<(int, bool, int)> _updateCustomElementsWorker(
   String path,
   int stream,

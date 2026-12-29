@@ -10,7 +10,7 @@ part of '../markline.dart';
 
 // The view owns this clock; its document is borrowed from the retained drawing.
 // Index preparation, glyph pacing and source resume all stay in the core.
-final class _ViewPlayback {
+final class _ViewPlayback extends foundation.ChangeNotifier {
   _ViewPlayback(widgets.TickerProvider vsync, this.changed, this.viewports) {
     ticker = vsync.createTicker(_tick);
   }
@@ -96,6 +96,9 @@ final class _ViewPlayback {
     if (progress < frame!.nextProgress && progress < frame!.total) return;
     frame = document!.playbackFrame(progress, includeText: includeText);
     sync();
+    // Publications and completion change interaction/semantics ownership.
+    // Intermediate ticks only move the existing clips and visible extent.
+    if (!frame!.complete) notifyListeners();
     changed();
   }
 
@@ -109,9 +112,11 @@ final class _ViewPlayback {
     fullHeight = 0;
   }
 
+  @override
   void dispose() {
     clear();
     ticker.dispose();
+    super.dispose();
   }
 }
 
@@ -132,45 +137,57 @@ final class _PlaybackBuildBudget {
 }
 
 widgets.Widget _revealMask(
-  MarklinePlaybackFrame? frame,
+  _ViewPlayback? playback,
   ui.Offset origin,
   widgets.Widget child, {
   bool chrome = false,
 }) {
-  if (frame == null || frame.complete) return child;
+  if (playback == null) return child;
   return widgets.ClipPath(
     clipBehavior: ui.Clip.hardEdge,
-    clipper: _PlaybackClip(frame, origin, chrome),
+    clipper: _PlaybackClip(playback, origin, chrome),
     child: child,
   );
 }
 
 final class _PlaybackClip extends widgets.CustomClipper<ui.Path> {
-  const _PlaybackClip(this.frame, this.origin, this.chrome);
-  final MarklinePlaybackFrame frame;
+  _PlaybackClip(this.playback, this.origin, this.chrome)
+    : publication = playback.document,
+      super(reclip: playback);
+
+  final _ViewPlayback playback;
+  final MarklineDocument? publication;
   final ui.Offset origin;
   final bool chrome;
   @override
   ui.Path getClip(ui.Size size) {
     final path = ui.Path();
+    final frame = playback.frame;
+    if (frame == null || frame.complete)
+      return path..addRect(ui.Offset.zero & size);
     final rects = chrome && frame.chromeClips.isNotEmpty
         ? frame.chromeClips
         : frame.clips;
-    for (final rect in rects) path.addRect(rect.shift(-origin));
+    if (origin == ui.Offset.zero) {
+      for (final rect in rects) path.addRect(rect);
+    } else {
+      final delta = -origin;
+      for (final rect in rects) path.addRect(rect.shift(delta));
+    }
     return path;
   }
 
   @override
   bool shouldReclip(_PlaybackClip old) =>
-      !identical(frame, old.frame) ||
+      !identical(playback, old.playback) ||
+      !identical(publication, old.publication) ||
       origin != old.origin ||
       chrome != old.chrome;
 }
 
 widgets.Widget _playbackViewport(
   MarklineSize size,
-  MarklinePlaybackFrame? frame,
-  double height,
+  _ViewPlayback? playback,
   widgets.Widget child,
   void Function(String, double) onOffset,
 ) {
@@ -185,15 +202,15 @@ widgets.Widget _playbackViewport(
     },
     child: child,
   );
-  if (frame == null || frame.complete)
+  if (playback == null)
     return widgets.SizedBox(
       width: size.width,
       height: size.height,
       child: child,
     );
-  return widgets.SizedBox(
+  return _PlaybackExtent(
+    playback: playback,
     width: size.width,
-    height: height,
     child: widgets.ClipRect(
       child: widgets.OverflowBox(
         alignment: widgets.Alignment.topLeft,
@@ -205,7 +222,7 @@ widgets.Widget _playbackViewport(
           width: size.width,
           height: size.height,
           child: _revealMask(
-            frame,
+            playback,
             ui.Offset.zero,
             widgets.ExcludeSemantics(
               child: widgets.IgnorePointer(child: child),
@@ -215,5 +232,98 @@ widgets.Widget _playbackViewport(
         ),
       ),
     ),
+  );
+}
+
+// Keep the full document under fixed constraints. Only the outer viewport
+// participates in the parent list's changing height.
+final class _PlaybackExtent extends widgets.SingleChildRenderObjectWidget {
+  const _PlaybackExtent({
+    required this.playback,
+    required this.width,
+    required super.child,
+  });
+
+  final _ViewPlayback playback;
+  final double width;
+
+  @override
+  _RenderPlaybackExtent createRenderObject(widgets.BuildContext context) =>
+      _RenderPlaybackExtent(playback, width);
+
+  @override
+  void updateRenderObject(
+    widgets.BuildContext context,
+    _RenderPlaybackExtent renderObject,
+  ) {
+    renderObject.update(playback, width);
+  }
+}
+
+final class _RenderPlaybackExtent extends rendering.RenderConstrainedBox {
+  _RenderPlaybackExtent(this._playback, this._width)
+    : super(
+        additionalConstraints: rendering.BoxConstraints.tightFor(
+          width: _width,
+          height: _playback.height,
+        ),
+      );
+
+  _ViewPlayback _playback;
+  double _width;
+
+  void update(_ViewPlayback playback, double width) {
+    if (!identical(playback, _playback)) {
+      if (attached) _playback.removeListener(_resize);
+      _playback = playback;
+      if (attached) _playback.addListener(_resize);
+    }
+    _width = width;
+    _resize();
+  }
+
+  void _resize() {
+    final height = _playback.height;
+    if (additionalConstraints.maxHeight == height &&
+        additionalConstraints.maxWidth == _width)
+      return;
+    additionalConstraints = rendering.BoxConstraints.tightFor(
+      width: _width,
+      height: height,
+    );
+  }
+
+  @override
+  void attach(rendering.PipelineOwner owner) {
+    super.attach(owner);
+    _playback.addListener(_resize);
+    _resize();
+  }
+
+  @override
+  void detach() {
+    _playback.removeListener(_resize);
+    super.detach();
+  }
+}
+
+widgets.Widget _documentSemantics(
+  _ViewPlayback? playback, {
+  required widgets.Widget child,
+}) {
+  widgets.Widget wrap(widgets.Widget content) => widgets.Semantics(
+    container: true,
+    explicitChildNodes: true,
+    label: 'Markdown document',
+    value: playback?.frame?.text,
+    identifier: 'markline-document',
+    child: content,
+  );
+
+  if (playback == null || !playback.includeText) return wrap(child);
+  return widgets.ListenableBuilder(
+    listenable: playback,
+    builder: (_, content) => wrap(content!),
+    child: child,
   );
 }

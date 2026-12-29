@@ -449,6 +449,24 @@ MarklineView(
 )
 ```
 
+For animated streams, use
+`engine.createStream(config: config, preparesPlayback: true)`. The worker
+validates stable rows against the previous layout and shares their playback
+index. The opt-in defaults to false and is independent of scheduling policy.
+On earlier ABI 9 libraries the adapter falls back to per-document preparation.
+
+During playback the view can reuse the preceding displayed publication's
+immutable glyph outlines and unchanged block recordings. The worker assigns
+local path slots for up to 4096 glyphs from a fixed font catalog. The UI holds
+the paths. After recording changed layers, the worker carries forward missing
+slots referenced by retained block bodies and pinned gutters. Removed layers
+do not contribute slots. Older native libraries without this optional operation
+can still redraw those glyphs on demand.
+Placement, colors, accessibility and host geometry come from the
+new publication. PNGs and dynamic font providers use normal resource transfer.
+Non-append replacements, foreground changes and resource relayout rebuild
+the recordings. There is no global cache or chain of old documents.
+
 Keep the same key while appending one message. Use a new key for a new playback
 session or a replay. Set `playbackFinal: false` while input may still arrive;
 pause affects reveal, not source arrival/building. A prepared appended revision
@@ -462,7 +480,18 @@ pause, app background, disabled TickerMode and offscreen ancestor viewports.
 The zero-height initial view bootstraps its first row. Fractional budget changes
 that do not reveal another unit do not schedule a new picture. Index and native
 background/foreground layers are prepared on the worker once per publication;
-frame ticks do not parse, shape or rebuild paint resources.
+frame ticks do not parse, shape or rebuild paint resources. Within a publication,
+the playback clock updates the clip paths directly. During reveal, each nonempty
+native paint layer sits inside a RepaintBoundary below the changing clip. Prose,
+code and table foregrounds, backgrounds and pinned gutters can reuse their
+recorded commands independently. An updated drawing repaints its layer. The
+extra boundaries disappear on completion and are absent in static views.
+
+The viewport requests layout when the visible height changes. With accessibility
+enabled, only the document semantics wrapper rebuilds to expose the new text
+prefix. These updates preserve the mounted image and custom element widgets.
+A parent rebuild, a new publication or the transition to an interactive document
+can still rebuild those widgets.
 
 The view exposes only the visible text prefix to accessibility while revealing;
 child link/copy/scroll interactions return when that snapshot finishes. Code and
@@ -473,10 +502,14 @@ The example's Streaming input timer now feeds this playback path; its Play and
 Pause/Resume controls exercise whole-document reveal too. Auto-follow is example
 code, not an SDK scroll policy.
 
-Four native-backed widget tests cover pause/resume, lifecycle and TickerMode,
+Native-backed widget tests cover pause/resume, lifecycle and TickerMode,
 nested viewport suspension, prefix buffering, detached ownership, future-text
 semantics, independent code chrome and exact final pixels versus normal mode.
-The full Flutter suite now has 21 passing tests. Native C/NAPI regression and
+They also check same-line pixel changes, visible height on each tick and stable
+factory invocation counts for inline and table elements during playback.
+The mixed-block test verifies that picture layers survive reveal ticks, then
+checks horizontal scrolling after the interactive view takes over.
+Native C/NAPI regression and
 ArkTS/HAP builds remain independent checks. Android emulator checks capture a
 nonempty intermediate frame, unchanged paused pixels and resumed final pixels
 matching normal rendering. Two iPhone simulator system-UI tests also pass for streaming final-pixel

@@ -215,6 +215,7 @@ class _ChatState extends State<DemoChatPage> {
     message.stream?.dispose();
     message.stream = null;
     final stream = await widget.runtime.engine.createStream(
+      preparesPlayback: true,
       config: widget.runtime.config(_width, dark: _dark),
     );
     if (!mounted ||

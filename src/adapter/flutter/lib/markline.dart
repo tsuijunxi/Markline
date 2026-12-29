@@ -179,7 +179,10 @@ final class MarklineEngine implements Finalizable {
     }
   }
 
+  /// Set [preparesPlayback] for animated streams to share stable playback rows
+  /// across publications. This does not change scheduling or enable animation.
   Future<MarklineStream> createStream({
+    bool preparesPlayback = false,
     required MarklineConfig config,
     MarklineStreamSchedulingPolicy schedulingPolicy =
         MarklineStreamSchedulingPolicy.playbackBuffered,
@@ -192,7 +195,12 @@ final class MarklineEngine implements Finalizable {
     _checkOpen();
     _pending++;
     try {
-      final address = await _streamWorker(_api.path, _pointer.address, config);
+      final address = await _streamWorker(
+        _api.path,
+        _pointer.address,
+        config,
+        preparesPlayback,
+      );
       final stream = Pointer<_NativeStream>.fromAddress(address);
       try {
         _check(

@@ -25,8 +25,10 @@ final class MarklinePlaybackFrame {
     this.text,
     List<ui.Rect> clips,
     List<ui.Rect> chromeClips,
-  ) : clips = List.unmodifiable(clips),
-      chromeClips = List.unmodifiable(chromeClips);
+  ) : clips = clips.isEmpty ? const [] : List.unmodifiable(clips),
+      chromeClips = chromeClips.isEmpty
+          ? const []
+          : List.unmodifiable(chromeClips);
   final double progress, total, nextProgress, contentHeight, rowTop;
   final int sourceEnd;
   final bool complete;
@@ -81,15 +83,18 @@ extension MarklineDocumentPlayback on MarklineDocument {
       );
       _check(_api.playbackFrameView(out.value, value), 'playbackFrameView');
       final v = value.ref;
-      List<ui.Rect> rects(Pointer<_NativePlaybackRect> pointer, int count) => [
-        for (var i = 0; i < count; i++)
-          ui.Rect.fromLTWH(
-            pointer[i].x,
-            pointer[i].y,
-            pointer[i].width,
-            pointer[i].height,
-          ),
-      ];
+      List<ui.Rect> rects(Pointer<_NativePlaybackRect> pointer, int count) =>
+          count == 0
+          ? const []
+          : [
+              for (var i = 0; i < count; i++)
+                ui.Rect.fromLTWH(
+                  pointer[i].x,
+                  pointer[i].y,
+                  pointer[i].width,
+                  pointer[i].height,
+                ),
+            ];
       return MarklinePlaybackFrame._(
         v.progress,
         v.total,
@@ -121,7 +126,9 @@ extension MarklineDocumentPlayback on MarklineDocument {
     if (viewports.any((v) => v.blockIndex < 0)) {
       throw ArgumentError.value(viewports, 'viewports');
     }
-    final offsets = calloc<_NativePlaybackViewport>(viewports.length);
+    final Pointer<_NativePlaybackViewport> offsets = viewports.isEmpty
+        ? nullptr
+        : calloc<_NativePlaybackViewport>(viewports.length);
     final out = calloc<Double>();
     try {
       for (var i = 0; i < viewports.length; i++) {
@@ -141,7 +148,7 @@ extension MarklineDocumentPlayback on MarklineDocument {
       );
       return out.value;
     } finally {
-      calloc.free(offsets);
+      if (offsets != nullptr) calloc.free(offsets);
       calloc.free(out);
     }
   }

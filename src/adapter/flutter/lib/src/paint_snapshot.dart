@@ -11,14 +11,30 @@ part of '../markline.dart';
 // Only value data crosses the worker boundary. No native pointer escapes a list's
 // lifetime, and no engine/document object is captured by an isolate closure.
 final class _PaintResourceData {
-  _PaintResourceData(this.points, this.verbs, this.png);
+  _PaintResourceData(
+    this.points,
+    this.verbs,
+    this.png,
+    this.slot,
+    this.previousSlot,
+  );
+  final int slot, previousSlot;
+  static final noPoints = Float64List(0);
+  static final noVerbs = Uint32List(0);
+  static final noImage = Uint8List(0);
   final Float64List points;
   final Uint32List verbs;
   final Uint8List png;
 }
 
 final class _PaintData {
-  _PaintData(this.geometry, this.tags, this.resources);
+  _PaintData(this.geometry, this.tags, this.resources) : pages = null;
+  _PaintData.segmented(this.pages)
+    : geometry = Float64List(0),
+      tags = Uint32List(0),
+      resources = [];
+  // Null entries borrow the corresponding page of this job's retained input.
+  final List<_PaintData?>? pages;
   final Float64List geometry; // 12 doubles per item, following markline.h.
   final Uint32List tags; // kind, ARGB, resource index.
   final List<_PaintResourceData> resources;
@@ -56,7 +72,9 @@ final class _BlockData {
   final double contentWidth, contentHeight, pinnedWidth, headerHeight;
   final String language, code;
   final bool showLanguage, showCopy;
-  final _PaintData body, pinned;
+  // Null if the recording is shared with the previous publication, or
+  // the block has no pinned gutter. Metadata above is always freshly read.
+  final _PaintData? body, pinned;
   final _PaintData? bodyBackground, pinnedBackground;
   final List<_ReadingNode> readingNodes = [];
   final List<MarklineImage> images = [];
@@ -164,27 +182,20 @@ _PaintData _copyPaint(
   int block,
   bool pinned,
   int foreground, {
+  required Pointer<_NativePaintCache> cache,
+  required Pointer<_NativePaintCache> previous,
   int layer = 0,
+  Pointer<_NativeDocument>? prior,
 }) {
   final list = calloc<Pointer<_NativePaintList>>();
   final items = calloc<Pointer<_NativePaintItem>>();
   final count = calloc<UintPtr>();
   final resourceCount = calloc<UintPtr>();
   final resource = calloc<_NativeResource>();
-  try {
+  final slots = calloc<Uint32>(2);
+  _PaintData copy(Pointer<_NativePaintList> handle) {
     _check(
-      api.createPaintList(
-        document,
-        block,
-        pinned ? 1 : 0,
-        layer,
-        foreground,
-        list,
-      ),
-      'createPaintList',
-    );
-    _check(
-      api.paintListItems(list.value, items, count, resourceCount),
+      api.paintListItems(handle, items, count, resourceCount),
       'paintListItems',
     );
     final geometry = Float64List(count.value * 12);
@@ -212,12 +223,18 @@ _PaintData _copyPaint(
     final resources = <_PaintResourceData>[];
     for (var i = 0; i < resourceCount.value; i++) {
       _check(
-        api.paintListResource(list.value, i, resource),
+        cache != nullptr
+            ? api.cachedResource(handle, i, resource, slots)
+            : api.paintListResource(handle, i, resource),
         'paintListResource',
       );
       final value = resource.ref;
-      final points = Float64List(value.commandCount * 6);
-      final verbs = Uint32List(value.commandCount);
+      final points = value.commandCount == 0
+          ? _PaintResourceData.noPoints
+          : Float64List(value.commandCount * 6);
+      final verbs = value.commandCount == 0
+          ? _PaintResourceData.noVerbs
+          : Uint32List(value.commandCount);
       for (var j = 0; j < value.commandCount; j++) {
         final c = value.commands[j];
         final offset = j * 6;
@@ -234,14 +251,75 @@ _PaintData _copyPaint(
           points,
           verbs,
           value.pngSize == 0
-              ? Uint8List(0)
+              ? _PaintResourceData.noImage
               : Uint8List.fromList(value.png.asTypedList(value.pngSize)),
+          slots[0],
+          slots[1],
         ),
       );
     }
     return _PaintData(geometry, tags, resources);
+  }
+
+  try {
+    if (cache != nullptr && api.hasPaintPages && (block == -1 || layer == 2)) {
+      final owner = calloc<Pointer<Void>>();
+      final lists = calloc<Pointer<Pointer<_NativePaintList>>>();
+      final length = calloc<UintPtr>();
+      try {
+        _check(
+          api.createPaintPages(
+            document,
+            prior ?? nullptr,
+            block,
+            pinned ? 1 : 0,
+            foreground,
+            cache,
+            previous,
+            owner,
+            lists,
+            length,
+          ),
+          'createPaintPages',
+        );
+        if (length.value == 1) return copy(lists.value[0]);
+        return _PaintData.segmented([
+          for (int i = 0; i < length.value; i++)
+            lists.value[i] == nullptr ? null : copy(lists.value[i]),
+        ]);
+      } finally {
+        if (owner.value != nullptr) api.releasePaintPages(owner.value);
+        calloc.free(owner);
+        calloc.free(lists);
+        calloc.free(length);
+      }
+    }
+    _check(
+      cache != nullptr
+          ? api.createCachedPaintList(
+              document,
+              block,
+              pinned ? 1 : 0,
+              layer,
+              foreground,
+              cache,
+              previous,
+              list,
+            )
+          : api.createPaintList(
+              document,
+              block,
+              pinned ? 1 : 0,
+              layer,
+              foreground,
+              list,
+            ),
+      'createPaintList',
+    );
+    return copy(list.value);
   } finally {
     if (list.value != nullptr) api.paintListRelease(list.value);
+    calloc.free(slots);
     calloc.free(resource);
     calloc.free(resourceCount);
     calloc.free(count);
@@ -253,24 +331,56 @@ _PaintData _copyPaint(
 String _readSpan(Pointer<Uint8> bytes, int length) =>
     length == 0 ? '' : utf8.decode(bytes.asTypedList(length));
 
-_DocumentPaintData _copyDocumentPaint(
+// Only the worker needs the masks. Transfer the compact remap separately so
+// it can be dropped once the UI has assembled this publication.
+typedef _PaintRecording = (_DocumentPaintData, Uint32List?);
+
+_PaintRecording _copyDocumentPaint(
   String path,
   int address,
   int foreground,
   bool playback,
+  int cacheAddress,
+  int previousCacheAddress,
+  int previousAddress,
 ) {
   final api = _Bindings.open(path);
   final document = Pointer<_NativeDocument>.fromAddress(address);
   final count = calloc<UintPtr>();
   final block = calloc<_NativeBlock>();
+  Pointer<Uint32> reuse = nullptr;
+  final old = Pointer<_NativeDocument>.fromAddress(previousAddress);
+  final cache = Pointer<_NativePaintCache>.fromAddress(cacheAddress);
+  final previous = Pointer<_NativePaintCache>.fromAddress(previousCacheAddress);
+  _PaintData paint(int block, bool pinned, int layer) => _copyPaint(
+    api,
+    document,
+    block,
+    pinned,
+    foreground,
+    layer: layer,
+    prior: old,
+    cache: cache,
+    previous: previous,
+  );
   try {
     if (playback) _check(api.preparePlayback(document), 'preparePlayback');
-    final main = _copyPaint(api, document, -1, false, foreground);
+    final main = paint(-1, false, 0);
     _check(api.blockCount(document, count), 'blockCount');
     final blocks = <_BlockData>[];
+    var hasReusedLayers = false;
+    if (old != nullptr && count.value > 0) reuse = calloc<Uint32>(count.value);
     for (var i = 0; i < count.value; i++) {
       _check(api.block(document, i, block), 'block');
       final b = block.ref;
+      var mask = 0;
+      if (old != nullptr) {
+        _check(api.reusableBlock(document, old, i, reuse + i), 'reusableBlock');
+        mask = reuse[i];
+        if (mask != 0) hasReusedLayers = true;
+      }
+      final body = mask & 1 == 0;
+      final pinned = b.pinnedLeadingWidth > 0 && mask & 2 == 0;
       blocks.add(
         _BlockData(
           _readSpan(b.identifier, b.identifierLength),
@@ -284,64 +394,118 @@ _DocumentPaintData _copyDocumentPaint(
           _readSpan(b.codeText, b.codeTextLength),
           b.showsCodeLanguage != 0,
           b.showsCodeCopyButton != 0,
-          _copyPaint(
-            api,
-            document,
-            i,
-            false,
-            foreground,
-            layer: playback ? 2 : 0,
-          ),
-          _copyPaint(
-            api,
-            document,
-            i,
-            true,
-            foreground,
-            layer: playback ? 2 : 0,
-          ),
-          playback
-              ? _copyPaint(api, document, i, false, foreground, layer: 1)
-              : null,
-          playback
-              ? _copyPaint(api, document, i, true, foreground, layer: 1)
-              : null,
+          body ? paint(i, false, playback ? 2 : 0) : null,
+          pinned ? paint(i, true, playback ? 2 : 0) : null,
+          playback && body ? paint(i, false, 1) : null,
+          playback && pinned ? paint(i, true, 1) : null,
         ),
       );
     }
-    return _DocumentPaintData(
-      main,
-      blocks,
-      _copyReadingNodes(api, document),
-      _copyImages(api, document),
-      _copyCustomElements(api, document),
+    Uint32List? carried;
+    if (hasReusedLayers &&
+        cache != nullptr &&
+        previous != nullptr &&
+        api.hasCarryBlocks) {
+      final slots = calloc<Pointer<Uint32>>();
+      final length = calloc<UintPtr>();
+      try {
+        _check(
+          api.carryBlocks(cache, previous, reuse, count.value, slots, length),
+          'carryBlocks',
+        );
+        if (length.value > 0) {
+          carried = Uint32List.fromList(slots.value.asTypedList(length.value));
+        }
+      } finally {
+        calloc.free(length);
+        calloc.free(slots);
+      }
+    }
+    return (
+      _DocumentPaintData(
+        main,
+        blocks,
+        _copyReadingNodes(api, document),
+        _copyImages(api, document),
+        _copyCustomElements(api, document),
+      ),
+      carried,
     );
   } finally {
+    if (reuse != nullptr) calloc.free(reuse);
     calloc.free(block);
     calloc.free(count);
   }
 }
 
-Future<_DocumentPaintData> _paintWorker(
+Future<_PaintRecording> _paintWorker(
   String path,
   int address,
   int foreground,
   bool playback,
-) => Isolate.run(() => _copyDocumentPaint(path, address, foreground, playback));
+  int cache,
+  int previousCache,
+  int previous,
+) => Isolate.run(
+  () => _copyDocumentPaint(
+    path,
+    address,
+    foreground,
+    playback,
+    cache,
+    previousCache,
+    previous,
+  ),
+);
 
 final class _CanvasPaintData {
   _CanvasPaintData(this.data);
   final _PaintData data;
+  final List<_CanvasPaintData> pages = [];
+  ui.Picture? picture;
+  int get tagCount => pages.isEmpty
+      ? data.tags.length
+      : pages.fold(0, (total, page) => total + page.data.tags.length);
   final List<ui.Path?> paths = [];
   final List<ui.Image?> images = [];
 
-  static Future<_CanvasPaintData> create(_PaintData data) async {
+  int _owners = 1;
+  _CanvasPaintData retain() {
+    _owners++;
+    return this;
+  }
+
+  static Future<_CanvasPaintData> create(
+    _PaintData data,
+    List<ui.Path> slots,
+    List<ui.Path> prior,
+    _CanvasPaintData? previous,
+  ) async {
     final result = _CanvasPaintData(data);
     try {
+      final pages = data.pages;
+      if (pages != null) {
+        for (var i = 0; i < pages.length; ++i) {
+          final page = pages[i];
+          if (page == null) {
+            final retained = previous!.pages[i];
+            retained.preparePicture();
+            result.pages.add(retained.retain());
+          } else {
+            result.pages.add(await create(page, slots, prior, null));
+          }
+        }
+        pages.clear();
+        return result;
+      }
       for (final resource in data.resources) {
         ui.Image? image;
         ui.Path? path;
-        if (resource.png.isNotEmpty) {
+        if (resource.previousSlot != 0) {
+          path = prior[resource.previousSlot - 1];
+        } else if (resource.slot != 0 && resource.slot <= slots.length) {
+          path = slots[resource.slot - 1];
+        } else if (resource.png.isNotEmpty) {
           final codec = await ui.instantiateImageCodec(resource.png);
           try {
             image = (await codec.getNextFrame()).image;
@@ -381,6 +545,11 @@ final class _CanvasPaintData {
             }
           }
         }
+        if (resource.slot > slots.length) {
+          if (resource.slot != slots.length + 1 || path == null)
+            throw StateError('Invalid path slot');
+          slots.add(path);
+        }
         result.paths.add(path);
         result.images.add(image);
       }
@@ -394,7 +563,22 @@ final class _CanvasPaintData {
     }
   }
 
+  // Only a page actually reused by a successor earns a picture. Record in
+  // local coordinates so viewport and reveal clips remain caller-owned.
+  void preparePicture() {
+    if (picture != null || data.tags.isEmpty) return;
+    final recorder = ui.PictureRecorder();
+    _NativePainter(this)
+        .paint(ui.Canvas(recorder, ui.Rect.largest), ui.Size.zero);
+    picture = recorder.endRecording();
+  }
+
   void dispose() {
+    if (--_owners != 0) return;
+    for (final page in pages) {
+      page.dispose();
+    }
+    picture?.dispose();
     for (final image in images) {
       image?.dispose();
     }
@@ -411,6 +595,9 @@ final class _CanvasDocument {
     this.blocks,
     this.backgrounds,
     this.playbackPrepared,
+    this.foreground,
+    this.cache,
+    this.paths,
   );
   final MarklineDocument source;
   final MarklineDocument
@@ -418,44 +605,88 @@ final class _CanvasDocument {
   final MarklineSize size;
   final _DocumentPaintData data;
   final _CanvasPaintData main;
-  final List<(_CanvasPaintData, _CanvasPaintData)> blocks;
-  final List<(_CanvasPaintData, _CanvasPaintData)> backgrounds;
+  final List<(_CanvasPaintData, _CanvasPaintData?)> blocks;
+  final List<(_CanvasPaintData, _CanvasPaintData?)> backgrounds;
   final bool playbackPrepared;
+  final int foreground;
+  final Pointer<_NativePaintCache> cache;
+  final List<ui.Path> paths;
+  int _owners = 1;
 
   static Future<_CanvasDocument> create(
     MarklineDocument document,
     int foreground, {
     MarklineDocument? input,
+    _CanvasDocument? previous,
     bool playback = false,
   }) async {
     final retained = document.retain();
     final owned = <_CanvasPaintData>[];
+    final paths = <ui.Path>[];
+    Pointer<_NativePaintCache> cache = nullptr;
+    _CanvasDocument? baseline;
     try {
       final size = retained.size;
-      final data = await _paintWorker(
+      if (playback && retained._api.hasPaintCache) {
+        cache = retained._api.createPaintCache();
+        if (cache != nullptr &&
+            previous != null &&
+            previous.cache != nullptr &&
+            identical(retained._api, previous.source._api) &&
+            previous.foreground == foreground &&
+            retained.sourceExtends(previous.source)) {
+          // Keep the exact input alive across worker completion and async PNG
+          // decoding, even if a newer publication wins or the view unmounts.
+          baseline = previous;
+          baseline._owners++;
+        }
+      }
+      final (data, carried) = await _paintWorker(
         retained._api.path,
         retained._pointer.address,
         foreground,
         playback,
+        cache.address,
+        baseline?.cache.address ?? 0,
+        baseline?.source._pointer.address ?? 0,
       );
-      final main = await _CanvasPaintData.create(data.main);
-      owned.add(main);
-      final blocks = <(_CanvasPaintData, _CanvasPaintData)>[];
-      final backgrounds = <(_CanvasPaintData, _CanvasPaintData)>[];
-      for (final b in data.blocks) {
-        final body = await _CanvasPaintData.create(b.body);
-        owned.add(body);
-        final pinned = await _CanvasPaintData.create(b.pinned);
-        owned.add(pinned);
+      final prior = baseline?.paths ?? const <ui.Path>[];
+      Future<_CanvasPaintData> record(
+        _PaintData? data,
+        _CanvasPaintData? old,
+      ) async {
+        final value = data == null
+            ? old!.retain()
+            : await _CanvasPaintData.create(data, paths, prior, old);
+        owned.add(value);
+        return value;
+      }
+
+      final main = await record(data.main, baseline?.main);
+      final blocks = <(_CanvasPaintData, _CanvasPaintData?)>[];
+      final backgrounds = <(_CanvasPaintData, _CanvasPaintData?)>[];
+      for (var i = 0; i < data.blocks.length; i++) {
+        final b = data.blocks[i];
+        final hasPrior = baseline != null && i < baseline.blocks.length;
+        final old = hasPrior ? baseline.blocks[i] : null;
+        final body = await record(b.body, old?.$1);
+        final pinned = b.pinnedWidth > 0
+            ? await record(b.pinned, old?.$2)
+            : null;
         blocks.add((body, pinned));
         if (playback) {
-          final background = await _CanvasPaintData.create(b.bodyBackground!);
-          owned.add(background);
-          final pinnedBackground = await _CanvasPaintData.create(
-            b.pinnedBackground!,
-          );
-          owned.add(pinnedBackground);
+          final priorBg = hasPrior ? baseline.backgrounds[i] : null;
+          final background = await record(b.bodyBackground, priorBg?.$1);
+          final pinnedBackground = b.pinnedWidth > 0
+              ? await record(b.pinnedBackground, priorBg?.$2)
+              : null;
           backgrounds.add((background, pinnedBackground));
+        }
+      }
+      // Native assigns carried slots after every freshly recorded layer.
+      if (carried != null) {
+        for (final slot in carried) {
+          paths.add(prior[slot - 1]);
         }
       }
       return _CanvasDocument(
@@ -467,26 +698,34 @@ final class _CanvasDocument {
         blocks,
         backgrounds,
         playback,
+        foreground,
+        cache,
+        paths,
       );
     } catch (_) {
       for (final item in owned) {
         item.dispose();
       }
+      if (cache != nullptr) retained._api.releasePaintCache(cache);
       retained.dispose();
       rethrow;
+    } finally {
+      baseline?.dispose();
     }
   }
 
   void dispose() {
+    if (--_owners != 0) return;
+    if (cache != nullptr) source._api.releasePaintCache(cache);
     source.dispose();
     for (final pair in backgrounds) {
       pair.$1.dispose();
-      pair.$2.dispose();
+      pair.$2?.dispose();
     }
     main.dispose();
     for (final block in blocks) {
       block.$1.dispose();
-      block.$2.dispose();
+      block.$2?.dispose();
     }
   }
 }

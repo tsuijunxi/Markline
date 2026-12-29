@@ -143,6 +143,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
     _selection = _ViewSelection(this);
     _playback = _ViewPlayback(this, _playbackChanged, () {
       final blocks = _drawing?.data.blocks ?? const <_BlockData>[];
+      if (_blockOffsets.isEmpty || blocks.isEmpty) return const [];
       return [
         for (var i = 0; i < blocks.length; i++)
           if (_blockOffsets.containsKey(blocks[i].id))
@@ -287,7 +288,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
       final next = _pendingDrawing!;
       _pendingDrawing = null;
       _replaceDrawing(next, resumingPending: true);
-    } else {
+    } else if (_playback.frame?.complete == true) {
       setState(() {});
     }
     _updatePlaybackClock();
@@ -493,6 +494,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
       final next = await _CanvasDocument.create(
         widget.document,
         widget.foreground.toARGB32(),
+        previous: _drawing,
         playback: widget.playbackEnabled,
       );
       if (!mounted || generation != _generation) {
@@ -686,6 +688,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
       return const widgets.SizedBox.shrink();
     final frame = widget.playbackEnabled ? _playback.frame : null;
     final revealing = frame != null && !frame.complete;
+    final playback = revealing ? _playback : null;
     MarklineTextFragment? focus;
     if (widget.revealActiveSearchMatch &&
         widget.activeSearchMatch >= 0 &&
@@ -726,12 +729,8 @@ final class _MarklineViewState extends widgets.State<MarklineView>
         onTapOutside: (_) => _selection.clear(),
         child: widgets.CompositedTransformTarget(
           link: _selection.toolbarLink,
-          child: widgets.Semantics(
-            container: true,
-            explicitChildNodes: true,
-            label: 'Markdown document',
-            value: revealing ? frame.text : null,
-            identifier: 'markline-document',
+          child: _documentSemantics(
+            playback,
             child: widgets.GestureDetector(
               excludeFromSemantics: true,
               behavior: widgets.HitTestBehavior.opaque,
@@ -757,15 +756,15 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                     },
               child: _playbackViewport(
                 drawing.size,
-                frame,
-                _playback.height,
+                playback,
                 widgets.Stack(
                   clipBehavior: ui.Clip.hardEdge,
                   children: [
                     ..._selection.targets(),
                     widgets.Positioned.fill(
-                      child: widgets.CustomPaint(
-                        painter: _NativePainter(
+                      child: _nativePaintLayer(
+                        playback,
+                        _NativePainter(
                           drawing.main,
                           onActivateReadingNode: _hasActivation
                               ? (id) => _dispatchReadingActivation(drawing, id)
@@ -786,7 +785,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                         context,
                         element,
                         ui.Offset.zero,
-                        frame,
+                        playback,
                       ),
                     for (final image in drawing.data.mainImages)
                       _positionImage(
@@ -796,7 +795,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                         _imageSizeChanged,
                         widget.onError,
                         drawing.data.readingNodes,
-                        playbackFrame: frame,
+                        playback: playback,
                         onActivate: _hasActivation ? _dispatchActivation : null,
                       ),
                     if (highlights[''] case final rects?)
@@ -844,7 +843,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
                           imageProvider: widget.imageProvider,
                           onImageSize: _imageSizeChanged,
                           onError: widget.onError,
-                          playbackFrame: frame,
+                          playback: playback,
                           bodyBackground: drawing.playbackPrepared
                               ? drawing.backgrounds[i].$1
                               : null,
@@ -879,7 +878,7 @@ widgets.Widget _positionImage(
   void Function(MarklineImage, MarklineSize) onSize,
   void Function(Object, StackTrace)? onError,
   List<_ReadingNode> readingNodes, {
-  MarklinePlaybackFrame? playbackFrame,
+  _ViewPlayback? playback,
   void Function(ui.Offset, MarklineEventOrigin)? onActivate,
 }) => widgets.Positioned(
   key: widgets.ValueKey(('image', image.sourceStart, image.url)),
@@ -888,7 +887,7 @@ widgets.Widget _positionImage(
   width: image.rect.width,
   height: image.rect.height,
   child: _revealMask(
-    playbackFrame,
+    playback,
     image.rect.topLeft,
     widgets.Semantics(
       onTap:
@@ -933,7 +932,7 @@ final class _HostedBlock extends widgets.StatelessWidget {
     required this.pinned,
     this.bodyBackground,
     this.pinnedBackground,
-    this.playbackFrame,
+    this.playback,
     required this.readingNodes,
     required this.images,
     required this.customElements,
@@ -955,9 +954,10 @@ final class _HostedBlock extends widgets.StatelessWidget {
   final void Function(MarklineImage, MarklineSize) onImageSize;
   final void Function(Object, StackTrace)? onError;
   final List<_ReadingNode> readingNodes;
-  final _CanvasPaintData body, pinned;
+  final _CanvasPaintData body;
+  final _CanvasPaintData? pinned;
   final _CanvasPaintData? bodyBackground, pinnedBackground;
-  final MarklinePlaybackFrame? playbackFrame;
+  final _ViewPlayback? playback;
   @override
   widgets.Widget build(widgets.BuildContext context) => widgets.Semantics(
     container: true,
@@ -995,16 +995,18 @@ final class _HostedBlock extends widgets.StatelessWidget {
                     children: [
                       if (bodyBackground != null)
                         widgets.Positioned.fill(
-                          child: widgets.CustomPaint(
-                            painter: _NativePainter(bodyBackground!),
+                          child: _nativePaintLayer(
+                            playback,
+                            _NativePainter(bodyBackground!),
                           ),
                         ),
                       widgets.Positioned.fill(
                         child: _revealMask(
-                          playbackFrame,
+                          playback,
                           ui.Offset(block.frame[0], block.frame[1]),
-                          widgets.CustomPaint(
-                            painter: _NativePainter(
+                          _nativePaintLayer(
+                            playback,
+                            _NativePainter(
                               body,
                               semanticDirection: widgets.Directionality.of(
                                 context,
@@ -1026,7 +1028,7 @@ final class _HostedBlock extends widgets.StatelessWidget {
                           context,
                           element,
                           ui.Offset(block.frame[0], block.frame[1]),
-                          playbackFrame,
+                          playback,
                         ),
                       for (final image in images)
                         _positionImage(
@@ -1036,7 +1038,7 @@ final class _HostedBlock extends widgets.StatelessWidget {
                           onImageSize,
                           onError,
                           readingNodes,
-                          playbackFrame: playbackFrame,
+                          playback: playback,
                           onActivate: onActivate,
                         ),
                       if (highlights.isNotEmpty)
@@ -1067,15 +1069,16 @@ final class _HostedBlock extends widgets.StatelessWidget {
                   children: [
                     if (pinnedBackground != null)
                       widgets.Positioned.fill(
-                        child: widgets.CustomPaint(
-                          painter: _NativePainter(pinnedBackground!),
+                        child: _nativePaintLayer(
+                          playback,
+                          _NativePainter(pinnedBackground!),
                         ),
                       ),
                     widgets.Positioned.fill(
                       child: _revealMask(
-                        playbackFrame,
+                        playback,
                         ui.Offset(block.frame[0], block.frame[1]),
-                        widgets.CustomPaint(painter: _NativePainter(pinned)),
+                        _nativePaintLayer(playback, _NativePainter(pinned!)),
                       ),
                     ),
                   ],
@@ -1153,6 +1156,18 @@ final class _BlockClip extends widgets.CustomClipper<ui.Rect> {
       right != oldClipper.right;
 }
 
+// Keep the reveal clip outside the retained layer. A tick can then move the
+// clip without replaying the publication's glyphs. Hosted content, backgrounds
+// and pinned columns have independent clips and scroll transforms.
+widgets.Widget _nativePaintLayer(
+  _ViewPlayback? playback,
+  _NativePainter painter,
+) {
+  final paint = widgets.CustomPaint(painter: painter);
+  if (playback == null || painter.drawing.tagCount == 0) return paint;
+  return widgets.RepaintBoundary(child: paint);
+}
+
 final class _NativePainter extends widgets.CustomPainter {
   _NativePainter(
     this.drawing, {
@@ -1218,8 +1233,20 @@ final class _NativePainter extends widgets.CustomPainter {
 
   @override
   void paint(ui.Canvas canvas, ui.Size size) {
+    if (drawing.pages.isNotEmpty) {
+      for (final page in drawing.pages) {
+        final recorded = page.picture;
+        if (recorded != null) {
+          canvas.drawPicture(recorded);
+        } else {
+          _NativePainter(page).paint(canvas, size);
+        }
+      }
+      return;
+    }
     final data = drawing.data;
     final g = data.geometry, tags = data.tags;
+    if (tags.isEmpty) return;
     final paint = ui.Paint()..isAntiAlias = true;
     final clip = canvas.getLocalClipBounds();
     for (var i = 0; i < tags.length ~/ 3; i++) {

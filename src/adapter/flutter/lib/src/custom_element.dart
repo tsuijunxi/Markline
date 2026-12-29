@@ -694,7 +694,7 @@ widgets.Widget _positionCustomElement(
   widgets.BuildContext context,
   MarklineCustomElementHost element,
   ui.Offset origin,
-  MarklinePlaybackFrame? frame,
+  _ViewPlayback? playback,
 ) {
   final mount = _elementFactories[element._token];
   if (mount == null) throw StateError('CustomElement factory has expired');
@@ -711,7 +711,7 @@ widgets.Widget _positionCustomElement(
     width: element.rect.width,
     height: element.rect.height,
     child: _revealMask(
-      frame,
+      playback,
       element.rect.topLeft,
       widgets.ClipRect(child: child),
     ),

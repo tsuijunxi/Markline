@@ -9,10 +9,12 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markline/markline.dart';
+import 'element_fixtures.dart';
 
 Future<MarklineEngine> engine() async => MarklineEngine.create(
   libraryPath: Platform.environment['MARKLINE_TEST_LIBRARY']!,
@@ -53,6 +55,245 @@ Future<Uint8List> pixels(WidgetTester tester, GlobalKey key) async {
 }
 
 void main() {
+  testWidgets('prepared stream reuses only unchanged block and glyph paint', (
+    tester,
+  ) async {
+    final native = (await tester.runAsync(engine))!;
+    const config = MarklineConfig(width: 240);
+    final stream = (await tester.runAsync(
+      () => native.createStream(config: config, preparesPlayback: true),
+    ))!;
+    final key = GlobalKey();
+    final errors = <Object>[];
+    MarklinePlaybackFrame? current;
+    bool ready = false;
+    Widget host(MarklineDocument doc, Color color, {bool play = true}) =>
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: RepaintBoundary(
+            key: key,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: MarklineView(
+                key: ValueKey(play),
+                document: doc,
+                foreground: color,
+                playbackEnabled: play,
+                playbackRate: 1000,
+                playbackFinal: false,
+                onPlaybackChanged: (frame, _) => current = frame,
+                onSearchResults: (_) => ready = true,
+                onError: (error, _) => errors.add(error),
+              ),
+            ),
+          ),
+        );
+    Future<Uint8List> reveal(MarklineDocument doc, Color color) async {
+      current = null;
+      await tester.pumpWidget(host(doc, color));
+      await waitNative(tester, () => current != null || errors.isNotEmpty);
+      expect(errors, isEmpty);
+      for (var i = 0; i < 20 && !current!.complete; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(current!.complete, isTrue);
+      await tester.pump();
+      return pixels(tester, key);
+    }
+
+    const source =
+        'Alpha.\n\n| A | B |\n|---|---|\n| One | Two |\n\n'
+        '```txt\nabc\n```\n\nAlpha.';
+    const ink = Color(0xff102345), red = Color(0xffbb0000);
+    final documents = <MarklineDocument>[];
+    try {
+      final first = (await tester.runAsync(
+        () => stream.append(source),
+      ))!.document!;
+      documents.add(first);
+      await reveal(first, ink);
+      first.dispose();
+      final next = (await tester.runAsync(
+        () => stream.append(' Alpha.'),
+      ))!.document!;
+      documents.add(next);
+      final appended = await reveal(next, ink);
+      final changed = await reveal(next, red);
+      expect(listEquals(appended, changed), isFalse);
+      final edited = source.replaceFirst('abc', 'cba');
+      final last = (await tester.runAsync(
+        () => stream.replace(edited),
+      ))!.document!;
+      documents.add(last);
+      await reveal(last, red);
+      final finished = (await tester.runAsync(stream.finish))!.document!;
+      documents.add(finished);
+      final end = await reveal(finished, red);
+      final direct = (await tester.runAsync(
+        () => native.build(edited, config: config),
+      ))!;
+      documents.add(direct);
+      ready = false;
+      await tester.pumpWidget(host(direct, red, play: false));
+      await waitNative(tester, () => ready || errors.isNotEmpty);
+      expect(errors, isEmpty);
+      expect(listEquals(end, await pixels(tester, key)), isTrue);
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      for (final doc in documents) {
+        doc.dispose();
+      }
+      stream.dispose();
+      native.dispose();
+    }
+  });
+
+  testWidgets('playback retains prose, table and code layers until completion', (
+    tester,
+  ) async {
+    final native = (await tester.runAsync(engine))!;
+    final document = (await tester.runAsync(
+      () => native.build(
+        'A paragraph before the table.\n\n'
+        '| Title | Detail |\n|---|---|\n| A | First cell |\n| B | Second cell |\n\n'
+        '```txt\n${'abcdef' * 24}\nsecond row\n```\n\nEnd.',
+        config: const MarklineConfig(width: 240),
+      ),
+    ))!;
+    MarklinePlaybackFrame? frame;
+    final layers = find.descendant(
+      of: find.byType(MarklineView),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is RepaintBoundary &&
+            widget.child is CustomPaint &&
+            (widget.child as CustomPaint).child == null,
+      ),
+    );
+    try {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: MarklineView(
+              document: document,
+              playbackEnabled: true,
+              playbackRate: 50,
+              onPlaybackChanged: (value, _) => frame = value,
+            ),
+          ),
+        ),
+      );
+      await waitNative(tester, () => frame != null);
+      await tester.pump(const Duration(milliseconds: 100));
+      final retained = {
+        for (final layer in tester.renderObjectList<RenderRepaintBoundary>(
+          layers,
+        ))
+          layer: layer.debugLayer?.firstChild,
+      };
+      // Prose plus foreground/background pairs for table, code and gutter.
+      expect(retained, hasLength(7));
+      expect(retained.values, everyElement(isA<PictureLayer>()));
+      final activeBlocks = <String>{};
+      for (var i = 0; i < 250 && !frame!.complete; i++) {
+        await tester.pump(const Duration(milliseconds: 33));
+        if (frame!.complete) break;
+        if (frame!.activeBlockIdentifier.isNotEmpty) {
+          activeBlocks.add(frame!.activeBlockIdentifier);
+        }
+        for (final entry in retained.entries) {
+          expect(entry.key.debugLayer?.firstChild, same(entry.value));
+        }
+      }
+      expect(activeBlocks, hasLength(2));
+      expect(frame!.complete, isTrue);
+      expect(layers, findsNothing);
+      final code = find.byType(SingleChildScrollView).last;
+      final scroll = tester.state<ScrollableState>(
+        find.descendant(of: code, matching: find.byType(Scrollable)),
+      );
+      await tester.drag(code, const Offset(-100, 0));
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, greaterThan(0));
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      document.dispose();
+      native.dispose();
+    }
+  });
+
+  testWidgets('reveal ticks resize without rebuilding inline or table hosts', (
+    tester,
+  ) async {
+    final native = (await tester.runAsync(engine))!;
+    var inlineBuilds = 0, tableBuilds = 0;
+    final badge = badgeElement(
+      key: 'sku',
+      factory: (context, host) {
+        if (host.blockIdentifier.isEmpty) {
+          inlineBuilds++;
+        } else {
+          tableBuilds++;
+        }
+        return const ColoredBox(color: Color(0xffec4899));
+      },
+    );
+    final document = (await tester.runAsync(
+      () => native.build(
+        'First <badge id="sku" alt="inline"/> row.\n\n'
+        'A second paragraph with enough words to wrap.\n\n'
+        '| A | B |\n|---|---|\n| Cell | <badge id="sku" alt="table"/> |\n\n'
+        '${'More words. ' * 40}',
+        config: MarklineConfig(width: 240, customElements: [badge]),
+      ),
+    ))!;
+    final handle = tester.ensureSemantics();
+    final frames = <MarklinePlaybackFrame>[];
+    final heights = <double>[];
+    try {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: MarklineView(
+              document: document,
+              playbackEnabled: true,
+              playbackRate: 40,
+              onPlaybackChanged: (frame, height) {
+                frames.add(frame);
+                heights.add(height);
+              },
+            ),
+          ),
+        ),
+      );
+      await waitNative(tester, () => frames.isNotEmpty);
+      expect(inlineBuilds, greaterThan(0));
+      expect(tableBuilds, greaterThan(0));
+      final before = (inlineBuilds, tableBuilds);
+      final view = find.byType(MarklineView);
+      expect(tester.getSize(view).height, 0);
+      for (var i = 0; i < 45; i++) {
+        await tester.pump(const Duration(milliseconds: 33));
+        expect(tester.getSize(view).height, heights.last);
+      }
+      expect(frames.length, greaterThan(20));
+      expect(frames.last.complete, isFalse);
+      expect(heights.toSet().length, greaterThan(2));
+      expect((inlineBuilds, tableBuilds), before);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      handle.dispose();
+      document.dispose();
+      native.dispose();
+    }
+  });
+
   testWidgets(
     'glyph playback pauses, grows height and finishes at whole-document pixels',
     (tester) async {
@@ -122,6 +363,15 @@ void main() {
         expect(heights.last, lessThan(document.size.height));
         expect(find.semantics.byLabel('Tail link'), findsNothing);
         final partial = await pixels(tester, boundary);
+        final firstLineHeight = heights.last;
+        final firstPrefix = frames.last.text;
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(heights.last, firstLineHeight);
+        expect(frames.last.text, isNot(firstPrefix));
+        final semantics = find.semantics.byLabel('Markdown document');
+        expect(semantics.evaluate().single.value, frames.last.text);
+        final next = await pixels(tester, boundary);
+        expect(listEquals(next, partial), isFalse);
         await tester.pumpWidget(host(paused: true));
         final pausedProgress = frames.last.progress;
         await tester.pump(const Duration(seconds: 2));
