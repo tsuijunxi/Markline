@@ -140,7 +140,7 @@ Java_com_tsuijunxi_markline_native_1_graphic_AndroidFontCatalogHost_nativeShapeF
         if (font.request.assetPath != path || font.faceIndex != static_cast<unsigned int>(faceIndex)) continue;
         md::TextShaperOptions options;
         options.fontSize = 32;
-        const md::AndroidOwnedFontShapeResult shaped = md::AndroidOwnedFontShaper::shape(font, content, options, "Latn");
+        const md::AndroidOwnedFontShapeResult shaped = md::AndroidOwnedFontShaper::shape(font.materialized(), content, options, "Latn");
         if (!shaped.ready() || shaped.shapedRun.glyphs.empty()) return 0;
         return static_cast<jint>(shaped.shapedRun.glyphs.front().glyphId);
     }

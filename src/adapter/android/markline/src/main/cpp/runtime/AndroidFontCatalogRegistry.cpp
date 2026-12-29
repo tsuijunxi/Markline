@@ -48,8 +48,10 @@ AndroidFontCatalogInstallResult AndroidFontCatalogRegistry::replace(const Androi
         request.italic = face.italic;
         // Honor manifests that explicitly pin an older byte-derived identity.
         const bool contentPinned = face.expectedStableFontId.compare(0, 13, "android-font:") == 0;
-        AndroidOwnedFontBlob loaded = runtime_.load(request, contentPinned);
-        if (!loaded.ready()) {
+        const bool lazySystem = !face.defaultSans && face.expectedStableFontId.empty() &&
+            face.assetPath.compare(0, 12, "system-font/") == 0;
+        AndroidOwnedFontBlob loaded = lazySystem ? runtime_.catalogFallback(request) : runtime_.load(request, contentPinned);
+        if (!loaded.deferred && !loaded.ready()) {
             result.diagnostic = "font manifest asset failed: " + face.assetPath + ": " + loaded.diagnostic();
             return result;
         }

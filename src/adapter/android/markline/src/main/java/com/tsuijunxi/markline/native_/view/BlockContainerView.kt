@@ -170,10 +170,14 @@ private class BlockContainerRenderView(
 
     fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec, width: Int, height: Int) {
         applyPlaybackFrame(null)
-        document = nextDocument; spec = next; contentWidth = width; contentHeight = height
-        layoutParams = LayoutParams(width, height)
+        document = nextDocument
+        spec = next
+        if (contentWidth != width || contentHeight != height) {
+            contentWidth = width
+            contentHeight = height
+            layoutParams = LayoutParams(width, height)
+        }
         body.bind(nextDocument, next, width, height)
-        requestLayout()
     }
 
     fun applyTextOpacity(ranges: DoubleArray?) {
@@ -254,14 +258,23 @@ private class BlockContainerPaintView(
         }
 
     fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec, width: Int, height: Int) {
+        // Never skip document rebinding: hit tests and copy use the new source.
+        // Reuse only a complete unchanged layer with identical viewport geometry.
+        val resized = contentWidth != width || contentHeight != height
+        val reuse = !resized && paintLayer == BlockPaintLayer.Complete &&
+            graphics.playbackTextOpacity == null && spec == next &&
+            nextDocument.canReuseBlockPaint(document, next.index, pinned)
         document = nextDocument
         spec = next
-        contentWidth = width
-        contentHeight = height
-        layoutParams = FrameLayout.LayoutParams(width, height)
-        graphics.invalidateTextRender(null)
-        requestLayout()
-        invalidate()
+        if (resized) {
+            contentWidth = width
+            contentHeight = height
+            layoutParams = FrameLayout.LayoutParams(width, height)
+        }
+        if (!reuse) {
+            graphics.invalidateTextRender(null)
+            invalidate()
+        }
     }
 
     init {

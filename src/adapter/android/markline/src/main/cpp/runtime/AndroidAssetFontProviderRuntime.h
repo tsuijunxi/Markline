@@ -20,7 +20,7 @@
 
 namespace md {
 
-struct AndroidFontCoverage;
+struct AndroidDeferredFont;
 
 enum class AndroidAssetFontStatus {
     Ready,
@@ -40,7 +40,10 @@ struct AndroidOwnedFontBlob {
     AndroidAssetFontStatus status = AndroidAssetFontStatus::ReadFailed;
     std::string stableFontId;
     std::shared_ptr<const FontData> storage;
-    std::shared_ptr<const AndroidFontCoverage> coverage;
+    // Only an unpinned system fallback can be pending. A live catalog owns
+    // this cell, and its fully validated result stays immutable once resolved.
+    std::shared_ptr<AndroidDeferredFont> deferred;
+    const AndroidOwnedFontBlob& materialized() const;
     // Immutable face/bytes only; mutable HarfBuzz fonts and buffers remain per call.
     std::shared_ptr<const HarfBuzzFontHandle> shapingFont;
     unsigned int faceIndex = 0;
@@ -69,9 +72,14 @@ struct AndroidFontMapping {
 
 using AndroidFontDataMapper = std::function<AndroidFontMapping(const AndroidTypefaceBlobRequest& request)>;
 
+using AndroidFontVersionReader = std::function<std::string(const AndroidTypefaceBlobRequest&)>;
+
 class AndroidAssetFontProviderRuntime {
 public:
-    explicit AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader = AndroidFontAssetReader(), AndroidFontDataMapper mapper = AndroidFontDataMapper());
+    explicit AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader = AndroidFontAssetReader(), AndroidFontDataMapper mapper = AndroidFontDataMapper(),
+        AndroidFontVersionReader versionReader = {});
+
+    AndroidOwnedFontBlob catalogFallback(const AndroidTypefaceBlobRequest& request);
 
     AndroidOwnedFontBlob load(const AndroidTypefaceBlobRequest& request, bool requireContentId = false);
     bool covers(const AndroidOwnedFontBlob& font, int32_t codePoint) const;
@@ -81,6 +89,7 @@ public:
 private:
     AndroidFontAssetReader reader;
     AndroidFontDataMapper mapper;
+    AndroidFontVersionReader versionReader;
     mutable std::mutex mutex;
     // Live font snapshots own bytes; the lookup cache must not keep replaced fonts alive.
     std::unordered_map<std::string, std::weak_ptr<const FontData>> cache;

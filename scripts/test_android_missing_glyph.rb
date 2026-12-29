@@ -34,7 +34,7 @@ sources = %w[
   src/base/utils/adapters/HarfBuzz.cpp
   src/base/thirdparty/harfbuzz/src/harfbuzz.cc
 ]
-sources += %w[AndroidTypefaceBlobBridge.cpp AndroidAssetFontProviderRuntime.cpp AndroidFontFamilyCatalog.cpp
+sources += %w[AndroidTypefaceBlobBridge.cpp AndroidAssetFontProviderRuntime.cpp AndroidFontCatalogRegistry.cpp AndroidFontFamilyCatalog.cpp
               AndroidFontFallbackResolver.cpp AndroidFontRunProvider.cpp AndroidParagraphTextRuntimeAdapter.cpp AndroidOwnedFontShaper.cpp
               AndroidRetainedGlyphBackend.cpp AndroidGlyphOutlinePathBackend.cpp AndroidHarfBuzzGlyphOutlineExtractor.cpp].map { |name| "#{runtime}/#{name}" }
 includes = Dir.glob(File.join(root, 'src/base/**/*.h')).map { |file| File.dirname(file) }.uniq.sort

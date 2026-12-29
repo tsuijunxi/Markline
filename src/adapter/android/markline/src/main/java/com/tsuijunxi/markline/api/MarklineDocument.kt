@@ -268,6 +268,11 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
             List(visualUnits.size / 8) { (map?.get("visualBlock$it") as? String).orEmpty() })
     }
 
+    @Synchronized internal fun canReuseBlockPaint(previous: MarklineDocument, index: Int, pinned: Boolean): Boolean =
+        nativePtr != 0L && previous.nativePtr != 0L &&
+            param.foregroundColor == previous.param.foregroundColor && param.backgroundColor == previous.param.backgroundColor &&
+            nCanReuseBlockPaint(nativePtr, previous.nativePtr, index, pinned)
+
     @Synchronized internal fun paintDamageFrom(previous: MarklineDocument?): RectF? {
         if (nativePtr == 0L || previous == null || previous.nativePtr == 0L ||
             param.foregroundColor != previous.param.foregroundColor || param.backgroundColor != previous.param.backgroundColor) return null
@@ -495,6 +500,8 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
         private external fun nGetCustomViews(ptr: Long): List<IView>?
 
         private external fun nGetDocumentGeneration(ptr: Long): Long
+
+        private external fun nCanReuseBlockPaint(ptr: Long, previousPtr: Long, index: Int, pinned: Boolean): Boolean
 
         private external fun nGetPaintDamage(ptr: Long, previousPtr: Long): FloatArray?
 

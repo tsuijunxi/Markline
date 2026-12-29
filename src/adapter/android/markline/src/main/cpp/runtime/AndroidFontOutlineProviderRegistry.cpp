@@ -48,7 +48,12 @@ AndroidGlyphOutlineProvider AndroidFontOutlineProviderRegistry::provider() const
             rejected.status = AndroidGlyphOutlineStatus::FontUnavailable;
             return rejected;
         }
-        return extractor(found->second, glyphId);
+        const auto& font = found->second.materialized();
+        if (!font.ready()) {
+            rejected.status = AndroidGlyphOutlineStatus::FontUnavailable;
+            return rejected;
+        }
+        return extractor(font, glyphId);
     };
 }
 

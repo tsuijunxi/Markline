@@ -7,6 +7,7 @@
 //
 
 #include "AndroidFontRunProvider.h"
+#include "AndroidFontCatalogRegistry.h"
 #include "HarfBuzzTextShaper.h"
 #include "Font.h"
 #include "AndroidOwnedFontShaper.h"
@@ -25,12 +26,57 @@ void testAndroidRetainedFont(const std::vector<uint8_t>& bytes) {
     descriptor.assetPath = "fixture.ttf";
     descriptor.familyName = "Fixture";
     const auto font = runtime.load(descriptor);
-    assert(font.ready() && font.coverage);
+    assert(font.ready() && runtime.covers(font, 'A'));
     assert(font.shapingFont && font.shapingFont->blob.face);
     const auto blobA = font.harfBuzzBlob();
     const auto blobB = font.harfBuzzBlob();
     assert(blobA.data.empty() && blobA.backing == font.storage);
     assert(blobA.face == blobB.face && blobA.face == font.shapingFont->blob.face);
+    // The catalog can be replaced before an old snapshot first uses its fallback.
+    {
+        std::atomic<int> mapped{0};
+        std::string version = "v1";
+        const auto data = FontData::fromVector(std::make_shared<const std::vector<uint8_t>>(bytes));
+        AndroidAssetFontProviderRuntime provider({}, [&](const AndroidTypefaceBlobRequest&) {
+            ++mapped;
+            return AndroidFontMapping{data, version};
+        }, [&](const AndroidTypefaceBlobRequest&) { return version; });
+        AndroidFontCatalogRegistry registry(provider);
+        AndroidFontCatalogManifest manifest;
+        manifest.generation = 1;
+        AndroidFontManifestFace face;
+        face.logicalFamily = "Fixture";
+        face.assetPath = "system-font/test.ttf";
+        manifest.faces.push_back(face);
+        assert(registry.replace(manifest).published && mapped == 0);
+        auto snapshot = registry.snapshot();
+        AndroidFontCatalogRequest request;
+        request.preferredFamilies = {"Fixture"};
+        AndroidFontFallbackResolver resolver(snapshot.catalog, snapshot.ownedFonts, provider);
+        auto candidates = resolver.retainedCandidates(request);
+        assert(candidates.size() == 1 && mapped == 0);
+        manifest.generation++;
+        assert(registry.replace(manifest).published && mapped == 0);
+        std::vector<std::thread> readers;
+        for (int i = 0; i < 8; ++i) readers.emplace_back([&] {
+            const auto* hit = resolver.resolveRetained(candidates, 'A');
+            assert(hit && hit->ready() && hit->shapingFont->blob.face);
+            assert(hit == &candidates.front()->materialized());
+            assert(resolver.resolve(request, 'A').selectedFont().storage == hit->storage);
+        });
+        for (auto& worker : readers) worker.join();
+        assert(mapped == 1);
+        version = "v2";
+        const auto stale = registry.snapshot();
+        const auto& pending = stale.ownedFonts->begin()->second;
+        assert(!pending.materialized().ready() && !pending.materialized().ready() && mapped == 2);
+        manifest.faces.front().expectedStableFontId = pending.stableFontId;
+        manifest.generation++;
+        assert(!registry.replace(manifest).published && mapped == 3);
+        manifest.faces.front().expectedStableFontId.clear();
+        manifest.faces.front().defaultSans = true;
+        assert(registry.replace(manifest).published && mapped == 4);
+    }
     // Cache entries do not own bytes after the last font/face has gone away.
     AndroidAssetFontProviderRuntime retired([&](const std::string&) { return bytes; });
     std::weak_ptr<const FontData> retiredStorage;

@@ -272,6 +272,17 @@ public:
 
 } // namespace md
 
+extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nCanReuseBlockPaint(
+        JNIEnv*, jobject, jlong handle, jlong previousHandle, jint index, jboolean pinned) {
+    if (index < 0) return JNI_FALSE;
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    const auto previous = md::AndroidDocumentHandleRegistry::acquire(previousHandle);
+    if (!document || !previous) return JNI_FALSE;
+    const auto plan = document->getBlockContainerRenderPlan(index, pinned == JNI_TRUE);
+    const auto prior = previous->getBlockContainerRenderPlan(index, pinned == JNI_TRUE);
+    return plan && prior && plan->canReusePaint(*prior) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jfloatArray JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGetPaintDamage(JNIEnv* env, jobject, jlong handle, jlong previousHandle) {
     const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
     const auto previous = md::AndroidDocumentHandleRegistry::acquire(previousHandle);

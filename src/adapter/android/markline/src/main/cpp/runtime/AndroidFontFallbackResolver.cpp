@@ -34,7 +34,7 @@ AndroidFontFallbackResolver::RetainedCandidates AndroidFontFallbackResolver::ret
     result.reserve(candidates->candidates.size());
     for (const auto& candidate : candidates->candidates) {
         const auto found = fonts_->find(candidate.face.stableFontId);
-        if (found == fonts_->end() || !found->second.ready() || found->second.stableFontId != candidate.face.stableFontId) {
+        if (found == fonts_->end() || (!found->second.deferred && !found->second.ready()) || found->second.stableFontId != candidate.face.stableFontId) {
             // Preserve the diagnostic fallback boundary: a covered earlier font
             // can still succeed, but never skip a missing/mismatched candidate.
             result.push_back(nullptr);
@@ -49,7 +49,9 @@ const AndroidOwnedFontBlob* AndroidFontFallbackResolver::resolveRetained(const R
     if (coverage_ || codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return nullptr;
     for (const auto* font : candidates) {
         if (!font) return nullptr;
-        if (runtime_.covers(*font, codePoint)) return font;
+        const auto& resolved = font->materialized();
+        if (!resolved.ready()) return nullptr;
+        if (runtime_.covers(resolved, codePoint)) return &resolved;
     }
     return nullptr;
 }
@@ -111,7 +113,7 @@ AndroidFontFallbackResolution AndroidFontFallbackResolver::resolve(const Android
             if (found != fonts_->end()) retained = &found->second;
         }
         if (retained) {
-            attempt.font = *retained;
+            attempt.font = retained->materialized();
         } else {
             attempt.font = runtime_.load(blobRequest);
         }
@@ -169,7 +171,7 @@ AndroidFontFallbackResolution AndroidFontFallbackResolver::resolve(const Android
 
 AndroidFontCatalogFace makeAndroidFontCatalogFace(const AndroidOwnedFontBlob& font, std::vector<std::string> scripts, std::vector<std::string> locales, bool defaultSans, bool emoji) {
     AndroidFontCatalogFace face;
-    if (!font.ready()) return face;
+    if (!font.deferred && !font.ready()) return face;
     face.logicalFamily = font.request.familyName.empty() ? font.request.typefaceName : font.request.familyName;
     face.assetPath = font.request.assetPath;
     face.stableFontId = font.stableFontId;

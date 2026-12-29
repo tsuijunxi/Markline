@@ -22,36 +22,20 @@
 
 namespace md {
 
-// A coverage-only font is immutable: size/style are applied to separate shaping
-// fonts. Keeping its bytes alive lets concurrent scalar checks share cmap tables.
-struct AndroidFontCoverage {
-    std::shared_ptr<const FontData> storage;
-    unsigned int faceIndex;
-    hb_font_t* font = nullptr;
-
-    AndroidFontCoverage(std::shared_ptr<const FontData> bytes, unsigned int index)
-        : storage(std::move(bytes)), faceIndex(index) {
-        hb_blob_t* blob = hb_blob_create(reinterpret_cast<const char*>(storage->data()),
-            static_cast<unsigned int>(storage->size()), HB_MEMORY_MODE_READONLY, nullptr, nullptr);
-        hb_face_t* face = hb_face_create(blob, faceIndex);
-        hb_face_make_immutable(face);
-        font = hb_font_create(face);
-        hb_ot_font_set_funcs(font);
-        hb_font_make_immutable(font);
-        hb_face_destroy(face);
-        hb_blob_destroy(blob);
-    }
-    AndroidFontCoverage(const AndroidFontCoverage&) = delete;
-    AndroidFontCoverage& operator=(const AndroidFontCoverage&) = delete;
-    ~AndroidFontCoverage() {
-        hb_font_destroy(font);
-    }
-    bool covers(int32_t codePoint) const {
-        if (codePoint < 0 || codePoint > 0x10ffff) return false;
-        hb_codepoint_t glyph = 0;
-        return hb_font_get_nominal_glyph(font, static_cast<hb_codepoint_t>(codePoint), &glyph) && glyph != 0;
-    }
+struct AndroidDeferredFont {
+    std::once_flag once;
+    std::function<AndroidOwnedFontBlob()> load;
+    AndroidOwnedFontBlob result;
 };
+
+const AndroidOwnedFontBlob& AndroidOwnedFontBlob::materialized() const {
+    if (!deferred) return *this;
+    std::call_once(deferred->once, [this] {
+        deferred->result = deferred->load();
+        deferred->load = {};
+    });
+    return deferred->result;
+}
 
 namespace {
 
@@ -217,8 +201,29 @@ const char* AndroidOwnedFontBlob::diagnostic() const {
     return "Android font coverage probe failed";
 }
 
-AndroidAssetFontProviderRuntime::AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader, AndroidFontDataMapper mapper)
-    : reader(std::move(reader)), mapper(std::move(mapper)) {}
+AndroidAssetFontProviderRuntime::AndroidAssetFontProviderRuntime(AndroidFontAssetReader reader, AndroidFontDataMapper mapper,
+    AndroidFontVersionReader versionReader)
+    : reader(std::move(reader)), mapper(std::move(mapper)), versionReader(std::move(versionReader)) {}
+
+AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::catalogFallback(const AndroidTypefaceBlobRequest& request) {
+    if (!versionReader || !mapper) return load(request);
+    auto version = versionReader(request);
+    if (version.empty()) return load(request);
+    AndroidOwnedFontBlob pending;
+    pending.request = request;
+    pending.faceIndex = request.faceIndex;
+    pending.stableFontId = systemFontId(request, version);
+    pending.deferred = std::make_shared<AndroidDeferredFont>();
+    // A snapshot can outlive its registry. Capture the mapper, never the runtime.
+    pending.deferred->load = [request, map = mapper, id = pending.stableFontId] {
+        AndroidAssetFontProviderRuntime isolated({}, map);
+        auto font = isolated.load(request);
+        // Reject a changed file rather than drawing it under a stale identity.
+        if (font.stableFontId != id) return AndroidOwnedFontBlob{};
+        return font;
+    };
+    return pending;
+}
 
 AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypefaceBlobRequest& request, bool requireContentId) {
     AndroidOwnedFontBlob result;
@@ -268,7 +273,6 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
             cache[result.stableFontId] = result.storage;
         }
     }
-    result.coverage = std::make_shared<const AndroidFontCoverage>(result.storage, result.faceIndex);
     auto blob = result.harfBuzzBlob();
     blob.face = adapters::makeHarfBuzzFaceFromData(result.storage, result.faceIndex);
     HarfBuzzFontRequest shapingRequest;
@@ -280,11 +284,13 @@ AndroidOwnedFontBlob AndroidAssetFontProviderRuntime::load(const AndroidTypeface
     return result;
 }
 
-bool AndroidAssetFontProviderRuntime::covers(const AndroidOwnedFontBlob& font, int32_t codePoint) const {
+bool AndroidAssetFontProviderRuntime::covers(const AndroidOwnedFontBlob& candidate, int32_t codePoint) const {
+    if (codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return false;
+    const auto& font = candidate.materialized();
     if (!font.ready()) return false;
-    if (font.coverage && font.coverage->storage == font.storage && font.coverage->faceIndex == font.faceIndex) {
-        return font.coverage->covers(codePoint);
-    }
+    const auto& handle = font.shapingFont;
+    if (handle && handle->blob.face && handle->blob.backing == font.storage && handle->options.faceIndex == font.faceIndex)
+        return adapters::harfBuzzFaceCoversCodePoint(handle->blob.face, codePoint);
     return HarfBuzzTextShaper::fontCoversCodePoint(font.storage->data(), font.storage->size(), codePoint, font.faceIndex);
 }
 

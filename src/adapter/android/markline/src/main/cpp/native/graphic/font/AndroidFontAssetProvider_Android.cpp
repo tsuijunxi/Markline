@@ -45,7 +45,7 @@ std::shared_ptr<const FontData> registeredSystemFont(const std::string& path, co
     return std::make_shared<const FontData>(std::move(owner), data, size);
 }
 
-AndroidFontMapping mapSystemFont(const AndroidTypefaceBlobRequest& request) {
+AndroidFontMapping systemFontFile(const AndroidTypefaceBlobRequest& request, bool metadataOnly) {
     const auto& source = request.assetPath;
     const std::string prefix = "system-font/";
     if (source.compare(0, prefix.size(), prefix) != 0) return {};
@@ -57,6 +57,15 @@ AndroidFontMapping mapSystemFont(const AndroidTypefaceBlobRequest& request) {
     struct stat status{};
     if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) || status.st_size <= 0 || status.st_size > 64 * 1024 * 1024) { close(fd); return {}; }
     const size_t size = static_cast<size_t>(status.st_size);
+    // Use the opened file's version, never a caller-provided path alone. A full
+    // content scan faults in even unused glyph outlines of large collections.
+    const std::string version = std::to_string(status.st_dev) + ":" + std::to_string(status.st_ino) + ":" +
+        std::to_string(size) + ":" + std::to_string(status.st_mtim.tv_sec) + ":" + std::to_string(status.st_mtim.tv_nsec) +
+        ":" + std::to_string(status.st_ctim.tv_sec) + ":" + std::to_string(status.st_ctim.tv_nsec);
+    if (metadataOnly) {
+        close(fd);
+        return {nullptr, version};
+    }
     auto storage = registeredSystemFont(path, request, size);
     if (!storage) {
         void* address = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
@@ -65,11 +74,6 @@ AndroidFontMapping mapSystemFont(const AndroidTypefaceBlobRequest& request) {
         storage = std::make_shared<const FontData>(std::move(owner), static_cast<const uint8_t*>(address), size);
     }
     close(fd);
-    // Use the opened file's version, never a caller-provided path alone. A full
-    // content scan faults in even unused glyph outlines of large collections.
-    const std::string version = std::to_string(status.st_dev) + ":" + std::to_string(status.st_ino) + ":" +
-        std::to_string(size) + ":" + std::to_string(status.st_mtim.tv_sec) + ":" + std::to_string(status.st_mtim.tv_nsec) +
-        ":" + std::to_string(status.st_ctim.tv_sec) + ":" + std::to_string(status.st_ctim.tv_nsec);
     return {std::move(storage), version};
 }
 
@@ -100,7 +104,9 @@ AndroidFontAssetReader AndroidPlatformFontProvider::assetReader() {
 }
 
 AndroidAssetFontProviderRuntime& AndroidPlatformFontProvider::runtime() {
-    static AndroidAssetFontProviderRuntime provider(assetReader(), mapSystemFont);
+    static AndroidAssetFontProviderRuntime provider(assetReader(),
+        [](const AndroidTypefaceBlobRequest& request) { return systemFontFile(request, false); },
+        [](const AndroidTypefaceBlobRequest& request) { return systemFontFile(request, true).systemVersion; });
     return provider;
 }
 
