@@ -18,6 +18,7 @@
 #include <limits>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 static const uint8_t* utf8(const std::string& value) { return reinterpret_cast<const uint8_t*>(value.data()); }
@@ -560,6 +561,161 @@ static void verifyPlayback(MarklineEngine* engine, const MarklineOptions& option
     markline_document_release(plain);
 }
 
+static void verifyLayerLifetime(MarklineEngine* engine, const MarklineOptions& options) {
+    auto* document = build(engine, options, "~~~cpp\nint x;\n~~~\n\n~~~cpp\nint y;\n~~~\n");
+    // Switching blocks evicts the active layer. Each returned list must stay
+    // valid independently of the cache, including after document release.
+    MarklinePaintList* first = nullptr;
+    assert(markline_document_create_paint_list(document, 0, 0, 2, 0xff111111, &first) == MARKLINE_OK);
+    auto read = [](const MarklinePaintList* list) {
+        const MarklinePaintItem* items = nullptr;
+        size_t count = 0, resources = 0;
+        assert(markline_paint_list_items(list, &items, &count, &resources) == MARKLINE_OK);
+        assert(count && resources);
+        return std::make_pair(count, items[0].origin_x);
+    };
+    const auto before = read(first);
+    for (int index : {1, 0}) {
+        MarklinePaintList* next = nullptr;
+        assert(markline_document_create_paint_list(document, index, 0, 2, 0xff111111, &next) == MARKLINE_OK);
+        if (index == 0) assert(read(next) == before);
+        markline_paint_list_release(next);
+    }
+    markline_document_release(document);
+    assert(read(first) == before);
+    markline_paint_list_release(first);
+}
+
+static void verifyIncrementalPaint(MarklineEngine* engine, MarklineEngine* other, const MarklineOptions& options) {
+    {
+        std::string code = "~~~txt\n";
+        for (int i = 0; i < 160; ++i) code += "stable line\n";
+        auto* a = build(engine, options, code);
+        auto* b = build(engine, options, code + "new tail\n");
+        auto* ca = markline_paint_cache_create();
+        auto* cb = markline_paint_cache_create();
+        MarklinePaintPages *first = nullptr, *second = nullptr;
+        MarklinePaintList *const *old = nullptr, *const *next = nullptr;
+        size_t n = 0, m = 0;
+        assert(markline_document_create_paint_pages(a, nullptr, 0, 0, 0xff123456, ca, nullptr, &first, &old, &n) == MARKLINE_OK);
+        assert(n >= 3 && old[0] && old[n - 1]);
+        assert(markline_document_create_paint_pages(b, a, 0, 0, 0xff123456, cb, ca, &second, &next, &m) == MARKLINE_OK);
+        assert(m >= n && !next[0] && next[m - 1]);
+        auto* tail = markline_paint_list_retain(next[m - 1]);
+        markline_paint_pages_release(first);
+        markline_paint_pages_release(second);
+        markline_paint_cache_release(ca);
+        markline_paint_cache_release(cb);
+        markline_document_release(a);
+        markline_document_release(b);
+        const MarklinePaintItem* items = nullptr;
+        size_t count = 0, resources = 0;
+        assert(markline_paint_list_items(tail, &items, &count, &resources) == MARKLINE_OK && count);
+        markline_paint_list_release(tail);
+    }
+    MarklineStream* stream = nullptr;
+    assert(markline_stream_create_playback(engine, &options, nullptr, &stream) == MARKLINE_OK);
+    const std::string prefix = "abc\n\n```txt\nabc\n```\n\nabc.";
+    const std::string suffix = "\n\nabcd.";
+    MarklineStreamUpdate first{}, next{};
+    assert(markline_stream_append(stream, utf8(prefix), prefix.size(), &first) == MARKLINE_OK);
+    assert(markline_stream_append(stream, utf8(suffix), suffix.size(), &next) == MARKLINE_OK);
+    markline_stream_release(stream);
+    uint32_t mask = 0;
+    assert(markline_document_reusable_block(next.document, first.document, 0, &mask) == MARKLINE_OK && (mask & 1));
+    auto edited = build(engine, options, "abc\n\n```txt\ncba\n```\n\nabc.");
+    assert(markline_document_reusable_block(edited, first.document, 0, &mask) == MARKLINE_OK && !(mask & 1));
+    markline_document_release(edited);
+
+    auto* prior = markline_paint_cache_create();
+    auto* current = markline_paint_cache_create();
+    auto* fresh = markline_paint_cache_create();
+    assert(prior && current && fresh);
+    auto paint = [](MarklineDocument* doc, MarklinePaintCache* cache, const MarklinePaintCache* old,
+                    int32_t block = -1) {
+        MarklinePaintList* list = nullptr;
+        assert(markline_document_create_cached_paint_list(doc, block, 0, 0, 0xff123456, cache, old, &list) == MARKLINE_OK);
+        size_t items = 0, resources = 0, hits = 0, misses = 0;
+        const MarklinePaintItem* data = nullptr;
+        assert(markline_paint_list_items(list, &data, &items, &resources) == MARKLINE_OK && items);
+        for (size_t i = 0; i < resources; ++i) {
+            MarklinePaintResourceView view{};
+            uint32_t slots[2]{};
+            assert(markline_paint_list_cached_resource(list, i, &view, slots) == MARKLINE_OK);
+            if (slots[1]) {
+                assert(slots[0] && !view.command_count && !view.png_size);
+                ++hits;
+            } else if (view.command_count) {
+                assert(slots[0]);
+                ++misses;
+            }
+        }
+        markline_paint_list_release(list);
+        return std::make_pair(hits, misses);
+    };
+    // A block skipped twice must still supply all its paths on the next
+    // recording. Each successor owns its own index even after its parent dies.
+    auto* layer = markline_paint_cache_create();
+    const auto glyphCount = paint(first.document, layer, nullptr, 0).second;
+    assert(glyphCount);
+    const uint32_t* slots = nullptr;
+    size_t count = 0;
+    assert(markline_paint_cache_carry_blocks(layer, layer, &mask, 1, &slots, &count) == MARKLINE_INVALID_ARGUMENT);
+    for (int generation = 0; generation < 2; ++generation) {
+        auto* child = markline_paint_cache_create();
+        const uint32_t body = 1;
+        assert(markline_paint_cache_carry_blocks(child, layer, &body, 1, &slots, &count) == MARKLINE_OK);
+        assert(count == glyphCount);
+        for (size_t i = 0; i < count; ++i) assert(slots[i] == i + 1);
+        markline_paint_cache_release(layer);
+        layer = child;
+    }
+    auto* redraw = markline_paint_cache_create();
+    auto reused = paint(next.document, redraw, layer, 0);
+    assert(reused.first == glyphCount && !reused.second);
+    markline_paint_cache_release(redraw);
+
+    // Another block has already populated the same slots. Carrying the first
+    // block must not assign duplicates, but it must still inherit membership.
+    auto* pair = build(engine, options, prefix + "\n\n```txt\nabc\n```\n");
+    auto* shared = markline_paint_cache_create();
+    assert(paint(pair, shared, layer, 1).first == glyphCount);
+    markline_document_release(pair);
+    const uint32_t body = 1, pinned = 2;
+    const uint32_t masksForPair[] = {body, 0};
+    assert(markline_paint_cache_carry_blocks(shared, layer, masksForPair, 2, &slots, &count) == MARKLINE_OK && !count);
+    auto* inherited = markline_paint_cache_create();
+    assert(markline_paint_cache_carry_blocks(inherited, shared, &body, 1, &slots, &count) == MARKLINE_OK);
+    assert(count == glyphCount);
+    markline_paint_cache_release(shared);
+    markline_paint_cache_release(inherited);
+
+    // A dropped body must not survive a pinned-only or empty successor.
+    for (const uint32_t* masks : {&pinned, static_cast<const uint32_t*>(nullptr)}) {
+        auto* dropped = markline_paint_cache_create();
+        assert(markline_paint_cache_carry_blocks(dropped, layer, masks, masks ? 1 : 0, &slots, &count) == MARKLINE_OK);
+        assert(!count);
+        auto* rerecord = markline_paint_cache_create();
+        assert(paint(next.document, rerecord, dropped, 0).second == glyphCount);
+        markline_paint_cache_release(rerecord);
+        markline_paint_cache_release(dropped);
+    }
+    markline_paint_cache_release(layer);
+
+    const auto original = paint(first.document, prior, nullptr);
+    assert(!original.first && original.second);
+    markline_document_release(first.document);
+    const auto delta = paint(next.document, current, prior);
+    assert(delta.first == original.second && delta.second);
+    markline_paint_cache_release(prior);
+    auto different = build(other, options, prefix);
+    assert(!paint(different, fresh, current).first);
+    markline_document_release(different);
+    markline_paint_cache_release(fresh);
+    markline_paint_cache_release(current);
+    markline_document_release(next.document);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 3 || argc == 4);
     std::ifstream input(argv[1], std::ios::binary);
@@ -586,6 +742,8 @@ int main(int argc, char** argv) {
     options.width = 240;
     verifyImages(engine, options);
     verifyPlayback(engine, options);
+    verifyLayerLifetime(engine, options);
+    verifyIncrementalPaint(engine, other, options);
     verifyQueries(engine, options);
     verifySelection(engine, options);
     verifySummary(engine, options);

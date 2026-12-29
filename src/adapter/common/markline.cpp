@@ -103,9 +103,20 @@ struct MarklineActivation {
 };
 struct MarklineSelection { md::SelectionSnapshot snapshot; };
 struct MarklineSearchResults { std::vector<md::SelectionSnapshot> matches; };
+struct MarklinePaintCache {
+    md::PortablePathCache glyphs;
+    std::map<std::pair<int32_t, bool>, md::PortablePathCache::Layer> layers;
+    std::vector<uint32_t> carried;
+};
 struct MarklinePaintList {
     std::atomic<size_t> references{1};
     std::unique_ptr<md::PortablePaintList> list;
+};
+struct MarklinePaintPages {
+    std::vector<MarklinePaintList*> lists;
+    ~MarklinePaintPages() {
+        for (auto* list : lists) markline_paint_list_release(list);
+    }
 };
 struct MarklineStream {
     md::PortableCustomElementDefinitions customElements;
@@ -140,15 +151,36 @@ MarklineEngine* portableEngineFromFonts(std::vector<HarfBuzzFontBlob> fonts) {
     auto snapshot = PortableFontCollection::create(std::move(fonts));
     return snapshot ? new MarklineEngine{std::move(snapshot)} : nullptr;
 }
+bool sameBlock(const MarklineBlockView& a, const MarklineBlockView& b) {
+    return a.identifier_length && a.identifier_length == b.identifier_length &&
+        std::memcmp(a.identifier, b.identifier, a.identifier_length) == 0 && a.kind == b.kind &&
+        a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
+        a.content_width == b.content_width && a.content_height == b.content_height &&
+        a.pinned_leading_width == b.pinned_leading_width && a.header_height == b.header_height;
+}
+
+bool reusablePlan(const MarklineDocument* current, const MarklineDocument* previous, int32_t index, bool pinned) {
+    // Compare the complete plan before splitting it into playback layers. A
+    // resource-backed command may change pixels without changing geometry.
+    const auto a = portableRenderPublication(current, index, pinned, 0);
+    const auto b = portableRenderPublication(previous, index, pinned, 0);
+    return a.fonts == b.fonts && a.plan->canReusePaint(*b.plan);
+}
+
+// Both recording backends consume immutable commands once per publication.
+static std::shared_ptr<const RenderPlan> publishedPaintPlan(const MarklineDocument* document,
+        int32_t blockIndex, bool pinned, int32_t layer) {
+    if (blockIndex == -1) return document->document->getMainRenderPlan();
+    return document->document->getBlockContainerRecordingPlan(
+        static_cast<size_t>(blockIndex), pinned, static_cast<BlockPaintLayer>(layer));
+}
+
 PortableRenderPublication portableRenderPublication(const MarklineDocument* document,
     int32_t blockIndex, bool pinned, int32_t layer) {
     if (!document || blockIndex < -1 || (blockIndex == -1 && (pinned || layer)) || layer < 0 || layer > 2)
         throw std::invalid_argument("Invalid native render publication");
-    auto plan = blockIndex == -1 ? document->document->getMainRenderPlan() :
-        document->document->getBlockContainerRenderPlan(static_cast<size_t>(blockIndex), pinned);
+    auto plan = publishedPaintPlan(document, blockIndex, pinned, layer);
     if (!plan) throw std::invalid_argument("Missing native render plan");
-    if (layer != 0) plan = std::make_shared<const RenderPlan>(
-        BlockContainerPlanner::playbackLayer(*plan, static_cast<BlockPaintLayer>(layer)));
     return {std::move(plan), document->fonts};
 }
 }
@@ -592,16 +624,74 @@ MarklineStatus markline_document_hit_link(const MarklineDocument* document, doub
         return MARKLINE_OK;
     });
 }
+MarklinePaintCache* markline_paint_cache_create(void) {
+    return new (std::nothrow) MarklinePaintCache();
+}
+void markline_paint_cache_release(MarklinePaintCache* cache) { delete cache; }
+MarklineStatus markline_paint_cache_carry_blocks(MarklinePaintCache* cache,
+    const MarklinePaintCache* previous, const uint32_t* masks, size_t count,
+    const uint32_t** slots, size_t* slot_count) {
+    if (slots) *slots = nullptr;
+    if (slot_count) *slot_count = 0;
+    if (!cache || !previous || cache == previous || (!masks && count) || !slots || !slot_count)
+        return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        auto& paths = cache->glyphs.paths;
+        cache->carried.clear();
+        for (const auto& layer : previous->layers) {
+            const auto index = static_cast<size_t>(layer.first.first);
+            const uint32_t bit = layer.first.second ? 2u : 1u;
+            if (index >= count || !(masks[index] & bit)) continue;
+            auto& current = cache->layers[layer.first];
+            current.reserve(layer.second.size());
+            for (const auto* glyph : layer.second) {
+                auto found = paths.find(glyph->first);
+                if (found == paths.end()) {
+                    if (paths.size() >= md::PortablePathCache::maxPaths) continue;
+                    auto entry = glyph->second;
+                    cache->carried.push_back(entry.slot);
+                    entry.slot = static_cast<uint32_t>(paths.size() + 1);
+                    found = paths.emplace(glyph->first, entry).first;
+                }
+                current.push_back(&*found);
+            }
+        }
+        *slots = cache->carried.data();
+        *slot_count = cache->carried.size();
+        return MARKLINE_OK;
+    });
+}
+MarklineStatus markline_document_reusable_block(const MarklineDocument* document,
+    const MarklineDocument* previous, size_t index, uint32_t* mask) {
+    if (mask) *mask = 0;
+    if (!mask || !document || !previous || index > INT32_MAX) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        MarklineBlockView current{}, prior{};
+        if (markline_document_block(document, index, &current) != MARKLINE_OK) return MARKLINE_INVALID_ARGUMENT;
+        if (markline_document_block(previous, index, &prior) != MARKLINE_OK || !md::sameBlock(current, prior))
+            return MARKLINE_OK;
+        const auto block = static_cast<int32_t>(index);
+        if (md::reusablePlan(document, previous, block, false)) *mask |= 1;
+        if (current.pinned_leading_width > 0 && md::reusablePlan(document, previous, block, true)) *mask |= 2;
+        return MARKLINE_OK;
+    });
+}
 MarklineStatus markline_document_create_paint_list(const MarklineDocument* document,
     int32_t blockIndex, int32_t pinned, int32_t layer, uint32_t foreground, MarklinePaintList** list) {
+    return markline_document_create_cached_paint_list(document, blockIndex, pinned, layer, foreground, nullptr, nullptr, list);
+}
+MarklineStatus markline_document_create_cached_paint_list(const MarklineDocument* document,
+    int32_t blockIndex, int32_t pinned, int32_t layer, uint32_t foreground,
+    MarklinePaintCache* cache, const MarklinePaintCache* previous, MarklinePaintList** list) {
     if (list) *list = nullptr;
+    if (previous && (!cache || previous == cache)) return MARKLINE_INVALID_ARGUMENT;
     if (!document || !list || blockIndex < -1 || (pinned != 0 && pinned != 1) || (blockIndex == -1 && (pinned || layer)) || layer < 0 || layer > 2) return MARKLINE_INVALID_ARGUMENT;
     return protect([&]() -> MarklineStatus {
-        auto plan = blockIndex == -1 ? document->document->getMainRenderPlan() :
-            document->document->getBlockContainerRenderPlan(static_cast<size_t>(blockIndex), pinned != 0);
+        auto plan = md::publishedPaintPlan(document, blockIndex, pinned != 0, layer);
         if (!plan) return MARKLINE_INVALID_ARGUMENT;
-        if (layer != 0) plan = std::make_shared<const md::RenderPlan>(md::BlockContainerPlanner::playbackLayer(*plan, static_cast<md::BlockPaintLayer>(layer)));
-        auto painted = md::PortablePaintList::create(plan, document->fonts, foreground);
+        auto painted = md::PortablePaintList::create(plan, document->fonts, foreground, nullptr,
+            cache ? &cache->glyphs : nullptr, previous ? &previous->glyphs : nullptr,
+            cache && blockIndex >= 0 ? &cache->layers[{blockIndex, pinned != 0}] : nullptr);
         if (!painted) return MARKLINE_BUILD_FAILED;
         auto owned = std::unique_ptr<MarklinePaintList>(new MarklinePaintList());
         owned->list = std::move(painted);
@@ -609,6 +699,68 @@ MarklineStatus markline_document_create_paint_list(const MarklineDocument* docum
         return MARKLINE_OK;
     });
 }
+void markline_paint_pages_release(MarklinePaintPages* owner) { delete owner; }
+
+MarklineStatus markline_document_create_paint_pages(const MarklineDocument* document, const MarklineDocument* prior,
+    int32_t block, int32_t pinned, uint32_t foreground, MarklinePaintCache* cache,
+    const MarklinePaintCache* previous, MarklinePaintPages** owner, MarklinePaintList* const** lists, size_t* count) {
+    if (owner) *owner = nullptr;
+    if (lists) *lists = nullptr;
+    if (count) *count = 0;
+    if (!document || !cache || cache == previous || !owner || !lists || !count ||
+        bool(prior) != bool(previous) || block < -1 || (pinned != 0 && pinned != 1) ||
+        (block == -1 && pinned)) return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        const int layer = block < 0 ? 0 : 2;
+        auto plan = md::publishedPaintPlan(document, block, pinned, layer);
+        if (!plan || !plan->validationForPaint().ready()) return MARKLINE_INVALID_ARGUMENT;
+        constexpr auto limit = md::RenderPlan::recordingLimit();
+        const auto length = plan->commands.size();
+        auto pages = std::make_unique<MarklinePaintPages>();
+        if (length <= 2 * limit) {
+            pages->lists.resize(1);
+            const auto status = markline_document_create_cached_paint_list(document, block, pinned, layer,
+                foreground, cache, previous, pages->lists.data());
+            if (status != MARKLINE_OK) return status;
+        } else {
+            bool compatible = prior && document->fonts == prior->fonts;
+            if (compatible && block >= 0) {
+                MarklineBlockView a{}, b{};
+                compatible = markline_document_block(document, block, &a) == MARKLINE_OK &&
+                    markline_document_block(prior, block, &b) == MARKLINE_OK &&
+                    a.kind == b.kind && a.identifier_length && a.identifier_length == b.identifier_length &&
+                    (!pinned || b.pinned_leading_width > 0) &&
+                    std::memcmp(a.identifier, b.identifier, a.identifier_length) == 0;
+            }
+            const auto old = compatible ? md::publishedPaintPlan(prior, block, pinned, layer) : nullptr;
+            const size_t before = old ? old->commands.size() : 0;
+            pages->lists.resize((length + limit - 1) / limit);
+            for (size_t start = 0; start < length; start += limit) {
+                const size_t n = std::min(limit, length - start);
+                bool reuse = before > 2 * limit && start < before && n == std::min(limit, before - start);
+                for (size_t i = start; reuse && i < start + n; ++i) {
+                    const auto external = [](const md::FrameRenderCommand& c) {
+                        return c.payload.platformView || c.payload.resourceSizing ||
+                            c.type == md::FrameRenderCommandType::DrawCustomView;
+                    };
+                    reuse = !external(plan->commands.publishedAt(i)) && !external(old->commands.publishedAt(i));
+                }
+                if (reuse && plan->matchesRecording(start, n, *old, start)) continue;
+                auto output = std::make_unique<MarklinePaintList>();
+                output->list = md::PortablePaintList::create(plan->recordingSlice(start, n, {}), document->fonts,
+                    foreground, nullptr, &cache->glyphs, previous ? &previous->glyphs : nullptr,
+                    block >= 0 ? &cache->layers[{block, pinned != 0}] : nullptr);
+                if (!output->list) return MARKLINE_BUILD_FAILED;
+                pages->lists[start / limit] = output.release();
+            }
+        }
+        *lists = pages->lists.data();
+        *count = pages->lists.size();
+        *owner = pages.release();
+        return MARKLINE_OK;
+    });
+}
+
 MarklinePaintList* markline_paint_list_retain(MarklinePaintList* list) {
     if (list) list->references.fetch_add(1, std::memory_order_relaxed);
     return list;
@@ -627,6 +779,16 @@ MarklineStatus markline_paint_list_resource(const MarklinePaintList* list, size_
     if (!list || !resource || index >= list->list->resources.size()) return MARKLINE_INVALID_ARGUMENT;
     const auto& value = list->list->resources[index];
     *resource = {value.commands.data(), value.commands.size(), value.png ? value.png->data() : nullptr, value.png ? value.png->size() : 0};
+    return MARKLINE_OK;
+}
+MarklineStatus markline_paint_list_cached_resource(const MarklinePaintList* list, size_t index,
+    MarklinePaintResourceView* resource, uint32_t slots[2]) {
+    if (!slots) return MARKLINE_INVALID_ARGUMENT;
+    auto status = markline_paint_list_resource(list, index, resource);
+    if (status != MARKLINE_OK) return status;
+    const auto& value = list->list->resources[index];
+    slots[0] = value.slot;
+    slots[1] = value.previousSlot;
     return MARKLINE_OK;
 }
 MarklineStatus markline_document_block_count(const MarklineDocument* document, size_t* count) {
@@ -859,6 +1021,10 @@ MarklineStatus markline_document_source_extends(const MarklineDocument* document
 
 MarklineStatus markline_stream_create(const MarklineEngine* engine, const MarklineOptions* options, MarklineStream** stream) {
     return markline_stream_create_styled(engine, options, nullptr, stream);
+}
+MarklineStatus markline_stream_create_playback(const MarklineEngine* engine, const MarklineOptions* options,
+    const MarklineLayoutStyle* style, MarklineStream** stream) {
+    return md::portableCreateStream(engine, options, style, true, stream);
 }
 MarklineStatus markline_stream_create_styled(const MarklineEngine* engine, const MarklineOptions* options,
     const MarklineLayoutStyle* style, MarklineStream** stream) {

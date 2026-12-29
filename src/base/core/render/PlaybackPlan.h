@@ -19,6 +19,7 @@
 namespace md {
 
 class RenderSnapshot;
+namespace textgeometry { struct PlaybackBuildScratch; }
 
 // Horizontal body interval in unscrolled document-content coordinates.
 // The pinned gutter is excluded; vertical clipping does not affect pacing.
@@ -79,6 +80,9 @@ public:
     // Optional unspent budget can continue into the next publication in this tick.
     double advance(double progress, double budget, const std::vector<PlaybackViewport>& overrides = {}, double* remainingBudget = nullptr) const;
 private:
+    friend class RenderDocument;
+    static PlaybackPlan buildWithScratch(const RenderSnapshot& layout, const PlaybackPlan* previous,
+                                         double reusableBottom, int reusableSourceEnd, textgeometry::PlaybackBuildScratch& scratch);
     struct Unit {
         FrameRect rect;
         double end = 0.0;

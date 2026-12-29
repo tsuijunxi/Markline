@@ -7,6 +7,7 @@
 //
 
 #include "StreamRenderSession.h"
+#include <stdexcept>
 #include "DiagnosticTimer.h"
 #include "DiagnosticTrace.h"
 
@@ -39,6 +40,30 @@ void StreamRenderSession::setBuildDemand(bool demand) {
     scheduler_.setDemand(demand);
 }
 
+void StreamRenderSession::Source::append(const std::string& value) {
+    if (value.size() > tail.max_size() - bytes) throw std::length_error("stream source too large");
+    if (tail.size() + value.size() < 4096) {
+        tail.append(value);
+    } else {
+        auto page = std::make_shared<std::string>();
+        page->reserve(tail.size() + value.size());
+        page->append(tail);
+        page->append(value);
+        sealed.push_back(std::move(page));
+        tail.clear();
+    }
+    bytes += value.size();
+}
+
+std::string StreamRenderSession::Source::materialize() && {
+    if (sealed.empty()) return std::move(tail);
+    std::string result;
+    result.reserve(bytes);
+    for (const auto& page : sealed) result.append(*page);
+    result.append(tail);
+    return result;
+}
+
 StreamRenderRequest StreamRenderSession::append(const std::string& chunk) {
     return update(StreamUpdateKind::Append, chunk, false);
 }
@@ -56,7 +81,9 @@ StreamRenderRequest StreamRenderSession::update(StreamUpdateKind kind, const std
     if (closed_) return {};
     if (kind == StreamUpdateKind::Append) content_.append(value);
     if (kind == StreamUpdateKind::Replace) {
-        content_ = value;
+        Source replacement;
+        replacement.append(value);
+        content_ = std::move(replacement);
         invalidatedRevision_ = revision_;
     }
     latestKind_ = kind;
@@ -78,7 +105,7 @@ StreamRenderResult StreamRenderSession::render(const StreamRenderRequest& reques
         const StreamRenderStatus status = closed_ ? StreamRenderStatus::Closed : StreamRenderStatus::InvalidRequest;
         return StreamRenderResult(status, request.revision(), request.finalUpdate(), {});
     }
-    std::string content;
+    Source content;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (request.revision() != revision_) {
@@ -93,7 +120,7 @@ StreamRenderResult StreamRenderSession::render(const StreamRenderRequest& reques
     // Scheduling uses this duration in Release too; it is not a profiling sample.
     const auto buildStart = std::chrono::steady_clock::now();
     try {
-        document = build(content, request.revision());
+        document = build(std::move(content).materialize(), request.revision());
     } catch (...) {
         std::lock_guard<std::mutex> lock(mutex_);
         lastBuildNanoseconds_ = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - buildStart).count());
@@ -153,13 +180,17 @@ bool StreamRenderSession::isPublishedRevision(uint64_t revision) const {
 }
 
 std::string StreamRenderSession::content() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return content_;
+    Source snapshot;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        snapshot = content_;
+    }
+    return std::move(snapshot).materialize();
 }
 
 size_t StreamRenderSession::contentSize() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return content_.size();
+    return content_.bytes;
 }
 
 bool StreamRenderSession::closed() const {

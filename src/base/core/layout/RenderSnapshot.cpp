@@ -14,6 +14,7 @@
 #include "ParagraphFragmentBuilder.h"
 #include "ParagraphRenderNode.h"
 #include "RenderNode.h"
+#include "CodeBlockRenderNode.h"
 #include "UnicodeUtil.h"
 
 #include <algorithm>
@@ -38,6 +39,24 @@ struct BlockProjectionIndex {
         FramePublicationReceipt receipt;
         const ParagraphLayoutTransactionResult* transaction; // identity only while the previous tree is alive
     };
+    // A completed fence batch is an indivisible immutable run. Keep one
+    // receipt and a compact line index instead of copying a hash entry and
+    // the complete publication receipt per line on every append.
+    static constexpr size_t linesPerGroup = CodeLinePage::capacity;
+    struct LineGroup {
+        struct Line {
+            size_t begin;
+            int nextId;
+            double x, y;
+            const ParagraphLayoutTransactionResult* transaction;
+        };
+        Line lines[linesPerGroup];
+        std::weak_ptr<const CodeLinePage> page;
+        size_t end = 0;
+        uint64_t generation = 0;
+        FramePublicationReceipt receipt;
+    };
+    std::unordered_map<int, std::shared_ptr<const LineGroup>> groups;
     std::unordered_map<int, Span> byNode;
     std::weak_ptr<const BlockProjectionIndex> baseline;
     std::vector<bool> reusedHosts;
@@ -275,39 +294,58 @@ bool appendCommittedBlock(const RenderNode& node, const FrameRect& rect, const s
 // The host background and pinned numbers change with the fence's extent.
 // Aim for 4 KiB of plain text fragments per batch. Highlighted lines
 // typically produce several fragments each.
-constexpr size_t codeBatch = 4096 / sizeof(FrameRenderItem);
+constexpr size_t codeBatch = BlockProjectionIndex::linesPerGroup;
 bool shareCodeBatch(ConstChildren lines, size_t start, const FrameRect& origin, const std::string& container,
                     int parent, int& nextId, int& nextPaintOrder, LayoutProjection& projection) {
     if (!projection.previousIndex || lines.size() - start < codeBatch ||
         projection.publicationOutcome != TextPublicationOutcome::Committed) return false;
-    const auto& spans = projection.previousIndex->byNode;
+    if (!lines[start]) return false;
+    const int key = lines[start]->nodeId();
+    const auto& groups = projection.previousIndex->groups;
+    const auto found = groups.find(key);
+    if (found == groups.end()) return false;
+    const auto& batch = *found->second;
     const auto& source = projection.previous->fragments();
-    const BlockProjectionIndex::Span* batch[codeBatch];
     const size_t begin = projection.size();
-    size_t end = begin;
+    if (batch.lines[0].begin != begin || batch.end > source.size()) return false;
     int id = nextId;
-    for (size_t i = 0; i < codeBatch; ++i) {
-        const auto* line = lines[start + i];
-        if (!line || !line->reusesCommittedLayout() || !line->paragraphTransaction()) return false;
-        const auto found = spans.find(line->nodeId());
-        if (found == spans.end()) return false;
-        const auto& span = found->second;
-        if (span.begin != end || span.transaction != line->paragraphTransaction() ||
-            span.x != origin.x + line->rect().x || span.y != origin.y + line->rect().y) return false;
-        const auto& first = source[span.begin];
-        if (first.id != id || first.paintOrder != nextPaintOrder + (id - nextId) || first.parentId != parent ||
-            first.markdownRegion || first.stableNodeId != line->stableNodeId() || first.blockContainerId() != container) return false;
-        batch[i] = &span;
-        id = span.nextId;
-        end = span.end;
+    // Page identity covers the immutable transactions, IDs and local geometry.
+    // Check the translation and the host-specific fragment numbering separately.
+    const bool samePage = start < lines.prefix() && batch.page.lock() == lines.page(start);
+    if (samePage) {
+        const auto& span = batch.lines[0];
+        const auto& first = source[begin];
+        if (span.x != origin.x + lines[start]->rect().x || span.y != origin.y + lines[start]->rect().y ||
+            first.parentId != parent || first.blockContainerId() != container || first.id != nextId ||
+            first.paintOrder != nextPaintOrder || first.markdownRegion) return false;
+        id = batch.lines[codeBatch - 1].nextId;
+    } else {
+        for (size_t i = 0; i < codeBatch; ++i) {
+            const auto* line = lines[start + i];
+            const auto& span = batch.lines[i];
+            if (!line || !line->reusesCommittedLayout() || !span.transaction ||
+                span.transaction != line->paragraphTransaction() ||
+                span.x != origin.x + line->rect().x || span.y != origin.y + line->rect().y) return false;
+            const auto& first = source[span.begin];
+            if (first.nodeId != line->nodeId() || first.id != id || first.paintOrder != nextPaintOrder + (id - nextId) ||
+                first.parentId != parent || first.markdownRegion || first.stableNodeId != line->stableNodeId() ||
+                first.blockContainerId() != container) return false;
+            id = span.nextId;
+        }
     }
-    if (!projection.completed.share(source, begin, end)) return false;
+    if (!projection.completed.share(source, begin, batch.end)) return false;
     if (!projection.index) projection.index = std::make_shared<BlockProjectionIndex>();
-    for (size_t i = 0; i < codeBatch; ++i) {
-        projection.index->byNode.emplace(lines[start + i]->nodeId(), *batch[i]);
-        projection.documentGeneration = std::max(projection.documentGeneration, batch[i]->generation);
+    if (!samePage && start < lines.prefix()) {
+        // The old tail became a sealed page. Bind the checked spans once so
+        // later appends no longer revalidate this group line by line.
+        auto sealed = std::make_shared<BlockProjectionIndex::LineGroup>(batch);
+        sealed->page = lines.page(start);
+        projection.index->groups.emplace(key, std::move(sealed));
+    } else {
+        projection.index->groups.emplace(key, found->second);
     }
-    projection.publicationReceipt = batch[codeBatch - 1]->receipt;
+    projection.documentGeneration = std::max(projection.documentGeneration, batch.generation);
+    projection.publicationReceipt = batch.receipt;
     nextPaintOrder += id - nextId;
     nextId = id;
 #if defined(DEBUG) && DEBUG
@@ -316,7 +354,31 @@ bool shareCodeBatch(ConstChildren lines, size_t start, const FrameRect& origin, 
     return true;
 }
 
-void collectFragments(const RenderNode& object, const FrameRect& origin, const std::string& inheritedStyle, uint32_t inheritedForeground, bool inheritedHasForeground, const std::shared_ptr<Color>& inheritedForegroundColor, const std::shared_ptr<const std::string>& inheritedBlockContainerId, int parentFragmentId, int& nextId, int& nextPaintOrder, LayoutProjection& projection, RenderSemantic inheritedSemantic = RenderSemantic::None, bool parentCommitted = false) {
+// A partially valid group is never borrowed as a unit. Preserve the
+// individual spans for the usual per-line fallback on the next revision.
+void recordCodeGroup(BlockProjectionIndex& index, ConstChildren lines, size_t start,
+                     const BlockProjectionIndex::Span (&group)[codeBatch]) {
+    for (size_t i = 0; i < codeBatch; ++i) {
+        if (!group[i].transaction || (i && group[i - 1].end != group[i].begin)) {
+            for (size_t j = 0; j < codeBatch; ++j)
+                if (group[j].generation) index.byNode.emplace(lines[start + j]->nodeId(), group[j]);
+            return;
+        }
+    }
+    auto batch = std::make_shared<BlockProjectionIndex::LineGroup>();
+    for (size_t i = 0; i < codeBatch; ++i) {
+        const auto& span = group[i];
+        batch->lines[i] = {span.begin, span.nextId, span.x, span.y, span.transaction};
+        batch->generation = std::max(batch->generation, span.generation);
+    }
+    if (start < lines.prefix()) batch->page = lines.page(start);
+    batch->end = group[codeBatch - 1].end;
+    batch->receipt = group[codeBatch - 1].receipt;
+    index.groups.emplace(lines[start]->nodeId(), std::move(batch));
+}
+
+void collectFragments(const RenderNode& object, const FrameRect& origin, const std::string& inheritedStyle, uint32_t inheritedForeground, bool inheritedHasForeground, const std::shared_ptr<Color>& inheritedForegroundColor, const std::shared_ptr<const std::string>& inheritedBlockContainerId, int parentFragmentId, int& nextId, int& nextPaintOrder, LayoutProjection& projection, RenderSemantic inheritedSemantic = RenderSemantic::None, bool parentCommitted = false,
+                      BlockProjectionIndex::Span* groupLine = nullptr) {
     const FrameRect absoluteRect = {origin.x + object.rect().x, origin.y + object.rect().y, object.rect().width, object.rect().height};
     if (object.headingLevel() > 0) {
         DocumentHeading heading;
@@ -419,12 +481,18 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
                         continue;
                     }
                     const size_t end = std::min(lines.size(), i + codeBatch);
-                    if (batches && end - i == codeBatch) projection.fragments.reserve(hint);
+                    const bool full = batches && end - i == codeBatch;
+                    const size_t start = i;
+                    // Stage complete groups locally. No mutable pointer escapes
+                    // the build. Partial groups continue using individual spans.
+                    BlockProjectionIndex::Span group[codeBatch]{};
+                    if (full) projection.fragments.reserve(hint);
                     for (; i < end; ++i) {
                         if (lines[i]) collectFragments(*lines[i], absoluteRect, style, foreground, hasForeground,
                             foregroundColor, blockContainerId, objectFragmentId, nextId, nextPaintOrder, projection,
-                            semantic, object.reusesCommittedLayout());
+                            semantic, object.reusesCommittedLayout(), full ? &group[i - start] : nullptr);
                     }
+                    if (full && projection.index) recordCodeGroup(*projection.index, lines, start, group);
                     if (batches) {
                         hint = std::min(projection.fragments.size(), 4 * codeBatch);
                         projection.flush();
@@ -466,9 +534,11 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
                 projection.index->reusedHosts.resize(placements);
                 projection.index->reusedHosts[placements - 1] = true;
             }
-            projection.index->byNode.emplace(object.nodeId(), BlockProjectionIndex::Span{
+            const BlockProjectionIndex::Span span{
                 begin, projection.size(), nextId, absoluteRect.x, absoluteRect.y,
-                projection.documentGeneration, projection.publicationReceipt, object.paragraphTransaction()});
+                projection.documentGeneration, projection.publicationReceipt, object.paragraphTransaction()};
+            if (groupLine && codeLine) *groupLine = span;
+            else projection.index->byNode.emplace(object.nodeId(), span);
         }
         projection.documentGeneration = std::max(priorGeneration, projection.documentGeneration);
     }
@@ -514,6 +584,7 @@ std::string headingIdentifier(const std::string& title) {
 void RenderNode::freezeBlock() {
     if (frozen_ || (kind_ != RenderNodeKind::CodeBlock && kind_ != RenderNodeKind::Table) ||
         !supportsStructuralReuse()) return;
+    if (auto* code = dynamic_cast<CodeBlockRenderNode*>(this)) code->sealLines();
     auto records = std::make_shared<std::vector<LayoutNodeRecord>>();
     collectNodes(*this, *records);
     frozen_ = std::make_shared<const FrozenBlock>(

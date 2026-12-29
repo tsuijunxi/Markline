@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <type_traits>
 
 namespace md {
 namespace textgeometry {
@@ -104,7 +105,6 @@ static const std::string& containerId(const TextGeometryUnit& unit) {
     return unit.blockContainerId;
 }
 
-#if defined(__ANDROID__)
 static void setFragment(PlaybackGeometryUnit& unit, const FrameRenderItem& item) {
     unit.markdownRegion = item.markdownRegion.get();
     unit.container = &item.blockContainerId();
@@ -115,7 +115,6 @@ static void setFragment(PlaybackGeometryUnit& unit, const FrameRenderItem& item)
 static const std::string& containerId(const PlaybackGeometryUnit& unit) {
     return *unit.container;
 }
-#endif
 
 template<class Unit>
 static bool appendRetainedClusterUnits(const FrameRenderItem& item, int structuralBoundaryId, std::vector<Unit>& units) {
@@ -219,17 +218,21 @@ static void appendFragmentUnits(const FrameRenderItem& item, int structuralBound
 }
 
 template<class Unit>
-static std::vector<Unit> collectGeometry(const RenderSnapshot& layout, double maximumBottom, bool includeImages, double minimumTop, size_t appendCapacity) {
-    std::vector<Unit> units;
-    std::vector<size_t> candidates;
-    candidates.reserve(layout.fragments().size());
-    for (size_t index = 0; index < layout.fragments().size(); ++index) {
-        const auto& item = layout.fragments()[index];
-        if (item.rect.y < minimumTop) continue;
-        const bool image = includeImages && item.type == FrameTypeCustomView && !item.interactionData().imageResourceId.empty() &&
-            item.sourceRange.isValid() && item.rect.width > 0 && item.rect.height > 0;
-        if ((isSelectable(item) || image) && item.rect.y + item.rect.height <= maximumBottom + 0.01) candidates.push_back(index);
-    }
+static void collectGeometry(const RenderSnapshot& layout, double maximumBottom, bool includeImages, double minimumTop,
+                            size_t appendCapacity, std::vector<Unit>& units, std::vector<size_t>& candidates, std::vector<size_t>& order) {
+    units.clear();
+    candidates.clear();
+    if (minimumTop <= 0) candidates.reserve(layout.fragments().size());
+    layout.fragments().visitRuns([&](const auto& metrics, size_t first, size_t end) {
+        if (metrics.lastTop < minimumTop) return;
+        for (size_t index = first; index < end; ++index) {
+            const auto& item = layout.fragments()[index];
+            if (item.rect.y < minimumTop) continue;
+            const bool image = includeImages && item.type == FrameTypeCustomView && !item.interactionData().imageResourceId.empty() &&
+                item.sourceRange.isValid() && item.rect.width > 0 && item.rect.height > 0;
+            if ((isSelectable(item) || image) && item.rect.y + item.rect.height <= maximumBottom + 0.01) candidates.push_back(index);
+        }
+    });
 
     size_t unitCapacity = 0;
     for (const auto index : candidates) {
@@ -255,7 +258,7 @@ static std::vector<Unit> collectGeometry(const RenderSnapshot& layout, double ma
     }
     // Keep sorting stable and use the exact same comparison, but move compact
     // indices during merge/insertion rather than strings and shared owners.
-    std::vector<size_t> order(units.size());
+    order.resize(units.size());
     std::iota(order.begin(), order.end(), size_t{0});
     std::stable_sort(order.begin(), order.end(), [&units](size_t a, size_t b) {
         const auto& left = units[a];
@@ -316,19 +319,33 @@ static std::vector<Unit> collectGeometry(const RenderSnapshot& layout, double ma
         }
     }
     units.resize(kept);
+}
+
+std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double maximumBottom, bool includeImages, double minimumTop, size_t appendCapacity) {
+    std::vector<TextGeometryUnit> units;
+    std::vector<size_t> candidates, order;
+    collectGeometry(layout, maximumBottom, includeImages, minimumTop, appendCapacity, units, candidates, order);
     if (!appendCapacity && units.capacity() > units.size() + units.size() / 4) units.shrink_to_fit();
     return units;
 }
 
-std::vector<TextGeometryUnit> collectUnits(const RenderSnapshot& layout, double maximumBottom, bool includeImages, double minimumTop, size_t appendCapacity) {
-    return collectGeometry<TextGeometryUnit>(layout, maximumBottom, includeImages, minimumTop, appendCapacity);
+void collectPlaybackUnits(const RenderSnapshot& layout, double minimumTop, size_t attachments, PlaybackBuildScratch& scratch) {
+    collectGeometry(layout, std::numeric_limits<double>::infinity(), false, minimumTop, attachments,
+                    scratch.units, scratch.candidates, scratch.order);
 }
 
-#if defined(__ANDROID__)
-std::vector<PlaybackGeometryUnit> collectPlaybackUnits(const RenderSnapshot& layout, double minimumTop, size_t attachments) {
-    return collectGeometry<PlaybackGeometryUnit>(layout, std::numeric_limits<double>::infinity(), false, minimumTop, attachments);
+void PlaybackBuildScratch::reset() {
+    // Destroy borrowed references and owned strings before the snapshot goes
+    // away. Keep at most 256 KiB across builds, even after a very large input.
+    const auto release = [](auto& values, size_t budget) {
+        using Buffer = typename std::decay<decltype(values)>::type;
+        if (values.capacity() > budget / sizeof(typename Buffer::value_type)) Buffer().swap(values);
+        else values.clear();
+    };
+    release(units, 224 * 1024);
+    release(candidates, 16 * 1024);
+    release(order, 16 * 1024);
 }
-#endif
 
 } // namespace textgeometry
 } // namespace md

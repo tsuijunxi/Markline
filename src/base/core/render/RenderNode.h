@@ -66,28 +66,54 @@ struct RenderNodeMetadata {
 
 
 class RenderNode;
+// Streamed code blocks may own complete, immutable pages before a mutable tail.
+// A page owns just its lines, never their parent or an older tree.
+class CodeLinePage {
+public:
+    static constexpr size_t capacity = 4096 / sizeof(FrameRenderItem);
+    const RenderNode* at(size_t index) const { return lines_[index].get(); }
+private:
+    friend class CodeBlockRenderNode;
+    std::unique_ptr<RenderNode> lines_[capacity];
+    double heightThroughPage_ = 0;
+    double widthThroughPage_ = 0;
+};
+
 class ConstChildren {
 public:
+    using Tail = std::vector<std::unique_ptr<RenderNode>>;
+    using Pages = std::vector<std::shared_ptr<const CodeLinePage>>;
     class Iterator {
     public:
-        explicit Iterator(std::vector<std::unique_ptr<RenderNode>>::const_iterator iterator) : iterator_(iterator) {}
-        const RenderNode* operator*() const { return iterator_->get(); }
-        Iterator& operator++() { ++iterator_; return *this; }
-        bool operator!=(const Iterator& other) const { return iterator_ != other.iterator_; }
+        Iterator(const Tail& tail, const Pages* pages, size_t index) : tail_(&tail), pages_(pages), index_(index) {}
+        const RenderNode* operator*() const { return ConstChildren(*tail_, pages_)[index_]; }
+        Iterator& operator++() { ++index_; return *this; }
+        bool operator!=(const Iterator& other) const { return index_ != other.index_ || tail_ != other.tail_; }
     private:
-        std::vector<std::unique_ptr<RenderNode>>::const_iterator iterator_;
+        const Tail* tail_;
+        const Pages* pages_;
+        size_t index_;
     };
 
-    explicit ConstChildren(const std::vector<std::unique_ptr<RenderNode>>& children) : children_(children) {}
-    size_t size() const { return children_.size(); }
-    bool empty() const { return children_.empty(); }
-    const RenderNode* operator[](size_t index) const { return children_[index].get(); }
-    const RenderNode* front() const { return children_.front().get(); }
-    const RenderNode* back() const { return children_.back().get(); }
-    Iterator begin() const { return Iterator(children_.begin()); }
-    Iterator end() const { return Iterator(children_.end()); }
+    explicit ConstChildren(const Tail& tail, const Pages* pages = nullptr) : tail_(tail), pages_(pages) {}
+    size_t prefix() const { return pages_ ? pages_->size() * CodeLinePage::capacity : 0; }
+    size_t size() const { return prefix() + tail_.size(); }
+    bool empty() const { return size() == 0; }
+    const std::shared_ptr<const CodeLinePage>& page(size_t index) const {
+        return (*pages_)[index / CodeLinePage::capacity];
+    }
+    const RenderNode* operator[](size_t index) const {
+        const size_t offset = prefix();
+        if (index < offset) return page(index)->at(index % CodeLinePage::capacity);
+        return tail_[index - offset].get();
+    }
+    const RenderNode* front() const { return (*this)[0]; }
+    const RenderNode* back() const { return (*this)[size() - 1]; }
+    Iterator begin() const { return Iterator(tail_, pages_, 0); }
+    Iterator end() const { return Iterator(tail_, pages_, size()); }
 private:
-    const std::vector<std::unique_ptr<RenderNode>>& children_;
+    const Tail& tail_;
+    const Pages* pages_;
 };
 
 class RenderNode {
@@ -109,7 +135,9 @@ public:
         return children_;
     }
 
-    ConstChildren children() const { return ConstChildren(frozen_ ? frozen_->children : children_); }
+    ConstChildren children() const {
+        return ConstChildren(frozen_ ? frozen_->children : children_, linePages());
+    }
 
     const IntrinsicSize& intrinsicSize() const { return intrinsicSize_; }
 
@@ -251,7 +279,7 @@ public:
     // Ordinary clone() still returns an independent, mutable subtree.
     virtual std::unique_ptr<RenderNode> cloneForReuse() const { return clone(); }
     void freezeBlock();
-    void detachBlock();
+    virtual void detachBlock();
     bool hasFrozenBlock() const { return bool(frozen_); }
     bool originalBlockPosition() const;
     std::shared_ptr<const std::vector<LayoutNodeRecord>> frozenRecords() const {
@@ -280,6 +308,7 @@ protected:
     LayoutEnvironment resolveEnvironment(const LayoutEnvironment& inherited);
 
     void cloneInto(RenderNode& target, bool reuse = false) const;
+    virtual const ConstChildren::Pages* linePages() const { return nullptr; }
 
 private:
     // Own the children, never an alias to the previous document root. Records

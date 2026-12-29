@@ -29,8 +29,9 @@ struct CachedGlyph {
 
 class PaintRecorder final : public Graphics2D {
 public:
-    PaintRecorder(PortablePaintList& output, std::shared_ptr<const PortableFontCollection> fonts, uint32_t foreground)
-        : output_(output), fonts_(std::move(fonts)), color_(std::make_shared<PortableColor>(foreground)) {}
+    PaintRecorder(PortablePaintList& output, std::shared_ptr<const PortableFontCollection> fonts, uint32_t foreground,
+                  PortablePathCache* cache, const PortablePathCache* previous, PortablePathCache::Layer* layer)
+        : cache_(fonts->hasFixedCatalog() ? cache : nullptr), previous_(previous), layer_(layer), output_(output), fonts_(std::move(fonts)), color_(std::make_shared<PortableColor>(foreground)) {}
     RenderPlanPaintResult paint(const std::shared_ptr<const RenderPlan>& plan, double x, double y,
         const FrameRect* clip, PaintMode mode) override {
         auto result = RenderPlanPainter(*plan, *this, x, y, clip, mode).paint();
@@ -105,10 +106,18 @@ public:
             const auto key = std::make_pair(font.fingerprint, glyph.glyphId);
             auto found = glyphs_.find(key);
             if (found == glyphs_.end()) {
-                auto drawing = fonts_->glyphDrawing(fontRequest, font, glyph.glyphId);
+                PortablePaintResource resource;
+                adapters::HarfBuzzGlyphDrawing drawing;
+                if (!reuseOutline(key, resource, drawing))
+                    drawing = fonts_->glyphDrawing(fontRequest, font, glyph.glyphId);
                 if (!drawing.ready) { failure_ = "glyph resource unavailable: " + font.familyName + ":" + std::to_string(glyph.glyphId); result.glyphPathFailed = true; return result; }
                 if (output_.resources.size() >= UINT32_MAX) throw std::length_error("too many glyph resources");
-                PortablePaintResource resource;
+                if (cache_ && cache_->paths.size() < PortablePathCache::maxPaths && !drawing.outline.commands.empty() && drawing.png.empty()) {
+                    resource.slot = static_cast<uint32_t>(cache_->paths.size() + 1);
+                    const auto inserted = cache_->paths.emplace(key, PortablePathCache::Entry{
+                        resource.slot, drawing.imageX, drawing.imageY, drawing.imageWidth, drawing.imageHeight});
+                    if (layer_) layer_->push_back(&*inserted.first);
+                }
                 if (!drawing.png.empty()) resource.png = std::make_shared<const std::vector<uint8_t>>(std::move(drawing.png));
                 resource.commands.reserve(drawing.outline.commands.size());
                 for (const auto& command : drawing.outline.commands) resource.commands.push_back({
@@ -121,7 +130,7 @@ public:
             }
             const auto& cached = found->second;
             const auto& resource = output_.resources[cached.index];
-            if (!resource.png && resource.commands.empty()) continue;
+            if (!resource.png && !resource.slot && resource.commands.empty()) continue;
             if (mode == PaintMode::Validate) continue;
             MarklinePaintItem item{};
             item.argb = argb(); item.resource_index = cached.index;
@@ -152,6 +161,32 @@ private:
         const auto color = std::dynamic_pointer_cast<PortableColor>(color_);
         return color ? color->argb : 0xff1f2937;
     }
+    PortablePathCache* cache_;
+    const PortablePathCache* previous_;
+
+    // Position, transforms, stroke and color still come from the new run.
+    bool reuseOutline(const PortablePathCache::Key& key, PortablePaintResource& resource,
+                      adapters::HarfBuzzGlyphDrawing& drawing) {
+        if (!cache_) return false;
+        auto found = cache_->paths.find(key);
+        if (found == cache_->paths.end()) {
+            if (!previous_ || cache_->paths.size() >= PortablePathCache::maxPaths) return false;
+            const auto prior = previous_->paths.find(key);
+            if (prior == previous_->paths.end()) return false;
+            auto entry = prior->second;
+            resource.previousSlot = entry.slot;
+            entry.slot = static_cast<uint32_t>(cache_->paths.size() + 1);
+            found = cache_->paths.emplace(key, entry).first;
+        }
+        if (layer_) layer_->push_back(&*found);
+        const auto& ink = found->second;
+        resource.slot = ink.slot;
+        drawing.imageX = ink.x; drawing.imageY = ink.y;
+        drawing.imageWidth = ink.width; drawing.imageHeight = ink.height;
+        drawing.ready = true;
+        return true;
+    }
+    PortablePathCache::Layer* layer_;
     PortablePaintList& output_;
     std::shared_ptr<const PortableFontCollection> fonts_;
     std::shared_ptr<Color> color_;
@@ -164,12 +199,13 @@ private:
 } // namespace
 
 std::unique_ptr<PortablePaintList> PortablePaintList::create(const std::shared_ptr<const RenderPlan>& plan,
-    const std::shared_ptr<const PortableFontCollection>& fonts, uint32_t foreground, std::string* failure) {
+    const std::shared_ptr<const PortableFontCollection>& fonts, uint32_t foreground, std::string* failure,
+    PortablePathCache* cache, const PortablePathCache* previous, PortablePathCache::Layer* layer) {
     if (!plan || !fonts) return {};
     auto output = std::unique_ptr<PortablePaintList>(new PortablePaintList());
     if (plan->commands.empty()) return output;
     PortablePlatformScope scope(fonts);
-    PaintRecorder recorder(*output, fonts, foreground);
+    PaintRecorder recorder(*output, fonts, foreground, cache, previous, layer);
     const auto result = recorder.paint(plan, 0, 0, nullptr, PaintMode::Draw);
     if (!result.publishable) {
         if (failure) *failure = result.stableLineFailureReason;

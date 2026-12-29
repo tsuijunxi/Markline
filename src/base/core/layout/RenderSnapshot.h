@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <cstdint>
 #include <unordered_map>
@@ -99,6 +100,31 @@ struct FragmentTextScope {
     bool selectableContainer = false;
 };
 
+// Only fragment runs contribute to playback. Compute their extents once
+// when freezing a new or detached run, never by borrowing another snapshot.
+template<class T> struct SnapshotRunMetrics {
+    void build(const std::vector<T>&) {}
+};
+
+template<> struct SnapshotRunMetrics<FrameRenderItem> {
+    double right = 0;
+    double lastTop = std::numeric_limits<double>::lowest();
+    double decorationBottom = std::numeric_limits<double>::lowest();
+    bool attachments = false;
+
+    void build(const std::vector<FrameRenderItem>& items) {
+        *this = {};
+        for (const auto& item : items) {
+            right = std::max(right, item.rect.x + item.rect.width);
+            lastTop = std::max(lastTop, item.rect.y);
+            attachments |= item.type == FrameTypeCustomView && !item.isContainerChrome;
+            if (item.semantic == RenderSemantic::ListMarker || item.semantic == RenderSemantic::QuoteRule ||
+                item.semantic == RenderSemantic::CodeLineNumber)
+                decorationBottom = std::max(decorationBottom, item.rect.y + item.rect.height);
+        }
+    }
+};
+
 // A snapshot owns immutable contiguous runs. The index preserves constant-time
 // random access without borrowing the prior snapshot or pinning unrelated runs.
 // Only the builder writes. Public readers always get const references.
@@ -110,6 +136,7 @@ class SnapshotBlocks {
         size_t begin;
         std::shared_ptr<const Buffer> frozen;
         Buffer draft;
+        SnapshotRunMetrics<T> metrics;
     };
     std::vector<Run> runs_;
     Index index_;
@@ -152,16 +179,23 @@ public:
 
     void reserve(size_t count) { index_.reserve(count); }
 
+    template<class Visitor>
+    void visitRuns(Visitor visitor) const {
+        for (const auto& run : runs_)
+            visitor(run.metrics, run.begin, run.begin + (run.frozen ? run.frozen->size() : run.draft.size()));
+    }
+
     void appendFrozen(std::shared_ptr<const Buffer> values) {
         if (!values || values->empty()) return;
-        runs_.push_back({size(), std::move(values), {}});
+        runs_.push_back({size(), std::move(values), {}, {}});
+        runs_.back().metrics.build(*runs_.back().frozen);
         for (const auto& value : *runs_.back().frozen) index_.push_back(&value);
     }
 
     void append(Buffer&& values) {
         if (values.empty()) return;
         if (values.capacity() > values.size() + values.size() / 4) values.shrink_to_fit();
-        runs_.push_back({size(), {}, std::move(values)});
+        runs_.push_back({size(), {}, std::move(values), {}});
         for (const auto& value : runs_.back().draft) index_.push_back(&value);
     }
 
@@ -177,7 +211,7 @@ public:
         for (size_t i = beginRun; i <= lastRun; ++i) if (!previous.runs_[i].frozen) return false;
         for (size_t i = beginRun; i <= lastRun; ++i) {
             const Run& run = previous.runs_[i];
-            runs_.push_back({size() + run.begin - first, run.frozen, {}});
+            runs_.push_back({size() + run.begin - first, run.frozen, {}, run.metrics});
         }
         index_.insert(index_.end(), previous.index_.begin() + first, previous.index_.begin() + end);
         return true;
@@ -197,7 +231,10 @@ public:
 
     void freeze() {
         for (auto& run : runs_) {
-            if (!run.frozen) run.frozen = std::make_shared<const Buffer>(std::move(run.draft));
+            if (!run.frozen) {
+                run.metrics.build(run.draft);
+                run.frozen = std::make_shared<const Buffer>(std::move(run.draft));
+            }
         }
     }
 };

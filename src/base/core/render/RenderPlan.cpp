@@ -101,12 +101,82 @@ FrameRect FrameRenderCommand::paintBounds() const {
     return bounds;
 }
 
+bool RenderPlan::matchesRecording(size_t first, size_t count, const RenderPlan& prior, size_t priorFirst) const {
+    if (!count || count > recordingLimit() || first > commands.size() || count > commands.size() - first ||
+        priorFirst > prior.commands.size() || count > prior.commands.size() - priorFirst ||
+        prior.layoutWidth != layoutWidth || prior.fontName != fontName || prior.fontSize != fontSize ||
+        prior.publicationReceipt.providerRolloverGeneration != publicationReceipt.providerRolloverGeneration ||
+        prior.publicationReceipt.providerRolloverSequence != publicationReceipt.providerRolloverSequence) return false;
+    if (first == priorFirst && count == recordingLimit() &&
+        commands.sharedPageLength(prior.commands, first) == count) return true;
+    const auto page = first / recordingLimit(), oldPage = priorFirst / recordingLimit();
+    if (count == recordingLimit() && first % recordingLimit() == 0 && priorFirst % recordingLimit() == 0 &&
+        commands.pages_ && page < commands.pages_->full.size() && prior.commands.pages_ &&
+        oldPage < prior.commands.pages_->full.size() &&
+        commands.pages_->full[page] == prior.commands.pages_->full[oldPage]) return true;
+    for (size_t i = 0; i < count; ++i) {
+        const auto& next = commands.publishedAt(first + i);
+        const auto& old = prior.commands.publishedAt(priorFirst + i);
+        if (samePaint(next, old)) continue;
+        // Structural commands may grow without changing any pixels.
+        const auto a = next.paintBounds(), b = old.paintBounds();
+        if (a.width || a.height || b.width || b.height) return false;
+    }
+    return true;
+}
+
+std::shared_ptr<const RenderPlan> RenderPlan::recordingSlice(size_t first, size_t count,
+        const std::shared_ptr<const RenderPlan>& prior) const {
+    if (!count || count > recordingLimit() || first > commands.size() || count > commands.size() - first) return {};
+    const auto page = first / recordingLimit();
+    const bool full = count == recordingLimit() && first % recordingLimit() == 0 &&
+        commands.pages_ && page < commands.pages_->full.size();
+    if (prior && prior->commands.size() == count && matchesRecording(first, count, *prior, 0)) return prior;
+    auto result = std::make_shared<RenderPlan>();
+    result->layoutWidth = layoutWidth;
+    result->fontName = fontName;
+    result->fontSize = fontSize;
+    result->usesRenderTree = usesRenderTree;
+    result->documentGeneration = documentGeneration;
+    result->publicationReceipt = publicationReceipt;
+    result->publicationOutcome = publicationOutcome;
+    if (full) {
+        result->commands.startPages(count);
+        result->commands.pages_->full.push_back(commands.pages_->full[page]);
+    } else {
+        result->commands.reserve(count);
+        for (size_t i = 0; i < count; ++i) result->commands.push_back(commands.publishedAt(first + i));
+    }
+    return result;
+}
+
+bool RenderPlan::canReusePaint(const RenderPlan& previous) const {
+    if (commands.size() != previous.commands.size() || layoutWidth != previous.layoutWidth ||
+        fontName != previous.fontName || fontSize != previous.fontSize ||
+        publicationReceipt.providerRolloverGeneration != previous.publicationReceipt.providerRolloverGeneration ||
+        publicationReceipt.providerRolloverSequence != previous.publicationReceipt.providerRolloverSequence ||
+        !validationForPaint().ready() || !previous.validationForPaint().ready()) return false;
+    for (size_t i = 0; i < commands.size(); ++i) {
+        const auto& x = commands.publishedAt(i);
+        const auto& y = previous.commands.publishedAt(i);
+        if (x.type != y.type || x.payload.platformView || y.payload.platformView ||
+            x.payload.resourceSizing || y.payload.resourceSizing ||
+            x.type == FrameRenderCommandType::DrawCustomView) return false;
+    }
+    const auto damage = damageFrom(previous);
+    return damage.width == 0 && damage.height == 0;
+}
+
 FrameRect RenderPlan::damageFrom(const RenderPlan& previous) const {
     FrameRect damage;
     const bool sameEnvironment = layoutWidth == previous.layoutWidth && fontName == previous.fontName && fontSize == previous.fontSize;
     if (sameEnvironment && commands.sharesStorage(previous.commands)) return {};
     const size_t count = std::max(commands.size(), previous.commands.size());
     for (size_t index = 0; index < count; ++index) {
+        if (sameEnvironment) {
+            const size_t shared = commands.sharedPageLength(previous.commands, index);
+            if (shared) { index += shared - 1; continue; }
+        }
         if (sameEnvironment && index < commands.size() && index < previous.commands.size() && samePaint(commands.publishedAt(index), previous.commands.publishedAt(index))) continue;
         if (index < commands.size()) damage = united(damage, commands.publishedAt(index).paintBounds());
         if (index < previous.commands.size()) damage = united(damage, previous.commands.publishedAt(index).paintBounds());
@@ -173,19 +243,30 @@ RenderPlanValidationResult RenderPlan::validate() const {
 }
 
 // Built before publication, then read without mutation by drawing threads. The
-// owner address prevents a copied/mutated public RenderPlan from reusing this cache.
+// cache is shared only with plans that retain exactly the same immutable commands.
 struct RenderPlan::PaintIndex {
     struct Node { FrameRect bounds; size_t begin = 0, end = 0, left = 0, right = 0; bool native = false; };
-    const RenderPlan* owner = nullptr;
     RenderPlanValidationResult validation;
     RenderPlanGlyphSummary glyphSummary;
     std::vector<Node> nodes;
 };
 
+void RenderPlan::reuseFrozenPaint(const RenderPlan& previous) {
+    // Called only by the split builder after verifying host geometry and
+    // sharing the exact frozen storage. No snapshot or parent plan is retained.
+    if (previous.paintCache_.index &&
+        commands.sharesStorage(previous.commands)) {
+        paintCache_.index = previous.paintCache_.index;
+    }
+}
+
 void RenderPlan::prepareForPainting(const RenderPlanValidationResult& validation) const {
-    if (!validation.ready()) return;
+    if (!validation.ready()) {
+        paintCache_.index.reset();
+        return;
+    }
+    if (paintCache_.index) return;
     auto index = std::make_shared<PaintIndex>();
-    index->owner = this;
     index->validation = validation;
     index->glyphSummary = retainedGlyphSummary();
     // Midpoint splitting produces at most a complete tree of this depth.
@@ -212,11 +293,11 @@ void RenderPlan::prepareForPainting(const RenderPlanValidationResult& validation
         return slot;
     };
     if (!commands.empty()) build(build, 0, commands.size());
-    paintIndex_ = std::move(index);
+    paintCache_.index = std::move(index);
 }
 
 RenderPlanValidationResult RenderPlan::validationForPaint() const {
-    return paintIndex_ && paintIndex_->owner == this ? paintIndex_->validation : validate();
+    return paintCache_.index ? paintCache_.index->validation : validate();
 }
 
 size_t RenderPlan::visitVisibleCommands(const FrameRect& clip, const std::function<void(const FrameRenderCommand&)>& visitor) const {
@@ -226,12 +307,19 @@ size_t RenderPlan::visitVisibleCommands(const FrameRect& clip, const std::functi
             rect.y < clip.y + clip.height && clip.y < rect.y + rect.height;
     };
     size_t visited = 0;
-    if (!paintIndex_ || paintIndex_->owner != this) {
-        for (const auto& command : commands) if (command.type == FrameRenderCommandType::DrawCustomView || intersects(command.paintBounds())) { visitor(command); ++visited; }
+    if (!paintCache_.index) {
+        // A contiguous iterator would materialize a copy of a frozen selection.
+        for (size_t i = 0; i < commands.size(); ++i) {
+            const auto& command = commands.publishedAt(i);
+            if (command.type == FrameRenderCommandType::DrawCustomView || intersects(command.paintBounds())) {
+                visitor(command);
+                ++visited;
+            }
+        }
         return visited;
     }
     const auto visit = [&](const auto& self, size_t slot) -> void {
-        const auto& node = paintIndex_->nodes[slot];
+        const auto& node = paintCache_.index->nodes[slot];
         if (!node.native && !intersects(node.bounds)) return;
         if (node.end - node.begin <= 8) {
             for (size_t i = node.begin; i < node.end; ++i) {
@@ -242,7 +330,7 @@ size_t RenderPlan::visitVisibleCommands(const FrameRect& clip, const std::functi
         }
         self(self, node.left); self(self, node.right);
     };
-    if (!paintIndex_->nodes.empty()) visit(visit, 0);
+    if (!paintCache_.index->nodes.empty()) visit(visit, 0);
     return visited;
 }
 
@@ -255,7 +343,7 @@ size_t RenderPlan::commandCount() const {
 }
 
 RenderPlanGlyphSummary RenderPlan::retainedGlyphSummary() const {
-    if (paintIndex_ && paintIndex_->owner == this) return paintIndex_->glyphSummary;
+    if (paintCache_.index) return paintCache_.index->glyphSummary;
     RenderPlanGlyphSummary summary;
     for (size_t i = 0; i < commands.size(); ++i) {
         const auto& command = commands.publishedAt(i);

@@ -165,6 +165,8 @@ std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buil
                 sizes[i].scrolling == old.renderPlan.commands.size() && sizes[i].pinned == old.pinnedPlan.commands.size()) {
                 host.renderPlan.commands.shareFrozen(old.renderPlan.commands);
                 host.pinnedPlan.commands.shareFrozen(old.pinnedPlan.commands);
+                host.renderPlan.reuseFrozenPaint(old.renderPlan);
+                host.pinnedPlan.reuseFrozenPaint(old.pinnedPlan);
                 host.renderPlan.directCommandCount = old.renderPlan.directCommandCount;
                 host.pinnedPlan.directCommandCount = old.pinnedPlan.directCommandCount;
                 reused[i] = true;
@@ -227,17 +229,31 @@ std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buil
 }
 
 RenderPlan BlockContainerPlanner::playbackLayer(const RenderPlan& plan, BlockPaintLayer layer) {
+    // Public callers may retain mutable references into their input plan.
+    return playbackLayerImpl(plan, layer, false);
+}
+
+RenderPlan BlockContainerPlanner::playbackLayerImpl(const RenderPlan& plan, BlockPaintLayer layer, bool frozen) {
     RenderPlan result = emptyPlanLike(plan);
-    for (size_t i = 0; i < plan.commands.size(); ++i) {
-        const auto& command = plan.commands.publishedAt(i);
+    const auto include = [layer](const FrameRenderCommand& command) {
         // Inline decorations belong to the foreground, so hidden cell text does
         // not leave underlines/highlight backgrounds visible in advance.
         const bool background = command.type == FrameRenderCommandType::DrawTable ||
             command.type == FrameRenderCommandType::DrawTableCell ||
             command.frameType == FrameTypeCode;
-        if (layer == BlockPaintLayer::Complete || background == (layer == BlockPaintLayer::Background))
-            appendCommand(result, command);
+        return layer == BlockPaintLayer::Complete || background == (layer == BlockPaintLayer::Background);
+    };
+    size_t count = 0;
+    for (size_t i = 0; i < plan.commands.size(); ++i) {
+        const auto& command = plan.commands.publishedAt(i);
+        if (!include(command)) continue;
+        if (!frozen) appendCommand(result, command);
+        else {
+            ++count;
+            if (command.canRenderDirectly()) ++result.directCommandCount;
+        }
     }
+    if (frozen) result.commands.selectFrozen(plan.commands, count, include);
     return result;
 }
 

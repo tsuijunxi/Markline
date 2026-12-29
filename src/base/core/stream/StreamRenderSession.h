@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 #include <utility>
 
 namespace md {
@@ -94,7 +95,17 @@ private:
     uint64_t revision_ = 0;
     uint64_t invalidatedRevision_ = 0;
     uint64_t publishedRevision_ = 0;
-    std::string content_;
+    // Snapshot copies share sealed chunks. Only a short, unpublished tail
+    // is copied while holding the session lock. Byte boundaries may be UTF-8
+    // interiors; concatenate before exposing text to the parser.
+    struct Source {
+        std::vector<std::shared_ptr<const std::string>> sealed;
+        std::string tail;
+        size_t bytes = 0;
+        void append(const std::string& value);
+        std::string materialize() &&;
+    };
+    Source content_;
     bool closed_ = false;
     bool cancelled_ = false;
     StreamUpdateKind latestKind_ = StreamUpdateKind::Append;

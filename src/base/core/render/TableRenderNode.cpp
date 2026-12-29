@@ -24,8 +24,15 @@ std::unique_ptr<RenderNode> TableRenderNode::clone() const {
 
 std::unique_ptr<RenderNode> TableRenderNode::cloneForReuse() const {
     auto result = std::make_unique<TableRenderNode>();
+    result->naturalWidths_ = naturalWidths_;
     cloneInto(*result, true);
     return result;
+}
+
+void TableRenderNode::retainColumnWidths(const TableRenderNode& previous, size_t rows) {
+    if (previous.naturalWidths_.empty()) return;
+    naturalWidths_ = previous.naturalWidths_;
+    retainedRows_ = rows;
 }
 
 void TableRenderNode::layout(const LayoutContext& context) {
@@ -37,22 +44,27 @@ void TableRenderNode::layout(const LayoutContext& context) {
     const double verticalPadding = cellInsets.top + cellInsets.bottom;
     constexpr double minimumColumnWidth = 44.0;
 
-    std::vector<double> columnWidths;
+    // The earlier widths exclude viewport stretching. Added rows can widen a
+    // column. Recompute origins and revalidate each row against the final grid.
+    auto skip = retainedRows_;
+    retainedRows_ = 0;
+    if (!skip) naturalWidths_.clear();
+    auto& widths = naturalWidths_;
     for (const auto& section : children_) {
         if (!section) continue;
         for (const auto& row : section->children()) {
             if (!row) continue;
-            columnWidths.resize(std::max(columnWidths.size(), row->children().size()), minimumColumnWidth);
+            if (skip) { --skip; continue; }
+            widths.resize(std::max(widths.size(), row->children().size()), minimumColumnWidth);
             for (size_t column = 0; column < row->children().size(); ++column) {
                 const auto& cell = row->children()[column];
                 if (!cell) continue;
-                cell->setBorder(style.tableBorderWidth, style.tableBorderColor);
-                cell->setBackgroundColor(cell->semantic() == RenderSemantic::TableHeader ? style.tableHeaderBackgroundRGBA : style.tableBackgroundRGBA);
-                columnWidths[column] = std::max(columnWidths[column], cell->intrinsicSize().maxContentWidth + horizontalPadding);
+                widths[column] = std::max(widths[column], cell->intrinsicSize().maxContentWidth + horizontalPadding);
             }
         }
     }
 
+    auto columnWidths = naturalWidths_;
     double width = 0.0;
     for (double columnWidth : columnWidths) width += columnWidth;
     const double viewportWidth = tableContext.constraints.maxWidth > 0.0 ? tableContext.constraints.maxWidth : width;
@@ -77,6 +89,11 @@ void TableRenderNode::layout(const LayoutContext& context) {
         for (const auto& row : section->children()) {
             if (!row) continue;
             const auto& cells = row->children();
+            for (const auto& cell : cells) {
+                if (!cell) continue;
+                cell->setBorder(style.tableBorderWidth, style.tableBorderColor);
+                cell->setBackgroundColor(cell->semantic() == RenderSemantic::TableHeader ? style.tableHeaderBackgroundRGBA : style.tableBackgroundRGBA);
+            }
             bool retained = !cells.empty() && cells.size() == columnWidths.size();
             for (size_t column = 0; retained && column < cells.size(); ++column) {
                 const auto& cell = cells[column];

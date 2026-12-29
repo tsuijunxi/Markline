@@ -58,6 +58,8 @@ public:
 };
 
 class BlockContainerPlanner final {
+    friend class RenderDocument;
+    static RenderPlan playbackLayerImpl(const RenderPlan& plan, BlockPaintLayer layer, bool frozen);
 public:
     static BlockContainerRenderPlanSplit split(const RenderPlan& plan);
     // Build only native host plans, or return null to use the general split path.

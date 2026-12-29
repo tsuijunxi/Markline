@@ -22,7 +22,9 @@
 #include "RenderPlan.h"
 #include "ParagraphRenderNode.h"
 #include "CodeBlockRenderNode.h"
+#include "CodeBlockSpecNode.h"
 #include "TableCellRenderNode.h"
+#include "TableRenderNode.h"
 #include "ParagraphSyntaxNode.h"
 #include "ParagraphFragmentBuilder.h"
 
@@ -92,24 +94,33 @@ RenderReuseFailure environmentReuseFailure(const LayoutEnvironment& current, con
     return samePaintInputs(current, before) ? RenderReuseFailure::None : RenderReuseFailure::PaintChanged;
 }
 
-// Top-level table only. Always recompute column maxima and placement.
+// Top-level table only. An edit, removal or unsupported cell invalidates the cached column maxima.
 // Custom content and interactive paragraphs stay on the full layout path.
 void retainTableCells(RenderNode& table, const RenderNode& previous) {
     if (previous.kind() != RenderNodeKind::Table || !table.sourceRange().isValid() ||
         table.sourceRange().start != previous.sourceRange().start) return;
     const auto& sections = table.children();
     const auto oldSections = previous.children();
+    bool prefix = sections.size() >= oldSections.size();
+    size_t matchedRows = 0;
     for (size_t i = 0; i < std::min(sections.size(), oldSections.size()); ++i) {
         const auto& rows = sections[i]->children();
         const auto priorRows = oldSections[i]->children();
+        if (rows.size() < priorRows.size() || (i + 1 < oldSections.size() && rows.size() != priorRows.size()))
+            prefix = false;
+        matchedRows += priorRows.size();
         for (size_t j = 0; j < std::min(rows.size(), priorRows.size()); ++j) {
             const auto& cells = rows[j]->children();
             const auto priorCells = priorRows[j]->children();
+            if (cells.size() != priorCells.size()) prefix = false;
             for (size_t k = 0; k < std::min(cells.size(), priorCells.size()); ++k) {
                 auto* cell = dynamic_cast<TableCellRenderNode*>(cells[k].get());
                 const auto* prior = dynamic_cast<const TableCellRenderNode*>(priorCells[k]);
                 if (!cell || !prior || cell->alignment() != prior->alignment() || cell->semantic() != prior->semantic() ||
-                    cell->children().size() != 1 || prior->children().size() != 1) continue;
+                    cell->children().size() != 1 || prior->children().size() != 1) {
+                    prefix = false;
+                    continue;
+                }
                 auto* text = dynamic_cast<ParagraphRenderNode*>(cell->children().front().get());
                 const auto* old = dynamic_cast<const ParagraphRenderNode*>(prior->children().front());
                 if (text && old && text->retainTableMeasurement(*old)) {
@@ -118,9 +129,14 @@ void retainTableCells(RenderNode& table, const RenderNode& previous) {
                     // origins and widths after measuring the incoming rows.
                     cell->setRect(prior->rect());
                     text->setRect(old->rect());
-                }
+                } else prefix = false;
             }
         }
+    }
+    if (prefix && matchedRows) {
+        auto* current = dynamic_cast<TableRenderNode*>(&table);
+        const auto* prior = dynamic_cast<const TableRenderNode*>(&previous);
+        if (current && prior) current->retainColumnWidths(*prior, matchedRows);
     }
 }
 
@@ -139,9 +155,10 @@ void retainPartialBlocks(RenderNode& root, const RenderNode& previous, size_t st
             block->language() != prior->language()) continue;
         block->retainLineNumbers(*prior);
         const auto lines = prior->children();
-        const auto& current = block->children();
-        for (size_t j = 0; j < std::min(lines.size(), current.size()); ++j) {
-            auto* line = dynamic_cast<CodeLineRenderNode*>(current[j].get());
+        const auto& current = block->pendingLines();
+        const auto offset = static_cast<const RenderNode&>(*block).children().prefix();
+        for (size_t j = offset; j < std::min(lines.size(), offset + current.size()); ++j) {
+            auto* line = dynamic_cast<CodeLineRenderNode*>(current[j - offset].get());
             const auto* old = dynamic_cast<const CodeLineRenderNode*>(lines[j]);
             if (!line || !old || !line->retainMeasurement(*old)) break;
         }
@@ -472,6 +489,13 @@ std::unique_ptr<RenderNode> RenderDocumentBuilder::createRenderRoot(const Render
             ++reusedBlockRenderObjectCount_;
         } else {
             const std::shared_ptr<SpecNode> element = node->buildSpecNode();
+            if (previousRoot && inputs.previousTree && inputs.previousTree->layoutRoot() == previousRoot &&
+                index == reusableBlockCount && index + 1 == rootNode->mChildren.size() &&
+                index + 1 == previousRoot->children().size() && !rebuild) {
+                auto* spec = dynamic_cast<CodeBlockSpecNode*>(element.get());
+                const auto* old = dynamic_cast<const CodeBlockRenderNode*>(previousRoot->children()[index]);
+                if (spec && old) spec->setPreviousBlock(std::shared_ptr<const CodeBlockRenderNode>(previousRoot, old));
+            }
             if (element) children.push_back(element);
         }
     }

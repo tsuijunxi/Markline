@@ -136,32 +136,76 @@ std::unique_ptr<RenderNode> CodeBlockRenderNode::cloneForReuse() const {
     auto result = std::make_unique<CodeBlockRenderNode>();
     result->language_ = language_;
     result->codeText_ = codeText_;
+    result->sealedEnd_ = sealedEnd_;
+    if (hasFrozenBlock()) result->pages_ = pages_;
     cloneInto(*result, true);
     return result;
 }
 
+void CodeBlockRenderNode::detachBlock() {
+    RenderNode::detachBlock();
+    if (pages_.empty()) return;
+    ConstChildren::Tail copy;
+    copy.reserve(lines().size());
+    for (const auto& page : pages_)
+        for (const auto& line : page->lines_) copy.push_back(line->clone());
+    for (auto& child : children_) copy.push_back(std::move(child));
+    pages_.clear();
+    children_ = std::move(copy);
+    sealedEnd_ = 0;
+}
+
+void CodeBlockRenderNode::sealLines() {
+    if (!sealedEnd_ || children_.empty()) return;
+    // Keep the mutable final line out of the reusable prefix. Pages line up
+    // exactly with fragment groups, even after a partially filled tail grows.
+    const size_t count = (children_.size() - 1) / CodeLinePage::capacity;
+    if (!count) return;
+    pages_.reserve(pages_.size() + count);
+    for (size_t p = 0; p < count; ++p) {
+        auto page = std::make_shared<CodeLinePage>();
+        if (!pages_.empty()) {
+            page->heightThroughPage_ = pages_.back()->heightThroughPage_;
+            page->widthThroughPage_ = pages_.back()->widthThroughPage_;
+        }
+        for (size_t i = 0; i < CodeLinePage::capacity; ++i) {
+            page->lines_[i] = std::move(children_[p * CodeLinePage::capacity + i]);
+            const auto& size = page->lines_[i]->intrinsicSize();
+            page->heightThroughPage_ += size.height;
+            page->widthThroughPage_ = std::max(page->widthThroughPage_, size.maxContentWidth);
+        }
+        pages_.push_back(std::move(page));
+    }
+    children_.erase(children_.begin(), children_.begin() + count * CodeLinePage::capacity);
+}
+
 IntrinsicSize CodeBlockRenderNode::measure(const MeasureContext& context) {
+    if (hasFrozenBlock()) detachBlock();
     const MarkdownLayoutStyle& style = RenderNodeLayoutSupport::style(context);
     if (style.codeBackgroundColor) setBackgroundColor(style.codeBackgroundColor);
     MeasureContext childContext = RenderNodeLayoutSupport::codeTextEnvironment(resolveEnvironment(context), style);
     childContext.codeCharWidth = InlineTextMeasurer(childContext).measureWidth(InlineItem::textRun("M"));
     const LayoutInsets& insets = style.codeContentInsets;
     const double lineHeight = RenderNodeLayoutSupport::lineHeight(childContext);
-    const double gutterWidth = RenderNodeLayoutSupport::codeLineNumberGutterWidth(children_.size(), childContext, style);
+    const double gutterWidth = RenderNodeLayoutSupport::codeLineNumberGutterWidth(lines().size(), childContext, style);
     childContext.constraints.maxWidth = std::max(1.0, context.constraints.maxWidth - gutterWidth - insets.left - insets.right);
     intrinsicSize_ = {};
-    if (children_.empty()) intrinsicSize_.height = lineHeight;
+    if (lines().empty()) intrinsicSize_.height = lineHeight;
+    if (!pages_.empty()) {
+        intrinsicSize_.height = pages_.back()->heightThroughPage_;
+        intrinsicSize_.maxContentWidth = pages_.back()->widthThroughPage_;
+    }
     for (const auto& child : children_) {
         const auto size = child->measure(childContext);
         intrinsicSize_.maxContentWidth = std::max(intrinsicSize_.maxContentWidth, size.maxContentWidth);
         intrinsicSize_.height += size.height;
     }
-    if (!children_.empty()) intrinsicSize_.maxContentWidth += gutterWidth + insets.left + insets.right;
+    if (!lines().empty()) intrinsicSize_.maxContentWidth += gutterWidth + insets.left + insets.right;
     intrinsicSize_.minContentWidth = intrinsicSize_.maxContentWidth;
     const double headerHeight = codeHeaderHeight(style, childContext.fontSize);
     intrinsicSize_.height += insets.top + insets.bottom + headerHeight;
     const TextVerticalMetrics metrics = VerticalMetricsResolver::fallback(lineHeight);
-    intrinsicSize_.ascent = headerHeight + insets.top + (children_.empty() ? metrics.baseline : children_.front()->intrinsicSize().ascent);
+    intrinsicSize_.ascent = headerHeight + insets.top + (lines().empty() ? metrics.baseline : lines().front()->intrinsicSize().ascent);
     intrinsicSize_.descent = std::max(0.0, intrinsicSize_.height - intrinsicSize_.ascent);
     return intrinsicSize_;
 }
@@ -171,8 +215,8 @@ IntrinsicSize CodeBlockRenderNode::measure(const MeasureContext& context) {
 void CodeBlockRenderNode::retainLineNumbers(const CodeBlockRenderNode& previous) {
     const auto& local = previous.localRenderItems();
     if (local.size() < 2) return;
-    numberPaint_.reserve(std::min(children_.size(), local.size() - 1));
-    for (size_t i = 1; i < local.size() && i <= children_.size(); ++i) {
+    numberPaint_.reserve(std::min(lines().size(), local.size() - 1));
+    for (size_t i = 1; i < local.size() && i <= lines().size(); ++i) {
         const auto& item = local[i];
         if (item.semantic != RenderSemantic::CodeLineNumber || item.lineIndex != static_cast<int>(i - 1)) break;
         numberPaint_.push_back(item);
@@ -180,26 +224,36 @@ void CodeBlockRenderNode::retainLineNumbers(const CodeBlockRenderNode& previous)
 }
 
 void CodeBlockRenderNode::layout(const LayoutContext& context) {
+    if (hasFrozenBlock()) detachBlock();
     const MarkdownLayoutStyle& style = RenderNodeLayoutSupport::style(context);
     if (style.codeBackgroundColor) setBackgroundColor(style.codeBackgroundColor);
     LayoutContext childContext = RenderNodeLayoutSupport::codeTextEnvironment(resolveEnvironment(context), style);
-    if (!children_.empty() && children_.front()->hasResolvedEnvironment()) {
-        childContext.codeCharWidth = children_.front()->resolvedEnvironment().codeCharWidth;
+    if (!lines().empty() && lines().front()->hasResolvedEnvironment()) {
+        childContext.codeCharWidth = lines().front()->resolvedEnvironment().codeCharWidth;
     }
     const LayoutInsets& insets = style.codeContentInsets;
-    const double gutterWidth = RenderNodeLayoutSupport::codeLineNumberGutterWidth(children_.size(), childContext, style);
-    const size_t lineNumberDigits = RenderNodeLayoutSupport::decimalDigitCount(std::max<size_t>(1, children_.size()));
+    const double gutterWidth = RenderNodeLayoutSupport::codeLineNumberGutterWidth(lines().size(), childContext, style);
+    const size_t lineNumberDigits = RenderNodeLayoutSupport::decimalDigitCount(std::max<size_t>(1, lines().size()));
     const double viewportWidth = context.constraints.maxWidth > 0.0
         ? context.constraints.maxWidth : intrinsicSize_.maxContentWidth;
     const double headerHeight = codeHeaderHeight(style, childContext.fontSize);
 
     // Reserve the first paint item for the background, avoiding a later insertion.
     std::vector<FrameRenderItem> paintItems;
-    paintItems.reserve(children_.size() + 1);
+    paintItems.reserve(lines().size() + 1);
     paintItems.emplace_back();
     double y = headerHeight + insets.top;
-    for (size_t lineIndex = 0; lineIndex < children_.size(); ++lineIndex) {
-        const auto& child = children_[lineIndex];
+    const auto current = lines();
+    for (size_t i = 0; i < current.prefix(); ++i) {
+        if (style.showsCodeBlockLineNumbers)
+            paintItems.push_back(makeLineNumberItem(i, lineNumberDigits, childContext));
+    }
+    if (current.prefix()) {
+        const auto& last = current[current.prefix() - 1]->rect();
+        y = last.y + last.height;
+    }
+    for (size_t lineIndex = current.prefix(); lineIndex < current.size(); ++lineIndex) {
+        const auto& child = children_[lineIndex - current.prefix()];
         const double childWidth = child->intrinsicSize().maxContentWidth;
         childContext.constraints = {childWidth, childWidth, 0.0, 0.0};
         child->layout(childContext);
@@ -226,13 +280,13 @@ void CodeBlockRenderNode::layout(const LayoutContext& context) {
 #endif
     background.semantic = RenderSemantic::CodeBlock;
     background.sourceRange = sourceRange_;
-    setLocalRenderItems(std::move(paintItems));
+    localRenderItems_ = std::move(paintItems);
     std::vector<FrameTextPaintStorage>().swap(numberPaint_);
     updateBlockContainer(childContext, viewportWidth, gutterWidth, headerHeight);
 }
 
 FrameRenderItem CodeBlockRenderNode::makeLineNumberItem(size_t lineIndex, size_t digits, const LayoutContext& context) const {
-    const RenderNode& line = *children_[lineIndex];
+    const RenderNode& line = *lines()[lineIndex];
     const auto& style = RenderNodeLayoutSupport::style(context);
     const auto& insets = style.codeContentInsets;
     FrameRenderItem item;

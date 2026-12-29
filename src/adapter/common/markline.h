@@ -25,6 +25,7 @@ typedef struct MarklineEngine MarklineEngine;
 typedef struct MarklineDocument MarklineDocument;
 typedef struct MarklineStream MarklineStream;
 typedef struct MarklinePaintList MarklinePaintList;
+typedef struct MarklinePaintCache MarklinePaintCache;
 typedef struct MarklineSearchResults MarklineSearchResults;
 typedef struct MarklineSelection MarklineSelection;
 typedef struct MarklineActivation MarklineActivation;
@@ -145,6 +146,9 @@ MARKLINE_API void markline_layout_style_init(MarklineLayoutStyle* style);
 MARKLINE_API MarklineStatus markline_document_build_styled(const MarklineEngine* engine,
     const MarklineOptions* options, const MarklineLayoutStyle* style,
     const uint8_t* source, size_t length, MarklineDocument** document);
+/* Explicit opt-in independent of the stream scheduling policy. */
+MARKLINE_API MarklineStatus markline_stream_create_playback(const MarklineEngine* engine,
+    const MarklineOptions* options, const MarklineLayoutStyle* style, MarklineStream** stream);
 MARKLINE_API MarklineStatus markline_stream_create_styled(const MarklineEngine* engine,
     const MarklineOptions* options, const MarklineLayoutStyle* style, MarklineStream** stream);
 
@@ -316,6 +320,44 @@ MARKLINE_API MarklineStatus markline_document_copy_text(const MarklineDocument* 
  * outlive its document. Unsupported paints fail instead of dropping content. */
 MARKLINE_API MarklineStatus markline_document_create_paint_list(const MarklineDocument* document,
     int32_t block_index, int32_t pinned, int32_t layer, uint32_t foreground_argb, MarklinePaintList** list);
+/* Optional incremental recording. Allocate a fresh cache per publication.
+ * Record and consume its lists in order on one worker. A completed cache may
+ * be borrowed read-only by any number of successors. It contains only glyph
+ * identities and ink bounds, never a document, a previous cache or a UI path.
+ * Discard the publication/cache if recording or transfer fails. */
+MARKLINE_API MarklinePaintCache* markline_paint_cache_create(void);
+MARKLINE_API void markline_paint_cache_release(MarklinePaintCache* cache);
+MARKLINE_API MarklineStatus markline_document_create_cached_paint_list(const MarklineDocument* document,
+    int32_t block_index, int32_t pinned, int32_t layer, uint32_t foreground_argb,
+    MarklinePaintCache* cache, const MarklinePaintCache* previous, MarklinePaintList** list);
+/* Optional playback recording for a main plan or hosted foreground.
+ * Use the exact previously displayed document and cache with the same color,
+ * or pass both as NULL. A NULL entry borrows the corresponding previous page.
+ * Consume lists in order before releasing the owner. Lists are borrowed.
+ * A single non-NULL list is the unsegmented representation of a short plan. */
+typedef struct MarklinePaintPages MarklinePaintPages;
+MARKLINE_API MarklineStatus markline_document_create_paint_pages(const MarklineDocument* document,
+    const MarklineDocument* prior, int32_t block, int32_t pinned, uint32_t foreground_argb,
+    MarklinePaintCache* cache, const MarklinePaintCache* previous, MarklinePaintPages** owner,
+    MarklinePaintList* const** lists, size_t* count);
+MARKLINE_API void markline_paint_pages_release(MarklinePaintPages* owner);
+/* After recording all changed lists, pass one reusable_block mask per current
+ * block. Append paths from the returned 1-based previous slots in order after
+ * the recorded slots. The borrowed array is valid until the next mutation or
+ * release of cache. Never retains previous or carries removed layers. */
+MARKLINE_API MarklineStatus markline_paint_cache_carry_blocks(MarklinePaintCache* cache,
+    const MarklinePaintCache* previous, const uint32_t* masks, size_t count,
+    const uint32_t** slots, size_t* slot_count);
+/* For incremental lists, read each resource with this function. slots[0] is
+ * the 1-based destination slot, slots[1] a previous slot to reuse (0 = none).
+ * An already filled destination or previous hit needs no commands. Zero
+ * destination means standalone resource, including PNG and custom images. */
+MARKLINE_API MarklineStatus markline_paint_list_cached_resource(const MarklinePaintList* list,
+    size_t index, MarklinePaintResourceView* resource, uint32_t slots[2]);
+/* Caller checks foreground, playback mode and source continuity. Returns
+ * a mask of unchanged scrollable (1) and fixed (2) block recordings. */
+MARKLINE_API MarklineStatus markline_document_reusable_block(const MarklineDocument* document,
+    const MarklineDocument* previous, size_t index, uint32_t* mask);
 MARKLINE_API MarklinePaintList* markline_paint_list_retain(MarklinePaintList* list);
 MARKLINE_API void markline_paint_list_release(MarklinePaintList* list);
 MARKLINE_API MarklineStatus markline_paint_list_items(const MarklinePaintList* list,

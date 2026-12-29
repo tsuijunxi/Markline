@@ -11,6 +11,7 @@
 #include "PortablePaintList.h"
 #include "RenderDocumentBuilder.h"
 #include "RenderDocument.h"
+#include "RenderStorageAudit.h"
 #include "BlockContainerMountSpec.h"
 #include "RenderNode.h"
 #include "ContainerRenderNode.h"
@@ -471,7 +472,85 @@ void checkSplitPlans(const std::shared_ptr<RenderDocument>& doc) {
     }
 }
 
+void playbackStorageContracts(const std::shared_ptr<RenderDocument>& document) {
+    auto display = document->displayCopy();
+    const auto frame = display->playbackFrame(INFINITY);
+    for (bool pinned : {false, true}) {
+        const auto source = display->getBlockContainerRenderPlan(0, pinned);
+        for (auto layer : {BlockPaintLayer::Background, BlockPaintLayer::Foreground}) {
+            const auto filtered = display->getBlockContainerPlaybackPlan(0, pinned, layer);
+            const auto copied = BlockContainerPlanner::playbackLayer(*source, layer);
+            check(filtered && filtered->commands.size() == copied.commands.size() &&
+                  filtered->directCommandCount == copied.directCommandCount, "playback layer counts");
+            const auto recording = display->getBlockContainerRecordingPlan(0, pinned, layer);
+            check(recording && recording->validationForPaint().ready() &&
+                  recording->commands.size() == copied.commands.size(), "recording layer validation");
+            for (const FrameRect& clip : {FrameRect{0, 0, 120, 60}, FrameRect{-1000, -1000, 10000, 10000}}) {
+                std::vector<const FrameRenderCommand*> expected;
+                filtered->visitVisibleCommands(clip, [&](const FrameRenderCommand& cmd) { expected.push_back(&cmd); });
+                size_t pos = 0;
+                recording->visitVisibleCommands(clip, [&](const FrameRenderCommand& cmd) {
+                    check(pos < expected.size() && expected[pos] == &cmd, "recording copied or reordered a clipped command");
+                    ++pos;
+                });
+                check(pos == expected.size(), "incomplete recording clip");
+            }
+            size_t cursor = 0;
+            for (size_t i = 0; i < filtered->commands.size(); ++i) {
+                const auto& item = filtered->commands.publishedAt(i);
+                while (cursor < source->commands.size() && &source->commands.publishedAt(cursor) != &item) ++cursor;
+                check(cursor < source->commands.size() && item.fragmentId == copied.commands.publishedAt(i).fragmentId,
+                      "playback command copied or reordered");
+                ++cursor;
+            }
+            if (filtered->commands.empty()) continue;
+            auto reader = std::async(std::launch::async, [filtered] { return filtered->commands.data(); });
+            display->discardPlaybackCaches();
+            check(reader.get() == filtered->commands.data(), "layer cache invalidated a reader");
+            auto editable = filtered->commands;
+            const auto id = filtered->commands.publishedAt(0).fragmentId;
+            editable[0].fragmentId = id + 1;
+            check(filtered->commands.publishedAt(0).fragmentId == id, "copy mutated published layer");
+        }
+    }
+    const auto replay = display->playbackFrame(INFINITY);
+    check(replay.complete && replay.text == frame.text && replay.sourceEnd == frame.sourceEnd &&
+          replay.total == frame.total, "replay changed after releasing playback caches");
+}
+
+void codeSourceMapContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    // md4c can add a synthetic newline for the last incomplete line. That
+    // must not change how earlier contiguous lines are identified.
+    for (const std::string& newline : {std::string("\n"), std::string("\r\n")}) {
+        Fixture f(fonts);
+        f.builder->setPrefersSplitPlan(true);
+        const std::string prefix = "~~~cpp" + newline + "int value = 42;" + newline;
+        auto current = f.prepare(prefix + "int x");
+        auto first = [](const StreamPreparedDocument& v) {
+            return v.document->getRenderTree()->layoutRoot()->children().front()->children().front()->paragraphTransaction();
+        };
+        for (const std::string& tail : {std::string("int x;") + newline, std::string("int x;") + newline + "int y",
+                                        std::string("int x;") + newline + "int y;" + newline + "~~~" + newline}) {
+            check(f.context->commit(current), "source mapping baseline");
+            auto next = f.prepare(prefix + tail);
+            check(first(next) && first(next) == first(current), "equivalent source mapping invalidated a stable line");
+            verify(f, next, true);
+            current = std::move(next);
+        }
+    }
+}
+
 void codeBatchContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    textgeometry::PlaybackBuildScratch scratch;
+    scratch.units.resize(8);
+    scratch.reset();
+    check(scratch.units.empty() && scratch.units.capacity() >= 8, "small scratch should be reusable");
+    scratch.units.resize(8192);
+    scratch.candidates.resize(8192);
+    scratch.order.resize(8192);
+    scratch.reset();
+    check(!scratch.units.capacity() && !scratch.candidates.capacity() && !scratch.order.capacity(),
+          "oversized scratch retained after playback build");
     for (bool highlight : {false, true}) {
         Fixture f(fonts);
         f.builder->setPrefersSplitPlan(true);
@@ -486,6 +565,7 @@ void codeBatchContracts(const std::shared_ptr<const PortableFontCollection>& fon
         for (size_t i = 0; i < count; ++i) text += line;
         auto first = f.prepare(text);
         check(f.context->commit(first), "code baseline");
+        playbackStorageContracts(first.document);
         const auto before = first.document->getBlockContainerRenderPlan(0, false);
         const auto original = first.document->getBlockContainerRenderPlanSplit();
         const auto copy = original->containers.front().spec.codeText();
@@ -588,6 +668,42 @@ void segmentedPlanContracts(const std::shared_ptr<const PortableFontCollection>&
         const auto a = second.document->getMainRenderPlan();
         const auto b = third.document->getMainRenderPlan();
         check(&a->commands.publishedAt(100) == &b->commands.publishedAt(100), "paragraph page not shared");
+        const auto limit = RenderPlan::recordingLimit();
+        auto key = a->recordingSlice(limit, limit, {});
+        check(key && !key->sourceRenderSnapshot &&
+              &key->commands.publishedAt(0) == &a->commands.publishedAt(limit), "recording copied frozen page");
+        check(b->recordingSlice(limit, limit, key) == key, "identical recording not reused");
+        check(b->matchesRecording(limit, limit, *a, limit) &&
+              b->matchesRecording(limit + 1, 5, *key, 1), "borrowed recording range not reused");
+        check(!b->matchesRecording(limit, 0, *a, limit) &&
+              !b->matchesRecording(0, limit + 1, *a, 0) &&
+              !b->matchesRecording(0, 1, *a, a->commands.size()) &&
+              !b->matchesRecording(SIZE_MAX, 1, *a, 0) &&
+              !b->matchesRecording(0, 2, *a, SIZE_MAX), "out-of-range borrowed recording");
+        check(!b->recordingSlice(b->commands.size(), 1, key) && !b->recordingSlice(1, 0, key) &&
+              !b->recordingSlice(0, limit + 1, key), "invalid recording range");
+        auto partial = a->recordingSlice(limit + 1, 5, {});
+        check(b->recordingSlice(limit + 1, 5, partial) == partial, "unaligned recording not reused");
+        auto changed = *b;
+        changed.commands[limit + 1].type = FrameRenderCommandType::DrawRule;
+        changed.commands[limit + 1].payload.rect = {1, 1, 8, 8};
+        check(changed.recordingSlice(limit + 1, 5, partial) != partial, "geometry change reused recording");
+        check(!b->matchesRecording(limit + 1, 5, changed, limit + 1), "old geometry reused");
+        changed = *b;
+        ++changed.publicationReceipt.providerRolloverSequence;
+        check(changed.recordingSlice(limit, limit, key) != key, "provider change reused recording");
+        check(!changed.matchesRecording(limit, limit, *a, limit), "old provider reused");
+        RenderPlan structure;
+        structure.commands.push_back(FrameRenderCommand{});
+        auto skipped = structure.recordingSlice(0, 1, {});
+        structure.commands[0].payload.rect = {0, 0, 320, 640};
+        check(structure.recordingSlice(0, 1, skipped) == skipped, "invisible height change invalidated recording");
+        structure.commands[0].type = FrameRenderCommandType::DrawRule;
+        check(structure.recordingSlice(0, 1, skipped) != skipped, "visible command borrowed empty recording");
+        RenderStorageAudit audit;
+        auto stats = audit.sample(third.document, second.document->displayCopy());
+        check(stats.liveSnapshots == 2 && stats.liveLayoutRoots == 1 && stats.sharedBytes > 0 &&
+              stats.commandBytes > 0 && stats.fragmentBytes > 0, "incorrect two-revision accounting");
         auto reader = std::async(std::launch::async, [a]() { return a->commands.data(); });
         const auto* data = a->commands.data();
         check(data == reader.get() && data[100].fragmentId == a->commands.publishedAt(100).fragmentId,
@@ -653,6 +769,12 @@ void splitPublicationContracts(const std::shared_ptr<const PortableFontCollectio
                 auto edited = b.renderPlan;
                 edited.commands.clear();
                 check(!b.renderPlan.empty() && !a.renderPlan.empty(), "mutable copy edited committed host");
+                check(edited.retainedGlyphSummary().commandCount == 0, "mutable copy retained frozen index");
+                const FrameRect clip{0, 0, 10000, 10000};
+                const auto visitor = [](const FrameRenderCommand&) {};
+                check(edited.visitVisibleCommands(clip, visitor) == 0 &&
+                      b.renderPlan.visitVisibleCommands(clip, visitor) == a.renderPlan.visitVisibleCommands(clip, visitor),
+                      "shared block visibility index changed");
             }
         }
         check(prior.expired(), "commands retained the previous snapshot");
@@ -701,6 +823,76 @@ void splitPublicationContracts(const std::shared_ptr<const PortableFontCollectio
     check(doc->commitRenderDocument(plain->plan, plain->tree) && doc->ensureCompletePublication() != combined &&
           doc->renderPlan()->sourceRenderSnapshot == plain->plan->sourceRenderSnapshot &&
           combined->plan->sourceRenderSnapshot == p->tree->renderSnapshot(), "stale plan after recommit");
+}
+
+void fenceContinuationContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    StreamRenderSession session;
+    const std::string firstBytes = std::string(4095, 'x') + "\xc3";
+    session.append(firstBytes);
+    session.append("\xa9");
+    check(session.content() == firstBytes + "\xa9" && session.contentSize() == 4097, "source byte boundary");
+    session.replace("new");
+    check(session.content() == "new" && session.contentSize() == 3, "sealed source survived replacement");
+    for (const std::string prefix : {"", "Intro.\n\n"}) {
+        Fixture f(fonts);
+        std::string text = prefix + "~~~cpp\n";
+        for (int i = 0; i < 80; ++i) text += "int line = 42;\n";
+        auto first = f.prepare(text);
+        check(f.context->commit(first), "fence baseline commit");
+        for (const std::string suffix : {"int x", " = 3;\n", "\n\n", "/*abc\n", "é */\n", "~~", "~\n\nNext\n"}) {
+            text += suffix;
+            auto next = f.prepare(text);
+            verify(f, next, true);
+            if (suffix == "int x")
+                check(next.parsedDocument.profile.parsedBytes < 64, "stable fence prefix reparsed");
+            Fixture fresh(fonts);
+            const auto reference = fresh.prepare(text);
+            check(next.parsedDocument.snapshot.blocks() == reference.parsedDocument.snapshot.blocks() &&
+                  next.parsedDocument.snapshot.nodeCount() == reference.parsedDocument.snapshot.nodeCount(),
+                  "resumed syntax differs from full parse");
+            check(f.context->commit(next), "resumed fence commit");
+        }
+    }
+}
+
+void frozenFencePages(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    Fixture f(fonts);
+    f.builder->setPrefersSplitPlan(true);
+    f.style = std::make_shared<MarkdownLayoutStyle>();
+    f.style->showsCodeBlockLineNumbers = true;
+    f.builder->setLayoutStyle(*f.style);
+    const auto block = [](const StreamPreparedDocument& version) {
+        return version.document->getRenderTree()->layoutRoot()->children().back();
+    };
+    std::string source = "Intro\n\n~~~cpp\n";
+    for (int i = 0; i < 64; ++i) source += "int value = 1;\n";
+    auto first = f.prepare(source);
+    check(f.context->commit(first), "first fence commit failed");
+    const auto before = block(first)->children();
+    check(before.prefix() && before.prefix() < before.size(), "missing immutable pages or mutable tail");
+    source += "int another = 2;\n";
+    auto second = f.prepare(source);
+    verify(f, second, true);
+    const auto after = block(second)->children();
+    check(before.front() == after.front() && before[before.size() - 1] != after[before.size() - 1],
+          "stable page was copied or mutable tail was retained");
+    auto detached = block(second)->cloneForReuse();
+    check(detached->children().size() == after.size() && detached->children().front().get() != after.front(),
+          "mutable access did not detach all pages");
+    detached->children().front()->setText("mutated");
+    check(after.front()->text() == "int value = 1;" && before.front()->text() == after.front()->text(),
+          "mutation leaked into a published page");
+    check(f.context->commit(second), "second fence commit failed");
+    source.replace(source.find("value"), 5, "other");
+    auto edited = f.prepare(source);
+    verify(f, edited, true);
+    check(block(edited)->children().front() != after.front(), "edited page reused");
+    check(f.context->commit(edited), "edited fence commit failed");
+    f.style->codeLineNumberRGBA ^= 0x0000ffff;
+    f.builder->setLayoutStyle(*f.style);
+    auto recolored = f.prepare(source + "int last;\n");
+    verify(f, recolored, true);
+    check(block(edited)->children().front() != block(recolored)->children().front(), "paint change reused page");
 }
 
 void growingFencePlaybackContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
@@ -1334,9 +1526,12 @@ int main(int argc, char** argv) {
             growingBlockContracts(fonts);
             fragmentDataContracts();
             stableIdGrowthContracts();
+            codeSourceMapContracts(fonts);
             codeBatchContracts(fonts);
             sourceSnapshotContracts(fonts);
             segmentedPlanContracts(fonts);
+            fenceContinuationContracts(fonts);
+            frozenFencePages(fonts);
             growingFencePlaybackContracts(fonts);
             playbackBoundaryContracts(fonts);
             playbackBudgetContracts(fonts);

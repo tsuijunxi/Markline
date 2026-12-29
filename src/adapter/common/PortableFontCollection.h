@@ -34,6 +34,8 @@ public:
     adapters::HarfBuzzGlyphDrawing glyphDrawing(const PlatformFontBridgeRequest& request,
         const HarfBuzzFontBlob& font, uint32_t glyph) const;
 
+    // Only immutable entries have collection-scoped, variation-stable fingerprints.
+    bool hasFixedCatalog() const { return !fonts_.empty(); }
     uint64_t generation() const { return generation_; }
     const std::string& primaryFamily() const { return primaryFamily_; }
     HarfBuzzFontBlob resolveFont(const PlatformFontBridgeRequest& request) const;

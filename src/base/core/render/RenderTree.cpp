@@ -11,6 +11,7 @@
 #include "RenderPlan.h"
 
 #include "RenderNode.h"
+#include "CodeBlockRenderNode.h"
 #include "ParagraphRenderNode.h"
 #include "ParagraphFragmentBuilder.h"
 
@@ -101,6 +102,26 @@ void assignNodeIdentities(RenderNode& object, int parentNodeId, const std::strin
         object.detachBlock();
     }
     const auto& stableId = object.stableNodeId();
+    if (object.kind() == RenderNodeKind::CodeBlock) {
+        const auto lines = static_cast<const RenderNode&>(object).children();
+        const auto prefix = lines.prefix();
+        if (prefix) {
+            bool valid = true;
+            for (size_t i = 0; i < prefix; ++i) {
+                if (lines[i]->parentNodeId() != nodeId || lines[i]->nodeId() != nextNodeId + static_cast<int>(i) ||
+                    usedStableIds.contains(lines[i]->stableNodeId())) { valid = false; break; }
+            }
+            if (valid) {
+                for (size_t i = 0; i < prefix; ++i) usedStableIds.insert(lines[i]->stableNodeId());
+                nextNodeId += static_cast<int>(prefix);
+                const auto& tail = static_cast<CodeBlockRenderNode&>(object).pendingLines();
+                for (size_t i = 0; i < tail.size(); ++i)
+                    assignNodeIdentities(*tail[i], nodeId, stableId, prefix + i, usedStableIds, nextNodeId);
+                return;
+            }
+            object.detachBlock();
+        }
+    }
     for (size_t childIndex = 0; childIndex < object.children().size(); ++childIndex) {
         const auto& child = object.children()[childIndex];
         if (child) assignNodeIdentities(*child, nodeId, stableId, childIndex, usedStableIds, nextNodeId);
@@ -108,7 +129,8 @@ void assignNodeIdentities(RenderNode& object, int parentNodeId, const std::strin
 }
 
 void prepareParagraphProjections(RenderNode& node, double x, double y, bool retained, RenderBuildMetrics& metrics) {
-    if (node.hasFrozenBlock()) return;
+    if (node.hasFrozenBlock() || (node.kind() == RenderNodeKind::CodeBlock &&
+        static_cast<const RenderNode&>(node).children().prefix())) return;
     x += node.rect().x;
     y += node.rect().y;
     retained = retained || node.reusesCommittedLayout();

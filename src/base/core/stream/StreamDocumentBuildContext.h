@@ -12,6 +12,7 @@
 #include "StreamDocumentSnapshot.h"
 #include "StreamPresentation.h"
 #include "RenderSnapshot.h"
+#include "TextGeometry.h"
 
 #include <cstdint>
 #include <atomic>
@@ -89,6 +90,7 @@ private:
     ParseErrorHandler parseErrorHandler_;
     const bool renderObjectReuseEnabled_;
     const bool preparesPlayback_;
+    textgeometry::PlaybackBuildScratch playbackScratch_;
     StreamMarkdownDocument document_;
     std::shared_ptr<const RenderNode> publishedRenderRoot_;
     std::shared_ptr<RenderDocument> publishedDocument_;

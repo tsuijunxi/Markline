@@ -87,8 +87,9 @@ private:
     mutable std::mutex selectionGeometryMutex_;
     mutable std::weak_ptr<const PublishedRenderDocument> selectionPublication_;
     mutable std::shared_ptr<const SelectionResolver> selectionResolver_;
-    void preparePlaybackFrom(const RenderDocument& previous, size_t stableBlocks);
-    std::shared_ptr<const PlaybackPlan> playbackPlanFor(const std::shared_ptr<const PublishedRenderDocument>& publication) const;
+    void preparePlaybackFrom(const RenderDocument& previous, size_t stableBlocks, textgeometry::PlaybackBuildScratch& scratch);
+    std::shared_ptr<const PlaybackPlan> playbackPlanFor(const std::shared_ptr<const PublishedRenderDocument>& publication,
+        textgeometry::PlaybackBuildScratch* scratch = nullptr) const;
     std::shared_ptr<const SelectionResolver> selectionResolverFor(const std::shared_ptr<const PublishedRenderDocument>& publication) const;
     bool publishRenderDocument(const std::shared_ptr<const RenderPlan>& plan, const std::shared_ptr<const RenderTree>& tree,
                                RenderBuildMetrics* metrics, std::string* rejectionReason,
@@ -124,10 +125,8 @@ public:
     std::vector<SelectionSnapshot> findText(const std::string& query, bool caseSensitive = true, size_t limit = 1000) const;
     /// Computes an attachment-aware preview; zero lineLimit leaves the document untruncated.
     TextSummary summarize(size_t lineLimit) const;
-#if defined(__ANDROID__)
     // May be rebuilt on a later replay. The published snapshot remains readable.
     void discardPlaybackCaches() const;
-#endif
     /// Queries immutable reveal geometry; resumeSource is a UTF-8 byte offset, includeText=false skips prefix copying.
     PlaybackFrame playbackFrame(double progress, int resumeSource = -1, bool includeText = true, int visualSourceStart = std::numeric_limits<int>::max()) const;
     /// Advances ready playback units against native horizontal viewport overrides; no parsing/layout.
@@ -173,6 +172,8 @@ public:
     std::shared_ptr<const BlockContainerRenderPlanSplit> getBlockContainerRenderPlanSplit() const;
     /// Returns a host subplan, or its pinned layer; null for a missing index/layer.
     std::shared_ptr<const RenderPlan> getBlockContainerRenderPlan(size_t index, bool pinned = false) const;
+    /// One-shot recording borrows frozen commands without populating the interactive playback cache.
+    std::shared_ptr<const RenderPlan> getBlockContainerRecordingPlan(size_t index, bool pinned, BlockPaintLayer layer) const;
     /// Lazily splits the active block for paint-only foreground masking.
     std::shared_ptr<const RenderPlan> getBlockContainerPlaybackPlan(size_t index, bool pinned, BlockPaintLayer layer) const;
     /// Describes overflow hosts to a platform mount target; invoke on that target's required UI thread.

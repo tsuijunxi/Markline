@@ -4,6 +4,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <list>
 #include <mutex>
 #include <set>
 #include <stdexcept>
@@ -238,6 +239,21 @@ private:
     const std::shared_ptr<MLBuildParam> param_;
 };
 
+// Owned by a single provider registration. Never cache a mounted View or a
+// layout callback. Previously published documents retain their own token lease.
+struct PreparedImage {
+    CustomElementRequest request;
+    CustomElementLayoutContext layout;
+    OwnedResult result;
+
+    bool matches(const CustomElementRequest& input, const CustomElementLayoutContext& context) const {
+        return request.sourceRange.start == input.sourceRange.start && request.sourceRange.end == input.sourceRange.end &&
+               request.key == input.key && request.structure == input.structure &&
+               request.stableNodeId == input.stableNodeId && request.displayMath == input.displayMath &&
+               request.body == input.body && request.attributes == input.attributes && layout.sameLayoutInputs(context);
+    }
+};
+
 class HostProvider final : public CustomElementProvider {
    public:
     HostProvider(std::shared_ptr<MarklineCustomElementHandler> handler, uint32_t flags)
@@ -253,7 +269,33 @@ class HostProvider final : public CustomElementProvider {
     }
     CustomElementPreparation prepare(const CustomElementRequest& request,
                                      const CustomElementLayoutContext& context) const override {
+        // CustomElementBinding serializes these calls. Concurrent providers
+        // cannot opt in. Do not hold an iterator across a host callback.
+        const bool cache = (flags_ & MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE) &&
+                           request.key.kind == CustomElementKind::Image &&
+                           request.structure == CustomElementStructure::Inline && !context.measureMarkdown;
+        if (cache) {
+            for (auto it = images_.begin(); it != images_.end(); ++it) {
+                if (!it->matches(request, context)) continue;
+                images_.splice(images_.begin(), images_, it);
+                return materialize(request, images_.front().result);
+            }
+        }
         auto result = invoke(handler_, MARKLINE_CUSTOM_ELEMENT_PREPARE, request, context);
+        if (cache && result.status == CustomElementStatus::Ready && result.presentation == 1) {
+            auto prepared = materialize(request, result);
+            const auto& rect = result.markdownRect;
+            if (prepared.ready() && rect.x == 0 && rect.y == 0 && rect.width == 0 && rect.height == 0) {
+                images_.push_front({request, context, std::move(result)});
+                if (images_.size() > 32) images_.pop_back();
+            }
+            return prepared;
+        }
+        return materialize(request, std::move(result));
+    }
+
+   private:
+    static CustomElementPreparation materialize(const CustomElementRequest& request, OwnedResult result) {
         if (result.status != CustomElementStatus::Ready && result.status != CustomElementStatus::Pending)
             return {result.status, {}};
         auto product = std::make_shared<PreparedCustomElement>();
@@ -274,7 +316,7 @@ class HostProvider final : public CustomElementProvider {
         return {result.status, product};
     }
 
-   private:
+    mutable std::list<PreparedImage> images_;
     const std::shared_ptr<MarklineCustomElementHandler> handler_;
     const uint32_t flags_;
 };
@@ -299,7 +341,12 @@ bool validPortableCustomElements(const MarklineCustomElementDefinition* definiti
     try {
         for (size_t i = 0; i < count; ++i) {
             const auto& value = definitions[i];
-            if (!value.handler || (value.flags & ~uint32_t(3)) || value.kind < 0 || value.kind > 2 ||
+            constexpr uint32_t known = MARKLINE_CUSTOM_ELEMENT_HAS_DECLARATION | MARKLINE_CUSTOM_ELEMENT_CONCURRENT |
+                                       MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE;
+            if ((value.flags & MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE) &&
+                (value.kind != MARKLINE_CUSTOM_ELEMENT_IMAGE || (value.flags & MARKLINE_CUSTOM_ELEMENT_CONCURRENT)))
+                return false;
+            if (!value.handler || (value.flags & ~known) || value.kind < 0 || value.kind > 2 ||
                 value.structure < 0 || value.structure > 2)
                 return false;
             const auto tag = copyText(value.tag, 128);

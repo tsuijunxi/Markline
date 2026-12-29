@@ -92,7 +92,15 @@ void extendCodePrefix(const RenderNode& root, const RenderNode& oldRoot, size_t 
     const auto& items = block->localRenderItems();
     const auto& oldItems = prior->localRenderItems();
     if ((items.size() > 1) != (oldItems.size() > 1)) return;
-    for (size_t i = 0; i + 1 < count; ++i) {
+    size_t shared = 0;
+    while (shared < lines.prefix() && shared < before.prefix() && lines.page(shared) == before.page(shared))
+        shared += CodeLinePage::capacity;
+    if (shared && shared < count) {
+        if (lines[shared]->rect().y != before[shared]->rect().y) return;
+        bottom = block->rect().y + lines[shared]->rect().y;
+        sourceEnd = std::max(sourceEnd, lines[shared - 1]->sourceRange().end);
+    }
+    for (size_t i = shared; i + 1 < count; ++i) {
         const auto* line = lines[i];
         if (!line->reusesCommittedLayout() || !line->paragraphTransaction() ||
             line->paragraphTransaction() != before[i]->paragraphTransaction() ||
@@ -370,6 +378,13 @@ std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerRenderPlan(si
     if (!blockContainers || index >= blockContainers->containers.size()) return nullptr;
     return std::shared_ptr<const RenderPlan>(blockContainers, pinned ? &blockContainers->containers[index].pinnedPlan : &blockContainers->containers[index].renderPlan);
 }
+std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerRecordingPlan(size_t index, bool pinned, BlockPaintLayer layer) const {
+    auto source = getBlockContainerRenderPlan(index, pinned);
+    if (!source || layer == BlockPaintLayer::Complete) return source;
+    // A recorder consumes the layer once. Keep validation in the painter but
+    // skip the glyph summary and spatial index intended for repeated redraws.
+    return std::make_shared<const RenderPlan>(BlockContainerPlanner::playbackLayerImpl(*source, layer, true));
+}
 std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerPlaybackPlan(size_t index, bool pinned, BlockPaintLayer layer) const {
     if (layer == BlockPaintLayer::Complete) return getBlockContainerRenderPlan(index, pinned);
     const auto publication = presentationSnapshot();
@@ -384,7 +399,7 @@ std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerPlaybackPlan(
     auto& cached = playbackLayers_[pinned ? 1 : 0][layer == BlockPaintLayer::Background ? 0 : 1];
     if (!cached) {
         const auto& source = pinned ? split->containers[index].pinnedPlan : split->containers[index].renderPlan;
-        auto plan = BlockContainerPlanner::playbackLayer(source, layer);
+        auto plan = BlockContainerPlanner::playbackLayerImpl(source, layer, true);
         // A paint layer retains the publication receipt even if it contains no
         // glyphs. Validate against the original committed plan, not a new build.
         auto owned = std::make_shared<RenderPlan>(std::move(plan));
@@ -525,7 +540,7 @@ TextSummary RenderDocument::summarize(size_t lineLimit) const {
 
 // Called only by the serialized stream builder after it has verified parser,
 // resources, layout inputs and unchanged source/AST prefix blocks.
-void RenderDocument::preparePlaybackFrom(const RenderDocument& previous, size_t stableBlocks) {
+void RenderDocument::preparePlaybackFrom(const RenderDocument& previous, size_t stableBlocks, textgeometry::PlaybackBuildScratch& scratch) {
     const auto publication = presentationSnapshot();
     const auto old = previous.presentationSnapshot();
     if (!publication || !old || !publication->tree || !old->tree) return;
@@ -597,13 +612,12 @@ void RenderDocument::preparePlaybackFrom(const RenderDocument& previous, size_t 
         if (previous.playbackSnapshot_.lock() == old->tree->renderSnapshot()) baseline = previous.playbackPlan_;
     }
     if (!baseline) return;
-    auto prepared = std::make_shared<const PlaybackPlan>(PlaybackPlan::build(*snapshot, baseline.get(), bottom, sourceEnd));
+    auto prepared = std::make_shared<const PlaybackPlan>(PlaybackPlan::buildWithScratch(*snapshot, baseline.get(), bottom, sourceEnd, scratch));
     std::lock_guard<std::mutex> lock(playbackMutex_);
     playbackPlan_ = std::move(prepared);
     playbackSnapshot_ = snapshot;
 }
 
-#if defined(__ANDROID__)
 void RenderDocument::discardPlaybackCaches() const {
     // Concurrent callers keep their existing shared references. Drop the last
     // references outside the lock, without touching the final display plans.
@@ -618,14 +632,15 @@ void RenderDocument::discardPlaybackCaches() const {
         std::swap(layers, playbackLayers_);
     }
 }
-#endif
 
-std::shared_ptr<const PlaybackPlan> RenderDocument::playbackPlanFor(const std::shared_ptr<const PublishedRenderDocument>& publication) const {
+std::shared_ptr<const PlaybackPlan> RenderDocument::playbackPlanFor(const std::shared_ptr<const PublishedRenderDocument>& publication,
+    textgeometry::PlaybackBuildScratch* scratch) const {
     const auto snapshot = publication && publication->tree ? publication->tree->renderSnapshot() : nullptr;
     if (!snapshot) return {};
     std::lock_guard<std::mutex> lock(playbackMutex_);
     if (!playbackPlan_ || playbackSnapshot_.lock() != snapshot) {
-        playbackPlan_ = std::make_shared<const PlaybackPlan>(PlaybackPlan::build(*snapshot));
+        playbackPlan_ = std::make_shared<const PlaybackPlan>(scratch ?
+            PlaybackPlan::buildWithScratch(*snapshot, nullptr, 0, 0, *scratch) : PlaybackPlan::build(*snapshot));
         playbackSnapshot_ = snapshot;
     }
     return playbackPlan_;

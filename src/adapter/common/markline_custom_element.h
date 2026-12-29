@@ -93,7 +93,14 @@ typedef struct MarklineCustomElementResult {
     size_t png_size;
 } MarklineCustomElementResult;
 
-enum { MARKLINE_CUSTOM_ELEMENT_HAS_DECLARATION = 1, MARKLINE_CUSTOM_ELEMENT_CONCURRENT = 2 };
+enum {
+    MARKLINE_CUSTOM_ELEMENT_HAS_DECLARATION = 1,
+    MARKLINE_CUSTOM_ELEMENT_CONCURRENT = 2,
+    /* Serialized inline image providers only. Reuse immutable ready hosted
+     * products for equal requests and layout inputs within this registration.
+     * Replace the registration to invalidate external preparation state. */
+    MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE = 4
+};
 
 /* Register one provider per kind/tag. Tags are normalized once. Registration
  * arrays are borrowed only during a build/create call; handlers are retained

@@ -42,7 +42,6 @@ struct TextGeometryUnit {
     size_t logicalEnd = 0;
 };
 
-#if defined(__ANDROID__)
 // Scratch storage for PlaybackPlan::build only. The snapshot owns the region
 // and container until build returns. Selection keeps its owning geometry.
 struct PlaybackGeometryUnit {
@@ -61,8 +60,16 @@ struct PlaybackGeometryUnit {
     bool attachment = false;
 };
 
-std::vector<PlaybackGeometryUnit> collectPlaybackUnits(const RenderSnapshot& layout, double minimumTop, size_t attachments);
-#endif
+// Owned by one serialized stream builder, never by the published snapshot.
+// The two index buffers are reused for row assignment after geometry sorting.
+struct PlaybackBuildScratch {
+    std::vector<PlaybackGeometryUnit> units;
+    std::vector<size_t> candidates;
+    std::vector<size_t> order;
+    void reset();
+};
+
+void collectPlaybackUnits(const RenderSnapshot& layout, double minimumTop, size_t attachments, PlaybackBuildScratch& scratch);
 
 bool contiguousDecodedText(const TextGeometryUnit* previous, const TextGeometryUnit& current);
 bool isSelectable(const FrameRenderItem& item);

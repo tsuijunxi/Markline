@@ -14,6 +14,7 @@
 #include "ResourceSizing.h"
 #include "TextPublicationOutcome.h"
 
+#include <algorithm>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -145,12 +146,17 @@ class RenderCommandBuffer {
     std::shared_ptr<Storage> storage_;
     // Builders own the writable tail. Once published, only complete pages
     // are shared. No page owns the preceding plan or snapshot.
-    // Keep even a complete page within 16 KiB of command storage.
-    static constexpr size_t pageSize = 16384 / sizeof(FrameRenderCommand);
+    // Match the native recording granularity. A changed tail never owns
+    // the publication it came from.
+    static constexpr size_t pageSize = 32;
     static constexpr size_t pagingThreshold = 128;
     struct Pages {
         std::vector<std::shared_ptr<const Storage>> full;
         Storage tail;
+        // A filtered layer pins only the frozen command storage, never its
+        // document. Source pages cannot move after publication.
+        std::shared_ptr<const void> source;
+        std::vector<const FrameRenderCommand*> selected;
         mutable std::once_flag once;
         mutable Storage contiguous;
     };
@@ -183,6 +189,7 @@ class RenderCommandBuffer {
                 values.reserve(size());
                 for (const auto& page : pages_->full) values.insert(values.end(), page->begin(), page->end());
                 values.insert(values.end(), pages_->tail.begin(), pages_->tail.end());
+                for (const auto* command : pages_->selected) values.push_back(*command);
                 pages_->contiguous.swap(values);
             });
             return pages_->contiguous;
@@ -199,8 +206,23 @@ class RenderCommandBuffer {
         else if (!storage_.unique()) storage_ = std::make_shared<Storage>(*storage_);
         return *storage_;
     }
+    // Only the planner for an immutable publication may borrow records.
+    template<class Predicate>
+    void selectFrozen(const RenderCommandBuffer& source, size_t count, Predicate include) {
+        if (!count) return;
+        if (count == source.size()) return shareFrozen(source);
+        pages_ = std::make_shared<Pages>();
+        if (source.pages_) pages_->source = source.pages_;
+        else pages_->source = source.storage_;
+        pages_->selected.reserve(count);
+        for (size_t i = 0; i < source.size(); ++i) {
+            const auto& command = source.publishedAt(i);
+            if (include(command)) pages_->selected.push_back(&command);
+        }
+    }
     friend class BlockContainerPlanner;
     friend class RenderPlanBuilder;
+    friend struct RenderPlan;
     void shareFrozen(const RenderCommandBuffer& other) { storage_ = other.storage_; pages_ = other.pages_; }
 public:
     RenderCommandBuffer() = default;
@@ -214,14 +236,33 @@ public:
         return *this;
     }
     operator const Storage&() const { return read(); }
-    size_t size() const { return pages_ ? pages_->full.size() * pageSize + pages_->tail.size() : read().size(); }
-    size_t capacity() const { return pages_ ? pages_->full.size() * pageSize + pages_->tail.capacity() : read().capacity(); }
+    size_t size() const {
+        return pages_ ? pages_->full.size() * pageSize + pages_->tail.size() + pages_->selected.size() : read().size();
+    }
+    size_t capacity() const { return pages_ ? pages_->full.size() * pageSize + pages_->tail.capacity() + pages_->selected.capacity() : read().capacity(); }
     bool empty() const { return size() == 0; }
+    // A filtered view may cross source page boundaries. Compare the actual
+    // selection, not just its endpoints or the identity of its parent plan.
+    size_t sharedPageLength(const RenderCommandBuffer& other, size_t offset) const {
+        if (!pages_ || !other.pages_ || offset % pageSize) return 0;
+        if (pages_->source && other.pages_->source) {
+            const auto& a = pages_->selected;
+            const auto& b = other.pages_->selected;
+            const auto end = std::min(a.size(), b.size());
+            if (offset >= end || end - offset < pageSize) return 0;
+            return std::equal(a.begin() + offset, a.begin() + offset + pageSize, b.begin() + offset)
+                ? pageSize : 0;
+        }
+        const size_t slot = offset / pageSize;
+        return slot < pages_->full.size() && slot < other.pages_->full.size() &&
+            pages_->full[slot] == other.pages_->full[slot] ? pageSize : 0;
+    }
     bool sharesStorage(const RenderCommandBuffer& other) const {
         return pages_ ? pages_ == other.pages_ : !other.pages_ && storage_ == other.storage_;
     }
     const FrameRenderCommand& publishedAt(size_t i) const {
         if (!pages_) return read()[i];
+        if (pages_->source) return *pages_->selected[i];
         const size_t page = i / pageSize;
         return page < pages_->full.size() ? (*pages_->full[page])[i % pageSize] : pages_->tail[i % pageSize];
     }
@@ -261,6 +302,16 @@ struct RenderPlan {
     RenderPlanGlyphSummary retainedGlyphSummary() const;
     RenderPlanViewportResult viewportResult(double viewportWidth, double tolerance = 0.5) const;
     FrameRect damageFrom(const RenderPlan& previous) const;
+    // Both plans must use the same platform resources and foreground.
+    bool canReusePaint(const RenderPlan& previous) const;
+    static constexpr size_t recordingLimit() { return RenderCommandBuffer::pageSize; }
+    // Compare two borrowed ranges without storing a second copy of either plan.
+    // The caller checks platform resources and the native recording boundaries.
+    bool matchesRecording(size_t first, size_t count, const RenderPlan& prior, size_t priorFirst) const;
+    // Recording keys never own a source snapshot. Supply a prior key only
+    // for resource-independent runs with matching platform fonts and colors.
+    std::shared_ptr<const RenderPlan> recordingSlice(size_t first, size_t count,
+        const std::shared_ptr<const RenderPlan>& prior) const;
     size_t directCommandCount = 0;
     size_t skippedByViewport = 0;
     bool clippedToViewport = false;
@@ -271,8 +322,19 @@ struct RenderPlan {
     std::shared_ptr<const RenderSnapshot> sourceRenderSnapshot;
 private:
     friend class RenderDocument;
+    friend class BlockContainerPlanner;
+    void reuseFrozenPaint(const RenderPlan& previous);
     struct PaintIndex;
-    mutable std::shared_ptr<const PaintIndex> paintIndex_;
+    // Only an explicit frozen-block transfer may share this derived cache.
+    // Ordinary copies (including assignment back to the original address)
+    // are independent and may be edited through borrowed command references.
+    struct PaintCache {
+        std::shared_ptr<const PaintIndex> index;
+        PaintCache() = default;
+        PaintCache(const PaintCache&) {}
+        PaintCache& operator=(const PaintCache&) { index.reset(); return *this; }
+    };
+    mutable PaintCache paintCache_;
     void prepareForPainting(const RenderPlanValidationResult& validation) const;
 
 };

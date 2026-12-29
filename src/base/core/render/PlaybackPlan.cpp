@@ -18,11 +18,7 @@
 
 namespace md {
 
-#if defined(__ANDROID__)
 using PlaybackScratch = textgeometry::PlaybackGeometryUnit;
-#else
-using PlaybackScratch = textgeometry::TextGeometryUnit;
-#endif
 using textgeometry::isSelectable;
 
 namespace {
@@ -74,6 +70,16 @@ void joinGraphemes(std::vector<size_t>& indices, std::vector<PlaybackScratch>& u
 } // namespace
 
 PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPlan* previous, double reusableBottom, int reusableSourceEnd) {
+    textgeometry::PlaybackBuildScratch scratch;
+    return buildWithScratch(layout, previous, reusableBottom, reusableSourceEnd, scratch);
+}
+
+PlaybackPlan PlaybackPlan::buildWithScratch(const RenderSnapshot& layout, const PlaybackPlan* previous, double reusableBottom,
+                                             int reusableSourceEnd, textgeometry::PlaybackBuildScratch& scratch) {
+    struct Reset {
+        textgeometry::PlaybackBuildScratch& value;
+        ~Reset() { value.reset(); }
+    } reset{scratch};
     PlaybackPlan plan;
     plan.width_ = layout.layoutWidth();
     plan.height_ = layout.layoutHeight();
@@ -110,57 +116,70 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
     // Completed rows in a local foreground mask must include scrollable text
     // beyond the host viewport, not just the currently visible columns.
     size_t attachments = 0;
-    for (const auto& item : fragments) {
-        plan.paintWidth_ = std::max(plan.paintWidth_, item.rect.x + item.rect.width);
-        if (isAttachment(item)) ++attachments;
-    }
-#if defined(__ANDROID__)
-    auto textUnits = textgeometry::collectPlaybackUnits(layout, minimumTop, attachments);
-#else
-    auto textUnits = textgeometry::collectUnits(layout, std::numeric_limits<double>::infinity(), false, minimumTop, attachments);
-#endif
+    fragments.visitRuns([&](const auto& metrics, size_t first, size_t end) {
+        plan.paintWidth_ = std::max(plan.paintWidth_, metrics.right);
+        if (!metrics.attachments || metrics.lastTop < minimumTop) return;
+        for (size_t i = first; i < end; ++i) if (isAttachment(fragments[i])) ++attachments;
+    });
+    textgeometry::collectPlaybackUnits(layout, minimumTop, attachments, scratch);
+    auto& textUnits = scratch.units;
 #if MARKLINE_STREAM_PROFILING_ENABLED
     collectWork.finish();
     diagnostics::StreamWorkScope rowsWork(diagnostics::StreamWorkStage::PlaybackRows);
 #endif
-    for (const auto& item : fragments) {
-        if (!isAttachment(item)) continue;
-        PlaybackScratch unit;
-        unit.rect = item.rect;
-        unit.attachment = true;
-        unit.sourceRange = item.sourceRange;
-        unit.text = item.interactionData().accessibilityLabel;
-        textUnits.push_back(std::move(unit));
-    }
+    fragments.visitRuns([&](const auto& metrics, size_t first, size_t end) {
+        if (!metrics.attachments || metrics.lastTop < minimumTop) return;
+        for (size_t i = first; i < end; ++i) {
+            const auto& item = fragments[i];
+            if (!isAttachment(item)) continue;
+            PlaybackScratch unit;
+            unit.rect = item.rect;
+            unit.attachment = true;
+            unit.sourceRange = item.sourceRange;
+            unit.text = item.interactionData().accessibilityLabel;
+            textUnits.push_back(std::move(unit));
+        }
+    });
     struct Row { FrameRect rect; bool atomic = false; std::vector<size_t> unitIndices; int sourceEnd = 0; double cost = 1.0; std::vector<FrameRect> decorations; std::string blockContainerId; };
     std::vector<Row> rows;
-    for (const auto& item : layout.fragments()) {
-        if (item.rect.y < minimumTop) continue;
-        // Line numbers reveal with their code row but must not anchor progress to the whole block.
-        if (item.semantic == RenderSemantic::CodeLineNumber || item.isContainerChrome) continue;
-        const bool tableCell = item.type == FrameTypeTableCell;
-        const bool attachment = item.type == FrameTypeCustomView;
-        const bool code = (item.type == FrameTypeText || item.type == FrameTypeInline || item.type == FrameTypeLine) && item.semantic == RenderSemantic::CodeBlock;
-        const bool rule = item.type == FrameTypeRule && item.semantic == RenderSemantic::HorizontalRule;
-        if ((!isSelectable(item) && !tableCell && !attachment && !code && !rule) || item.rect.height <= 0.0) continue;
-        // Glyph-bearing code and cells use the same cluster pacing as prose.
-        // Empty code rows take one step; attachments/rules remain atomic.
-        rows.push_back({item.rect, (attachment && item.blockContainerId().empty()) || rule, {}, std::max(0, item.markdownRegion ? item.markdownRegion->ownerRange.end : item.sourceRange.end), attachment || rule ? 4.0 : 1.0, {}, item.blockContainerId()});
-    }
+    fragments.visitRuns([&](const auto& metrics, size_t first, size_t end) {
+        if (metrics.lastTop < minimumTop) return;
+        for (size_t i = first; i < end; ++i) {
+            const auto& item = fragments[i];
+            if (item.rect.y < minimumTop) continue;
+            // Line numbers reveal with their code row but must not anchor progress to the whole block.
+            if (item.semantic == RenderSemantic::CodeLineNumber || item.isContainerChrome) continue;
+            const bool tableCell = item.type == FrameTypeTableCell;
+            const bool attachment = item.type == FrameTypeCustomView;
+            const bool code = (item.type == FrameTypeText || item.type == FrameTypeInline || item.type == FrameTypeLine) && item.semantic == RenderSemantic::CodeBlock;
+            const bool rule = item.type == FrameTypeRule && item.semantic == RenderSemantic::HorizontalRule;
+            if ((!isSelectable(item) && !tableCell && !attachment && !code && !rule) || item.rect.height <= 0.0) continue;
+            // Glyph-bearing code and cells use the same cluster pacing as prose.
+            // Empty code rows take one step; attachments/rules remain atomic.
+            rows.push_back({item.rect, (attachment && item.blockContainerId().empty()) || rule, {}, std::max(0, item.markdownRegion ? item.markdownRegion->ownerRange.end : item.sourceRange.end), attachment || rule ? 4.0 : 1.0, {}, item.blockContainerId()});
+        }
+    });
     const auto rowOrder = [](const Row& a, const Row& b) { return a.rect.y < b.rect.y; };
     if (!std::is_sorted(rows.begin(), rows.end(), rowOrder))
         std::stable_sort(rows.begin(), rows.end(), rowOrder);
-    std::vector<Row> bands;
-    for (auto& row : rows) {
-        if (!bands.empty() && row.rect.y < bands.back().rect.y + bands.back().rect.height - rowOverlapTolerance) {
-            auto& band = bands.back();
+    // Merge overlapping rows in place; never allocate a second row array.
+    size_t bandCount = 0;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        auto& row = rows[i];
+        if (bandCount && row.rect.y < rows[bandCount - 1].rect.y + rows[bandCount - 1].rect.height - rowOverlapTolerance) {
+            auto& band = rows[bandCount - 1];
             const double bottom = std::max(band.rect.y + band.rect.height, row.rect.y + row.rect.height);
             band.rect.height = bottom - band.rect.y;
             band.atomic = band.atomic || row.atomic;
             band.cost = std::max(band.cost, row.cost);
             band.sourceEnd = std::max(band.sourceEnd, row.sourceEnd);
-        } else bands.push_back(std::move(row));
+        } else {
+            if (i != bandCount) rows[bandCount] = std::move(row);
+            ++bandCount;
+        }
     }
+    rows.resize(bandCount);
+    auto& bands = rows;
 #if MARKLINE_STREAM_PROFILING_ENABLED
     rowsWork.finish();
     diagnostics::StreamWorkScope assignWork(diagnostics::StreamWorkStage::PlaybackAssign);
@@ -168,9 +187,11 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
     {
         // Keep geometry in one table; rows only store indices into that table.
         // All attachment insertion is complete before these indices are created.
-        std::vector<size_t> destinations;
+        auto& destinations = scratch.order;
+        auto& counts = scratch.candidates;
+        destinations.clear();
         destinations.reserve(textUnits.size());
-        std::vector<size_t> counts(bands.size(), 0);
+        counts.assign(bands.size(), 0);
         size_t hint = bands.size();
         for (const auto& unit : textUnits) {
             const double y = unit.rect.y + 0.01;
@@ -194,16 +215,20 @@ PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPla
             if (destination < bands.size()) bands[destination].unitIndices.push_back(index);
         }
     }
-    for (const auto& item : layout.fragments()) {
-        if (item.semantic != RenderSemantic::ListMarker && item.semantic != RenderSemantic::QuoteRule && item.semantic != RenderSemantic::CodeLineNumber) continue;
-        auto band = std::upper_bound(bands.begin(), bands.end(), item.rect.y + 0.01, [](double y, const Row& row) { return y < row.rect.y; });
-        if (band != bands.begin()) --band;
-        for (; band != bands.end() && band->rect.y < item.rect.y + item.rect.height; ++band) {
-            const double top = std::max(item.rect.y, band->rect.y);
-            const double bottom = std::min(item.rect.y + item.rect.height, band->rect.y + band->rect.height);
-            if (bottom > top) band->decorations.push_back({item.rect.x, top, item.rect.width, bottom - top});
+    fragments.visitRuns([&](const auto& metrics, size_t first, size_t end) {
+        if (bands.empty() || metrics.decorationBottom <= bands.front().rect.y) return;
+        for (size_t i = first; i < end; ++i) {
+            const auto& item = fragments[i];
+            if (item.semantic != RenderSemantic::ListMarker && item.semantic != RenderSemantic::QuoteRule && item.semantic != RenderSemantic::CodeLineNumber) continue;
+            auto band = std::upper_bound(bands.begin(), bands.end(), item.rect.y + 0.01, [](double y, const Row& row) { return y < row.rect.y; });
+            if (band != bands.begin()) --band;
+            for (; band != bands.end() && band->rect.y < item.rect.y + item.rect.height; ++band) {
+                const double top = std::max(item.rect.y, band->rect.y);
+                const double bottom = std::min(item.rect.y + item.rect.height, band->rect.y + band->rect.height);
+                if (bottom > top) band->decorations.push_back({item.rect.x, top, item.rect.width, bottom - top});
+            }
         }
-    }
+    });
 #if MARKLINE_STREAM_PROFILING_ENABLED
     assignWork.finish();
 #endif

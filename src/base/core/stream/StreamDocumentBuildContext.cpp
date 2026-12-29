@@ -55,8 +55,9 @@ void StreamDocumentBuildContext::preparePlaybackIndex(StreamPreparedDocument& pr
 #endif
     if (renderObjectReuseEnabled_ && publishedDocument_ && publishedParserGeneration_ == builder_->parserGeneration() &&
         publishedResourceGeneration_ == prepared.resourceGeneration && builder_->canReusePresentation(*publishedDocument_) &&
-        runtime_->fontGenerationIsCurrent()) prepared.document->preparePlaybackFrom(*publishedDocument_, stableBlocks);
-    prepared.document->playbackFrame(0, -1, false);
+        runtime_->fontGenerationIsCurrent()) prepared.document->preparePlaybackFrom(*publishedDocument_, stableBlocks, playbackScratch_);
+    // Warm the index even if the prefix could not be reused. No frame is consumed here.
+    prepared.document->playbackPlanFor(prepared.document->presentationSnapshot(), &playbackScratch_);
 #if defined(DEBUG) && DEBUG
     prepared.profile.playbackPreparationNanoseconds += elapsedNanoseconds(start);
 #endif

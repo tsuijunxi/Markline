@@ -35,6 +35,10 @@ public:
     explicit CodeBlockRenderNode(const RenderNodeMetadata& metadata = {});
 
     void retainLineNumbers(const CodeBlockRenderNode& previous);
+    void detachBlock() override;
+    void sealLines();
+    // Mutable build passes operate only on the unshared suffix.
+    const ConstChildren::Tail& pendingLines() { return children_; }
     void setLanguage(std::string language) { language_ = std::move(language); }
     const std::string& language() const { return language_; }
     void setCodeText(std::string text) { codeText_ = std::make_shared<const std::string>(std::move(text)); }
@@ -44,6 +48,12 @@ public:
     void layout(const LayoutContext& context) override;
 
 private:
+    friend class CodeBlockSpecNode;
+    const ConstChildren::Pages* linePages() const override { return pages_.empty() ? nullptr : &pages_; }
+    ConstChildren lines() const { return children(); }
+    ConstChildren::Pages pages_;
+    // Byte boundary after the last full page, zero for a non-linear prefix.
+    size_t sealedEnd_ = 0;
     FrameRenderItem makeLineNumberItem(size_t lineIndex, size_t digits, const LayoutContext& context) const;
     void updateBlockContainer(const LayoutContext& context, double viewportWidth, double gutterWidth, double headerHeight);
 
