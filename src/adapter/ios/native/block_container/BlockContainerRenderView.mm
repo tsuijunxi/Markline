@@ -108,8 +108,16 @@
         [self addSubview:_playbackForeground];
     }
     if (_playbackBackground != background) {
+        const auto previous = _playbackBackground;
         _playbackBackground = std::move(background);
-        [_paintSurface setNeedsDisplay];
+        if (previous) {
+            const auto damage = _playbackBackground->damageFrom(*previous);
+            const auto dirty = CGRectIntersection(_paintSurface.bounds,
+                CGRectMake(damage.x, damage.y, damage.width, damage.height));
+            if (!CGRectIsEmpty(dirty)) [_paintSurface setNeedsDisplayInRect:dirty];
+        } else {
+            [_paintSurface setNeedsDisplay];
+        }
     }
     _playbackForeground.foregroundColor = self.foregroundColor;
     _playbackForeground.pinnedLeadingInset = self.pinnedLeadingInset;

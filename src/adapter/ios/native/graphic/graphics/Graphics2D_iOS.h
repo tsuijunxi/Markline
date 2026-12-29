@@ -58,6 +58,8 @@ private:
     NSMutableArray<NSValue *> *_mountedViewFrames;
     NSMutableArray<NSValue *> *_pendingViewFrames;
     std::vector<std::shared_ptr<View_iOS>> mountedElements_, pendingElements_;
+    struct PaintFonts;
+    PaintFonts* paintFonts_ = nullptr;
     GlyphFontCreateResolver fontResolver_;
     RetainedGlyphPaintOptions glyphOptions_;
 private:

@@ -17056,6 +17056,68 @@ static NSUInteger MLPlaybackParamCopies = 0;
 
 @implementation MarklineFontReuseXCTest
 
+- (void)testDrawingUsesOneSizedFontUntilPurge {
+    using namespace md;
+    PlatformFontProvider::clearCache();
+    PlatformFontBridgeRequest request;
+    request.kind = PlatformFontBridgeKind::IOSCoreText;
+    request.familyName = "Helvetica";
+    request.fontSize = 14;
+    request.fontGeneration = PlatformFontProvider::currentGeneration();
+    const auto blob = PlatformFontProvider::blobProvider()(request);
+    auto handle = HarfBuzzFontHandle::prepare(PlatformFontBridge::harfBuzzRequest(request), blob);
+    XCTAssertTrue(handle.valid());
+    const auto resolve = PlatformFontProvider::glyphFontResolver();
+    auto a = resolve(handle.cacheKey, 14, request.fontGeneration);
+    auto b = resolve(handle.cacheKey, 14, request.fontGeneration);
+    auto resized = resolve(handle.cacheKey, 23, request.fontGeneration);
+    XCTAssertTrue(a.font && a.font == b.font);
+    XCTAssertTrue(resized.font && CTFontGetSize(resized.font) == 23);
+    if (b.font) CFRelease(b.font);
+    if (resized.font) CFRelease(resized.font);
+    PlatformFontProvider::purgeCachesForMemoryPressure();
+    auto stale = resolve(handle.cacheKey, 14, request.fontGeneration);
+    XCTAssertFalse(stale.font);
+    if (stale.font) CFRelease(stale.font);
+    XCTAssertTrue(a.font && CTFontGetSize(a.font) == 14);
+    if (a.font) CFRelease(a.font);
+}
+
+- (void)testPaintFontLifetimeEndsWithDraw {
+    using namespace md;
+    auto param = std::make_shared<MLBuildParam>();
+    param->maxWidth = 320;
+    param->fontSize = 16;
+    RenderDocumentBuilder builder(param);
+    configureIOSBuilder(builder, param);
+    const auto document = builder.build("Hello **world** 中文 123");
+    const auto plan = document ? document->renderPlan() : nullptr;
+    XCTAssertTrue(plan != nullptr);
+    if (!plan) return;
+    std::vector<uint8_t> pixels(320 * 96 * 4);
+    auto colorSpace = CGColorSpaceCreateDeviceRGB();
+    auto context = CGBitmapContextCreate(pixels.data(), 320, 96, 8, 320 * 4, colorSpace, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(colorSpace);
+    XCTAssertTrue(context != nullptr);
+    if (!context) return;
+    CGContextTranslateCTM(context, 0, 96);
+    CGContextScaleCTM(context, 1, -1);
+    Graphics2D_iOS graphics(context);
+    const auto first = graphics.paint(plan);
+    XCTAssertTrue(first.publishable);
+    XCTAssertGreaterThan(first.directGlyphCommands, static_cast<size_t>(1));
+    const auto expected = pixels;
+    XCTAssertTrue(std::any_of(expected.begin(), expected.end(), [](uint8_t v) { return v != 0; }));
+    CGContextClearRect(context, CGRectMake(0, 0, 320, 96));
+    XCTAssertTrue(graphics.paint(plan).publishable);
+    XCTAssertTrue(pixels == expected);
+    PlatformFontProvider::purgeCachesForMemoryPressure();
+    XCTAssertFalse(graphics.paint(plan).publishable);
+    XCTAssertTrue(pixels == expected);
+    graphics.setContext(nullptr);
+    CGContextRelease(context);
+}
+
 - (void)testTableProviderReleasesNativeOwnerAndTablesAfterLastFace {
     using namespace md;
     CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica"), 14, nullptr);

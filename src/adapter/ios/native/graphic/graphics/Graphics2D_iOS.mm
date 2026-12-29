@@ -69,6 +69,51 @@ CGRect Graphics2D_iOS::paintViewportRect(UIView* view) {
     return CGRectIsNull(viewport) ? CGRectZero : viewport;
 }
 
+// One draw owns its preflight results. Nested draws get a separate scope and
+// every exit (including validation failure) releases the borrowed fonts.
+struct Graphics2D_iOS::PaintFonts {
+    PaintFonts*& active;
+    PaintFonts* previous;
+    struct Entry {
+        ResolvedGlyphFont resolved;
+        int size;
+    };
+    std::vector<Entry> entries;
+    size_t last = 0;
+
+    explicit PaintFonts(PaintFonts*& slot) : active(slot), previous(slot) { active = this; }
+    ~PaintFonts() {
+        active = previous;
+        for (const auto& entry : entries) CFRelease(entry.resolved.font);
+    }
+    PaintFonts(const PaintFonts&) = delete;
+    PaintFonts& operator=(const PaintFonts&) = delete;
+
+    CTFontRef lookup(const GlyphRunPaintRequest& request, int size, const GlyphFontCreateResolver& resolve) {
+        if (request.fontGeneration != PlatformFontProvider::currentGeneration()) return nullptr;
+        auto matches = [&](const Entry& entry) {
+            return size == entry.size && request.fontGeneration == entry.resolved.fontGeneration &&
+                   request.stableFontId == entry.resolved.stableFontId;
+        };
+        if (!entries.empty() && matches(entries[last])) return entries[last].resolved.font;
+        for (size_t i = 0; i < entries.size(); ++i) {
+            if (i != last && matches(entries[i])) {
+                last = i;
+                return entries[i].resolved.font;
+            }
+        }
+        auto result = resolve(request.stableFontId, size, request.fontGeneration);
+        if (!result.font) return nullptr;
+        if (result.stableFontId != request.stableFontId || result.fontGeneration != request.fontGeneration) {
+            CFRelease(result.font);
+            return nullptr;
+        }
+        last = entries.size();
+        entries.push_back({std::move(result), size});
+        return entries.back().resolved.font;
+    }
+};
+
 RenderPlanPaintResult Graphics2D_iOS::paint(const std::shared_ptr<const RenderPlan>& requestedPlan, double originX, double originY, const FrameRect* clip, PaintMode mode) {
     // Custom-view callbacks can replace the host's current plan during painting.
     const std::shared_ptr<const RenderPlan> plan = requestedPlan;
@@ -99,6 +144,7 @@ RenderPlanPaintResult Graphics2D_iOS::paint(const std::shared_ptr<const RenderPl
     const GenerationObserverNotification receipt = PlatformFontProvider::lastGenerationNotification();
     options.currentProviderRolloverGeneration = receipt.generation;
     options.currentProviderRolloverSequence = receipt.sequence;
+    PaintFonts fonts(paintFonts_);
     setGlyphPainting(PlatformFontProvider::glyphFontResolver(), options);
 
     beginViewMountTransaction();
@@ -200,19 +246,27 @@ GlyphPaintResult Graphics2D_iOS::drawGlyphRun(const GlyphRunPaintRequest& reques
     if (!fontResolver_) return result;
 
     const GlyphRunPaintContract& contract = *request.run;
-    ResolvedGlyphFont resolved = fontResolver_(request.stableFontId, contract.textPaint.fontSize, request.fontGeneration);
-    if (!resolved.font) return result;
-    if (resolved.stableFontId != request.stableFontId || resolved.fontGeneration != request.fontGeneration || (!_context && mode == PaintMode::Draw)) {
-        CFRelease(resolved.font);
-        return result;
+    if (!_context && mode == PaintMode::Draw) return result;
+    CTFontRef font = nullptr;
+    // Standalone validation and custom resolvers keep their original +1 contract.
+    struct LocalFont {
+        CTFontRef value = nullptr;
+        ~LocalFont() { if (value) CFRelease(value); }
+    } local;
+    if (paintFonts_) {
+        font = paintFonts_->lookup(request, contract.textPaint.fontSize, fontResolver_);
+    } else {
+        auto resolved = fontResolver_(request.stableFontId, contract.textPaint.fontSize, request.fontGeneration);
+        local.value = font = resolved.font;
+        if (resolved.stableFontId != request.stableFontId || resolved.fontGeneration != request.fontGeneration) return result;
     }
+    if (!font) return result;
 
     // Preflight still checks every ID. Only the draw pass needs CoreText arrays.
     const size_t count = contract.glyphs.size();
     if (mode == PaintMode::Validate) {
         for (const auto& glyph : contract.glyphs) {
             if (glyph.glyphId > std::numeric_limits<CGGlyph>::max()) {
-                CFRelease(resolved.font);
                 return result;
             }
         }
@@ -233,7 +287,6 @@ GlyphPaintResult Graphics2D_iOS::drawGlyphRun(const GlyphRunPaintRequest& reques
         for (size_t index = 0; index < count; ++index) {
             const auto& glyph = contract.glyphs[index];
             if (glyph.glyphId > std::numeric_limits<CGGlyph>::max()) {
-                CFRelease(resolved.font);
                 return result;
             }
             glyphs[index] = static_cast<CGGlyph>(glyph.glyphId);
@@ -247,21 +300,20 @@ GlyphPaintResult Graphics2D_iOS::drawGlyphRun(const GlyphRunPaintRequest& reques
         textMatrix = CGAffineTransformScale(textMatrix, 1.0, -1.0);
         CGContextSetTextMatrix(_context, textMatrix);
         if (textOpacity_.empty() || !request.participatesInTextFade) {
-            CTFontDrawGlyphs(resolved.font, glyphs, positions, count, _context);
+            CTFontDrawGlyphs(font, glyphs, positions, count, _context);
         } else {
             for (size_t begin = 0; begin < count;) {
                 const double alpha = glyphOpacity(textOpacity_, contract.glyphs[begin].sourceRange);
                 size_t end = begin + 1;
                 while (end < count && glyphOpacity(textOpacity_, contract.glyphs[end].sourceRange) == alpha) ++end;
                 CGContextSetAlpha(_context, alpha);
-                if (alpha > 0) CTFontDrawGlyphs(resolved.font, glyphs + begin, positions + begin, end - begin, _context);
+                if (alpha > 0) CTFontDrawGlyphs(font, glyphs + begin, positions + begin, end - begin, _context);
                 begin = end;
             }
         }
         CGContextRestoreGState(_context);
         CGContextSetTextMatrix(_context, previousTextMatrix);
     }
-    CFRelease(resolved.font);
     result.status = GlyphPaintStatus::Painted;
     result.retainedGlyphFailure = false;
     return result;

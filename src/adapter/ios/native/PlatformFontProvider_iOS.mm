@@ -31,6 +31,7 @@
 @interface MarklineSharedFontData : NSObject {
 @public
     std::shared_ptr<const md::adapters::HarfBuzzFace> face;
+    std::shared_ptr<const void> nativeFont;
     std::shared_ptr<const std::vector<double>> horizontalAdvances;
     std::shared_ptr<const std::vector<md::FontVariationAxis>> variations;
     std::string fingerprint;
@@ -43,6 +44,8 @@
 @interface MarklineResolvedFontDescriptor : NSObject {
 @public
     CTFontDescriptorRef descriptor;
+    // The descriptor can outlive its table face. Never pin the native font here.
+    std::weak_ptr<const void> shapingFont;
 }
 @end
 
@@ -97,23 +100,39 @@ public:
 
     HarfBuzzFontBlob loadBlob(const PlatformFontBridgeRequest& request) {
         HarfBuzzFontBlob blob;
-        const ResolvedFont resolved = resolveFont(request);
-        CTFontRef font = createFontInstance(request, resolved);
-        if (!font) return blob;
-
+        ResolvedFont resolved = resolveFont(request);
         NSString *key = fontDataCacheKey(request, resolved);
         // Publish only after the table face, axes and instance identity are ready.
         // Serialize this small font-data cache so concurrent first users share
         // one native instance; clear/rollover cannot race with publication.
-        std::lock_guard<std::mutex> loadLock(fontDataLoadMutex_);
+        std::unique_lock<std::mutex> loadLock(fontDataLoadMutex_);
         MarklineSharedFontData *entry = [fontDataCache_ objectForKey:key];
+        std::shared_ptr<const void> native;
+        while (!entry) {
+            // Creating a font can enter CoreText or the resolved-token registry.
+            // Recheck after relocking so racing loads select the same owner.
+            const uint64_t before = generation();
+            loadLock.unlock();
+            CTFontRef created = createFontInstance(request, resolved);
+            if (!created) return blob;
+            native.reset(created, [](const void* value) { CFRelease(value); });
+            loadLock.lock();
+            if (before == generation()) {
+                entry = [fontDataCache_ objectForKey:key];
+                break;
+            }
+            // A concurrent purge must not republish a font from the old catalog.
+            resolved = resolveFont(request);
+            key = fontDataCacheKey(request, resolved);
+            entry = [fontDataCache_ objectForKey:key];
+        }
+        CTFontRef font = static_cast<CTFontRef>(entry ? entry->nativeFont.get() : native.get());
 #if defined(DEBUG) && DEBUG
         if (entry) fontDiagnostics_.dataHit(); else fontDiagnostics_.dataMiss();
 #endif
         if (!entry) {
             // The face retains the native font; every requested table separately owns
             // its CFData reference through the HarfBuzz blob destruction callback.
-            std::shared_ptr<const void> native(CFRetain(font), [](const void* value) { CFRelease(value); });
             auto face = adapters::makeHarfBuzzFaceFromTables([native](uint32_t tag) -> std::shared_ptr<const FontData> {
                 CFDataRef table = CTFontCopyTable(static_cast<CTFontRef>(native.get()), tag, kCTFontTableOptionNoOptions);
                 if (!table) return {};
@@ -123,6 +142,7 @@ public:
             if (face) {
                 entry = [[MarklineSharedFontData alloc] init];
                 entry->face = std::move(face);
+                entry->nativeFont = std::move(native);
 #if defined(DEBUG) && DEBUG
                 fontDiagnostics_.dataLoaded();
 #endif
@@ -180,9 +200,8 @@ public:
                 [fontDataCache_ setObject:entry forKey:key cost:cost];
             }
             const HarfBuzzFontHandle handle = HarfBuzzFontHandle::prepare(PlatformFontBridge::harfBuzzRequest(request), blob);
-            if (handle.valid()) retainShapingFont(handle.cacheKey, font);
+            if (handle.valid()) retainShapingFont(handle.cacheKey, entry->nativeFont);
         }
-        CFRelease(font);
         return blob;
     }
 
@@ -320,17 +339,22 @@ public:
         if (stableFontId.empty() || fontGeneration != generation()) return nullptr;
         NSString *key = ValueBridge::string(stableFontId);
         if (key.length == 0) return nullptr;
-        CTFontDescriptorRef descriptor = nullptr;
+        MarklineResolvedFontDescriptor *entry;
         {
             std::lock_guard<std::mutex> lock(shapingFontsMutex_);
-            MarklineResolvedFontDescriptor *entry = [shapingFontDescriptors_ objectForKey:key];
-            if (entry && entry->descriptor) {
-                descriptor = static_cast<CTFontDescriptorRef>(CFRetain(entry->descriptor));
-            }
+            entry = [shapingFontDescriptors_ objectForKey:key];
         }
-        if (!descriptor) return nullptr;
-        CTFontRef font = CTFontCreateWithFontDescriptor(descriptor, size, nullptr);
-        CFRelease(descriptor);
+        if (!entry || !entry->descriptor) return nullptr;
+        // ARC holds the immutable descriptor while we resolve outside the lock.
+        const auto owner = entry->shapingFont.lock();
+        CTFontRef shared = static_cast<CTFontRef>(owner.get());
+        CTFontRef font = shared && CTFontGetSize(shared) == size
+            ? static_cast<CTFontRef>(CFRetain(shared))
+            : CTFontCreateWithFontDescriptor(entry->descriptor, size, nullptr);
+        if (font && fontGeneration != generation()) {
+            CFRelease(font);
+            return nullptr;
+        }
         return font;
     }
 
@@ -531,7 +555,8 @@ private:
         return font;
     }
 
-    void retainShapingFont(const std::string& stableFontId, CTFontRef font) {
+    void retainShapingFont(const std::string& stableFontId, const std::shared_ptr<const void>& native) {
+        CTFontRef font = static_cast<CTFontRef>(native.get());
         if (stableFontId.empty() || !font) return;
         NSString *key = ValueBridge::string(stableFontId);
         if (!key) return;
@@ -539,6 +564,7 @@ private:
         if ([shapingFontDescriptors_ objectForKey:key]) return;
         MarklineResolvedFontDescriptor *entry = [[MarklineResolvedFontDescriptor alloc] init];
         entry->descriptor = CTFontCopyFontDescriptor(font);
+        entry->shapingFont = native;
         if (entry->descriptor) [shapingFontDescriptors_ setObject:entry forKey:key];
     }
 

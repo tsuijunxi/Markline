@@ -434,7 +434,9 @@ static char MarklinePlaybackViewportContext;
         // The primed unit must be visible now, rather than start a zero-alpha fade.
         _textFade.reset(_playbackFrame.sourceEnd);
     }
-    if (self.currentDocument) {
+    // A viewport or pause notification after completion must not reconstruct
+    // the playback index just to sample a finished fade.
+    if (self.currentDocument && !(self.completionNotified && self.isPlaybackComplete)) {
         const BOOL enabled = self.textFadeEnabled && self.playbackEnabled && !UIAccessibilityIsReduceMotionEnabled();
         const auto visual = self.currentDocument.document->playbackFrame(_playbackFrame.progress, -1, false,
             enabled ? _textFade.querySource() : std::numeric_limits<int>::max());
@@ -488,6 +490,10 @@ static char MarklinePlaybackViewportContext;
         [self.delegate playbackViewDidChangePresentation:self];
     if (self.isPlaybackComplete && !self.completionNotified) {
         self.completionNotified = YES;
+        // Only stream-owned presentations reach a terminal revision. Keep
+        // the immutable display snapshot: replay can rebuild its own index.
+        if (self.lastRevision && self.currentDocument.document)
+            self.currentDocument.document->discardPlaybackCaches();
 #if MARKLINE_STREAM_PROFILING_ENABLED
         [self observeEvent:MLPlaybackDiagnosticPresentationCompleted revision:self.installedRevision];
 #endif
