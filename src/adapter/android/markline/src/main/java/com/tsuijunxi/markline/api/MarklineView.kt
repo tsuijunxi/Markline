@@ -297,7 +297,10 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         return true
     }
 
-    private fun mountDocument(document: MarklineDocument, takeOwnership: Boolean) {
+    // Playback installs the next clip (or clears it) synchronously after mounting.
+    internal fun mountPlaybackDocument(document: MarklineDocument) = mountDocument(document, false, true)
+
+    private fun mountDocument(document: MarklineDocument, takeOwnership: Boolean, playback: Boolean = false) {
         clearSearchHighlights()
         pendingAppearance = null
         if (relayoutExecutor.isShutdown()) {
@@ -330,7 +333,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         blockContainers.entries.removeAll { it.value !in reusableHosts }
         this.document = document
         calculatedSummaryLimit = -1
-        addBlockContainers(document)
+        addBlockContainers(document, playback)
         if (selectionOverlay.parent == null) {
             addView(selectionOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
@@ -372,12 +375,12 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         return true
     }
 
-    private fun addBlockContainers(document: MarklineDocument) {
+    private fun addBlockContainers(document: MarklineDocument, playback: Boolean) {
         document.getBlockContainers().forEach { spec ->
             if (spec.identifier.isEmpty() || spec.viewportWidth <= 0f || spec.viewportHeight <= 0f) {
                 return@forEach
             }
-            val host = blockContainers[spec.identifier]?.also { it.bind(document, spec) } ?: BlockContainerView(context, document, spec, { x, y -> performTapAtDocumentPoint(x, y) }, {
+            val host = blockContainers[spec.identifier]?.also { it.bind(document, spec, playback) } ?: BlockContainerView(context, document, spec, { x, y -> performTapAtDocumentPoint(x, y) }, {
                 selectionOverlay.refreshProjection()
                 playbackGeometryDidChangeHandler?.invoke()
                 invalidate()

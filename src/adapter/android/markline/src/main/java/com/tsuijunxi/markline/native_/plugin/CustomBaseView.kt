@@ -75,8 +75,10 @@ abstract class CustomBaseView(var width: MLSize, var height: MLSize, var depth: 
         setY(top)
     }
 
+    internal val topPx: Float get() = top.toFloat() * screenDensity
+
     internal fun positionAndroidView(view: View) {
         view.translationX = left.toFloat() * screenDensity
-        view.translationY = top.toFloat() * screenDensity
+        view.translationY = topPx
     }
 }

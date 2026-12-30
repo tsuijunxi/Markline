@@ -299,7 +299,7 @@ class MarklinePlaybackView @JvmOverloads constructor(context: Context, attrs: At
         current = document
         currentOwned = true
         contentView.summaryLineLimit = 0
-        contentView.mountDocument(document)
+        contentView.mountPlaybackDocument(document)
         if (previous !== document && previousOwned) previous?.close()
         frame = document.playbackFrame(if (playbackEnabled) 0.0 else Double.POSITIVE_INFINITY, source, false)
         refreshStreamRate()

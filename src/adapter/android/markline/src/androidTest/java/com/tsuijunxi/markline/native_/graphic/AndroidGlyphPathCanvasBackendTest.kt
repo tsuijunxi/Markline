@@ -40,6 +40,32 @@ import java.util.concurrent.atomic.AtomicBoolean
 @RunWith(AndroidJUnit4::class)
 class AndroidGlyphPathCanvasBackendTest {
     @Test
+    fun softwareTransactionsDetachOnlyTheStagingCanvas() {
+        val target = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val host = Canvas(target)
+        val graphics = Graphics2D(InstrumentationRegistry.getInstrumentation().targetContext, host)
+        val field = Graphics2D::class.java.getDeclaredField("textTransactionCanvas").apply { isAccessible = true }
+        try {
+            for (commit in listOf(true, false)) {
+                assertEquals(Graphics2D.TEXT_TRANSACTION_READY, graphics.beginTextRenderTransaction())
+                val staging = field.get(graphics) as Canvas
+                staging.drawColor(if (commit) Color.BLUE else Color.RED)
+                if (commit) {
+                    assertEquals(Graphics2D.TEXT_TRANSACTION_COMMITTED, graphics.commitTextRenderTransaction())
+                } else {
+                    graphics.discardTextRenderTransaction()
+                }
+                assertEquals(0, staging.width)
+                assertEquals(32, host.width)
+                assertEquals(Color.BLUE, target.getPixel(1, 1))
+            }
+        } finally {
+            graphics.releaseCommittedTextBitmap()
+            target.recycle()
+        }
+    }
+
+    @Test
     fun discardedHardwareDisplayListMustBeRecordedAgainEvenWhenContentIsUnchanged() {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
         val hostNode = android.graphics.RenderNode("return-to-window regression")

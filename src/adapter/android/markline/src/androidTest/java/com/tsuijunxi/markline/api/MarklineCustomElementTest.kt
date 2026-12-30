@@ -1,11 +1,13 @@
 package com.tsuijunxi.markline.api
 
 import android.app.Application
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.util.TypedValue
 import android.view.View
+import android.widget.ScrollView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tsuijunxi.markline.native_.plugin.CustomImageView
@@ -65,6 +67,91 @@ class MarklineCustomElementTest {
             CustomElementRegistration(CustomElementKey.Image, provider)))).use { document ->
             assertEquals(0, calls.get())
             assertTrue(document.attachmentViews.single() is CustomImageView)
+        }
+    }
+
+    @Test fun cachedLatexRetriesTransientResultsAndChecksInputs() {
+        var calls = 0
+        val provider = CustomElementRegistration.cachedLatex { _, _ ->
+            if (++calls == 1) return@cachedLatex null
+            val status = if (calls == 2) CustomElementStatus.Pending else CustomElementStatus.Ready
+            PreparedCustomElement.hosted(CustomElementSize(20.0, 14.0), status = status) { _, _, _ ->
+                error("Preparing formulas must not create Views")
+            }
+        }.provider
+        fun prepare(body: String = "x", display: Boolean = false, width: Double = 240.0,
+            start: Int = 0, color: Int = 1): PreparedCustomElement? {
+            val request = CustomElementRequest(CustomElementKind.LaTeX.ordinal, "", CustomElementStructure.Inline.ordinal,
+                emptyMap(), body, "id", start, start + 3, display)
+            val layout = CustomElementContext(doubleArrayOf(0.0, width, 0.0, 500.0, 17.0, 2.0), "body", 0, color, 0, 0L)
+            return provider.prepare(request, layout)
+        }
+        assertNull(prepare())
+        assertEquals(CustomElementStatus.Pending, prepare()?.status)
+        val first = requireNotNull(prepare())
+        assertSame(first, prepare())
+        assertEquals(3, calls)
+        assertNotSame(first, prepare(body = "y"))
+        assertNotSame(first, prepare(display = true))
+        assertNotSame(first, prepare(width = 200.0))
+        assertNotSame(first, prepare(start = 3))
+        assertNotSame(first, prepare(color = 2))
+    }
+
+    @Test fun cachedLatexMountsOnlyNearbyRowsAndRestoresRepeatedFormulasOnReturn() {
+        val app = application()
+        val source = (1..48).joinToString("\n\n") { "Item $it $" + "x$" }
+        val registration = CustomElementRegistration.cachedLatex { request, _ ->
+            val offset = request.sourceStart
+            PreparedCustomElement.hosted(CustomElementSize(24.0, 16.0)) { context, _, _ ->
+                View(context).apply { tag = offset }
+            }
+        }
+        val intent = Intent().setClassName(instrumentation.context.packageName,
+            MarklineSelectionTestActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        lateinit var body: MarklineView
+        lateinit var scroll: ScrollView
+        val density = app.resources.displayMetrics.density
+        fun viewport(bottom: Boolean): Set<Int> {
+            instrumentation.runOnMainSync {
+                scroll.scrollTo(0, if (bottom) body.height - scroll.height else 0)
+            }
+            instrumentation.waitForIdleSync()
+            val offsets = mutableSetOf<Int>()
+            instrumentation.runOnMainSync {
+                for (i in 0 until body.childCount) {
+                    val child = body.getChildAt(i)
+                    val offset = child.tag as? Int ?: continue
+                    assertTrue(child.width > 0 && child.height > 0)
+                    assertTrue(offsets.add(offset))
+                }
+                assertTrue(offsets.size in 1 until 48)
+            }
+            return offsets
+        }
+        try {
+            val document = requireNotNull(MarklineEngine.buildDocument(param(source, registration, true)))
+            document.use {
+                instrumentation.runOnMainSync {
+                    body = MarklineView(activity)
+                    body.mountDocument(document)
+                    scroll = ScrollView(activity)
+                    scroll.addView(body, (240 * density).toInt(), -2)
+                    activity.setContentView(scroll, android.view.ViewGroup.LayoutParams((240 * density).toInt(), (160 * density).toInt()))
+                }
+                try {
+                    instrumentation.waitForIdleSync()
+                    val first = viewport(false)
+                    val last = viewport(true)
+                    assertTrue(first.intersect(last).isEmpty())
+                    assertEquals(first, viewport(false))
+                } finally {
+                    instrumentation.runOnMainSync { body.release() }
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
         }
     }
 

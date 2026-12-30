@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.view.View
 import androidx.annotation.Keep
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.Locale
 
@@ -109,9 +111,58 @@ class PreparedCustomElement private constructor(val size: CustomElementSize,
 class CustomElementProvider(val declaration: (CustomElementRequest) -> CustomElementDeclaration = { CustomElementDeclaration() },
     val concurrent: Boolean = false, val prepare: (CustomElementRequest, CustomElementContext) -> PreparedCustomElement?)
 
+// Only immutable inputs escape prepare. In particular, never retain a context,
+// its measurement handle, or an Android View.
+private data class FormulaKey(
+    val id: String, val start: Int, val end: Int, val body: String, val display: Boolean,
+    val attributes: Map<String, String>, val minWidth: Double, val maxWidth: Double,
+    val minHeight: Double, val maxHeight: Double, val font: String, val size: Double,
+    val style: Int, val scale: Double, val foreground: Int, val background: Int
+)
+
+private class LiveFormula(val key: FormulaKey, product: PreparedCustomElement,
+    queue: ReferenceQueue<PreparedCustomElement>) : WeakReference<PreparedCustomElement>(product, queue)
+
+// A private, unconditional declaration marks the opt-in path. Only this
+// provider can bypass declaration callbacks in the native stream adapter.
+private val cachedFormulaDeclaration: (CustomElementRequest) -> CustomElementDeclaration = { CustomElementDeclaration() }
+
+internal val CustomElementProvider.cachesLatex: Boolean
+    get() = !concurrent && declaration === cachedFormulaDeclaration
+
 data class CustomElementRegistration(val key: CustomElementKey, val provider: CustomElementProvider,
     val structure: CustomElementStructure = CustomElementStructure.Inline) {
     init { require(key.kind == CustomElementKind.Tag || structure == CustomElementStructure.Inline) {
         "Image and LaTeX registrations use their intrinsic syntax structure"
     } }
+
+    internal val reuseFormula: Boolean get() =
+        key == CustomElementKey.LaTeX && provider.cachesLatex
+
+    companion object {
+        /** Use once per stream for deterministic hosted formulas. Recreate the
+         * registration on external configuration changes. Main-body Views
+         * may be created on demand and recreated after scrolling offscreen. */
+        fun cachedLatex(prepare: (CustomElementRequest, CustomElementContext) -> PreparedCustomElement?): CustomElementRegistration {
+            val live = HashMap<FormulaKey, LiveFormula>()
+            val queue = ReferenceQueue<PreparedCustomElement>()
+            // Provider callbacks are serialized. Remove only the expired entry,
+            // since its key may have been populated again before GC enqueues it.
+            return CustomElementRegistration(CustomElementKey.LaTeX, CustomElementProvider(cachedFormulaDeclaration) { request, context ->
+                while (true) {
+                    val old = queue.poll() as? LiveFormula ?: break
+                    if (live[old.key] === old) live.remove(old.key)
+                }
+                if (request.sourceStart < 0) return@CustomElementProvider prepare(request, context)
+                val key = FormulaKey(request.identifier, request.sourceStart, request.sourceEnd,
+                    request.body, request.displayMath, request.attributes, context.minimumWidth, context.maximumWidth,
+                    context.minimumHeight, context.maximumHeight, context.fontName, context.fontSize,
+                    context.fontStyle, context.rasterScale, context.foregroundColor, context.backgroundColor)
+                live[key]?.get() ?: prepare(request, context)?.also {
+                    if (it.status == CustomElementStatus.Ready && it.factory != null)
+                        live[key] = LiveFormula(key, it, queue)
+                }
+            })
+        }
+    }
 }

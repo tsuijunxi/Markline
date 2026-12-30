@@ -1,6 +1,7 @@
 package com.tsuijunxi.markline.native_.plugin
 
 import android.content.Context
+import com.tsuijunxi.markline.native_.utils.IView
 import android.os.Looper
 import android.util.TypedValue
 import android.view.View
@@ -14,7 +15,16 @@ internal class DeferredCustomElementView(private val provider: CustomElementProv
     MLSize(product.size.height.toFloat(), TypedValue.COMPLEX_UNIT_DIP),
     MLSize(product.size.depth.toFloat(), TypedValue.COMPLEX_UNIT_DIP)) {
 
+    // Called from JNI on the build thread. The product and appearance are
+    // immutable. Never copy the old host, position, or its Android View.
+    fun copyForPublication(): IView = DeferredCustomElementView(provider, request, product, appearance)
+
+    internal val isViewportFormula: Boolean
+        get() = request.kind == CustomElementKind.LaTeX && provider.cachesLatex
+
     internal fun matches(other: DeferredCustomElementView): Boolean = provider === other.provider &&
+        // Equal formulas at different offsets may be entering and leaving the viewport together.
+        (!isViewportFormula || request.sourceStart == other.request.sourceStart) &&
         request.key == other.request.key && request.attributes == other.request.attributes &&
         request.body == other.request.body && product.revision == other.product.revision &&
         product.size == other.product.size && product.markdownRect == other.product.markdownRect && appearance == other.appearance

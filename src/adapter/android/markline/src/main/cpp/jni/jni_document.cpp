@@ -23,6 +23,7 @@
 #include "JniScopedResource.h"
 #include "BlockContainerMountSpec.h"
 #include "RenderPlan.h"
+#include "RecordingPolicy.h"
 #include "RenderSnapshot.h"
 #include "RenderTree.h"
 #include "Graphics2D_Android.h"
@@ -271,6 +272,70 @@ public:
 };
 
 } // namespace md
+
+// Restrict the software buffer only. Layout and host coordinates stay unchanged.
+extern "C" JNIEXPORT jfloat JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nForegroundRight(
+        JNIEnv*, jobject, jlong handle, jint index) {
+    if (index < 0) return 0;
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    if (!document) return 0;
+    const auto plan = document->getBlockContainerPlaybackPlan(index, false, md::BlockPaintLayer::Foreground);
+    md::FrameRect ink;
+    if (!plan || !plan->indexedPaintBounds(ink)) return 0;
+    // Round outwards in 16 dp steps to avoid fragmenting the exact-size pool.
+    return static_cast<jfloat>(std::ceil((ink.x + ink.width) / 16.0) * 16.0);
+}
+
+// Compare while both handles are live. No native plan or document escapes to
+// the UI cache. Each descriptor is [first, signed count, top, bottom] in dp.
+// A negative count means the identical range may reuse its recording.
+extern "C" JNIEXPORT jintArray JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nGutterPages(
+        JNIEnv* env, jobject, jlong handle, jlong previousHandle, jint index) {
+    if (index < 0) return nullptr;
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    const auto previous = md::AndroidDocumentHandleRegistry::acquire(previousHandle);
+    if (!document || !previous) return nullptr;
+    const auto plan = document->getBlockContainerPlaybackPlan(index, true, md::BlockPaintLayer::Foreground);
+    constexpr auto role = md::RecordingLayer::LineNumbers;
+    if (!plan || plan->commands.size() <= md::recordingThreshold(role) || !plan->validationForPaint().ready()) return nullptr;
+    const auto prior = previous->getBlockContainerPlaybackPlan(index, true, md::BlockPaintLayer::Foreground);
+    const auto shared = prior ? plan->sharedCommandPrefix(*prior) : 0;
+    std::vector<jint> pages;
+    for (size_t first = 0; first < plan->commands.size();) {
+        const size_t count = md::recordingSpan(role, plan->commands.size() - first);
+        md::RecordingBand band;
+        for (size_t i = first; i < first + count; ++i) {
+            const auto& command = plan->commands.publishedAt(i);
+            if (command.type != md::FrameRenderCommandType::DrawText ||
+                command.payload.platformView || command.payload.resourceSizing) return nullptr;
+            band.include(command.paintBounds());
+        }
+        if (!band.valid() || band.top < INT32_MIN || band.bottom > INT32_MAX) return nullptr;
+        const bool same = first + count <= shared ||
+            (prior && plan->matchesRecording(first, count, *prior, first));
+        const auto length = static_cast<jint>(count);
+        pages.insert(pages.end(), {static_cast<jint>(first), same ? -length : length,
+                                   static_cast<jint>(std::floor(band.top)), static_cast<jint>(std::ceil(band.bottom))});
+        first += count;
+    }
+    auto result = env->NewIntArray(pages.size());
+    if (result) env->SetIntArrayRegion(result, 0, pages.size(), pages.data());
+    return result;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nPaintGutterPage(
+        JNIEnv*, jobject, jlong handle, jint index, jobject graphics, jint apiLevel, jint color, jint first, jint count) {
+    if (!graphics || index < 0 || first < 0 || count <= 0) return JNI_FALSE;
+    const auto document = md::AndroidDocumentHandleRegistry::acquire(handle);
+    if (!document) return JNI_FALSE;
+    const auto plan = document->getBlockContainerPlaybackPlan(index, true, md::BlockPaintLayer::Foreground);
+    if (!plan) return JNI_FALSE;
+    const auto slice = plan->recordingSlice(first, count, {});
+    if (!slice) return JNI_FALSE;
+    md::Graphics2D_Android canvas(graphics, apiLevel);
+    canvas.setColor(std::make_shared<md::Color_Android>(static_cast<uint32_t>(color)));
+    return canvas.paint(slice).publishable ? JNI_TRUE : JNI_FALSE;
+}
 
 extern "C" JNIEXPORT jboolean JNICALL Java_com_tsuijunxi_markline_api_MarklineDocument_00024Companion_nCanReuseBlockPaint(
         JNIEnv*, jobject, jlong handle, jlong previousHandle, jint index, jboolean pinned) {

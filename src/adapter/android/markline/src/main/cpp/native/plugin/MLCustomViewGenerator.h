@@ -15,7 +15,7 @@ class MLCustomViewGenerator final : public std::enable_shared_from_this<MLCustom
 public:
     explicit MLCustomViewGenerator(jobject globalManager);
     ~MLCustomViewGenerator();
-    void registerElement(CustomElementKey key, CustomElementStructure structure, bool concurrent);
+    void registerElement(CustomElementKey key, CustomElementStructure structure, bool concurrent, bool reuseFormula);
     std::shared_ptr<const CustomElementRegistrySnapshot> snapshot(const std::shared_ptr<MLBuildParam>& parameters);
     CustomElementDeclaration declare(const CustomElementRequest& request) const;
     CustomElementPreparation prepare(const CustomElementRequest& request, const CustomElementLayoutContext& context) const;
@@ -24,7 +24,7 @@ public:
     void configureAppearance(RenderDocumentBuilder& builder) const;
 
 private:
-    struct Registration { CustomElementStructure structure; bool concurrent; };
+    struct Registration { CustomElementStructure structure; bool concurrent; bool reuseFormula; };
     jobject manager_ = nullptr;
     mutable std::mutex mutex_;
     std::map<CustomElementKey, Registration> registrations_;

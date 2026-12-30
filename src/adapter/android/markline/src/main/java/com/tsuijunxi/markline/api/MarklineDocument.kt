@@ -268,6 +268,18 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
             List(visualUnits.size / 8) { (map?.get("visualBlock$it") as? String).orEmpty() })
     }
 
+    @Synchronized internal fun foregroundRight(index: Int): Float =
+        if (nativePtr != 0L) nForegroundRight(nativePtr, index) else 0f
+
+    @Synchronized internal fun gutterPages(previous: MarklineDocument, index: Int): IntArray? =
+        if (nativePtr == 0L || previous.nativePtr == 0L || param.foregroundColor != previous.param.foregroundColor ||
+            param.backgroundColor != previous.param.backgroundColor) null
+        else nGutterPages(nativePtr, previous.nativePtr, index)
+
+    @Synchronized internal fun paintGutterPage(index: Int, graphics: Graphics2D, start: Int, count: Int): Boolean =
+        nativePtr != 0L && nPaintGutterPage(nativePtr, index, graphics, android.os.Build.VERSION.SDK_INT,
+            param.foregroundColor, start, count)
+
     @Synchronized internal fun canReuseBlockPaint(previous: MarklineDocument, index: Int, pinned: Boolean): Boolean =
         nativePtr != 0L && previous.nativePtr != 0L &&
             param.foregroundColor == previous.param.foregroundColor && param.backgroundColor == previous.param.backgroundColor &&
@@ -501,6 +513,10 @@ class MarklineDocument internal constructor(@Volatile private var nativePtr: Lon
 
         private external fun nGetDocumentGeneration(ptr: Long): Long
 
+        private external fun nForegroundRight(ptr: Long, index: Int): Float
+        private external fun nGutterPages(ptr: Long, previousPtr: Long, index: Int): IntArray?
+        private external fun nPaintGutterPage(ptr: Long, index: Int, graphics: Graphics2D, apiLevel: Int,
+                                             foregroundColor: Int, start: Int, count: Int): Boolean
         private external fun nCanReuseBlockPaint(ptr: Long, previousPtr: Long, index: Int, pinned: Boolean): Boolean
 
         private external fun nGetPaintDamage(ptr: Long, previousPtr: Long): FloatArray?

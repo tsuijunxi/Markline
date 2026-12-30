@@ -74,6 +74,34 @@ class MarklineStreamTest {
         return requireNotNull(result).also { assertTrue(it.published) }
     }
 
+    @Test fun cachedLatexKeepsPublicationViewsIndependentAndInvalidatesEditedBodies() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        MarklineEngine.init(app)
+        val calls = AtomicInteger()
+        val registration = CustomElementRegistration.cachedLatex { request, _ ->
+            calls.incrementAndGet()
+            val width = if (request.body == "x") 24.0 else 48.0
+            PreparedCustomElement.hosted(CustomElementSize(width, 14.0)) { context, _, _ -> View(context) }
+        }
+        val param = MarklineParam("", MLSize(320f, TypedValue.COMPLEX_UNIT_DIP),
+            MLSize(16f, TypedValue.COMPLEX_UNIT_DIP), customElements = listOf(registration), enableMath = true)
+        MarklineStream(param).use { stream ->
+            val initial = "Before $" + "x$ after"
+            requireNotNull(awaitUpdate(stream, initial, true).document).use { first ->
+                val original = first.attachmentViews.single()
+                requireNotNull(awaitUpdate(stream, " more", false).document).use { next ->
+                    assertNotSame(original, next.attachmentViews.single())
+                    assertEquals(1, calls.get())
+                }
+                requireNotNull(awaitUpdate(stream, initial.replace("x", "y"), true).document).use { edited ->
+                    assertEquals(2, calls.get())
+                    assertEquals(48.0, edited.attachmentViews.single().getViewWidth(), 0.01)
+                    assertEquals(24.0, original.getViewWidth(), 0.01)
+                }
+            }
+        }
+    }
+
     @Test fun adaptiveBurstCompletesEveryCallbackAndPublishesFinalContent() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         MarklineEngine.init(application)

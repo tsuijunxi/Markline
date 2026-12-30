@@ -12,6 +12,8 @@ import com.tsuijunxi.markline.api.MarklineBlockContainerSpec
 import com.tsuijunxi.markline.api.MarklineDocument
 
 import android.content.Context
+import android.os.Build
+import com.tsuijunxi.markline.native_.graphic.GutterRecording
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Path
@@ -78,7 +80,7 @@ internal class BlockContainerView(
             spec.showsCodeCopyButton == next.showsCodeCopyButton && spec.codeLanguage == next.codeLanguage &&
             document.param.layoutStyle == nextDocument.param.layoutStyle && document.param.foregroundColor == nextDocument.param.foregroundColor
 
-    fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec) {
+    fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec, playback: Boolean = false) {
         ++bindingGeneration
         document = nextDocument
         spec = next
@@ -86,8 +88,8 @@ internal class BlockContainerView(
         scrollView.overScrollMode = if (spec.horizontallyScrollable) OVER_SCROLL_IF_CONTENT_SCROLLS else OVER_SCROLL_NEVER
         val contentWidth = pixels(max(spec.contentWidth, spec.viewportWidth))
         val contentHeight = pixels(if (spec.verticallyScrollable) max(spec.contentHeight, spec.viewportHeight) else spec.viewportHeight)
-        (scrollView.getChildAt(0) as BlockContainerRenderView).bind(document, spec, contentWidth, contentHeight)
-        for (index in 0 until childCount) (getChildAt(index) as? BlockContainerRenderView)?.bind(document, spec, pixels(spec.pinnedLeadingWidth), contentHeight)
+        (scrollView.getChildAt(0) as BlockContainerRenderView).bind(document, spec, contentWidth, contentHeight, playback)
+        for (index in 0 until childCount) (getChildAt(index) as? BlockContainerRenderView)?.bind(document, spec, pixels(spec.pinnedLeadingWidth), contentHeight, playback)
         requestLayout()
         invalidate()
     }
@@ -168,8 +170,9 @@ private class BlockContainerRenderView(
     private var reveal: ForegroundRevealView? = null
     init { addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
 
-    fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec, width: Int, height: Int) {
-        applyPlaybackFrame(null)
+    fun bind(nextDocument: MarklineDocument, next: MarklineBlockContainerSpec, width: Int, height: Int, playback: Boolean) {
+        if (!playback) applyPlaybackFrame(null)
+        (reveal?.getChildAt(0) as? BlockContainerPaintView)?.bind(nextDocument, next, width, height)
         document = nextDocument
         spec = next
         if (contentWidth != width || contentHeight != height) {
@@ -237,10 +240,12 @@ private class BlockContainerPaintView(
     initialPaintLayer: BlockPaintLayer = BlockPaintLayer.Complete
 ) : FrameLayout(context) {
     private val graphics = Graphics2D(context)
+    private var gutter: GutterRecording? = null
     fun applyTextOpacity(ranges: DoubleArray?) {
         val previous = graphics.playbackTextOpacity
         if (previous == null && ranges == null) return
         if (previous != null && ranges != null && previous.contentEquals(ranges)) return
+        gutter = null
         graphics.playbackTextOpacity = ranges
         graphics.invalidateTextRender(null)
         invalidate()
@@ -264,6 +269,13 @@ private class BlockContainerPaintView(
         val reuse = !resized && paintLayer == BlockPaintLayer.Complete &&
             graphics.playbackTextOpacity == null && spec == next &&
             nextDocument.canReuseBlockPaint(document, next.index, pinned)
+        if (Build.VERSION.SDK_INT >= 29 && pinned && paintLayer == BlockPaintLayer.Foreground &&
+            isHardwareAccelerated && graphics.playbackTextOpacity == null) {
+            val pages = nextDocument.gutterPages(document, next.index)
+            gutter = if (pages == null) null else (gutter ?: GutterRecording()).apply { bind(pages) }
+        } else {
+            gutter = null
+        }
         document = nextDocument
         spec = next
         if (resized) {
@@ -302,14 +314,25 @@ private class BlockContainerPaintView(
         canvas.scale(screenDensity, screenDensity)
         if (!pinned) {
             val offset = generateSequence(parent) { it.parent }.filterIsInstance<HorizontalScrollView>().firstOrNull()?.scrollX?.div(screenDensity) ?: 0f
-            canvas.clipRect(offset + spec.pinnedLeadingWidth, spec.headerHeight, contentWidth / screenDensity, contentHeight / screenDensity)
+            val left = offset + spec.pinnedLeadingWidth
+            var right = contentWidth / screenDensity
+            if (paintLayer == BlockPaintLayer.Foreground && spec.pinnedLeadingWidth > 0 &&
+                (Build.VERSION.SDK_INT < 29 || !canvas.isHardwareAccelerated)) {
+                val inkRight = document.foregroundRight(spec.index)
+                if (inkRight > left) right = minOf(right, inkRight)
+            }
+            canvas.clipRect(left, spec.headerHeight, right, contentHeight / screenDensity)
         }
-        val publishable = document.paintBlockContainer(spec.index, graphics, pinned, paintLayer)
+        val recorded = if (Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated) {
+            gutter?.draw(canvas, graphics, document, spec.index) == true
+        } else false
+        val publishable = recorded || document.paintBlockContainer(spec.index, graphics, pinned, paintLayer)
         canvas.restore()
         graphics.finishViewMountTransaction(publishable)
     }
 
     override fun onDetachedFromWindow() {
+        gutter = null
         graphics.releaseCommittedTextBitmap()
         super.onDetachedFromWindow()
     }

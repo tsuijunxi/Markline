@@ -32,6 +32,8 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import androidx.annotation.Keep
+import com.tsuijunxi.markline.api.MarklineDocument
+import com.tsuijunxi.markline.api.MarklineView
 import com.tsuijunxi.markline.native_.utils.IView
 import com.tsuijunxi.markline.native_.plugin.DeferredCustomElementView
 import com.tsuijunxi.markline.native_.plugin.CustomImageView
@@ -80,6 +82,8 @@ class Graphics2D @JvmOverloads constructor(
         else if (retainedViewport == null) retainedViewport = Rect()
     }
 
+    // In document pixels. A null window keeps standalone and offscreen rendering eager.
+    private var formulaViewport: Rect? = null
     private var lastVisibleBounds = Rect()
     private fun updateVisibleBounds() {
         rootView?.get()?.let { root ->
@@ -169,6 +173,9 @@ class Graphics2D @JvmOverloads constructor(
         recording?.setEmpty()
         if (!root.getLocalVisibleRect(visible)) return false
         lastVisibleBounds = visible
+        // Use the entire recorded region, not the dirty clip. HWUI can reveal
+        // its extra rows without invoking drawView again.
+        if (root is MarklineView) formulaViewport = recording ?: visible
         if (recording == null) return canvas.clipRect(visible)
         // Extend only downward and never past the current document. This is
         // a display-list recording bound, not an additional bitmap or layer.
@@ -183,6 +190,22 @@ class Graphics2D @JvmOverloads constructor(
 
     fun setCanvas(canvas: Canvas) {
         this.canvas = WeakReference(canvas)
+    }
+
+    private var recordingClip: Rect? = null
+
+    @android.annotation.TargetApi(29)
+    internal fun recordGutterPage(document: MarklineDocument, index: Int, start: Int, count: Int, clip: Rect): android.graphics.RenderNode? {
+        if (textTransactionBackend !== AndroidDefaultTextRenderTransactionBackend) return null
+        val transaction = renderNodeTransaction ?: AndroidTextRenderNodeTransaction().also { renderNodeTransaction = it }
+        return try {
+            recordingClip = clip
+            transaction.capture { document.paintGutterPage(index, this, start, count) }
+        } finally {
+            recordingClip = null
+            // A slice is never an unchanged whole-layer transaction.
+            invalidateTextRender(null)
+        }
     }
 
     fun invalidateTextRender(damage: RectF? = null) {
@@ -214,11 +237,11 @@ class Graphics2D @JvmOverloads constructor(
     fun beginTextRenderTransaction(): Int {
         if (textTransactionCanvas != null) return TEXT_TRANSACTION_ALREADY_ACTIVE
         val host = canvas?.get() ?: return TEXT_TRANSACTION_CANVAS_UNAVAILABLE
-        val deviceBounds = RectF(host.clipBounds)
+        val deviceBounds = RectF(recordingClip ?: host.clipBounds)
         val matrix = host.matrix
         matrix.mapRect(deviceBounds)
         val bounds = Rect(floor(deviceBounds.left.toDouble()).toInt(), floor(deviceBounds.top.toDouble()).toInt(), ceil(deviceBounds.right.toDouble()).toInt(), ceil(deviceBounds.bottom.toDouble()).toInt())
-        if (!bounds.intersect(0, 0, host.width, host.height)) return TEXT_TRANSACTION_INVALID_SIZE
+        if (recordingClip == null && !bounds.intersect(0, 0, host.width, host.height)) return TEXT_TRANSACTION_INVALID_SIZE
         val transactionWidth = bounds.width()
         val transactionHeight = bounds.height()
         if (transactionWidth <= 0 || transactionHeight <= 0 || transactionWidth > MAX_TEXT_TRANSACTION_DIMENSION || transactionHeight > MAX_TEXT_TRANSACTION_DIMENSION) {
@@ -229,7 +252,8 @@ class Graphics2D @JvmOverloads constructor(
             // bitmap. Injected/software backends retain the bitmap transaction path.
             if (Build.VERSION.SDK_INT >= 29 && host.isHardwareAccelerated && textTransactionBackend === AndroidDefaultTextRenderTransactionBackend) {
                 val transaction = renderNodeTransaction ?: AndroidTextRenderNodeTransaction().also { renderNodeTransaction = it }
-                textTransactionCanvas = transaction.begin(host, bounds, matrix, incrementalTextRendering && pendingTextDamage?.isEmpty == true)
+                textTransactionCanvas = transaction.begin(host, bounds, matrix,
+                    incrementalTextRendering && pendingTextDamage?.isEmpty == true, recordingClip)
                 return TEXT_TRANSACTION_READY
             }
             val previous = committedTextBitmap
@@ -296,6 +320,8 @@ class Graphics2D @JvmOverloads constructor(
         val bitmap = textTransactionBitmap ?: return TEXT_TRANSACTION_NOT_ACTIVE
         val pool = textTransactionPool ?: textRenderBitmapPool
         return try {
+            // The backend consumes the bitmap, never its staging canvas.
+            detachTextBitmap()
             textTransactionBackend.commit(host, bitmap, textTransactionBounds.left, textTransactionBounds.top)
             if (Build.VERSION.SDK_INT >= 29) renderNodeTransaction?.releaseCommitted()
             textTransactionCanvas = null
@@ -312,8 +338,18 @@ class Graphics2D @JvmOverloads constructor(
         }
     }
 
+    private fun detachTextBitmap() {
+        // A native Canvas can hold the pixel storage past Bitmap.recycle()
+        // until its finalizer runs. Only detach our own software target.
+        if (textTransactionBitmap != null) {
+            textTransactionCanvas?.setBitmap(null)
+            textTransactionCanvas = null
+        }
+    }
+
     @Keep
     fun discardTextRenderTransaction() {
+        detachTextBitmap()
         if (Build.VERSION.SDK_INT >= 29) renderNodeTransaction?.discard()
         textTransactionCanvas = null
         if (textTransactionBitmap !== committedTextBitmap) {
@@ -517,6 +553,13 @@ class Graphics2D @JvmOverloads constructor(
     private fun drawView(view: IView?, layoutWidth: Double? = null, layoutHeight: Double? = null) {
         val host = rootView?.get() ?: return
         val platformView = view ?: return
+        val viewport = formulaViewport
+        if (viewport != null && platformView is DeferredCustomElementView && platformView.isViewportFormula) {
+            val margin = 64f * screenDensity
+            val top = platformView.topPx
+            val extent = layoutHeight ?: (platformView.getViewHeight() + platformView.getViewDepth())
+            if (top >= viewport.bottom + margin || top + extent * screenDensity <= viewport.top - margin) return
+        }
         val reusableImage = if (platformView is CustomImageView) mountedViews.filterIsInstance<RetryImageLayout>().firstOrNull {
             it.parent === host && it !in pendingViews && platformView.matches(it)
         } else null
@@ -539,6 +582,7 @@ class Graphics2D @JvmOverloads constructor(
     }
 
     fun beginViewMountTransaction() {
+        formulaViewport = null
         pendingViews.clear()
         pendingViewMounts.clear()
         mountedViewStates.clear()
@@ -571,6 +615,13 @@ class Graphics2D @JvmOverloads constructor(
             if (parent !== host) {
                 parent?.removeView(view)
                 host.addView(view, FrameLayout.LayoutParams(mount.width, mount.height))
+                // A jump can bypass the prefetch margin. Size the new child
+                // before this frame's dispatchDraw, without waiting for another layout.
+                if (formulaViewport != null && mount.owner is DeferredCustomElementView && mount.owner.isViewportFormula) {
+                    view.measure(View.MeasureSpec.makeMeasureSpec(mount.width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(mount.height, View.MeasureSpec.EXACTLY))
+                    view.layout(0, 0, mount.width, mount.height)
+                }
             } else if (view.layoutParams.width != mount.width || view.layoutParams.height != mount.height) {
                 view.layoutParams = FrameLayout.LayoutParams(mount.width, mount.height)
             }

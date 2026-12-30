@@ -56,15 +56,79 @@ std::shared_ptr<View> retainView(JNIEnv* env,jobject view,double width,double he
 
 class BusinessProvider final : public CustomElementProvider {
 public:
-    BusinessProvider(std::shared_ptr<MLCustomViewGenerator> owner, bool concurrent) : owner_(std::move(owner)), concurrent_(concurrent) {}
+    BusinessProvider(std::shared_ptr<MLCustomViewGenerator> owner, bool concurrent, bool reuseFormula)
+        : owner_(std::move(owner)), concurrent_(concurrent), reuseFormula_(reuseFormula) {}
     CustomElementThreading threading() const override { return concurrent_ ? CustomElementThreading::Concurrent : CustomElementThreading::Serialized; }
-    CustomElementDeclaration declare(const CustomElementRequest& request) const override { return owner_->declare(request); }
+    CustomElementDeclaration declare(const CustomElementRequest& request) const override {
+        return reuseFormula_ ? CustomElementDeclaration{} : owner_->declare(request);
+    }
     CustomElementPreparation prepare(const CustomElementRequest& request, const CustomElementLayoutContext& context) const override {
-        return owner_->prepare(request, context);
+        if (!reuseFormula_ || !request.sourceRange.isValid() || context.measureMarkdown)
+            return owner_->prepare(request, context);
+
+        // The serialized binding owns this weak index. No iterator survives
+        // a provider callback, and no publication shares mutable View state.
+        const auto offset = request.sourceRange.start;
+        {
+            auto hit = formulas_.find(offset);
+            if (hit != formulas_.end() && hit->second.matches(request, context)) {
+                if (auto previous = hit->second.product.lock()) {
+                    auto next = copyFormula(*previous);
+                    if (next) {
+                        hit->second.product = next;
+                        return {CustomElementStatus::Ready, std::move(next)};
+                    }
+                }
+            }
+        }
+        auto result = owner_->prepare(request, context);
+        if (result.status == CustomElementStatus::Ready && result.ready() && result.element->hostedView) {
+            if (++insertions_ >= formulas_.size() / 2 + 32) {
+                for (auto it = formulas_.begin(); it != formulas_.end();) {
+                    if (it->second.product.expired()) it = formulas_.erase(it);
+                    else ++it;
+                }
+                insertions_ = 0;
+            }
+            formulas_[offset] = {request, context, result.element};
+        }
+        return result;
     }
 private:
+    struct Formula {
+        CustomElementRequest request;
+        CustomElementLayoutContext context;
+        std::weak_ptr<const PreparedCustomElement> product;
+
+        bool matches(const CustomElementRequest& other, const CustomElementLayoutContext& layout) const {
+            return request.sourceRange.end == other.sourceRange.end && request.stableNodeId == other.stableNodeId &&
+                   request.displayMath == other.displayMath && request.body == other.body &&
+                   request.attributes == other.attributes && context.sameLayoutInputs(layout);
+        }
+    };
+
+    static std::shared_ptr<PreparedCustomElement> copyFormula(const PreparedCustomElement& previous) {
+        auto* env = JNIRuntime::environment();
+        if (!env) return {};
+        auto view = static_cast<jobject>(previous.hostedView->getNativeView());
+        JniScopedLocalRef<jclass> type(env, env->GetObjectClass(view));
+        if (jniExceptionPendingAndClear(env) || !type.get()) return {};
+        const auto copy = env->GetMethodID(type.get(), "copyForPublication",
+                                           "()Lcom/tsuijunxi/markline/native_/utils/IView;");
+        if (jniExceptionPendingAndClear(env) || !copy) return {};
+        JniScopedLocalRef<jobject> child(env, env->CallObjectMethod(view, copy));
+        if (jniExceptionPendingAndClear(env) || !child.get()) return {};
+        auto result = std::make_shared<PreparedCustomElement>(previous);
+        const auto& size = previous.size;
+        result->hostedView = retainView(env, child.get(), size.width, size.height, size.depth);
+        return result;
+    }
+
+    mutable std::map<int, Formula> formulas_;
+    mutable size_t insertions_ = 0;
     const std::shared_ptr<MLCustomViewGenerator> owner_;
     const bool concurrent_;
+    const bool reuseFormula_;
 };
 
 class ImageSizing final : public ImageSyntaxNode {
@@ -108,9 +172,11 @@ void MLCustomViewGenerator::configureAppearance(RenderDocumentBuilder& builder) 
     builder.buildParam()->normalize();
 }
 
-void MLCustomViewGenerator::registerElement(CustomElementKey key, CustomElementStructure structure, bool concurrent) {
+void MLCustomViewGenerator::registerElement(CustomElementKey key, CustomElementStructure structure, bool concurrent, bool reuseFormula) {
     std::lock_guard<std::mutex> lock(mutex_);
-    registrations_[std::move(key)] = {structure, concurrent};
+    const bool cache = reuseFormula && !concurrent && key.kind == CustomElementKind::LaTeX &&
+                       structure == CustomElementStructure::Inline;
+    registrations_[std::move(key)] = {structure, concurrent, cache};
 }
 
 std::vector<std::string> MLCustomViewGenerator::allowedTags() const {
@@ -125,7 +191,7 @@ std::shared_ptr<const CustomElementRegistrySnapshot> MLCustomViewGenerator::snap
     registry.registerBuiltin(CustomElementKey::image(), std::make_shared<BuiltinImageProvider>(shared_from_this(), parameters));
     std::lock_guard<std::mutex> lock(mutex_);
     for (const auto& entry : registrations_) registry.registerProvider(entry.first,
-        std::make_shared<BusinessProvider>(shared_from_this(), entry.second.concurrent), entry.second.structure);
+        std::make_shared<BusinessProvider>(shared_from_this(), entry.second.concurrent, entry.second.reuseFormula), entry.second.structure);
     return registry.snapshot();
 }
 
@@ -207,12 +273,12 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_tsuijunxi_markline_native_1_plugin_C
 extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_native_1_plugin_CustomElementProviderManager_nFinalize(JNIEnv*, jobject, jlong handle) {
     md::AndroidCustomGeneratorHandleRegistry::remove(handle);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_native_1_plugin_CustomElementProviderManager_nRegister(JNIEnv* env, jobject, jlong handle, jint kind, jstring tag, jint structure, jboolean concurrent) {
+extern "C" JNIEXPORT void JNICALL Java_com_tsuijunxi_markline_native_1_plugin_CustomElementProviderManager_nRegister(JNIEnv* env, jobject, jlong handle, jint kind, jstring tag, jint structure, jboolean concurrent, jboolean reuseFormula) {
     try {
         auto owner = md::AndroidCustomGeneratorHandleRegistry::acquire(handle);
         if (!owner) throw std::invalid_argument("CustomElement provider handle expired");
         md::CustomElementKey key{static_cast<md::CustomElementKind>(kind), md::JNIValueBridge::toString(env, tag)};
-        owner->registerElement(std::move(key), static_cast<md::CustomElementStructure>(structure), concurrent);
+        owner->registerElement(std::move(key), static_cast<md::CustomElementStructure>(structure), concurrent, reuseFormula);
     } catch (const std::exception& error) { env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), error.what()); }
 }
 extern "C" JNIEXPORT jdouble JNICALL Java_com_tsuijunxi_markline_api_CustomElementContext_nMeasure(JNIEnv* env, jobject, jlong handle, jdouble width) {

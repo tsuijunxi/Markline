@@ -25,8 +25,6 @@ public:
     void setY(double y) override;
     void setSize(double width, double height, double depth) override;
 
-    void setContentRect(double x, double y, double width, double height);
-
     double getWidth() override;
 
     double getHeight() override;
@@ -40,7 +38,6 @@ public:
 private:
     jobject view_ = nullptr;
     jmethodID setLayoutSize_ = nullptr;
-    jmethodID setContentRect_ = nullptr;
     double width_ = 0.0;
     double height_ = 0.0;
     double depth_ = 0.0;

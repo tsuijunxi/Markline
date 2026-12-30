@@ -30,7 +30,7 @@ internal class CustomElementProviderManager(registrations: List<CustomElementReg
         try {
             require(nPtr != 0L) { "Cannot allocate CustomElement provider handle" }
             bindings.values.forEach {
-                nRegister(nPtr, it.key.kind.ordinal, it.key.tag, it.structure.ordinal, it.provider.concurrent)
+                nRegister(nPtr, it.key.kind.ordinal, it.key.tag, it.structure.ordinal, it.provider.concurrent, it.reuseFormula)
             }
         } catch (error: Throwable) { close(); throw error }
     }
@@ -58,6 +58,6 @@ internal class CustomElementProviderManager(registrations: List<CustomElementReg
     }
 
     private external fun nCreate(manager: CustomElementProviderManager): Long
-    private external fun nRegister(handle: Long, kind: Int, tag: String, structure: Int, concurrent: Boolean)
+    private external fun nRegister(handle: Long, kind: Int, tag: String, structure: Int, concurrent: Boolean, reuseFormula: Boolean)
     private external fun nFinalize(handle: Long)
 }

@@ -25,25 +25,39 @@ internal class AndroidTextRenderNodeTransaction {
     private var pendingBounds = Rect()
     private var pendingMatrix = Matrix()
     private var recording = false
+    private var capturing = false
+    private var captured: RenderNode? = null
+
+    fun capture(paint: () -> Boolean): RenderNode? {
+        check(!capturing && !isActive)
+        capturing = true
+        return try {
+            if (paint()) captured else null
+        } finally {
+            captured = null
+            capturing = false
+            discard()
+        }
+    }
 
     val isActive: Boolean get() = pending != null
 
     @Suppress("DEPRECATION")
-    fun begin(host: Canvas, bounds: Rect, matrix: Matrix, unchanged: Boolean): Canvas {
+    fun begin(host: Canvas, bounds: Rect, matrix: Matrix, unchanged: Boolean, recordingClip: Rect? = null): Canvas {
         check(!isActive)
         val node = RenderNode("Markline text transaction")
         pending = node
         pendingBounds = Rect(bounds)
         pendingMatrix = Matrix(matrix)
         // Window stop/trim can discard a retained node's display list without changing content.
-        borrowed = if (unchanged && committed?.hasDisplayList() == true && bounds == committedBounds && matrix == committedMatrix) committed else null
+        borrowed = if (!capturing && unchanged && committed?.hasDisplayList() == true && bounds == committedBounds && matrix == committedMatrix) committed else null
         node.setPosition(bounds.left, bounds.top, bounds.right, bounds.bottom)
         val staging = node.beginRecording(bounds.width(), bounds.height())
         recording = true
         val localMatrix = Matrix(matrix)
         localMatrix.postTranslate(-bounds.left.toFloat(), -bounds.top.toFloat())
         staging.setMatrix(localMatrix)
-        staging.clipRect(host.clipBounds)
+        staging.clipRect(recordingClip ?: host.clipBounds)
         if (borrowed != null) staging.clipRect(0, 0, 0, 0)
         // Changed content is re-recorded in full for the visible viewport; there
         // is no display-list chain retaining previous streaming revisions.
@@ -56,6 +70,11 @@ internal class AndroidTextRenderNodeTransaction {
         check(host.isHardwareAccelerated)
         node.endRecording()
         recording = false
+        if (capturing) {
+            captured = node
+            pending = null
+            return
+        }
         val output = borrowed ?: node
         val checkpoint = host.save()
         try {
