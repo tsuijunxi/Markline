@@ -347,7 +347,7 @@ _PaintRecording _copyDocumentPaint(
   final api = _Bindings.open(path);
   final document = Pointer<_NativeDocument>.fromAddress(address);
   final count = calloc<UintPtr>();
-  final block = calloc<_NativeBlock>();
+  Pointer<_NativeBlock> block = nullptr;
   Pointer<Uint32> reuse = nullptr;
   final old = Pointer<_NativeDocument>.fromAddress(previousAddress);
   final cache = Pointer<_NativePaintCache>.fromAddress(cacheAddress);
@@ -370,15 +370,26 @@ _PaintRecording _copyDocumentPaint(
     final blocks = <_BlockData>[];
     var hasReusedLayers = false;
     if (old != nullptr && count.value > 0) reuse = calloc<Uint32>(count.value);
+    // Copy borrowed strings before returning from this worker. Old native
+    // libraries retain the original one-block entry points.
+    final batch = count.value > 0 && api.hasBlockBatch;
+    if (count.value > 0) block = calloc<_NativeBlock>(batch ? count.value : 1);
+    if (batch) {
+      _check(
+        api.blockBatch(document, old, count.value, block, reuse),
+        'blockBatch',
+      );
+    }
     for (var i = 0; i < count.value; i++) {
-      _check(api.block(document, i, block), 'block');
-      final b = block.ref;
-      var mask = 0;
-      if (old != nullptr) {
-        _check(api.reusableBlock(document, old, i, reuse + i), 'reusableBlock');
-        mask = reuse[i];
-        if (mask != 0) hasReusedLayers = true;
+      if (!batch) {
+        _check(api.block(document, i, block), 'block');
+        if (old != nullptr) {
+          _check(api.reusableBlock(document, old, i, reuse + i), 'reusableBlock');
+        }
       }
+      final b = (block + (batch ? i : 0)).ref;
+      final mask = old == nullptr ? 0 : reuse[i];
+      if (mask != 0) hasReusedLayers = true;
       final body = mask & 1 == 0;
       final pinned = b.pinnedLeadingWidth > 0 && mask & 2 == 0;
       blocks.add(
@@ -433,7 +444,7 @@ _PaintRecording _copyDocumentPaint(
     );
   } finally {
     if (reuse != nullptr) calloc.free(reuse);
-    calloc.free(block);
+    if (block != nullptr) calloc.free(block);
     calloc.free(count);
   }
 }
@@ -446,8 +457,8 @@ Future<_PaintRecording> _paintWorker(
   int cache,
   int previousCache,
   int previous,
-) => Isolate.run(
-  () => _copyDocumentPaint(
+) {
+  _PaintRecording copy() => _copyDocumentPaint(
     path,
     address,
     foreground,
@@ -455,18 +466,87 @@ Future<_PaintRecording> _paintWorker(
     cache,
     previousCache,
     previous,
-  ),
-);
+  );
+  // One-shot documents can transfer the complete result on isolate exit.
+  return playback ? _publicationWorker.run(copy) : Isolate.run(copy);
+}
+
+// A glyph slot may be referenced by many pages and successive publications.
+// Resolve it once on the UI isolate, only when a visible item needs the path.
+// Drop the encoded points as soon as the native path has taken ownership.
+final class _GlyphPath {
+  _GlyphPath(this._resource);
+  _PaintResourceData? _resource;
+  ui.Path? _path;
+
+  ui.Path resolve() {
+    final resource = _resource;
+    if (resource == null) return _path!;
+    final path = ui.Path();
+    final p = resource.points;
+    for (var i = 0; i < resource.verbs.length; i++) {
+      final n = i * 6;
+      switch (resource.verbs[i]) {
+        case 0:
+          path.moveTo(p[n], p[n + 1]);
+          break;
+        case 1:
+          path.lineTo(p[n], p[n + 1]);
+          break;
+        case 2:
+          path.quadraticBezierTo(p[n], p[n + 1], p[n + 2], p[n + 3]);
+          break;
+        case 3:
+          path.cubicTo(p[n], p[n + 1], p[n + 2], p[n + 3], p[n + 4], p[n + 5]);
+          break;
+        case 4:
+          path.close();
+          break;
+        default:
+          throw StateError('Unknown native path verb');
+      }
+    }
+    _path = path;
+    _resource = null;
+    return path;
+  }
+}
 
 final class _CanvasPaintData {
   _CanvasPaintData(this.data);
   final _PaintData data;
   final List<_CanvasPaintData> pages = [];
   ui.Picture? picture;
+  ({double top, double bottom})? _band;
+  bool _painted = false;
+
+  // Only reused pages need a band. Work from the compact geometry in the
+  // receiving isolate, without growing the message for every paint list.
+  void _prepareReuse() {
+    if (!_painted && picture != null) {
+      // Never discard commands, paths or images. A scroll before the next
+      // publication can always repaint this page directly.
+      picture!.dispose();
+      picture = null;
+    }
+    if (picture != null || data.tags.isEmpty) return;
+    if (_band == null) {
+      final g = data.geometry;
+      var top = double.infinity, bottom = double.negativeInfinity;
+      for (var i = 0; i < g.length; i += 12) {
+        final pad = g[i + 11].abs() + 1;
+        top = math.min(top, g[i + 1] - pad);
+        bottom = math.max(bottom, g[i + 1] + g[i + 3] + pad);
+      }
+      _band = (top: top, bottom: bottom);
+    }
+    if (_painted) preparePicture();
+  }
+
   int get tagCount => pages.isEmpty
       ? data.tags.length
       : pages.fold(0, (total, page) => total + page.data.tags.length);
-  final List<ui.Path?> paths = [];
+  final List<_GlyphPath?> paths = [];
   final List<ui.Image?> images = [];
 
   int _owners = 1;
@@ -477,8 +557,8 @@ final class _CanvasPaintData {
 
   static Future<_CanvasPaintData> create(
     _PaintData data,
-    List<ui.Path> slots,
-    List<ui.Path> prior,
+    List<_GlyphPath> slots,
+    List<_GlyphPath> prior,
     _CanvasPaintData? previous,
   ) async {
     final result = _CanvasPaintData(data);
@@ -489,7 +569,7 @@ final class _CanvasPaintData {
           final page = pages[i];
           if (page == null) {
             final retained = previous!.pages[i];
-            retained.preparePicture();
+            retained._prepareReuse();
             result.pages.add(retained.retain());
           } else {
             result.pages.add(await create(page, slots, prior, null));
@@ -500,7 +580,7 @@ final class _CanvasPaintData {
       }
       for (final resource in data.resources) {
         ui.Image? image;
-        ui.Path? path;
+        _GlyphPath? path;
         if (resource.previousSlot != 0) {
           path = prior[resource.previousSlot - 1];
         } else if (resource.slot != 0 && resource.slot <= slots.length) {
@@ -513,37 +593,9 @@ final class _CanvasPaintData {
             codec.dispose();
           }
         } else {
-          path = ui.Path();
-          final p = resource.points;
-          for (var i = 0; i < resource.verbs.length; i++) {
-            final n = i * 6;
-            switch (resource.verbs[i]) {
-              case 0:
-                path.moveTo(p[n], p[n + 1]);
-                break;
-              case 1:
-                path.lineTo(p[n], p[n + 1]);
-                break;
-              case 2:
-                path.quadraticBezierTo(p[n], p[n + 1], p[n + 2], p[n + 3]);
-                break;
-              case 3:
-                path.cubicTo(
-                  p[n],
-                  p[n + 1],
-                  p[n + 2],
-                  p[n + 3],
-                  p[n + 4],
-                  p[n + 5],
-                );
-                break;
-              case 4:
-                path.close();
-                break;
-              default:
-                throw StateError('Unknown native path verb');
-            }
-          }
+          path = _GlyphPath(resource);
+          // A one-shot list has no visibility cache. Keep its eager path.
+          if (resource.slot == 0) path.resolve();
         }
         if (resource.slot > slots.length) {
           if (resource.slot != slots.length + 1 || path == null)
@@ -553,8 +605,7 @@ final class _CanvasPaintData {
         result.paths.add(path);
         result.images.add(image);
       }
-      // Paths and decoded images now own the drawable content. Drop the
-      // isolate transfer buffers instead of retaining a second representation.
+      // Slots now own the pending outlines. Images have already been decoded.
       data.resources.clear();
       return result;
     } catch (_) {
@@ -610,7 +661,7 @@ final class _CanvasDocument {
   final bool playbackPrepared;
   final int foreground;
   final Pointer<_NativePaintCache> cache;
-  final List<ui.Path> paths;
+  final List<_GlyphPath> paths;
   int _owners = 1;
 
   static Future<_CanvasDocument> create(
@@ -622,7 +673,7 @@ final class _CanvasDocument {
   }) async {
     final retained = document.retain();
     final owned = <_CanvasPaintData>[];
-    final paths = <ui.Path>[];
+    final paths = <_GlyphPath>[];
     Pointer<_NativePaintCache> cache = nullptr;
     _CanvasDocument? baseline;
     try {
@@ -650,7 +701,7 @@ final class _CanvasDocument {
         baseline?.cache.address ?? 0,
         baseline?.source._pointer.address ?? 0,
       );
-      final prior = baseline?.paths ?? const <ui.Path>[];
+      final prior = baseline?.paths ?? const <_GlyphPath>[];
       Future<_CanvasPaintData> record(
         _PaintData? data,
         _CanvasPaintData? old,
@@ -662,6 +713,13 @@ final class _CanvasDocument {
         return value;
       }
 
+      // A fully retained layer pair has no new slots or images. Preserve the
+      // same ownership and error cleanup without awaiting each layer again.
+      void retainPair((_CanvasPaintData, _CanvasPaintData?) pair) {
+        owned.add(pair.$1.retain());
+        if (pair.$2 != null) owned.add(pair.$2!.retain());
+      }
+
       final main = await record(data.main, baseline?.main);
       final blocks = <(_CanvasPaintData, _CanvasPaintData?)>[];
       final backgrounds = <(_CanvasPaintData, _CanvasPaintData?)>[];
@@ -669,6 +727,21 @@ final class _CanvasDocument {
         final b = data.blocks[i];
         final hasPrior = baseline != null && i < baseline.blocks.length;
         final old = hasPrior ? baseline.blocks[i] : null;
+        if (old != null &&
+            b.body == null &&
+            b.pinned == null &&
+            b.bodyBackground == null &&
+            b.pinnedBackground == null &&
+            (b.pinnedWidth > 0) == (old.$2 != null)) {
+          retainPair(old);
+          blocks.add(old);
+          if (playback) {
+            final background = baseline!.backgrounds[i];
+            retainPair(background);
+            backgrounds.add(background);
+          }
+          continue;
+        }
         final body = await record(b.body, old?.$1);
         final pinned = b.pinnedWidth > 0
             ? await record(b.pinned, old?.$2)

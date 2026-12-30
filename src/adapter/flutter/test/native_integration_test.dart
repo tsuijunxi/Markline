@@ -122,6 +122,57 @@ void main() {
     }
   });
 
+  test(
+    'parallel streams keep their own revisions across worker idle',
+    () async {
+      final a = await engine.createStream(
+        config: config,
+        preparesPlayback: true,
+      );
+      final b = await engine.createStream(
+        config: config,
+        preparesPlayback: true,
+      );
+      final snapshots = <MarklineDocument>[];
+
+      Future<void> appendBoth(int revision, String suffix) async {
+        final updates = await Future.wait([
+          a.append('A$suffix'),
+          b.append('B$suffix'),
+        ]).timeout(const Duration(seconds: 5));
+        for (final update in updates) {
+          if (update.document != null) snapshots.add(update.document!);
+          expect(update.revision, revision);
+          expect(update.published, isTrue);
+        }
+      }
+
+      try {
+        await appendBoth(1, '1');
+        // Let the reusable isolate stop. The next append must run exactly once.
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        await appendBoth(2, '2');
+        a.dispose();
+        final last = await b.finish();
+        if (last.document != null) snapshots.add(last.document!);
+        expect(last.finalUpdate, isTrue);
+        expect(last.document!.source, 'B1B2');
+        expect(snapshots.take(4).map((d) => d.source), [
+          'A1',
+          'B1',
+          'A1A2',
+          'B1B2',
+        ]);
+      } finally {
+        for (final doc in snapshots) {
+          doc.dispose();
+        }
+        a.dispose();
+        b.dispose();
+      }
+    },
+  );
+
   test('a rejected update does not poison the stream queue', () async {
     final stream = await engine.createStream(config: config);
     try {

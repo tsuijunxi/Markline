@@ -334,6 +334,26 @@ final class _Bindings {
         Void Function(Pointer<_NativePaintCache>),
         void Function(Pointer<_NativePaintCache>)
       >('markline_paint_cache_release');
+  late final hasBlockBatch = library.providesSymbol(
+    'markline_document_block_batch',
+  );
+  late final blockBatch = library
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_NativeDocument>,
+          Pointer<_NativeDocument>,
+          UintPtr,
+          Pointer<_NativeBlock>,
+          Pointer<Uint32>,
+        ),
+        int Function(
+          Pointer<_NativeDocument>,
+          Pointer<_NativeDocument>,
+          int,
+          Pointer<_NativeBlock>,
+          Pointer<Uint32>,
+        )
+      >('markline_document_block_batch');
   late final reusableBlock = library
       .lookupFunction<
         Int32 Function(
@@ -1465,14 +1485,108 @@ bool _streamPublishedNative(
   }
 }
 
+// One reusable isolate per calling isolate, with no queue. Each request is
+// a synchronous FFI operation captured by a top-level wrapper using only
+// strings, numbers and booleans. Ownership stays with the awaiting caller.
+final _publicationWorker = _PublicationWorker();
+
+enum _WorkerSignal { idle, exited }
+
+final class _PublicationWorker {
+  SendPort? _requests;
+  RawReceivePort? _replies;
+  Completer<Object>? _pending;
+
+  static void _serve((SendPort, Object Function()) start) {
+    final (replies, first) = start;
+    final requests = RawReceivePort();
+    Timer? idle;
+    void execute(Object Function() task) {
+      idle?.cancel();
+      try {
+        replies.send(task());
+      } catch (error, stack) {
+        replies.send((error, stack));
+      }
+      idle = Timer(const Duration(seconds: 1), () {
+        // No task can run between closing this port and announcing idle.
+        requests.close();
+        replies.send(_WorkerSignal.idle);
+      });
+    }
+
+    requests.handler = execute;
+    replies.send(requests.sendPort);
+    execute(first);
+  }
+
+  void _close() {
+    _replies?.close();
+    _replies = null;
+    _requests = null;
+  }
+
+  void _receive(dynamic message) {
+    if (message is SendPort) {
+      _requests = message;
+      return;
+    }
+    // onExit sends null. Only an explicit idle notification permits retry:
+    // an abnormal exit may have already modified the native stream.
+    if (message == null || message == _WorkerSignal.idle) _close();
+    final reply = _pending;
+    if (reply != null && !reply.isCompleted) {
+      reply.complete(message ?? _WorkerSignal.exited);
+    }
+  }
+
+  Future<T> run<T extends Object>(T Function() task) async {
+    // Allow input to advance while layout or painting is in flight. Never
+    // make concurrent streams or a cancellation barrier wait in a queue.
+    if (_pending != null) return Isolate.run(task);
+    final reply = _pending = Completer<Object>();
+    try {
+      if (_requests == null) {
+        final port = _replies = RawReceivePort(_receive);
+        try {
+          await Isolate.spawn(
+            _serve,
+            (port.sendPort, task),
+            onExit: port.sendPort,
+            debugName: 'MarklinePublication',
+          );
+        } catch (_) {
+          _close();
+          rethrow;
+        }
+      } else {
+        _requests!.send(task);
+      }
+      final value = await reply.future;
+      if (value == _WorkerSignal.idle) return await Isolate.run(task);
+      if (value == _WorkerSignal.exited) {
+        throw StateError('Markline publication worker exited');
+      }
+      if (value case (final Object error, final StackTrace stack)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      return value as T;
+    } finally {
+      _pending = null;
+    }
+  }
+}
+
 Future<int> _submitStreamWorker(
   String path,
   int stream,
   int kind,
   String source,
-) => Isolate.run(() => _submitStreamNative(path, stream, kind, source));
+) => _publicationWorker.run(
+  () => _submitStreamNative(path, stream, kind, source),
+);
 Future<(int, bool, int, int)> _renderStreamWorker(
   String path,
   int stream,
   int revision,
-) => Isolate.run(() => _renderStreamNative(path, stream, revision));
+) => _publicationWorker.run(() => _renderStreamNative(path, stream, revision));

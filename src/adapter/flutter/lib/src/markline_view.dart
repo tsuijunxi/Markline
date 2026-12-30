@@ -1234,9 +1234,27 @@ final class _NativePainter extends widgets.CustomPainter {
   @override
   void paint(ui.Canvas canvas, ui.Size size) {
     if (drawing.pages.isNotEmpty) {
+      // Only trust the current canvas clip. An outer scroll/reveal mask can
+      // move without repainting the retained layer.
+      final clip = canvas.getLocalClipBounds();
       for (final page in drawing.pages) {
+        final band = page._band;
+        if (band != null &&
+            band.bottom > band.top &&
+            (band.bottom < clip.top || band.top > clip.bottom)) {
+          // Evict on the next publication, outside paint. Leave a buffer for
+          // small reverse scrolls, and ignore empty or unbounded clips.
+          if (!clip.isEmpty &&
+              clip.isFinite &&
+              band.bottom + math.max(160.0, clip.height / 3) < clip.top) {
+            page._painted = false;
+          }
+          continue;
+        }
+
         final recorded = page.picture;
         if (recorded != null) {
+          page._painted = true;
           canvas.drawPicture(recorded);
         } else {
           _NativePainter(page).paint(canvas, size);
@@ -1253,6 +1271,7 @@ final class _NativePainter extends widgets.CustomPainter {
       final n = i * 12, t = i * 3;
       final bounds = ui.Rect.fromLTWH(g[n], g[n + 1], g[n + 2], g[n + 3]);
       if (!bounds.overlaps(clip)) continue;
+      drawing._painted = true;
       paint
         ..color = ui.Color(tags[t + 1])
         ..style = ui.PaintingStyle.fill;
@@ -1267,7 +1286,7 @@ final class _NativePainter extends widgets.CustomPainter {
           );
           break;
         case 1:
-          final path = drawing.paths[tags[t + 2]]!;
+          final path = drawing.paths[tags[t + 2]]!.resolve();
           canvas.save();
           canvas.transform(
             Float64List.fromList([
