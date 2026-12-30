@@ -308,6 +308,10 @@ protected:
     LayoutEnvironment resolveEnvironment(const LayoutEnvironment& inherited);
 
     void cloneInto(RenderNode& target, bool reuse = false) const;
+    std::weak_ptr<const std::vector<FrameRenderItem>> frozenPaint() const {
+        if (!frozen_) return {};
+        return std::shared_ptr<const std::vector<FrameRenderItem>>(frozen_, &frozen_->local);
+    }
     virtual const ConstChildren::Pages* linePages() const { return nullptr; }
 
 private:

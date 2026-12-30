@@ -54,10 +54,11 @@ private:
     ConstChildren::Pages pages_;
     // Byte boundary after the last full page, zero for a non-linear prefix.
     size_t sealedEnd_ = 0;
-    FrameRenderItem makeLineNumberItem(size_t lineIndex, size_t digits, const LayoutContext& context) const;
+    FrameRenderItem makeLineNumberItem(size_t lineIndex, size_t digits, const LayoutContext& context,
+                                       const FrameRenderItem* previous) const;
     void updateBlockContainer(const LayoutContext& context, double viewportWidth, double gutterWidth, double headerHeight);
 
-    std::vector<FrameTextPaintStorage> numberPaint_;
+    std::weak_ptr<const std::vector<FrameRenderItem>> priorPaint_;
     std::string language_;
     std::shared_ptr<const std::string> codeText_;
 };

@@ -145,6 +145,8 @@ struct InlineFrame {
     float baseline = 0.0f;
     bool inlineCodeLeadingPadding = false;
     bool inlineCodeTrailingPadding = false;
+    bool allowBreakAfter = false;
+    bool mustBreakAfter = false;
 
     bool hasShapedText() const {
         return item.shapedText && !item.shapedText->empty();
@@ -157,14 +159,45 @@ struct InlineFrame {
     }
 };
 
+// One contiguous allocation per line, shared by readers of immutable
+// checkpoints. A builder editing a copied line first detaches its storage.
+// Frames retain individual shaping results, never the old runtime array.
+class InlineFrameList {
+    using Buffer = std::vector<InlineFrame>;
+    std::shared_ptr<Buffer> storage_;
+    const Buffer& read() const {
+        static const Buffer empty;
+        return storage_ ? *storage_ : empty;
+    }
+
+public:
+    Buffer& edit() {
+        if (!storage_) storage_ = std::make_shared<Buffer>();
+        else if (storage_.use_count() != 1) storage_ = std::make_shared<Buffer>(*storage_);
+        return *storage_;
+    }
+    void reset() { storage_.reset(); }
+    const InlineFrame& operator[](size_t i) const { return read()[i]; }
+    InlineFrame& operator[](size_t i) { return edit()[i]; }
+    const InlineFrame& front() const { return read().front(); }
+    const InlineFrame& back() const { return read().back(); }
+    Buffer::const_iterator begin() const { return read().begin(); }
+    Buffer::const_iterator end() const { return read().end(); }
+    size_t size() const { return read().size(); }
+    size_t capacity() const { return read().capacity(); }
+    bool empty() const { return read().empty(); }
+};
+
 struct LineFrame {
-    std::vector<InlineFrame> children;
+    InlineFrameList children;
     double y = 0.0;
     double width = 0.0;
     double height = 0.0;
     double baseline = 0.0;
     double hangingEnd = 0.0;
     TextVerticalMetrics verticalMetrics;
+    // A greedy wrap depends on the overflowing cluster, including carried text.
+    size_t wrapLookaheadEnd = 0;
 };
 
 struct ParagraphFrame {

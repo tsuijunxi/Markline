@@ -46,6 +46,7 @@ struct StreamBuildProfile final {
     uint64_t publicationNanoseconds = 0;
     uint64_t layoutNanoseconds = 0;
     uint64_t playbackPreparationNanoseconds = 0;
+    size_t reusedPlaybackRows = 0;
 #endif
     uint64_t prepareNanoseconds = 0;
     uint64_t baselineCommitNanoseconds = 0;
@@ -61,6 +62,7 @@ struct StreamPreparedDocument final {
     std::shared_ptr<RenderDocument> document;
     // The unchanged prefix is zero when RenderNode reuse is disabled.
     StreamDocumentDifference difference;
+    DocumentDelta reuse;
     StreamParsedDocument parsedDocument;
     StreamBuildProfile profile;
     bool reusableBaseline = false; // Pending baseline commit, consumed once by commit().
@@ -94,11 +96,13 @@ private:
     StreamMarkdownDocument document_;
     std::shared_ptr<const RenderNode> publishedRenderRoot_;
     std::shared_ptr<RenderDocument> publishedDocument_;
+    uint64_t publishedRevision_ = 0;
+    uint64_t baselineGeneration_ = 0;
     uint64_t publishedResourceGeneration_ = 0;
     uint64_t publishedParserGeneration_ = 0;
     int publishedPresentationEnd_ = -1;
 
-    void preparePlaybackIndex(StreamPreparedDocument& prepared, const StreamRenderSession& session, size_t stableBlocks = 0);
+    void preparePlaybackIndex(StreamPreparedDocument& prepared, const StreamRenderSession& session);
     void resetBaseline();
 };
 

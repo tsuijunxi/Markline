@@ -44,8 +44,9 @@ void hashString(uint64_t& hash, const std::string& value) {
     hashBytes(hash, value);
 }
 
-size_t hashNode(uint64_t& hash, const std::shared_ptr<SyntaxNode>& node) {
-    if (!node) return 0;
+size_t hashNode(uint64_t& hash, const std::shared_ptr<SyntaxNode>& node, bool& custom) {
+    if (!node) { custom = true; return 0; }
+    custom = custom || node->isCustomInline() || node->isCustomContainer();
     size_t nodeCount = 1;
     hashString(hash, node->getName());
     hashString(hash, node->stableNodeId());
@@ -63,7 +64,7 @@ size_t hashNode(uint64_t& hash, const std::shared_ptr<SyntaxNode>& node) {
     hashNumber(hash, node->mChildren.size());
     for (const auto& child : node->mChildren) {
         hashNumber(hash, child ? 1 : 0);
-        nodeCount += hashNode(hash, child);
+        nodeCount += hashNode(hash, child, custom);
     }
     return nodeCount;
 }
@@ -81,14 +82,16 @@ uint64_t sourceDigest(const std::string& source, SourceRange range) {
 } // namespace
 
 bool StreamBlockFingerprint::operator==(const StreamBlockFingerprint& other) const {
-    return stableNodeId == other.stableNodeId && nodeName == other.nodeName && sourceRange.start == other.sourceRange.start && sourceRange.end == other.sourceRange.end && digest == other.digest;
+    return containsCustom == other.containsCustom && stableNodeId == other.stableNodeId && nodeName == other.nodeName && sourceRange.start == other.sourceRange.start && sourceRange.end == other.sourceRange.end && digest == other.digest;
 }
 
 StreamDocumentSnapshot StreamDocumentSnapshot::capture(const std::string& source, const std::shared_ptr<SyntaxNode>& root, const StreamDocumentSnapshot* unchangedSource, size_t unchangedSourceBlockCount) {
     StreamDocumentSnapshot snapshot;
     if (!root) return snapshot;
     snapshot.nodeCount_ = 1;
-    snapshot.blocks_.reserve(root->mChildren.size());
+    auto blocks = std::make_shared<Blocks>();
+    blocks->reserve(root->mChildren.size());
+    if (unchangedSource) snapshot.checkedAgainst_ = unchangedSource->blocks_;
     for (size_t index = 0; index < root->mChildren.size(); ++index) {
         const auto& child = root->mChildren[index];
         if (!child) continue;
@@ -96,32 +99,53 @@ StreamDocumentSnapshot StreamDocumentSnapshot::capture(const std::string& source
         block.stableNodeId = child->stableNodeId();
         block.nodeName = child->getName();
         block.sourceRange = child->getSourceRange();
-        const auto* previous = unchangedSource && index < unchangedSourceBlockCount && index < unchangedSource->blocks_.size() ? &unchangedSource->blocks_[index] : nullptr;
+        if (snapshot.mappedPrefix_ == index && block.sourceRange.isValid()) ++snapshot.mappedPrefix_;
+        const auto* previous = unchangedSource && index < unchangedSourceBlockCount && index < unchangedSource->blocks().size() ? &unchangedSource->blocks()[index] : nullptr;
         const bool sameSourceRange = previous && previous->sourceRange.start == block.sourceRange.start && previous->sourceRange.end == block.sourceRange.end;
         block.sourceDigest = sameSourceRange ? previous->sourceDigest : sourceDigest(source, block.sourceRange);
         block.digest = kFnvOffset;
-        snapshot.nodeCount_ += hashNode(block.digest, child);
+        snapshot.nodeCount_ += hashNode(block.digest, child, block.containsCustom);
         hashNumber(block.digest, block.sourceDigest);
-        snapshot.blocks_.push_back(std::move(block));
+        if (previous && snapshot.checkedPrefix_ == index && blocks->size() == index && *previous == block)
+            ++snapshot.checkedPrefix_;
+        blocks->push_back(std::move(block));
     }
+    snapshot.blocks_ = std::move(blocks);
     return snapshot;
+}
+
+const std::vector<StreamBlockFingerprint>& StreamDocumentSnapshot::blocks() const {
+    static const Blocks empty;
+    return blocks_ ? *blocks_ : empty;
+}
+
+size_t StreamDocumentSnapshot::commonPrefix(const StreamDocumentSnapshot& previous, size_t limit) const {
+    const auto& before = previous.blocks();
+    const auto& current = blocks();
+    limit = std::min(limit, std::min(before.size(), current.size()));
+    if (!limit || previous.blocks_ == blocks_) return limit;
+    size_t count = checkedPrefix_ && checkedAgainst_.lock() == previous.blocks_ ? std::min(checkedPrefix_, limit) : 0;
+    while (count < limit && before[count] == current[count]) ++count;
+    return count;
+}
+
+bool StreamDocumentSnapshot::matchesPrefix(const StreamDocumentSnapshot& previous, size_t count) const {
+    return commonPrefix(previous, count) == count;
 }
 
 StreamDocumentDifference StreamDocumentSnapshot::differenceFrom(const StreamDocumentSnapshot& previous) const {
     StreamDocumentDifference difference;
-    difference.previousBlockCount = previous.blocks_.size();
-    difference.currentBlockCount = blocks_.size();
-    const size_t comparable = std::min(previous.blocks_.size(), blocks_.size());
-    while (difference.unchangedPrefixBlockCount < comparable && previous.blocks_[difference.unchangedPrefixBlockCount] == blocks_[difference.unchangedPrefixBlockCount]) {
-        ++difference.unchangedPrefixBlockCount;
-    }
+    difference.previousBlockCount = previous.blocks().size();
+    difference.currentBlockCount = blocks().size();
+    difference.unchangedPrefixBlockCount = commonPrefix(previous, difference.currentBlockCount);
     return difference;
 }
 
 int StreamDocumentSnapshot::sourceEndForPrefix(size_t blockCount) const {
-    if (blockCount == 0 || blocks_.empty()) return 0;
-    const size_t last = std::min(blockCount, blocks_.size()) - 1;
-    return blocks_[last].sourceRange.isValid() ? blocks_[last].sourceRange.end : 0;
+    const auto& entries = blocks();
+    if (blockCount == 0 || entries.empty()) return 0;
+    const size_t last = std::min(blockCount, entries.size()) - 1;
+    return entries[last].sourceRange.isValid() ? entries[last].sourceRange.end : 0;
 }
 
 } // namespace md

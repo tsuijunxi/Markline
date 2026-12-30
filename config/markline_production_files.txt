@@ -134,6 +134,7 @@ src/base/core/layout/ParagraphFragmentBuilder.cpp
 src/base/core/layout/ParagraphFragmentBuilder.h
 src/base/core/render/RenderPlan.cpp
 src/base/core/render/RenderPlan.h
+src/base/core/render/RecordingPolicy.h
 src/base/core/render/RenderPlanPainter.cpp
 src/base/core/render/RenderPlanPainter.h
 src/base/core/render/PlaybackPlan.cpp

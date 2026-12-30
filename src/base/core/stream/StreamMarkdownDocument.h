@@ -56,6 +56,7 @@ private:
     std::shared_ptr<const std::string> source_;
     std::weak_ptr<const SyntaxNode> preparedFrom_;
     size_t stableCount_ = 0;
+    size_t resumedTableRows_ = 0;
 };
 
 // Mutable parse baseline; prepare, commit, reset and snapshot reads require caller serialization.
@@ -68,6 +69,7 @@ public:
     const StreamDocumentSnapshot& baselineSnapshot() const { return baselineSnapshot_; }
 
 private:
+    friend class StreamDocumentBuildContext;
     StreamParsedDocument parseFull(const std::string& content, RenderDocumentBuilder& builder, StreamParseMode mode, std::string fallbackReason) const;
     StreamParsedDocument parseIncrementally(const std::string& content, RenderDocumentBuilder& builder) const;
     bool canParseIncrementally(const std::string& content, const RenderDocumentBuilder& builder, std::string& reason) const;

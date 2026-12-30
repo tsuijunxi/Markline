@@ -24,15 +24,16 @@ std::unique_ptr<RenderNode> TableRenderNode::clone() const {
 
 std::unique_ptr<RenderNode> TableRenderNode::cloneForReuse() const {
     auto result = std::make_unique<TableRenderNode>();
-    result->naturalWidths_ = naturalWidths_;
+    result->prefixWidths_ = prefixWidths_;
+    result->prefixRows_ = prefixRows_;
     cloneInto(*result, true);
     return result;
 }
 
 void TableRenderNode::retainColumnWidths(const TableRenderNode& previous, size_t rows) {
-    if (previous.naturalWidths_.empty()) return;
-    naturalWidths_ = previous.naturalWidths_;
-    retainedRows_ = rows;
+    if (!previous.prefixRows_ || rows < previous.prefixRows_) return;
+    prefixWidths_ = previous.prefixWidths_;
+    retainedRows_ = previous.prefixRows_;
 }
 
 void TableRenderNode::layout(const LayoutContext& context) {
@@ -44,27 +45,40 @@ void TableRenderNode::layout(const LayoutContext& context) {
     const double verticalPadding = cellInsets.top + cellInsets.bottom;
     constexpr double minimumColumnWidth = 44.0;
 
-    // The earlier widths exclude viewport stretching. Added rows can widen a
-    // column. Recompute origins and revalidate each row against the final grid.
-    auto skip = retainedRows_;
+    // A streaming edit can shrink the widest cell in the final row. Keep
+    // exactly one checkpoint *before* that row, without viewport stretching.
+    // On append the previous tail is measured once as it becomes stable.
+    size_t rowCount = 0;
+    for (const auto& section : children_) {
+        if (section) rowCount += section->children().size();
+    }
+    prefixRows_ = rowCount ? rowCount - 1 : 0;
+    size_t skip = retainedRows_ <= prefixRows_ ? retainedRows_ : 0;
     retainedRows_ = 0;
-    if (!skip) naturalWidths_.clear();
-    auto& widths = naturalWidths_;
+    if (!skip) prefixWidths_.clear();
+    size_t remaining = rowCount - skip;
+    std::vector<double> columnWidths;
     for (const auto& section : children_) {
         if (!section) continue;
-        for (const auto& row : section->children()) {
+        const auto& rows = section->children();
+        const size_t first = std::min(skip, rows.size());
+        skip -= first;
+        for (size_t i = first; i < rows.size(); ++i) {
+            const bool last = --remaining == 0;
+            if (last) columnWidths = prefixWidths_;
+            auto& widths = last ? columnWidths : prefixWidths_;
+            const auto& row = rows[i];
             if (!row) continue;
-            if (skip) { --skip; continue; }
-            widths.resize(std::max(widths.size(), row->children().size()), minimumColumnWidth);
-            for (size_t column = 0; column < row->children().size(); ++column) {
-                const auto& cell = row->children()[column];
+            const auto& cells = row->children();
+            widths.resize(std::max(widths.size(), cells.size()), minimumColumnWidth);
+            for (size_t column = 0; column < cells.size(); ++column) {
+                const auto& cell = cells[column];
                 if (!cell) continue;
                 widths[column] = std::max(widths[column], cell->intrinsicSize().maxContentWidth + horizontalPadding);
             }
         }
     }
 
-    auto columnWidths = naturalWidths_;
     double width = 0.0;
     for (double columnWidth : columnWidths) width += columnWidth;
     const double viewportWidth = tableContext.constraints.maxWidth > 0.0 ? tableContext.constraints.maxWidth : width;

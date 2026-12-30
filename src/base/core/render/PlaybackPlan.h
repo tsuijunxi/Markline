@@ -10,6 +10,7 @@
 
 #include "RenderTypes.h"
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <limits>
@@ -79,15 +80,24 @@ public:
     // Overrides reflect user scrolling; absent entries use the layout viewport.
     // Optional unspent budget can continue into the next publication in this tick.
     double advance(double progress, double budget, const std::vector<PlaybackViewport>& overrides = {}, double* remainingBudget = nullptr) const;
+#if defined(DEBUG) && DEBUG
+    size_t reusedRows() const { return reusedRows_; }
+#endif
 private:
+#if defined(DEBUG) && DEBUG
+    size_t reusedRows_ = 0;
+#endif
     friend class RenderDocument;
+    // Group rows and validate playback cuts with the same rounding tolerance.
+    static constexpr double rowOverlapTolerance = 0.01;
     static PlaybackPlan buildWithScratch(const RenderSnapshot& layout, const PlaybackPlan* previous,
                                          double reusableBottom, int reusableSourceEnd, textgeometry::PlaybackBuildScratch& scratch);
     struct Unit {
-        FrameRect rect;
+        double x = 0.0;
+        double width = 0.0;
         double end = 0.0;
-        int sourceEnd = 0;
         size_t textEnd = 0;
+        int sourceEnd = 0;
         int sourceStart = -1;
         bool rightToLeft = false;
         bool attachment = false;
@@ -96,7 +106,27 @@ private:
     // Owns one row, never a prior document/plan. Coordinates stay absolute;
     // reuse requires the stable block's position and environment to match.
     struct RowData {
+        // Most glyphs on a line share the exact vertical span. Preserve
+        // full precision for mixed fonts, attachments and raised text.
+        struct Vertical { double y, height; };
+        Vertical common = {};
+        std::unique_ptr<Vertical[]> mixed;
         std::vector<Unit> units;
+        void append(const FrameRect& rect, size_t count, double cost, int end, int start,
+                    bool rtl, bool attachment, bool blank = false) {
+            const Vertical span{rect.y, rect.height};
+            if (units.empty()) common = span;
+            else if (!mixed && (common.y != span.y || common.height != span.height)) {
+                mixed.reset(new Vertical[count]);
+                std::fill_n(mixed.get(), units.size(), common);
+            }
+            if (mixed) mixed[units.size()] = span;
+            units.push_back({rect.x, rect.width, cost, text.size(), end, start, rtl, attachment, blank});
+        }
+        FrameRect rectAt(size_t index) const {
+            const auto& span = mixed ? mixed[index] : common;
+            return {units[index].x, span.y, units[index].width, span.height};
+        }
         std::vector<FrameRect> decorations;
         std::string container;
         std::string text;
@@ -109,7 +139,36 @@ private:
         double end = 0.0;
         int sourceEnd = 0;
     };
-    std::vector<RowEntry> rows_;
+    // Only complete pages are shared. No prefix slice retains its parent plan,
+    // the old tail, or a sibling page. Positions are logical, never pointers
+    // subtracted or ordered across separate allocations.
+    class RowIndex {
+        using Page = std::vector<RowEntry>;
+        static constexpr size_t capacity = 64;
+        std::vector<std::shared_ptr<const Page>> pages_;
+        Page tail_;
+    public:
+        size_t size() const { return pages_.size() * capacity + tail_.size(); }
+        bool empty() const { return pages_.empty() && tail_.empty(); }
+        const RowEntry& operator[](size_t i) const {
+            const size_t page = i / capacity;
+            return page < pages_.size() ? (*pages_[page])[i % capacity] : tail_[i % capacity];
+        }
+        const RowEntry& back() const { return tail_.empty() ? pages_.back()->back() : tail_.back(); }
+        void prepare(const RowIndex* previous, size_t prefix, size_t expected);
+        void append(RowEntry entry, size_t expected);
+        template<typename T>
+        size_t upperBound(T value, T RowEntry::*field) const {
+            size_t first = 0, end = size();
+            while (first < end) {
+                const size_t mid = first + (end - first) / 2;
+                if (value < ((*this)[mid].*field)) end = mid;
+                else first = mid + 1;
+            }
+            return first;
+        }
+    };
+    RowIndex rows_;
     std::unordered_map<std::string, PlaybackViewport> blockViewports_;
     double width_ = 0.0;
     double paintWidth_ = 0.0;

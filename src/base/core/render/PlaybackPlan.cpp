@@ -23,10 +23,6 @@ using textgeometry::isSelectable;
 
 namespace {
 
-// Use the same row boundary for grouping and prefix validation. Fractional
-// line heights can round glyph bottoms just past the next code line's top.
-constexpr double rowOverlapTolerance = 0.01;
-
 // A fallback font can put an accent in another shaped run, sometimes with a
 // nonzero advance. Keep that Unicode grapheme atomic without changing layout
 // or splitting a larger shaping cluster. Table cells remain separate scopes.
@@ -69,6 +65,24 @@ void joinGraphemes(std::vector<size_t>& indices, std::vector<PlaybackScratch>& u
 
 } // namespace
 
+void PlaybackPlan::RowIndex::prepare(const RowIndex* previous, size_t prefix, size_t expected) {
+    pages_.reserve(expected / capacity);
+    if (!previous || !prefix) return;
+    const size_t full = prefix / capacity;
+    pages_.insert(pages_.end(), previous->pages_.begin(), previous->pages_.begin() + full);
+    // A partial page can end inside a previously sealed page.
+    for (size_t i = full * capacity; i < prefix; ++i) append((*previous)[i], expected);
+}
+
+void PlaybackPlan::RowIndex::append(RowEntry entry, size_t expected) {
+    if (tail_.empty() && expected > size()) tail_.reserve(std::min(size_t(capacity), expected - size()));
+    tail_.push_back(std::move(entry));
+    if (tail_.size() == capacity) {
+        pages_.push_back(std::make_shared<const Page>(std::move(tail_)));
+        tail_.clear();
+    }
+}
+
 PlaybackPlan PlaybackPlan::build(const RenderSnapshot& layout, const PlaybackPlan* previous, double reusableBottom, int reusableSourceEnd) {
     textgeometry::PlaybackBuildScratch scratch;
     return buildWithScratch(layout, previous, reusableBottom, reusableSourceEnd, scratch);
@@ -99,7 +113,8 @@ PlaybackPlan PlaybackPlan::buildWithScratch(const RenderSnapshot& layout, const 
     size_t sharedRows = 0;
     double minimumTop = -std::numeric_limits<double>::infinity();
     if (previous && previous->width_ == plan.width_ && reusableBottom > 0 && reusableSourceEnd > 0) {
-        for (const auto& row : previous->rows_) {
+        for (size_t i = 0; i < previous->rows_.size(); ++i) {
+            const auto& row = previous->rows_[i];
             if (row.data->top >= reusableBottom) break;
             if (row.data->bottom - rowOverlapTolerance > reusableBottom || row.sourceEnd > reusableSourceEnd) {
                 sharedRows = 0;
@@ -232,9 +247,11 @@ PlaybackPlan PlaybackPlan::buildWithScratch(const RenderSnapshot& layout, const 
 #if MARKLINE_STREAM_PROFILING_ENABLED
     assignWork.finish();
 #endif
-    // Wait for the suffix count, then allocate the row index just once.
-    plan.rows_.reserve(sharedRows + bands.size());
-    if (sharedRows) plan.rows_.insert(plan.rows_.end(), previous->rows_.begin(), previous->rows_.begin() + sharedRows);
+#if defined(DEBUG) && DEBUG
+    plan.reusedRows_ = sharedRows;
+#endif
+    const size_t expectedRows = sharedRows + bands.size();
+    plan.rows_.prepare(previous ? &previous->rows_ : nullptr, sharedRows, expectedRows);
     double totalCost = plan.rows_.empty() ? 0.0 : plan.rows_.back().end;
     int totalSourceEnd = plan.rows_.empty() ? 0 : plan.rows_.back().sourceEnd;
     const auto textOrder = [&textUnits](size_t left, size_t right) {
@@ -276,8 +293,8 @@ PlaybackPlan PlaybackPlan::buildWithScratch(const RenderSnapshot& layout, const 
             }
             sourceEnd = std::max(0, band.sourceEnd);
             cost = band.cost;
-            row->units.push_back({{0, band.rect.y, plan.paintWidth_, band.rect.height}, cost, sourceEnd,
-                row->text.size(), sourceStart, false, false, !band.atomic && band.unitIndices.empty()});
+            row->append({0, band.rect.y, plan.paintWidth_, band.rect.height}, 1, cost, sourceEnd,
+                        sourceStart, false, false, !band.atomic && band.unitIndices.empty());
         } else {
             row->units.reserve(band.unitIndices.size());
             for (size_t index : band.unitIndices) {
@@ -285,13 +302,13 @@ PlaybackPlan PlaybackPlan::buildWithScratch(const RenderSnapshot& layout, const 
                 row->text += unit.text;
                 sourceEnd = std::max(sourceEnd, unit.sourceRange.end);
                 cost += unit.attachment ? 4.0 : 1.0;
-                row->units.push_back({unit.rect, cost, sourceEnd, row->text.size(), unit.sourceRange.start,
-                    unit.direction == TextDirection::RightToLeft, unit.attachment || bool(unit.markdownRegion)});
+                row->append(unit.rect, band.unitIndices.size(), cost, sourceEnd, unit.sourceRange.start,
+                            unit.direction == TextDirection::RightToLeft, unit.attachment || bool(unit.markdownRegion));
             }
         }
         totalCost += cost;
         totalSourceEnd = std::max(totalSourceEnd, sourceEnd);
-        plan.rows_.push_back({std::move(row), totalCost, totalSourceEnd});
+        plan.rows_.append({std::move(row), totalCost, totalSourceEnd}, expectedRows);
     }
     return plan;
 }
@@ -302,11 +319,10 @@ double PlaybackPlan::advance(double progress, double budget, const std::vector<P
     if (!std::isfinite(progress)) progress = progress > 0 ? total : 0.0;
     double cursor = std::max(0.0, std::min(progress, total));
     if (!std::isfinite(budget) || budget < 0) return cursor;
-    auto row = std::upper_bound(rows_.begin(), rows_.end(), cursor,
-        [](double value, const RowEntry& entry) { return value < entry.end; });
-    for (; row != rows_.end(); ++row) {
-        const auto& data = *row->data;
-        const double base = row->end - data.units.back().end;
+    for (size_t i = rows_.upperBound(cursor, &RowEntry::end); i < rows_.size(); ++i) {
+        const auto& row = rows_[i];
+        const auto& data = *row.data;
+        const double base = row.end - data.units.back().end;
         const PlaybackViewport* viewport = nullptr;
         const auto fallback = blockViewports_.find(data.container);
         if (fallback != blockViewports_.end()) {
@@ -320,7 +336,7 @@ double PlaybackPlan::advance(double progress, double budget, const std::vector<P
             [](double value, const Unit& unit) { return value < unit.end; });
         for (; next != data.units.end(); ++next) {
             const bool hidden = viewport && !data.wholeRow &&
-                (next->rect.x + next->rect.width <= viewport->left || next->rect.x >= viewport->right);
+                (next->x + next->width <= viewport->left || next->x >= viewport->right);
             if (!hidden) {
                 const double cost = base + next->end - cursor;
                 if (budget < cost) return cursor + budget;
@@ -339,12 +355,11 @@ PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includ
     if (!std::isfinite(progress)) progress = progress > 0 ? result.total : 0.0;
     result.progress = std::max(0.0, std::min(progress, result.total));
     if (resumeSource >= 0) {
-        const auto row = std::upper_bound(rows_.begin(), rows_.end(), resumeSource,
-            [](int offset, const RowEntry& entry) { return offset < entry.sourceEnd; });
-        double resumed = row == rows_.begin() ? 0.0 : (row - 1)->end;
-        if (row != rows_.end()) {
-            const auto& data = *row->data;
-            const double base = row->end - data.units.back().end;
+        const size_t i = rows_.upperBound(resumeSource, &RowEntry::sourceEnd);
+        double resumed = i ? rows_[i - 1].end : 0.0;
+        if (i < rows_.size()) {
+            const auto& data = *rows_[i].data;
+            const double base = rows_[i].end - data.units.back().end;
             auto next = std::upper_bound(data.units.begin(), data.units.end(), resumeSource,
                 [](int offset, const Unit& unit) { return offset < unit.sourceEnd; });
             // Keep an intersecting cluster visible when append extends it.
@@ -354,46 +369,47 @@ PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includ
         result.progress = std::max(result.progress, resumed);
     }
     result.complete = result.progress >= result.total;
-    auto nextRow = std::upper_bound(rows_.begin(), rows_.end(), result.progress,
-        [](double value, const RowEntry& entry) { return value < entry.end; });
-    const RowEntry* lastRow = nullptr;
+    const size_t nextRow = rows_.upperBound(result.progress, &RowEntry::end);
+    size_t lastIndex = rows_.size();
     size_t shown = 0;
-    if (nextRow != rows_.end()) {
-        const auto& data = *nextRow->data;
-        const double base = nextRow->end - data.units.back().end;
+    if (nextRow < rows_.size()) {
+        const auto& data = *rows_[nextRow].data;
+        const double base = rows_[nextRow].end - data.units.back().end;
         const auto next = std::upper_bound(data.units.begin(), data.units.end(), result.progress - base,
             [](double value, const Unit& unit) { return value < unit.end; });
         result.nextProgress = base + (next == data.units.end() ? data.units.back().end : next->end);
         shown = static_cast<size_t>(next - data.units.begin());
-        if (shown) lastRow = &*nextRow;
+        if (shown) lastIndex = nextRow;
     }
-    if (!lastRow && nextRow != rows_.begin()) {
-        lastRow = &*(nextRow - 1);
-        shown = lastRow->data->units.size();
+    if (!shown && nextRow) {
+        lastIndex = nextRow - 1;
+        shown = rows_[lastIndex].data->units.size();
     }
+    const RowEntry* lastRow = lastIndex < rows_.size() ? &rows_[lastIndex] : nullptr;
     if (lastRow) {
         const auto& data = *lastRow->data;
         const auto& last = data.units[shown - 1];
         result.hasTrailingCaret = true;
         result.trailingRightToLeft = last.rightToLeft;
-        result.trailingCaret = {last.blankLine ? 0.0 : (last.rightToLeft ? last.rect.x : last.rect.x + last.rect.width),
+        result.trailingCaret = {last.blankLine ? 0.0 : (last.rightToLeft ? last.x : last.x + last.width),
             data.top, 0.0, data.bottom - data.top};
         result.trailingBlockContainerId = data.container;
     }
     if (lastRow && visualSourceStart != std::numeric_limits<int>::max()) {
         // Search the shared row index first; stable prefixes need no copying or scan.
-        const auto begin = std::upper_bound(rows_.begin(), rows_.end(), visualSourceStart,
-            [](int source, const RowEntry& row) { return source < row.sourceEnd; });
-        for (auto row = begin; row != rows_.end() && &*row <= lastRow; ++row) {
-            const auto& data = *row->data;
+        const size_t begin = rows_.upperBound(visualSourceStart, &RowEntry::sourceEnd);
+        for (size_t i = begin; i <= lastIndex; ++i) {
+            const auto& row = rows_[i];
+            const auto& data = *row.data;
             if (data.wholeRow) continue;
-            const double base = row->end - data.units.back().end;
-            const auto end = &*row == lastRow ? data.units.begin() + shown : data.units.end();
+            const double base = row.end - data.units.back().end;
+            const auto end = i == lastIndex ? data.units.begin() + shown : data.units.end();
             const auto first = std::upper_bound(data.units.begin(), end, visualSourceStart,
                 [](int source, const Unit& unit) { return source < unit.sourceEnd; });
             for (auto unit = first; unit != end; ++unit) {
                 if (unit->attachment) continue;
-                result.visualUnits.push_back({unit->rect, unit->sourceStart, unit->sourceEnd, base + unit->end,
+                result.visualUnits.push_back({data.rectAt(static_cast<size_t>(unit - data.units.begin())),
+                    unit->sourceStart, unit->sourceEnd, base + unit->end,
                     unit->rightToLeft, unit->attachment, data.container});
             }
         }
@@ -401,12 +417,13 @@ PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includ
     if (includeText) {
         // Match the original prefix format, including empty rows: a separator
         // is appended only after some text has already been emitted.
-        for (const auto& row : rows_) {
-            if (!result.complete && &row != lastRow && row.end > result.progress) break;
+        for (size_t i = 0; i < rows_.size(); ++i) {
+            const auto& row = rows_[i];
+            if (!result.complete && i != lastIndex && row.end > result.progress) break;
             if (!result.text.empty()) result.text += '\n';
-            const size_t length = !result.complete && &row == lastRow ? row.data->units[shown - 1].textEnd : row.data->text.size();
+            const size_t length = !result.complete && i == lastIndex ? row.data->units[shown - 1].textEnd : row.data->text.size();
             result.text.append(row.data->text, 0, length);
-            if (!result.complete && &row == lastRow) break;
+            if (!result.complete && i == lastIndex) break;
         }
     }
     if (result.complete) {
@@ -418,7 +435,7 @@ PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includ
     if (!lastRow) return result;
     const auto& data = *lastRow->data;
     const auto& last = data.units[shown - 1];
-    const size_t index = static_cast<size_t>(lastRow - rows_.data());
+    const size_t index = lastIndex;
     result.sourceEnd = std::max(index ? rows_[index - 1].sourceEnd : 0, last.sourceEnd);
     result.rowTop = data.top;
     result.contentHeight = data.bottom;
@@ -431,7 +448,7 @@ PlaybackFrame PlaybackPlan::frame(double progress, int resumeSource, bool includ
     } else {
         if (data.top > 0) result.clips.push_back({0, 0, paintWidth_, data.top});
         result.clips.insert(result.clips.end(), data.decorations.begin(), data.decorations.end());
-        for (size_t i = 0; i < shown; ++i) result.clips.push_back(data.units[i].rect);
+        for (size_t i = 0; i < shown; ++i) result.clips.push_back(data.rectAt(i));
     }
     return result;
 }

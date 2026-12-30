@@ -20,7 +20,9 @@
 #include "RenderNodeLayoutSupport.h"
 #include "FriBidiResolver.h"
 #include "SyntaxTree.h"
+#include "CodeSyntaxHighlighter.h"
 #include "ParagraphRenderNode.h"
+#include "ParagraphFragmentBuilder.h"
 #include "StreamDocumentBuildContext.h"
 #include "StreamRenderSession.h"
 #include "TextGeometry.h"
@@ -201,6 +203,50 @@ void fragmentDataContracts() {
 }
 
 void sharedFragmentContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    {
+        SnapshotBlocks<FrameRenderItem> base, revision, shifted;
+        for (size_t i = 0; i < 384; i += 8) {
+            std::vector<FrameRenderItem> cells(8);
+            cells.front().nodeId = static_cast<int>(i);
+            base.append(std::move(cells));
+        }
+        base.freeze();
+        for (size_t i = 0; i < 296; i += 8)
+            check(revision.share(base, i, i + 8), "lost small shared run");
+        check(revision.sharesIndexPage(base, 0, 128) && revision.sharesIndexPage(base, 128, 128),
+              "contiguous runs copied complete index pages");
+        revision.edit(144).nodeId = 1000;
+        revision.append(std::vector<FrameRenderItem>(1));
+        revision.freeze();
+        check(revision.sharesIndexPage(base, 0, 128) && !revision.sharesIndexPage(base, 128, 128) &&
+              !revision.sharesIndexPage(base, 256, 8) && revision.size() == 297 &&
+              revision.iteratorAt(144)->nodeId == 1000 && base[144].nodeId == 144 &&
+              &revision[295] == &base[295], "index page edit or tail isolation failed");
+        check(shifted.share(base, 0, 8) && shifted.share(base, 16, 288), "shifted index rejected");
+        shifted.freeze();
+        check(!shifted.sharesIndexPage(base, 0, 128) && &shifted.back() == &base[287] &&
+              &*shifted.iteratorAt(8) == &base[16] && std::distance(shifted.begin(), shifted.end()) == 280,
+              "shifted tail borrowed unrelated slots");
+    }
+    {
+        SnapshotBlocks<LayoutNodeRecord> base, next;
+        std::vector<LayoutNodeRecord> records(300);
+        for (size_t i = 0; i < records.size(); ++i) records[i].nodeId = static_cast<int>(i + 1);
+        auto frozen = std::make_shared<const std::vector<LayoutNodeRecord>>(std::move(records));
+        for (auto* version : {&base, &next}) {
+            std::vector<LayoutNodeRecord> root(1);
+            root.front().nodeId = 0;
+            version->append(std::move(root));
+            version->appendFrozen(frozen, version == &base ? nullptr : &base);
+            version->freeze();
+        }
+        check(!next.sharesIndexPage(base, 0, 128) && next.sharesIndexPage(base, 128, 128) &&
+              &next.front() != &base.front() && &next.back() == &base.back(), "fresh root masked shared nodes");
+        next.visitRuns([](const auto& metrics, size_t first, size_t) {
+            check(metrics.consecutive && static_cast<size_t>(metrics.firstId) == first && !metrics.hasInteractions,
+                  "frozen node metrics mismatch");
+        });
+    }
     SnapshotBlocks<FrameRenderItem> old, next;
     std::vector<FrameRenderItem> seed(2);
     seed[1].nodeId = 19;
@@ -283,6 +329,40 @@ void growingFenceSyntaxContracts() {
         compare(many + " \t\n/* changes */ int z = 4;\n", query);
         compare("", query);
     }
+
+    for (const std::string language : {"c", "cpp"}) {
+        // Exceed both the capture cache and the lazy grammar's small-text cache.
+        std::string stable;
+        for (int n = 0; n < 1100; ++n) stable += "int value = 1;\r\n";
+        CodeHighlightWindow first;
+        first.currentText = std::make_shared<const std::string>(stable + "int tail = 12;\n");
+        const auto initial = CodeSyntaxHighlighter::tokens(language, *first.currentText, &first);
+        if (initial.empty()) continue; // Builds without the optional grammar.
+        CodeHighlightWindow next;
+        next.previousText = first.currentText;
+        next.currentText = std::make_shared<const std::string>(*first.currentText + "int added = 3;\n");
+        next.byteOffset = stable.size();
+        next.lineOffset = 1100;
+        const auto tail = CodeSyntaxHighlighter::tokens(language, *next.currentText, &next);
+        check(next.prefixReused && !tail.empty(), "stable syntax pages were not reused");
+        const auto full = CodeSyntaxHighlighter::tokens(language, *next.currentText);
+        size_t index = 0;
+        for (const auto& token : full) {
+            if (token.line < next.lineOffset) continue;
+            check(index < tail.size(), "missing suffix token");
+            const auto& actual = tail[index++];
+            check(actual.line == token.line && actual.kind == token.kind &&
+                  actual.startColumn == token.startColumn && actual.endColumn == token.endColumn &&
+                  actual.sourceRange.start == token.sourceRange.start && actual.sourceRange.end == token.sourceRange.end,
+                  "suffix highlighting lost absolute offsets");
+        }
+        check(index == tail.size() && full.size() > tail.size(), "partial capture leaked into full query");
+        next.previousText = next.currentText;
+        next.currentText = std::make_shared<const std::string>(*next.previousText + "int last = 4;\n");
+        const auto fallback = CodeSyntaxHighlighter::tokens(language, *next.currentText, &next);
+        check(!next.prefixReused && !fallback.empty() && fallback.front().line == 0,
+              "unrelated parser publication reused an old prefix");
+    }
     for (const std::string text : {"", "123+!?", "123abc", "abc אב", "12 אב", "أ hello", "\u2067abc\u2069 אב"}) {
         CodeBlockRenderNode block;
         auto line = std::make_unique<CodeLineRenderNode>();
@@ -332,6 +412,8 @@ void growingBlockContracts(const std::shared_ptr<const PortableFontCollection>& 
     check(block(grown)->children()[1]->children()[0]->reusesCommittedLayout(), "stable row laid out again");
     check(reader.get(), "old snapshot mutated during table growth");
     verify(f, grown, true);
+    check(grown.reuse.baseRevision == prior.revision && grown.reuse.revision == grown.revision &&
+          !grown.reuse.layoutInvalidated && !grown.reuse.paintInvalidated, "incorrect table delta");
     check(f.context->commit(grown), "table update not committed");
     for (const auto& edit : {std::string(table).replace(table.find("hello"), 5, "jello"),
                              std::string(table).replace(table.find("---"), 3, "--:"),
@@ -344,8 +426,17 @@ void growingBlockContracts(const std::shared_ptr<const PortableFontCollection>& 
     auto wider = f.prepare(table + "| new | tail |\n| a much longer entry changing column widths | y |\n");
     check(!block(wider)->children()[1]->children()[0]->reusesCommittedLayout(), "resized columns kept old row geometry");
     verify(f, wider, true);
+    check(f.context->commit(wider), "wide tail not committed");
+    auto shrunk = f.prepare(table + "| new | tail |\n| x | y |\n");
+    verify(f, shrunk, true);
+    check(f.context->commit(shrunk), "narrowed tail not committed");
+    auto extended = f.prepare(table + "| new | tail |\n| x | y |\n| z | another wide cell |\n");
+    verify(f, extended, true);
+    verify(f, wider, true);
     f.param->maxWidth = 68;
     auto narrow = f.prepare(table + "| long text that wraps | more |\n");
+    check(narrow.reuse.layoutInvalidated && narrow.reuse.paintInvalidated &&
+          narrow.reuse.playbackBlockLimit() == 0, "resized table retained playback range");
     check(firstCell(grown)->paragraphTransaction() != firstCell(narrow)->paragraphTransaction(),
           "width change reused stale measurement");
     verify(f, narrow, true);
@@ -472,6 +563,32 @@ void checkSplitPlans(const std::shared_ptr<RenderDocument>& doc) {
     }
 }
 
+void checkPlaybackBounds(const RenderPlan& plan) {
+    FrameRect extent;
+    check(!RenderPlan(plan).indexedPaintBounds(extent), "mutable copy borrowed frozen bounds");
+    bool found = false;
+    FrameRect expected;
+    for (size_t i = 0; i < plan.commands.size(); ++i) {
+        const auto& command = plan.commands.publishedAt(i);
+        if (command.type == FrameRenderCommandType::DrawCustomView) {
+            check(!plan.indexedPaintBounds(extent), "native attachment was clipped to raster bounds");
+            return;
+        }
+        const auto rect = command.paintBounds();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        if (!found) {
+            found = true;
+            expected = rect;
+            continue;
+        }
+        const double left = std::min(expected.x, rect.x), top = std::min(expected.y, rect.y);
+        expected = {left, top, std::max(expected.x + expected.width, rect.x + rect.width) - left,
+                    std::max(expected.y + expected.height, rect.y + rect.height) - top};
+    }
+    check(plan.indexedPaintBounds(extent) == found && (!found || sameRect(extent, expected)),
+          "index bounds disagree with playback command ink");
+}
+
 void playbackStorageContracts(const std::shared_ptr<RenderDocument>& document) {
     auto display = document->displayCopy();
     const auto frame = display->playbackFrame(INFINITY);
@@ -482,8 +599,21 @@ void playbackStorageContracts(const std::shared_ptr<RenderDocument>& document) {
             const auto copied = BlockContainerPlanner::playbackLayer(*source, layer);
             check(filtered && filtered->commands.size() == copied.commands.size() &&
                   filtered->directCommandCount == copied.directCommandCount, "playback layer counts");
+            checkPlaybackBounds(*filtered);
+            if (!filtered->commands.empty() && filtered->commands.size() < source->commands.size()) {
+                const size_t last = filtered->commands.size() - 1;
+                auto part = filtered->recordingSlice(last, 1, {});
+                check(part && !part->sourceRenderSnapshot &&
+                      &part->commands.publishedAt(0) == &filtered->commands.publishedAt(last),
+                      "filtered page copied its command");
+                auto nested = part->recordingSlice(0, 1, {});
+                std::weak_ptr<const RenderPlan> weak = part;
+                part.reset();
+                check(weak.expired() && &nested->commands.publishedAt(0) == &filtered->commands.publishedAt(last),
+                      "nested page retained its predecessor");
+            }
             const auto recording = display->getBlockContainerRecordingPlan(0, pinned, layer);
-            check(recording && recording->validationForPaint().ready() &&
+            check(recording && !recording->sourceRenderSnapshot && recording->validationForPaint().ready() &&
                   recording->commands.size() == copied.commands.size(), "recording layer validation");
             for (const FrameRect& clip : {FrameRect{0, 0, 120, 60}, FrameRect{-1000, -1000, 10000, 10000}}) {
                 std::vector<const FrameRenderCommand*> expected;
@@ -518,6 +648,41 @@ void playbackStorageContracts(const std::shared_ptr<RenderDocument>& document) {
           replay.total == frame.total, "replay changed after releasing playback caches");
 }
 
+void projectedFrameContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    Fixture f(fonts);
+    f.builder->setPrefersSplitPlan(true);
+    const std::string source = "[link](https://example.org) **bold** and words that wrap onto another line.\n\n"
+                               "~~~cpp\nint value = 42;\nint x";
+    auto before = f.prepare(source);
+    const auto root = before.document->getRenderTree()->layoutRoot();
+    const auto code = root->children().back();
+    const auto* line = code->children().front()->paragraphTransaction();
+    const auto* prose = root->children().front()->paragraphTransaction();
+    const auto* tail = code->children().back()->paragraphTransaction();
+    check(tail && !tail->inlineFramesReleased, "incomplete code line compacted");
+    for (const auto* tx : {line, prose}) {
+        check(tx && tx->ready() && tx->inlineFramesReleased, "stable transaction not compacted");
+        for (const auto& row : tx->paragraphFrame.lines)
+            check(row.children.capacity() == 0, "retained inline storage");
+    }
+    verify(f, before, true);
+    check(f.context->commit(before), "compact baseline commit");
+    auto reader = std::async(std::launch::async, [root, line, prose] {
+        for (const auto* tx : {line, prose}) {
+            const auto projected = ParagraphFragmentBuilder::build(*tx, root->resolvedEnvironment(), 10, 20);
+            if (!projected.ready() || !projected.glyphCount || projected.shapingInvocationCount) return false;
+        }
+        return true;
+    });
+    auto next = f.prepare(source + " = 3;\n~~~\n");
+    const auto grown = next.document->getRenderTree()->layoutRoot();
+    check(grown->children().back()->children().front()->paragraphTransaction() == line,
+          "stable compact code transaction not reused");
+    check(reader.get() && line->paragraphFrame.lines.front().children.empty(), "reprojection modified a reader");
+    verify(f, next, true);
+    verify(f, before, true);
+}
+
 void codeSourceMapContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
     // md4c can add a synthetic newline for the last incomplete line. That
     // must not change how earlier contiguous lines are identified.
@@ -541,6 +706,25 @@ void codeSourceMapContracts(const std::shared_ptr<const PortableFontCollection>&
 }
 
 void codeBatchContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    {
+        Fixture f(fonts);
+        f.builder->setPrefersSplitPlan(true);
+        std::string text = "~~~cpp\n";
+        for (size_t i = 1; i < CodeLinePage::capacity; ++i) text += "int value;\n";
+        text += "int x";
+        auto first = f.prepare(text);
+        check(f.context->commit(first), "unsealed group commit");
+        auto grown = f.prepare(text + " = 42;");
+        const auto glyph = [](const StreamPreparedDocument& v) {
+            const auto tree = v.document->getRenderTree();
+            const auto firstId = tree->layoutRoot()->children().front()->children().front()->nodeId();
+            for (const auto& item : tree->renderSnapshot()->fragments())
+                if (item.nodeId == firstId && item.retainedGlyphRun) return item.retainedGlyphRun;
+            return std::shared_ptr<const GlyphRunPaintContract>{};
+        };
+        check(glyph(first) && glyph(first) == glyph(grown), "editing group tail reprojected siblings");
+        verify(f, grown, true);
+    }
     textgeometry::PlaybackBuildScratch scratch;
     scratch.units.resize(8);
     scratch.reset();
@@ -657,6 +841,33 @@ void sourceSnapshotContracts(const std::shared_ptr<const PortableFontCollection>
 
 void segmentedPlanContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
     {
+        std::shared_ptr<const RenderPlan> detached;
+        std::weak_ptr<const GlyphRunPaintContract> distant;
+        int id = -1;
+        {
+            Fixture stream(fonts);
+            stream.builder->setPrefersSplitPlan(true);
+            std::string text = "~~~cpp\n";
+            for (int i = 0; i < 160; ++i) text += "int value_" + std::to_string(i) + " = 1;\n";
+            auto doc = stream.prepare(text).document;
+            const auto source = doc->getBlockContainerRenderPlan(0, false);
+            const auto layer = doc->getBlockContainerPlaybackPlan(0, false, BlockPaintLayer::Foreground);
+            check(source && layer && source->commands.size() >= 128 && layer->commands.size() > 96,
+                  "expected a paged code foreground");
+            check(source->commands.capacity() == source->commands.size(), "oversized last command page");
+            for (size_t i = 96; i < layer->commands.size() && distant.expired(); ++i)
+                distant = layer->commands.publishedAt(i).payload.retainedGlyphRun;
+            check(!distant.expired(), "missing distant glyphs");
+            auto crossing = layer->recordingSlice(20, 32, {});
+            detached = crossing->recordingSlice(5, 19, {});
+            id = layer->commands.publishedAt(43).fragmentId;
+            check(&detached->commands.publishedAt(18) == &layer->commands.publishedAt(43),
+                  "nested selection copied a command");
+        }
+        check(distant.expired(), "short recording pinned unrelated glyph pages");
+        check(detached->commands.data()[18].fragmentId == id, "nested recording lost its page");
+    }
+    {
         Fixture stream(fonts);
         std::string text;
         for (int i = 0; i < 150; ++i) text += "retained paragraph\n\n";
@@ -668,6 +879,12 @@ void segmentedPlanContracts(const std::shared_ptr<const PortableFontCollection>&
         const auto a = second.document->getMainRenderPlan();
         const auto b = third.document->getMainRenderPlan();
         check(&a->commands.publishedAt(100) == &b->commands.publishedAt(100), "paragraph page not shared");
+        const auto& leftRuns = a->sourceRenderSnapshot->fragments();
+        const auto& rightRuns = b->sourceRenderSnapshot->fragments();
+        const auto shared = leftRuns.sharedPrefix(rightRuns, [](const auto&) { return true; });
+        check(shared <= leftRuns.size() && shared <= rightRuns.size() &&
+              !leftRuns.sharedPrefix(rightRuns, [](const auto&) { return false; }), "invalid run cut");
+        for (size_t i = 0; i < shared; ++i) check(&leftRuns[i] == &rightRuns[i], "different runs treated as shared");
         const auto limit = RenderPlan::recordingLimit();
         auto key = a->recordingSlice(limit, limit, {});
         check(key && !key->sourceRenderSnapshot &&
@@ -675,6 +892,11 @@ void segmentedPlanContracts(const std::shared_ptr<const PortableFontCollection>&
         check(b->recordingSlice(limit, limit, key) == key, "identical recording not reused");
         check(b->matchesRecording(limit, limit, *a, limit) &&
               b->matchesRecording(limit + 1, 5, *key, 1), "borrowed recording range not reused");
+        check(b->commands.sharedRunLength(key->commands, limit + 1, 1, 5) == 5 &&
+              b->commands.sharedRunLength(key->commands, limit + 1, 2, 5) == 0 &&
+              b->commands.sharedRunLength(key->commands, limit * 2 - 1, limit - 1, SIZE_MAX) == 1 &&
+              b->commands.sharedRunLength(key->commands, SIZE_MAX, 0, 1) == 0,
+              "borrowed command range crossed a page or shifted its origin");
         check(!b->matchesRecording(limit, 0, *a, limit) &&
               !b->matchesRecording(0, limit + 1, *a, 0) &&
               !b->matchesRecording(0, 1, *a, a->commands.size()) &&
@@ -693,6 +915,9 @@ void segmentedPlanContracts(const std::shared_ptr<const PortableFontCollection>&
         ++changed.publicationReceipt.providerRolloverSequence;
         check(changed.recordingSlice(limit, limit, key) != key, "provider change reused recording");
         check(!changed.matchesRecording(limit, limit, *a, limit), "old provider reused");
+        check(!changed.compatiblePaintInputs(*a) && !changed.sharedCommandPrefix(*a),
+              "provider rollover kept shared commands");
+        check(b->sharedCommandPrefix(*b) == b->commands.size(), "same publication lost command prefix");
         RenderPlan structure;
         structure.commands.push_back(FrameRenderCommand{});
         auto skipped = structure.recordingSlice(0, 1, {});
@@ -719,6 +944,19 @@ void segmentedPlanContracts(const std::shared_ptr<const PortableFontCollection>&
     check(f.context->commit(first), "first long table");
     const auto old = first.document->getBlockContainerRenderPlanSplit();
     auto next = f.prepare(source + "| next | row |\n");
+    Fixture freshTable(fonts);
+    const auto fresh = freshTable.prepare(source + "| next | row |\n");
+    check(next.parsedDocument.profile.parsedBytes < source.size() / 2 &&
+          next.parsedDocument.snapshot.blocks() == fresh.parsedDocument.snapshot.blocks(),
+          "table resume reparsed stable rows or changed syntax");
+    const auto cellText = [](const StreamPreparedDocument& version, size_t row = 0) {
+        const auto* table = version.document->getRenderTree()->layoutRoot()->children().front();
+        return dynamic_cast<const ParagraphRenderNode*>(table->children()[1]->children()[row]->children()[0]->children()[0]);
+    };
+    const auto* oldCell = cellText(first);
+    const auto* newCell = cellText(next);
+    check(oldCell && newCell && oldCell != newCell && &oldCell->inlineItems() == &newCell->inlineItems(),
+          "table rows did not share immutable input with private geometry");
     const auto after = next.document->getBlockContainerRenderPlanSplit();
     const auto& before = old->containers.front().renderPlan;
     const auto& plan = after->containers.front().renderPlan;
@@ -734,6 +972,45 @@ void segmentedPlanContracts(const std::shared_ptr<const PortableFontCollection>&
     auto changed = f.prepare(source + "| longer than the previous column | row |\n");
     checkSplitPlans(changed.document);
     verify(f, changed, true);
+
+    Fixture mixed(fonts);
+    std::string body = "| 名称 | 结果 |\n|---|---|\n| **中文** | *Markline* |\n"
+                       "| [链接](https://example.test) | abc |\n";
+    for (int i = 0; i < 16; ++i) body += "| 图文 | 中文 + code |\n";
+    auto initial = mixed.prepare(body);
+    check(mixed.context->commit(initial), "mixed table commit");
+    body += "| 新增 | text |\n";
+    auto appended = mixed.prepare(body);
+    Fixture full(fonts);
+    check(appended.parsedDocument.profile.parsedBytes < body.size() / 2 &&
+          appended.parsedDocument.snapshot.blocks() == full.prepare(body).parsedDocument.snapshot.blocks(),
+          "mixed table resume mismatch");
+    const auto sharedCell = [&](const auto& a, const auto& b, size_t row) {
+        const auto* left = cellText(a, row);
+        const auto* right = cellText(b, row);
+        return left && right && left != right && &left->inlineItems() == &right->inlineItems();
+    };
+    check(sharedCell(initial, appended, 0), "unchanged formatted row lost its inputs");
+    check(sharedCell(initial, appended, 2), "link invalidated following plain rows");
+    verify(mixed, appended, true);
+    check(mixed.context->commit(appended), "commit extended table");
+    body.replace(body.find("中文"), std::string("中文").size(), "英文");
+    auto edited = mixed.prepare(body);
+    check(!sharedCell(appended, edited, 0), "changed formatted cell reused");
+    verify(mixed, edited, true);
+    verify(mixed, initial, true);
+
+    Fixture wide(fonts);
+    std::string header = "|", delimiter = "|";
+    for (int i = 0; i < 33; ++i) { header += " a |"; delimiter += "---|"; }
+    std::string dense = header + "\n" + delimiter + "\n";
+    for (int i = 0; i < 10; ++i) dense += header + "\n";
+    auto priorWide = wide.prepare(dense);
+    check(wide.context->commit(priorWide), "commit wide table");
+    dense += "| x |\n";
+    auto sparse = wide.prepare(dense);
+    check(sparse.parsedDocument.profile.parsedBytes == dense.size(), "wide table lost density context");
+    verify(wide, sparse, true);
 }
 
 void splitPublicationContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
@@ -827,6 +1104,14 @@ void splitPublicationContracts(const std::shared_ptr<const PortableFontCollectio
 
 void fenceContinuationContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
     StreamRenderSession session;
+    {
+        Fixture stream(fonts);
+        auto a = stream.prepare("a");
+        auto b = stream.prepare("b");
+        check(stream.context->commit(b) && !stream.context->commit(a), "stale preparation replaced newer baseline");
+        auto c = stream.prepare("b plus");
+        check(c.reuse.baseRevision == b.revision && stream.context->commit(c), "baseline revision lost");
+    }
     const std::string firstBytes = std::string(4095, 'x') + "\xc3";
     session.append(firstBytes);
     session.append("\xa9");
@@ -839,6 +1124,10 @@ void fenceContinuationContracts(const std::shared_ptr<const PortableFontCollecti
         for (int i = 0; i < 80; ++i) text += "int line = 42;\n";
         auto first = f.prepare(text);
         check(f.context->commit(first), "fence baseline commit");
+        auto previous = first.parsedDocument.snapshot;
+        check(&previous.blocks() == &first.parsedDocument.snapshot.blocks(), "copied snapshot duplicated fingerprints");
+        Fixture other(fonts);
+        const auto unrelated = other.prepare("Unrelated.\n").parsedDocument.snapshot;
         for (const std::string suffix : {"int x", " = 3;\n", "\n\n", "/*abc\n", "é */\n", "~~", "~\n\nNext\n"}) {
             text += suffix;
             auto next = f.prepare(text);
@@ -850,7 +1139,13 @@ void fenceContinuationContracts(const std::shared_ptr<const PortableFontCollecti
             check(next.parsedDocument.snapshot.blocks() == reference.parsedDocument.snapshot.blocks() &&
                   next.parsedDocument.snapshot.nodeCount() == reference.parsedDocument.snapshot.nodeCount(),
                   "resumed syntax differs from full parse");
+            const auto& current = next.parsedDocument.snapshot;
+            const size_t common = reference.parsedDocument.snapshot.differenceFrom(previous).unchangedPrefixBlockCount;
+            check(current.differenceFrom(previous).unchangedPrefixBlockCount == common &&
+                  current.matchesPrefix(previous, common) && !current.matchesPrefix(previous, common + 1) &&
+                  !current.matchesPrefix(unrelated, 1), "snapshot skipped validation against a different baseline");
             check(f.context->commit(next), "resumed fence commit");
+            previous = current;
         }
     }
 }
@@ -939,6 +1234,28 @@ void growingFencePlaybackContracts(const std::shared_ptr<const PortableFontColle
 }
 
 void playbackBoundaryContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    {
+        Fixture stream(fonts);
+        std::string source;
+        for (int i = 0; i < 131; ++i) source += "word\n\n";
+        auto first = stream.prepare(source);
+        const auto before = first.document->playbackFrame(INFINITY);
+        check(stream.context->commit(first), "paged playback baseline");
+        for (int count : {64, 65, 129, 131}) {
+            const auto nextSource = source.substr(0, count * 6) + "changed";
+            auto next = stream.prepare(nextSource);
+            const auto full = stream.full(nextSource, next.document->getPresentationSourceEnd());
+            for (int line : {0, 63, 64, 65, 127, 128, 130}) {
+                const int offset = line * 6;
+                const auto a = next.document->playbackFrame(0, offset, true, 0);
+                const auto b = full->playbackFrame(0, offset, true, 0);
+                check(a.text == b.text && a.sourceEnd == b.sourceEnd && close(a.progress, b.progress) &&
+                      a.visualUnits.size() == b.visualUnits.size(), "paged playback resume differs");
+            }
+            check(stream.context->commit(next), "paged playback update");
+        }
+        check(first.document->playbackFrame(INFINITY).text == before.text, "old playback rows changed");
+    }
     {
         Fixture stream(fonts);
         std::string source = "alpha\n\nbeta\n\n";
@@ -1272,7 +1589,223 @@ void externalInputContracts(const std::shared_ptr<const PortableFontCollection>&
     verify(pendingImages, complete, true);
 }
 
+void stableLineContracts(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    // Exercise both narrow and wide wraps, carried words, numeric fixups
+    // and a suffix without any usable break checkpoint.
+    for (int width : {79, 173, 346}) {
+        Fixture f(fonts);
+        f.param->maxWidth = width;
+        std::string source;
+        for (int i = 0; i < 80; ++i) source += "段落 Alpha 12.34，中文 test。";
+        auto base = f.prepare(source);
+        check(f.context->commit(base), "wrap checkpoint baseline");
+        for (const auto* part : {"新增 Beta 34", ".56，中文", " append office", "     123", "。重排 XY", " tail"}) {
+            source += part;
+            auto next = f.prepare(source);
+            verify(f, next, true);
+            const auto* tx = next.document->getRenderTree()->layoutRoot()->children().front()->paragraphTransaction();
+            check(tx && tx->resumedLines > 8, "long paragraph lost its prefix");
+            check(f.context->commit(next), "wrap checkpoint commit");
+        }
+        source.replace(0, std::string("段落").size(), "替换");
+        verify(f, f.prepare(source), true);
+        verify(f, base, true);
+    }
+    {
+        Fixture f(fonts);
+        f.param->maxWidth = 149;
+        std::string source;
+        for (int i = 0; i < 24; ++i) source += "ABC 123 中文（测试）";
+        auto base = f.prepare(source);
+        check(f.context->commit(base), "simple LTR baseline");
+        const auto* tx = base.document->getRenderTree()->layoutRoot()->children().front()->paragraphTransaction();
+        check(tx && tx->simpleTextRun, "plain text was not classified");
+        for (const auto* tail : {"。Tail", " 123.45", "e\u0301", "\u2028next", "\u2029after", "\u2067abc\u2069"}) {
+            auto next = f.prepare(source + tail);
+            verify(f, next, true);
+        }
+        verify(f, base, true);
+    }
+    {
+        Fixture f(fonts);
+        f.param->maxWidth = 144;
+        std::string source;
+        for (int i = 0; i < 100; ++i) source += "中文 Markline office。";
+        auto first = f.prepare(source);
+        check(f.context->commit(first), "line sharing baseline");
+        auto next = f.prepare(source + "tail");
+        const auto paragraph = [](const StreamPreparedDocument& entry) {
+            return dynamic_cast<const ParagraphRenderNode*>(entry.document->getRenderTree()->layoutRoot()->children().front());
+        };
+        const auto* a = paragraph(first);
+        const auto* b = paragraph(next);
+        check(a && b && a->fragmentProjection() && b->fragmentProjection(), "missing long paragraph");
+        const auto& line = a->paragraphTransaction()->paragraphFrame.lines.front();
+        const auto& shared = b->paragraphTransaction()->paragraphFrame.lines.front();
+        check(&line.children.front() == &shared.children.front(), "stable frames copied");
+#if defined(DEBUG) && DEBUG
+        check(b->paragraphTransaction()->textRuntimes().front().profile.reusedCoverageBytes > 0,
+              "validated Han/Latin prefix repeated font coverage");
+#endif
+        auto detached = shared;
+        detached.children[0].x += 1;
+        check(line.children.front().x != detached.children.front().x, "line write leaked to a reader");
+        check(&a->fragmentProjection()->fragments.front() == &b->fragmentProjection()->fragments.front(),
+              "stable fragment page copied");
+        verify(f, next, true);
+        verify(f, first, true);
+    }
+    {
+        Fixture f(fonts);
+        f.param->maxWidth = 140;
+        std::string source;
+        for (int i = 0; i < 20; ++i) source += "growing office text Markline ";
+        auto prefix = f.prepare(source);
+        check(f.context->commit(prefix), "trailing space checkpoint");
+        auto next = f.prepare(source + "Streaming");
+        verify(f, next, true);
+        const auto* tx = next.document->getRenderTree()->layoutRoot()->children().front()->paragraphTransaction();
+        check(tx && tx->resumedLines > 2, "space before packet discarded open paragraph");
+        for (const auto* suffix : {" \nhard break", "\nsoft break", "\tword", "**bold**", "中文"})
+            verify(f, f.prepare(source + suffix), true);
+        verify(f, prefix, true);
+    }
+    {
+        Fixture f(fonts);
+        f.param->maxWidth = 140;
+        std::string text;
+        for (int i = 0; i < 20; ++i) text += "a growing paragraph with office words ";
+        text += "of";
+        auto before = f.prepare(text);
+        check(f.context->commit(before), "wrapped paragraph baseline");
+        for (const auto* suffix : {"f", "ice", " and a much longer ending", " 中文"}) {
+            text += suffix;
+            auto next = f.prepare(text);
+            verify(f, next, true);
+            const auto* tx = next.document->getRenderTree()->layoutRoot()->children().front()->paragraphTransaction();
+            check(tx && tx->resumedLines > 2, "single-script run did not retain stable wraps");
+            check(f.context->commit(next), "wrapped line update");
+        }
+        verify(f, before, true);
+    }
+    {
+        Fixture f(fonts);
+        f.param->maxWidth = 152;
+        const std::string base = "one two three four five six seven eight\nsecond line\ntail";
+        const auto metadata = [](const StreamPreparedDocument& entry) {
+            const auto* block = entry.document->getRenderTree()->layoutRoot()->children().front();
+            const auto* tx = block->paragraphTransaction();
+            check(tx && !tx->paragraphFrame.lines.empty() && !tx->paragraphFrame.lines.front().children.empty(),
+                  "missing terminal paragraph frames");
+            return tx->paragraphFrame.lines.front().children.front().item.metadataOwner;
+        };
+        auto a = f.prepare(base);
+        check(f.context->commit(a), "paragraph checkpoint baseline");
+        auto b = f.prepare(base + " grows");
+        check(metadata(a) && metadata(a) == metadata(b), "explicit break did not resume layout");
+        const auto paragraph = [](const StreamPreparedDocument& entry) {
+            return dynamic_cast<const ParagraphRenderNode*>(entry.document->getRenderTree()->layoutRoot()->children().front());
+        };
+        const auto& prior = paragraph(a)->fragmentProjection();
+        const auto& current = paragraph(b)->fragmentProjection();
+        check(prior && current && current->reusedLines >= 2 &&
+              prior->fragments.front().retainedGlyphRun &&
+              prior->fragments.front().retainedGlyphRun == current->fragments.front().retainedGlyphRun,
+              "stable lines lost their immutable paint payload");
+#if defined(DEBUG) && DEBUG
+        check(b.profile.reusedPlaybackRows >= 2, "explicit lines lost their playback rows");
+#endif
+        verify(f, b, true);
+        check(f.context->commit(b), "paragraph checkpoint commit");
+        auto chinese = f.prepare(base + " grows 中文，Markline 2.0。");
+        check(metadata(chinese) == metadata(b), "mixed LTR tail discarded explicit checkpoint");
+        verify(f, chinese, true);
+        auto edited = f.prepare("new" + base.substr(3) + " grows again");
+        check(metadata(edited) != metadata(b), "edited paragraph resumed prior prefix");
+        verify(f, edited, true);
+        verify(f, a, true);
+    }
+    {
+        Fixture mixed(fonts);
+        mixed.param->maxWidth = 119;
+        std::string source;
+        for (int i = 0; i < 12; ++i) source += "中文排版 Markline 2.0，测试（ABC）和 office。";
+        source += "中文of";
+        auto initial = mixed.prepare(source);
+        check(mixed.context->commit(initial), "mixed wrap baseline");
+        for (const auto* suffix : {"f", "ice", "，", "下一行", "（", "API", "）", "……", "中文 A"}) {
+            source += suffix;
+            auto next = mixed.prepare(source);
+            verify(mixed, next, true);
+            const auto* block = next.document->getRenderTree()->layoutRoot()->children().front();
+            const auto* tx = block->paragraphTransaction();
+            const auto* paragraph = dynamic_cast<const ParagraphRenderNode*>(block);
+            check(tx && tx->resumedLines > 2 && tx->resumedLines < tx->paragraphFrame.lines.size(),
+                  "mixed soft wraps did not resume before the mutable tail");
+            check(paragraph && paragraph->fragmentProjection() &&
+                  paragraph->fragmentProjection()->reusedLines == tx->resumedLines, "soft wrap projection rebuilt");
+#if defined(DEBUG) && DEBUG
+            check(next.profile.reusedPlaybackRows > 2, "soft wrap playback rebuilt");
+            check(tx && !tx->textRuntimes().empty() &&
+                  tx->textRuntimes().front().profile.reusedShapingRuns > 0,
+                  "mixed wrap did not directly reuse resolved runs");
+#endif
+            check(mixed.context->commit(next), "mixed wrap append");
+        }
+        verify(mixed, initial, true);
+        mixed.param->maxWidth = 175;
+        auto wider = mixed.prepare(source + " width");
+        verify(mixed, wider, true);
+        check(!wider.document->getRenderTree()->layoutRoot()->children().front()->paragraphTransaction()->resumedLines,
+              "changed width resumed lines");
+#if defined(DEBUG) && DEBUG
+        const auto* tx = wider.document->getRenderTree()->layoutRoot()->children().front()->paragraphTransaction();
+        check(tx && !tx->textRuntimes().empty() && !tx->textRuntimes().front().profile.reusedShapingRuns,
+              "changed constraints resumed prior paragraph");
+#endif
+    }
+    {
+        Fixture f(fonts);
+        f.param->maxWidth = 131;
+        std::string text = "首行中文 English （标题）\n**粗体 ABC** 正文，第三段  \n增长片段 of";
+        auto initial = f.prepare(text);
+        check(f.context->commit(initial), "styled mixed baseline");
+        for (const auto* suffix : {"fice", "。", " 第二句", " **new** 再次增长", "，end"}) {
+            text += suffix;
+            auto next = f.prepare(text);
+            verify(f, next, true);
+            check(f.context->commit(next), "styled mixed update");
+        }
+        verify(f, initial, true);
+    }
+}
+
 void everyPrefixMatchesFull(const std::shared_ptr<const PortableFontCollection>& fonts) {
+    stableLineContracts(fonts);
+    {
+        Fixture f(fonts);
+        f.param->maxWidth = 152;
+        const std::string base = "one two three four five six seven eight\nsecond line\ntail";
+        auto b = f.prepare(base + " grows");
+        check(f.context->commit(b), "unsafe paragraph baseline");
+        for (const auto* tail : {" אבג", " e\u0301", " 👩\u200d💻", " 中\uFE0F", " \u2067abc\u2069"}) {
+            auto mixed = f.prepare(base + " grows" + tail);
+            check(!mixed.document->getRenderTree()->layoutRoot()->children().front()->paragraphTransaction()->resumedLines, "unsafe paragraph resumed previous lines");
+            verify(f, mixed, true);
+        }
+    }
+    {
+        Fixture f(fonts);
+        f.param->maxWidth = 110;
+        std::string mixed;
+        for (int i = 0; i < 16; ++i) mixed += "abc 中文 אבג 123 مرحبا office ";
+        for (const auto* tail : {"**mix", "ed** e", "\u0301", " 👩", "\u200d💻", " סוף", "  \nnext"}) {
+            mixed += tail;
+            auto next = f.prepare(mixed);
+            verify(f, next, true);
+            check(f.context->commit(next), "mixed paragraph baseline");
+        }
+    }
     const std::string source = "# Heading\n\nStable **text** and [link][ref].\n\n## \n\n```text\n\n\ncode\n```\n\n"
         "| a | b |\n|---|---|\n| one | two |\n\n$$\nx+y\n\nsecond line\n$$\n\n[ref]: https://example.test/resolved\n\nEnd.";
     for (bool math : {false, true}) {
@@ -1480,11 +2013,21 @@ int main(int argc, char** argv) {
             HarfBuzzFontBlob fallback; fallback.familyName = "Symbols";
             const auto fallbackData = read(MARKLINE_STREAM_TEST_FALLBACK_FONT);
             fallback.data.assign(fallbackData.begin(), fallbackData.end());
-            fonts = PortableFontCollection::create({body, fallback});
+            std::vector<HarfBuzzFontBlob> assets{std::move(body), std::move(fallback)};
+#ifdef MARKLINE_STREAM_TEST_EMOJI_FONT
+            HarfBuzzFontBlob emoji; emoji.familyName = "Emoji";
+            const auto emojiData = read(MARKLINE_STREAM_TEST_EMOJI_FONT);
+            emoji.data.assign(emojiData.begin(), emojiData.end());
+            assets.push_back(std::move(emoji));
+#endif
+            fonts = PortableFontCollection::create(assets);
         }
         check(bool(fonts), "font unavailable");
         PortablePlatformScope scope(fonts);
-        if (argc == 4 && std::string(argv[2]) == "--pacing") {
+        if (argc == 3 && std::string(argv[2]) == "--stable-lines") {
+            stableLineContracts(fonts);
+            std::cout << "Stable line layout, paint and playback parity passed\n";
+        } else if (argc == 4 && std::string(argv[2]) == "--pacing") {
             const auto source = read(argv[3]);
             for (double rate : {420.0, 4800.0}) for (int hz : {60, 120})
                 for (bool carry : {false, true}) pacing(fonts, source, rate, hz, carry);
@@ -1529,6 +2072,7 @@ int main(int argc, char** argv) {
             codeSourceMapContracts(fonts);
             codeBatchContracts(fonts);
             sourceSnapshotContracts(fonts);
+            projectedFrameContracts(fonts);
             segmentedPlanContracts(fonts);
             fenceContinuationContracts(fonts);
             frozenFencePages(fonts);

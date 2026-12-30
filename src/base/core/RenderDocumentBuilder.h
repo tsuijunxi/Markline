@@ -19,7 +19,7 @@
 #include <cstdint>
 #include <atomic>
 
-namespace md { struct RenderPlan; struct BlockContainerRenderPlanSplit; class RenderDocument; class ParagraphLayoutRuntime; class RenderTree; }
+namespace md { struct DocumentDelta; struct RenderPlan; struct BlockContainerRenderPlanSplit; class RenderDocument; class ParagraphLayoutRuntime; class RenderTree; }
 
 namespace md {
 // First incompatible environment input; source/provider/resource eligibility is checked
@@ -43,6 +43,10 @@ struct RenderBuildInputs final {
     std::shared_ptr<const RenderTree> previousTree;
     std::shared_ptr<const BlockContainerRenderPlanSplit> previousSplit;
     std::shared_ptr<const RenderPlan> previousPlan;
+    // Build-only borrow. Never attach an old syntax node to a mutable tree.
+    std::shared_ptr<const SyntaxNode> previousSyntax;
+    // Optional in/out for this synchronous build only. Never retained.
+    DocumentDelta* delta = nullptr;
 };
 
 // One mutable builder per serialized build sequence; independent builders may run in parallel.

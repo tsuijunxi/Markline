@@ -44,7 +44,7 @@ bool CodeLineRenderNode::retainMeasurement(const CodeLineRenderNode& previous) {
         const auto& b = previous.textSourceRanges_[i];
         if (a.start != b.start || a.end != b.end) return false;
     }
-    // Highlighting runs are regenerated for the complete fence. A multiline
+    // Outside confirmed pages, compare freshly computed runs. A multiline
     // token may change earlier paint even if the bytes on this line match.
     for (size_t i = 0; i < textRuns_.size(); ++i) {
         const auto& a = textRuns_[i];
@@ -101,9 +101,14 @@ IntrinsicSize CodeLineRenderNode::measure(const MeasureContext& context) {
     request.wrapLines = wrap;
     request.maxWidth = width;
     request.tabWidth = resolved.codeCharWidth * 4.0;
-    // Exact line inputs are cacheable even while their containing block is mutable.
-    request.allowCacheReuse = true;
-    transactionResult_ = resolved.paragraphLayoutRuntime->execute(std::move(request));
+    // The stream already retains measured code lines in its committed tree.
+    // Do not also cache every partial spelling of a line in the mutable suffix.
+    // Standalone layout and the stable prefix keep the normal paragraph cache.
+    if (resolved.reusableSourcePrefixEnd >= 0) {
+        request.allowCacheReuse = sourceRange_.isValid() && sourceRange_.end <= resolved.reusableSourcePrefixEnd;
+        request.cacheResult = request.allowCacheReuse;
+    }
+    transactionResult_ = resolved.paragraphLayoutRuntime->executeForProjection(std::move(request), sourceRange_);
     if (!transactionResult_ || !transactionResult_->ready()) {
         const std::string reason = transactionResult_ && !transactionResult_->issues.empty()
             ? transactionResult_->issues.front().message : "code-line-transaction-failed";
@@ -210,17 +215,10 @@ IntrinsicSize CodeBlockRenderNode::measure(const MeasureContext& context) {
     return intrinsicSize_;
 }
 
-// Keep only immutable number paint, never the prior block or its children.
-// Geometry, source extent, gutter and color are still resolved on each pass.
+// Borrow the published paint only during layout. Nothing in the new
+// publication keeps the preceding block or its children alive.
 void CodeBlockRenderNode::retainLineNumbers(const CodeBlockRenderNode& previous) {
-    const auto& local = previous.localRenderItems();
-    if (local.size() < 2) return;
-    numberPaint_.reserve(std::min(lines().size(), local.size() - 1));
-    for (size_t i = 1; i < local.size() && i <= lines().size(); ++i) {
-        const auto& item = local[i];
-        if (item.semantic != RenderSemantic::CodeLineNumber || item.lineIndex != static_cast<int>(i - 1)) break;
-        numberPaint_.push_back(item);
-    }
+    priorPaint_ = previous.frozenPaint();
 }
 
 void CodeBlockRenderNode::layout(const LayoutContext& context) {
@@ -240,13 +238,30 @@ void CodeBlockRenderNode::layout(const LayoutContext& context) {
 
     // Reserve the first paint item for the background, avoiding a later insertion.
     std::vector<FrameRenderItem> paintItems;
-    paintItems.reserve(lines().size() + 1);
+    const auto current = lines();
+    const auto prior = priorPaint_.lock();
+    priorPaint_.reset();
+    const auto numberAt = [&](size_t i) -> const FrameRenderItem* {
+        if (!prior || i + 1 >= prior->size()) return nullptr;
+        const auto& item = (*prior)[i + 1];
+        return item.semantic == RenderSemantic::CodeLineNumber && item.lineIndex == static_cast<int>(i) &&
+            item.textData().fontName == childContext.fontName && item.textData().fontSize == childContext.fontSize
+            ? &item : nullptr;
+    };
+    paintItems.reserve(style.showsCodeBlockLineNumbers ? current.size() + 1 : 1);
     paintItems.emplace_back();
     double y = headerHeight + insets.top;
-    const auto current = lines();
-    for (size_t i = 0; i < current.prefix(); ++i) {
-        if (style.showsCodeBlockLineNumbers)
-            paintItems.push_back(makeLineNumberItem(i, lineNumberDigits, childContext));
+    if (style.showsCodeBlockLineNumbers) {
+        for (size_t i = 0; i < current.prefix(); ++i) {
+            // A sealed page has identical layout inputs and gutter width.
+            // Only the extent of the containing fence can have grown.
+            if (const auto* old = numberAt(i)) {
+                paintItems.push_back(*old);
+                paintItems.back().sourceRange = sourceRange_;
+            } else {
+                paintItems.push_back(makeLineNumberItem(i, lineNumberDigits, childContext, nullptr));
+            }
+        }
     }
     if (current.prefix()) {
         const auto& last = current[current.prefix() - 1]->rect();
@@ -263,7 +278,7 @@ void CodeBlockRenderNode::layout(const LayoutContext& context) {
         childRect.width = childWidth;
         child->setRect(childRect);
         if (style.showsCodeBlockLineNumbers) {
-            paintItems.push_back(makeLineNumberItem(lineIndex, lineNumberDigits, childContext));
+            paintItems.push_back(makeLineNumberItem(lineIndex, lineNumberDigits, childContext, numberAt(lineIndex)));
         }
         y += childRect.height;
     }
@@ -281,18 +296,17 @@ void CodeBlockRenderNode::layout(const LayoutContext& context) {
     background.semantic = RenderSemantic::CodeBlock;
     background.sourceRange = sourceRange_;
     localRenderItems_ = std::move(paintItems);
-    std::vector<FrameTextPaintStorage>().swap(numberPaint_);
     updateBlockContainer(childContext, viewportWidth, gutterWidth, headerHeight);
 }
 
-FrameRenderItem CodeBlockRenderNode::makeLineNumberItem(size_t lineIndex, size_t digits, const LayoutContext& context) const {
+FrameRenderItem CodeBlockRenderNode::makeLineNumberItem(size_t lineIndex, size_t digits, const LayoutContext& context,
+                                                         const FrameRenderItem* previous) const {
     const RenderNode& line = *lines()[lineIndex];
     const auto& style = RenderNodeLayoutSupport::style(context);
     const auto& insets = style.codeContentInsets;
     FrameRenderItem item;
-    if (lineIndex < numberPaint_.size() && numberPaint_[lineIndex].textData().fontName == context.fontName &&
-        numberPaint_[lineIndex].textData().fontSize == context.fontSize) {
-        item.shareTextData(numberPaint_[lineIndex]);
+    if (previous) {
+        item.shareTextData(*previous);
     } else {
         auto& textPaint = item.editTextData();
         textPaint.text = std::to_string(lineIndex + 1);

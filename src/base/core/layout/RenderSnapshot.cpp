@@ -173,7 +173,7 @@ ParagraphProjectionResult projectParagraphTransaction(const RenderNode& object, 
     bool previousCanMerge = false;
     std::shared_ptr<GlyphRunPaintContract> pendingGlyphs;
     for (size_t index = 0; index < paragraphProjection.fragments.size(); ++index) {
-        FrameRenderItem item = cached ? paragraphProjection.fragments[index] : std::move(generated.fragments[index]);
+        FrameRenderItem item = cached ? paragraphProjection.fragments[index] : std::move(generated.fragments.edit(index));
         const RenderNode* owner = &object;
         if (item.type == FrameTypeCustomView) {
             owner = paragraph ? paragraph->inlineAttachment(item.stableNodeId) : nullptr;
@@ -481,7 +481,9 @@ void collectFragments(const RenderNode& object, const FrameRect& origin, const s
                         continue;
                     }
                     const size_t end = std::min(lines.size(), i + codeBatch);
-                    const bool full = batches && end - i == codeBatch;
+                    // The last line may still grow. Keep its group indexed by line until
+                    // the next group starts, so one edit cannot invalidate its siblings.
+                    const bool full = batches && end < lines.size();
                     const size_t start = i;
                     // Stage complete groups locally. No mutable pointer escapes
                     // the build. Partial groups continue using individual spans.
@@ -670,7 +672,7 @@ std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& ro
         if (auto records = child->frozenRecords()) {
             snapshot->nodes_.append(std::move(pending));
             pending.clear();
-            snapshot->nodes_.appendFrozen(std::move(records));
+            snapshot->nodes_.appendFrozen(std::move(records), previous ? &previous->nodes_ : nullptr);
         } else collectNodes(*child, pending);
     }
     snapshot->nodes_.append(std::move(pending));
@@ -682,23 +684,35 @@ std::shared_ptr<const RenderSnapshot> RenderSnapshot::build(const RenderNode& ro
     }
 #endif
     const DiagnosticTimer lookupTimer;
-    for (size_t index = 0; index < snapshot->nodes_.size(); ++index) {
-        const LayoutNodeRecord& node = snapshot->nodes_[index];
-        // RenderTree assigns dense IDs in this same traversal order. Preserve
-        // the map fallback for standalone snapshots with external IDs.
-        if (node.nodeId != static_cast<int>(index) && snapshot->nodeIndex_.empty()) {
+    bool hasInteractions = false;
+    snapshot->nodes_.visitRuns([&](const auto& metrics, size_t first, size_t end) {
+        // Dense IDs need no lookup map. Preserve the standalone snapshot
+        // fallback if a relocated run or external ID breaks that invariant.
+        if (snapshot->nodeIndex_.empty() &&
+            (!metrics.consecutive || static_cast<size_t>(metrics.firstId) != first)) {
             for (size_t i = 0; i < snapshot->nodes_.size(); ++i)
                 snapshot->nodeIndex_[snapshot->nodes_[i].nodeId] = i;
         }
-        if (node.interaction.active() && !node.interaction.ownerId().empty()) {
-            snapshot->interactionOwnerIndex_.emplace(node.interaction.ownerId(), node.nodeId);
+        if (!metrics.hasInteractions) return;
+        hasInteractions = true;
+        for (size_t i = first; i < end; ++i) {
+            const auto& node = snapshot->nodes_[i];
+            if (node.interaction.active() && !node.interaction.ownerId().empty())
+                snapshot->interactionOwnerIndex_.emplace(node.interaction.ownerId(), node.nodeId);
         }
-    }
+    });
 #if defined(DEBUG) && DEBUG
     if (profile) profile->metrics.nodeLookupNanoseconds = lookupTimer.elapsedNanoseconds();
 #endif
     const DiagnosticTimer regionTimer;
-    snapshot->buildInteractionIndex();
+    if (hasInteractions) {
+        snapshot->buildInteractionIndex();
+    } else {
+        auto& fragments = snapshot->fragments_;
+        fragments.visitPotentialTargets([&](size_t i) {
+            if (fragments[i].interactionTargetId != -1) fragments.edit(i).interactionTargetId = -1;
+        });
+    }
     snapshot->fragments_.freeze();
 #if defined(DEBUG) && DEBUG
     if (profile) {

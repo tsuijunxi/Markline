@@ -364,6 +364,11 @@ MARKLINE_API MarklineStatus markline_paint_list_items(const MarklinePaintList* l
     const MarklinePaintItem** items, size_t* count, size_t* resource_count);
 MARKLINE_API MarklineStatus markline_paint_list_resource(const MarklinePaintList* list,
     size_t index, MarklinePaintResourceView* resource);
+/* Caller supplies exactly block_count views and, when previous is non-null,
+ * as many reuse masks. Borrowed strings remain valid while document is alive.
+ * The same foreground/playback/continuity rules as reusable_block apply. */
+MARKLINE_API MarklineStatus markline_document_block_batch(const MarklineDocument* document,
+    const MarklineDocument* previous, size_t count, MarklineBlockView* views, uint32_t* masks);
 MARKLINE_API MarklineStatus markline_document_block_count(const MarklineDocument* document, size_t* count);
 MARKLINE_API MarklineStatus markline_document_block(const MarklineDocument* document, size_t index, MarklineBlockView* block);
 

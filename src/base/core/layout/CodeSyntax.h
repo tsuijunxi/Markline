@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 namespace md {
@@ -21,6 +22,17 @@ struct CodeBlockSyntaxCapture {
     std::string captureName;
     size_t startByte = 0;
     size_t endByte = 0;
+};
+
+// A caller may offer complete, immutable lines from a specific publication.
+// Only the parser which produced that text may confirm the prefix. On success
+// captures and tokens cover the suffix, with absolute source and line offsets.
+struct CodeHighlightWindow {
+    std::shared_ptr<const std::string> currentText;
+    std::shared_ptr<const std::string> previousText;
+    size_t byteOffset = 0;
+    size_t lineOffset = 0;
+    bool prefixReused = false;
 };
 
 enum class CodeTokenKind : uint8_t {

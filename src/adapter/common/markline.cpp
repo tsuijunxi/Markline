@@ -8,6 +8,7 @@
 
 #include "markline.h"
 #include "PortablePlatform.h"
+#include "RecordingPolicy.h"
 #include "PortablePaintList.h"
 #include "PortableRenderAccess.h"
 #include "BlockContainerMountSpec.h"
@@ -165,6 +166,17 @@ bool reusablePlan(const MarklineDocument* current, const MarklineDocument* previ
     const auto a = portableRenderPublication(current, index, pinned, 0);
     const auto b = portableRenderPublication(previous, index, pinned, 0);
     return a.fonts == b.fonts && a.plan->canReusePaint(*b.plan);
+}
+
+static uint32_t blockReuseMask(const MarklineDocument* document, const MarklineDocument* previous,
+                               size_t index, const MarklineBlockView& current) {
+    MarklineBlockView prior{};
+    if (!previous || markline_document_block(previous, index, &prior) != MARKLINE_OK ||
+        !sameBlock(current, prior)) return 0;
+    const auto block = static_cast<int32_t>(index);
+    uint32_t mask = reusablePlan(document, previous, block, false) ? 1u : 0u;
+    if (current.pinned_leading_width > 0 && reusablePlan(document, previous, block, true)) mask |= 2u;
+    return mask;
 }
 
 // Both recording backends consume immutable commands once per publication.
@@ -666,16 +678,31 @@ MarklineStatus markline_document_reusable_block(const MarklineDocument* document
     if (mask) *mask = 0;
     if (!mask || !document || !previous || index > INT32_MAX) return MARKLINE_INVALID_ARGUMENT;
     return protect([&]() -> MarklineStatus {
-        MarklineBlockView current{}, prior{};
+        MarklineBlockView current{};
         if (markline_document_block(document, index, &current) != MARKLINE_OK) return MARKLINE_INVALID_ARGUMENT;
-        if (markline_document_block(previous, index, &prior) != MARKLINE_OK || !md::sameBlock(current, prior))
-            return MARKLINE_OK;
-        const auto block = static_cast<int32_t>(index);
-        if (md::reusablePlan(document, previous, block, false)) *mask |= 1;
-        if (current.pinned_leading_width > 0 && md::reusablePlan(document, previous, block, true)) *mask |= 2;
+        *mask = md::blockReuseMask(document, previous, index, current);
         return MARKLINE_OK;
     });
 }
+
+MarklineStatus markline_document_block_batch(const MarklineDocument* document,
+    const MarklineDocument* previous, size_t count, MarklineBlockView* views, uint32_t* masks) {
+    if (!document || count > INT32_MAX || (count && (!views || (previous && !masks))))
+        return MARKLINE_INVALID_ARGUMENT;
+    return protect([&]() -> MarklineStatus {
+        size_t size = 0;
+        const auto status = markline_document_block_count(document, &size);
+        if (status != MARKLINE_OK) return status;
+        if (size != count) return MARKLINE_INVALID_ARGUMENT;
+        for (size_t i = 0; i < count; ++i) {
+            const auto result = markline_document_block(document, i, views + i);
+            if (result != MARKLINE_OK) return result;
+            if (masks) masks[i] = md::blockReuseMask(document, previous, i, views[i]);
+        }
+        return MARKLINE_OK;
+    });
+}
+
 MarklineStatus markline_document_create_paint_list(const MarklineDocument* document,
     int32_t blockIndex, int32_t pinned, int32_t layer, uint32_t foreground, MarklinePaintList** list) {
     return markline_document_create_cached_paint_list(document, blockIndex, pinned, layer, foreground, nullptr, nullptr, list);
@@ -717,7 +744,13 @@ MarklineStatus markline_document_create_paint_pages(const MarklineDocument* docu
         constexpr auto limit = md::RenderPlan::recordingLimit();
         const auto length = plan->commands.size();
         auto pages = std::make_unique<MarklinePaintPages>();
-        if (length <= 2 * limit) {
+        // Flutter stores one list directly, without child pages. In particular,
+        // a 32-line gutter cannot lend page zero to a 33-line successor.
+        const auto role = pinned ? md::RecordingLayer::LineNumbers : md::RecordingLayer::Hosted;
+        const auto split = [role](size_t count) {
+            return count > md::recordingThreshold(role) && count > md::recordingSpan(role, count);
+        };
+        if (!split(length)) {
             pages->lists.resize(1);
             const auto status = markline_document_create_cached_paint_list(document, block, pinned, layer,
                 foreground, cache, previous, pages->lists.data());
@@ -729,15 +762,23 @@ MarklineStatus markline_document_create_paint_pages(const MarklineDocument* docu
                 compatible = markline_document_block(document, block, &a) == MARKLINE_OK &&
                     markline_document_block(prior, block, &b) == MARKLINE_OK &&
                     a.kind == b.kind && a.identifier_length && a.identifier_length == b.identifier_length &&
-                    (!pinned || b.pinned_leading_width > 0) &&
+                    (!pinned || (b.pinned_leading_width > 0 &&
+                        a.pinned_leading_width == b.pinned_leading_width)) &&
                     std::memcmp(a.identifier, b.identifier, a.identifier_length) == 0;
             }
             const auto old = compatible ? md::publishedPaintPlan(prior, block, pinned, layer) : nullptr;
             const size_t before = old ? old->commands.size() : 0;
-            pages->lists.resize((length + limit - 1) / limit);
-            for (size_t start = 0; start < length; start += limit) {
-                const size_t n = std::min(limit, length - start);
-                bool reuse = before > 2 * limit && start < before && n == std::min(limit, before - start);
+            const size_t shared = old ? plan->sharedCommandPrefix(*old) : 0;
+            pages->lists.reserve(length / limit + (pinned ? 4 : 1));
+            // Null slots borrow by index. After a boundary moves the old
+            // sequence is no longer aligned, even if a later span is equal.
+            bool aligned = split(before);
+            size_t n = 0;
+            for (size_t start = 0; start < length; start += n) {
+                n = md::recordingSpan(role, length - start);
+                pages->lists.push_back(nullptr);
+                aligned = aligned && start < before && n == md::recordingSpan(role, before - start);
+                bool reuse = aligned;
                 for (size_t i = start; reuse && i < start + n; ++i) {
                     const auto external = [](const md::FrameRenderCommand& c) {
                         return c.payload.platformView || c.payload.resourceSizing ||
@@ -745,13 +786,13 @@ MarklineStatus markline_document_create_paint_pages(const MarklineDocument* docu
                     };
                     reuse = !external(plan->commands.publishedAt(i)) && !external(old->commands.publishedAt(i));
                 }
-                if (reuse && plan->matchesRecording(start, n, *old, start)) continue;
+                if (reuse && (start + n <= shared || plan->matchesRecording(start, n, *old, start))) continue;
                 auto output = std::make_unique<MarklinePaintList>();
                 output->list = md::PortablePaintList::create(plan->recordingSlice(start, n, {}), document->fonts,
                     foreground, nullptr, &cache->glyphs, previous ? &previous->glyphs : nullptr,
                     block >= 0 ? &cache->layers[{block, pinned != 0}] : nullptr);
                 if (!output->list) return MARKLINE_BUILD_FAILED;
-                pages->lists[start / limit] = output.release();
+                pages->lists.back() = output.release();
             }
         }
         *lists = pages->lists.data();

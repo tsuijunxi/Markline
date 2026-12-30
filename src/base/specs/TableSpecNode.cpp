@@ -16,10 +16,8 @@
 
 namespace md {
 
-TableSpecNode::TableSpecNode(const std::vector<Align>& aligns, const SpecNodeArray1D& headCells, const SpecNodeArray2D& bodyCells) : aligns(aligns), heads(headCells), cells(bodyCells) {
-    
-}
-
+TableSpecNode::TableSpecNode(std::vector<Align> alignments, SpecNodeArray1D headCells, SpecNodeArray2D bodyCells)
+    : heads(std::move(headCells)), cells(std::move(bodyCells)), aligns(std::move(alignments)) {}
 
 namespace {
 
@@ -59,7 +57,18 @@ std::unique_ptr<RenderNode> TableSpecNode::buildRenderNode(const RenderNodeMetad
     table->appendChild(std::move(head));
 
     std::unique_ptr<TableSectionRenderNode> body = std::make_unique<TableSectionRenderNode>(RenderNodeKind::TableSection);
-    for (const auto& row : cells) appendTableRow(row, aligns, *body, false);
+    if (previous_) {
+        // Geometry remains private. Cloning shares immutable paragraph input,
+        // transaction and projection while leaving the old row untouched.
+        const auto rows = previous_->children()[1]->children();
+        for (size_t i = 0; i < retainedRows_; ++i) body->appendChild(rows[i]->clone());
+        for (size_t i = 0; i < cells.size(); ++i) {
+            if (cells[i].empty()) body->appendChild(rows[retainedRows_ + i]->clone());
+            else appendTableRow(cells[i], aligns, *body, false);
+        }
+    } else {
+        for (const auto& row : cells) appendTableRow(row, aligns, *body, false);
+    }
     table->appendChild(std::move(body));
     return table;
 }

@@ -100,6 +100,15 @@ struct ParagraphLayoutTransactionResult {
         return textRuntimeResults ? *textRuntimeResults : empty;
     }
     ParagraphFrame paragraphFrame;
+    // Stream snapshots keep line metrics and frozen runs, but can discard
+    // the per-cluster projection input before the tree becomes observable.
+    bool inlineFramesReleased = false;
+    // Proof applies only to the immutable single text item in this request.
+    bool simpleTextRun = false;
+    size_t resumedLines = 0;
+    bool useUnicodeLineBreaks = true;
+    bool emergencyBreakLongRuns = true;
+    const ParagraphFrame& frameForProjection(ParagraphFrame& scratch) const;
     bool cacheHit = false;
     bool cancelledBeforePublish = false;
     bool published = false;
@@ -132,10 +141,12 @@ public:
 
 private:
     friend class ParagraphLayoutRuntime;
-    std::shared_ptr<const ParagraphLayoutTransactionResult> executeInCacheNamespace(const ParagraphLayoutTransactionRequest& request,
-        const ParagraphLayoutTransactionExecutionOptions& options, uint64_t cacheNamespace);
+    std::shared_ptr<ParagraphLayoutTransactionResult> executeInCacheNamespace(const ParagraphLayoutTransactionRequest& request,
+        const ParagraphLayoutTransactionExecutionOptions& options, uint64_t cacheNamespace,
+        const ParagraphLayoutTransactionResult* previous);
     std::shared_ptr<ParagraphLayoutTransactionResult> executeWithCacheKey(const ParagraphLayoutTransactionRequest& request,
-        const ParagraphLayoutTransactionExecutionOptions& options, const std::string& optionsCacheKey);
+        const ParagraphLayoutTransactionExecutionOptions& options, const std::string& optionsCacheKey,
+        const ParagraphLayoutTransactionResult* previous = nullptr);
 
     std::shared_ptr<FontFallbackRuntime> textRuntime_;
     mutable std::mutex mutex_;

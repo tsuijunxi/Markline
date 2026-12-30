@@ -19,11 +19,12 @@ public:
     std::unique_ptr<RenderNode> cloneForReuse() const override;
     std::unique_ptr<RenderNode> clone() const override;
     void layout(const LayoutContext& context) override;
-    // Called only after matching every cell of the preceding table.
+    // Reuse maxima only when every row before the mutable tail matched.
     void retainColumnWidths(const TableRenderNode& previous, size_t rows);
 
 private:
-    std::vector<double> naturalWidths_;
+    std::vector<double> prefixWidths_;
+    size_t prefixRows_ = 0;
     size_t retainedRows_ = 0;
 };
 

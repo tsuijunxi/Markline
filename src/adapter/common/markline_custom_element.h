@@ -99,7 +99,10 @@ enum {
     /* Serialized inline image providers only. Reuse immutable ready hosted
      * products for equal requests and layout inputs within this registration.
      * Replace the registration to invalidate external preparation state. */
-    MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE = 4
+    MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE = 4,
+    /* Serialized LaTeX providers only. Live hosted products with identical
+     * request and layout inputs can share a lease, never a mounted view. */
+    MARKLINE_CUSTOM_ELEMENT_CACHE_LATEX = 8
 };
 
 /* Register one provider per kind/tag. Tags are normalized once. Registration

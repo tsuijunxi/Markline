@@ -33,7 +33,8 @@ public:
 
     std::vector<CodeBlockSyntaxCapture> parse(const std::string& code, const std::string& query);
     std::vector<CodeBlockSyntaxCapture> update(const std::string& code, const std::string& query,
-                                               QueryScope scope = QueryScope::Full);
+                                               QueryScope scope = QueryScope::Full,
+                                               CodeHighlightWindow* window = nullptr);
     // Debug diagnostic; returns zero in Release.
     size_t parseCount() const;
     bool reusedPreviousTree() const;
@@ -49,6 +50,7 @@ void clearThreadSyntaxTrees();
 #endif
 
 std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const std::string& code, const std::string& query,
-                                                QueryScope scope = QueryScope::Full);
+                                                QueryScope scope = QueryScope::Full,
+                                                CodeHighlightWindow* window = nullptr);
 
 }}

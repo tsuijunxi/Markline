@@ -106,7 +106,7 @@ void appendDecorationFragment(ParagraphFragmentProjection& projection, const Inl
     const RenderSemantic semantic = underline ? RenderSemantic::Underline : RenderSemantic::Strikethrough;
     const double y = text.rect.y + (underline ? std::max(0.0, text.rect.height - offset) : std::max(0.0, (text.rect.height - thickness) * 0.55));
     const FrameRect rect = {text.rect.x, y, text.rect.width, thickness};
-    for (auto fragment = projection.fragments.rbegin(); fragment != projection.fragments.rend(); ++fragment) {
+    for (auto fragment = projection.fragments.draft().rbegin(); fragment != projection.fragments.draft().rend(); ++fragment) {
         if (fragment->type != FrameTypeRule || fragment->semantic != semantic || fragment->lineIndex != text.lineIndex || fragment->interactionData().interactionOwnerId != frame.item.semantics().interactionOwnerId || fragment->rect.height != thickness || fragment->foregroundColor != color) continue;
         if (std::abs(fragment->rect.y - rect.y) > 0.5 || rect.x > fragment->rect.x + fragment->rect.width + 0.5) break;
         const double right = std::max(fragment->rect.x + fragment->rect.width, rect.x + rect.width);
@@ -183,12 +183,55 @@ void appendInlineCodeBackgrounds(ParagraphFragmentProjection& projection, const 
 
 } // namespace
 
+void ParagraphFragments::seal() {
+    size_t offset = 0;
+    while (offset + capacity <= tail_.size()) {
+        auto page = std::make_shared<Page>();
+        page->items.reserve(capacity);
+        for (size_t j = 0; j < capacity; ++j) {
+            auto& item = tail_[offset++];
+            if (item.type == FrameTypeInline && !item.textData().text.empty()) ++page->text;
+            if (item.type == FrameTypeCustomView || item.type == FrameTypeLine) page->other = true;
+            if (item.retainedGlyphRun) {
+                ++page->runs;
+                page->glyphs += item.retainedGlyphRun->glyphs.size();
+            }
+            page->items.push_back(std::move(item));
+        }
+        pages_.push_back(std::move(page));
+    }
+    if (offset) {
+        Buffer remaining(std::make_move_iterator(tail_.begin() + offset), std::make_move_iterator(tail_.end()));
+        tail_.swap(remaining);
+    }
+}
+
+size_t ParagraphFragments::share(const ParagraphFragments& from, size_t lines, size_t& runs, size_t& glyphs) {
+    for (const auto& page : from.pages_) {
+        if (static_cast<size_t>(page->items.back().lineIndex) >= lines) break;
+        pages_.push_back(page);
+        runs += page->runs;
+        glyphs += page->glyphs;
+    }
+    return prefix();
+}
+
+bool ParagraphFragments::validCounts(size_t runs, size_t glyphs) const {
+    size_t text = 0;
+    bool other = false;
+    for (const auto& page : pages_) {
+        text += page->text;
+        other |= page->other;
+    }
+    for (const auto& item : tail_) {
+        if (item.type == FrameTypeInline && !item.textData().text.empty()) ++text;
+        other |= item.type == FrameTypeCustomView || item.type == FrameTypeLine;
+    }
+    return (text || other) && runs == text && (!text || glyphs);
+}
+
 bool ParagraphFragmentProjection::ready() const {
-    const size_t textFragmentCount = static_cast<size_t>(std::count_if(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeInline && !fragment.textData().text.empty(); }));
-    const bool hasAttachment = std::any_of(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeCustomView; });
-    const bool textReady = retainedRunCount == textFragmentCount && (textFragmentCount == 0 || glyphCount > 0);
-    const bool hasBlankLine = std::any_of(fragments.begin(), fragments.end(), [](const FrameRenderItem& fragment) { return fragment.type == FrameTypeLine; });
-    return schemaVersion == kParagraphFragmentSchemaVersion && fontGeneration > 0 && (textFragmentCount > 0 || hasAttachment || hasBlankLine) && textReady &&
+    return schemaVersion == kParagraphFragmentSchemaVersion && fontGeneration > 0 && fragments.validCounts(retainedRunCount, glyphCount) &&
         publicationOutcome == TextPublicationOutcome::Committed && publicationReceipt.outcome == publicationOutcome &&
         shapingInvocationCount == 0 && sourceMapReady && immutableGlyphPayloadReady && issues.empty();
 }
@@ -209,6 +252,12 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
 }
 
 ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayoutTransactionResult& transaction, const LayoutEnvironment& environment, double paintOffsetX, double paintOffsetY, bool coalesceText) {
+    return buildWithPrefix(transaction, environment, paintOffsetX, paintOffsetY, coalesceText, nullptr);
+}
+
+ParagraphFragmentProjection ParagraphFragmentBuilder::buildWithPrefix(const ParagraphLayoutTransactionResult& transaction,
+    const LayoutEnvironment& environment, double paintOffsetX, double paintOffsetY, bool coalesceText,
+    const ParagraphFragmentProjection* previous) {
     ParagraphFragmentProjection projection;
     projection.fontGeneration = transaction.request.fontGeneration == 0 ? transaction.request.generation : transaction.request.fontGeneration;
     projection.documentGeneration = transaction.request.generation;
@@ -223,6 +272,8 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
         return projection;
     }
 
+    ParagraphFrame scratch;
+    const auto& inputFrame = transaction.frameForProjection(scratch);
     // Estimate the output groups rather than reserving a large per-character buffer.
     struct GroupCapacity {
         const InlineFrame* first;
@@ -232,9 +283,24 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
         size_t textBytes;
     };
     std::vector<GroupCapacity> groupCapacities;
-    if (coalesceText) groupCapacities.reserve(transaction.paragraphFrame.lines.size());
-    size_t fragmentCapacity = 0;
-    for (const auto& line : transaction.paragraphFrame.lines) {
+    // Keep fresh publication receipts. Only immutable per-line paint payloads
+    // can outlive their transaction, never an earlier document or projection.
+    size_t retained = 0;
+    if (previous && previous->fontGeneration == projection.fontGeneration &&
+        previous->providerRolloverReceipt.generation == projection.providerRolloverReceipt.generation &&
+        previous->providerRolloverReceipt.sequence == projection.providerRolloverReceipt.sequence &&
+        previous->ready() && transaction.resumedLines < inputFrame.lines.size()) {
+        projection.reusedLines = transaction.resumedLines;
+        retained = projection.fragments.share(previous->fragments, projection.reusedLines,
+                                              projection.retainedRunCount, projection.glyphCount);
+        while (retained < previous->fragments.size() &&
+               static_cast<size_t>(previous->fragments[retained].lineIndex) < projection.reusedLines)
+            ++retained;
+    }
+    if (coalesceText) groupCapacities.reserve(inputFrame.lines.size() - projection.reusedLines);
+    size_t fragmentCapacity = retained;
+    for (size_t index = projection.reusedLines; index < inputFrame.lines.size(); ++index) {
+        const auto& line = inputFrame.lines[index];
         const bool visible = std::any_of(line.children.begin(), line.children.end(), [](const InlineFrame& frame) {
             return frame.item.type == InlineItemType::TextRun || frame.item.isAttachment();
         });
@@ -267,11 +333,19 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
 
     bool allSourceRangesReady = true;
     bool allPayloadsImmutable = true;
-    int fragmentId = 0;
+    for (size_t i = projection.fragments.size(); i < retained; ++i) {
+        const auto& fragment = previous->fragments[i];
+        projection.fragments.push_back(fragment);
+        if (fragment.retainedGlyphRun) {
+            ++projection.retainedRunCount;
+            projection.glyphCount += fragment.retainedGlyphRun->glyphs.size();
+        }
+    }
+    int fragmentId = static_cast<int>(retained);
     size_t nextGroup = 0;
     GlyphRunPaintContract glyphRun;
-    for (size_t lineIndex = 0; lineIndex < transaction.paragraphFrame.lines.size(); ++lineIndex) {
-        const LineFrame& line = transaction.paragraphFrame.lines[lineIndex];
+    for (size_t lineIndex = projection.reusedLines; lineIndex < inputFrame.lines.size(); ++lineIndex) {
+        const LineFrame& line = inputFrame.lines[lineIndex];
         const InlineFrame* previousFrame = nullptr;
         const InlineFrame* precedingFrame = nullptr;
         const GroupCapacity* activeGroup = nullptr;
@@ -363,7 +437,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             if (batchable && previousFrame && previousGlyphs && previousFragment + 1 == projection.fragments.size() &&
                 (consecutive ? !capacity : adjacentBatchableFrames(*previousFrame, frame, transaction)) && projection.fragments[previousFragment].textData().containsColorGlyphs == containsColorGlyphs) {
                 previousGlyphs->append(glyphRun);
-                auto& previous = projection.fragments[previousFragment];
+                auto& previous = projection.fragments.edit(previousFragment);
                 previous.rect.width = static_cast<double>(frame.x) + frame.width - previous.rect.x;
                 previous.sourceRange.end = frame.item.sourceRange.end;
                 previousFrame = &frame;
@@ -417,6 +491,7 @@ ParagraphFragmentProjection ParagraphFragmentBuilder::build(const ParagraphLayou
             if (frame.item.semantics().style.strikethrough) appendDecorationFragment(projection, frame, projection.fragments[textFragmentIndex], environment, false, fragmentId);
         }
     }
+    if (coalesceText && environment.reusableSourcePrefixEnd >= 0) projection.fragments.seal();
     projection.sourceMapReady = allSourceRangesReady && !projection.fragments.empty();
     projection.immutableGlyphPayloadReady = allPayloadsImmutable && !projection.fragments.empty();
     return projection;

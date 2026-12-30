@@ -152,10 +152,16 @@ class RenderCommandBuffer {
     static constexpr size_t pagingThreshold = 128;
     struct Pages {
         std::vector<std::shared_ptr<const Storage>> full;
-        Storage tail;
-        // A filtered layer pins only the frozen command storage, never its
-        // document. Source pages cannot move after publication.
-        std::shared_ptr<const void> source;
+        std::shared_ptr<Storage> tail;
+        size_t expected = 0;
+        // Offsets are in the filtered sequence. Each span owns one frozen
+        // vector, so a recording can outlive the publication without pinning
+        // unrelated pages, its contiguous cache, or a parent selection.
+        struct Span {
+            size_t first;
+            std::shared_ptr<const Storage> owner;
+        };
+        std::vector<Span> spans;
         std::vector<const FrameRenderCommand*> selected;
         mutable std::once_flag once;
         mutable Storage contiguous;
@@ -163,20 +169,22 @@ class RenderCommandBuffer {
     std::shared_ptr<Pages> pages_;
     void startPages(size_t expected) {
         pages_ = std::make_shared<Pages>();
+        pages_->expected = expected;
         pages_->full.reserve(expected / pageSize);
     }
     void appendPublished(FrameRenderCommand command) {
         if (!pages_) return push_back(std::move(command));
         auto& tail = pages_->tail;
-        if (tail.empty()) tail.reserve(pageSize);
-        tail.push_back(std::move(command));
-        if (tail.size() == pageSize) {
-            pages_->full.push_back(std::make_shared<const Storage>(std::move(tail)));
-            tail.clear();
+        if (!tail) {
+            tail = std::make_shared<Storage>();
+            const size_t written = pages_->full.size() * pageSize;
+            tail->reserve(pages_->expected > written ? std::min(size_t(pageSize), pages_->expected - written) : pageSize);
         }
+        tail->push_back(std::move(command));
+        if (tail->size() == pageSize) pages_->full.push_back(std::move(tail));
     }
     bool sharePage(const RenderCommandBuffer& previous, size_t offset) {
-        if (!pages_ || !previous.pages_ || !pages_->tail.empty() || offset != size() ||
+        if (!pages_ || !previous.pages_ || pages_->tail || offset != size() ||
             offset / pageSize >= previous.pages_->full.size()) return false;
         pages_->full.push_back(previous.pages_->full[offset / pageSize]);
         return true;
@@ -188,7 +196,7 @@ class RenderCommandBuffer {
                 Storage values;
                 values.reserve(size());
                 for (const auto& page : pages_->full) values.insert(values.end(), page->begin(), page->end());
-                values.insert(values.end(), pages_->tail.begin(), pages_->tail.end());
+                if (pages_->tail) values.insert(values.end(), pages_->tail->begin(), pages_->tail->end());
                 for (const auto* command : pages_->selected) values.push_back(*command);
                 pages_->contiguous.swap(values);
             });
@@ -212,12 +220,31 @@ class RenderCommandBuffer {
         if (!count) return;
         if (count == source.size()) return shareFrozen(source);
         pages_ = std::make_shared<Pages>();
-        if (source.pages_) pages_->source = source.pages_;
-        else pages_->source = source.storage_;
         pages_->selected.reserve(count);
-        for (size_t i = 0; i < source.size(); ++i) {
-            const auto& command = source.publishedAt(i);
-            if (include(command)) pages_->selected.push_back(&command);
+        const auto select = [&](const std::shared_ptr<const Storage>& owner, const auto& records) {
+            const size_t start = pages_->selected.size();
+            for (const auto& record : records)
+                if (include(record)) pages_->selected.push_back(&record);
+            if (start != pages_->selected.size()) pages_->spans.push_back({start, owner});
+        };
+        if (!source.pages_) {
+            select(source.storage_, *source.storage_);
+        } else if (!source.pages_->selected.empty()) {
+            const auto& spans = source.pages_->spans;
+            size_t pos = 0;
+            for (size_t i = 0; i < spans.size(); ++i) {
+                const size_t end = i + 1 < spans.size() ? spans[i + 1].first : source.size();
+                const size_t start = pages_->selected.size();
+                for (; pos < end; ++pos) {
+                    const auto* record = source.pages_->selected[pos];
+                    if (include(*record)) pages_->selected.push_back(record);
+                }
+                if (start != pages_->selected.size()) pages_->spans.push_back({start, spans[i].owner});
+            }
+        } else {
+            pages_->spans.reserve(std::min(count, source.pages_->full.size() + 1));
+            for (const auto& page : source.pages_->full) select(page, *page);
+            if (source.pages_->tail) select(source.pages_->tail, *source.pages_->tail);
         }
     }
     friend class BlockContainerPlanner;
@@ -237,34 +264,43 @@ public:
     }
     operator const Storage&() const { return read(); }
     size_t size() const {
-        return pages_ ? pages_->full.size() * pageSize + pages_->tail.size() + pages_->selected.size() : read().size();
+        return pages_ ? pages_->full.size() * pageSize + (pages_->tail ? pages_->tail->size() : 0) + pages_->selected.size() : read().size();
     }
-    size_t capacity() const { return pages_ ? pages_->full.size() * pageSize + pages_->tail.capacity() + pages_->selected.capacity() : read().capacity(); }
+    size_t capacity() const { return pages_ ? pages_->full.size() * pageSize + (pages_->tail ? pages_->tail->capacity() : 0) + pages_->selected.capacity() : read().capacity(); }
     bool empty() const { return size() == 0; }
-    // A filtered view may cross source page boundaries. Compare the actual
-    // selection, not just its endpoints or the identity of its parent plan.
-    size_t sharedPageLength(const RenderCommandBuffer& other, size_t offset) const {
-        if (!pages_ || !other.pages_ || offset % pageSize) return 0;
-        if (pages_->source && other.pages_->source) {
-            const auto& a = pages_->selected;
-            const auto& b = other.pages_->selected;
-            const auto end = std::min(a.size(), b.size());
-            if (offset >= end || end - offset < pageSize) return 0;
-            return std::equal(a.begin() + offset, a.begin() + offset + pageSize, b.begin() + offset)
-                ? pageSize : 0;
+    // Number of consecutive identical commands, bounded by both publications.
+    // A recording slice may start inside a shared page at a different logical
+    // position. Filtered views must compare every selected command identity.
+    size_t sharedRunLength(const RenderCommandBuffer& other, size_t first, size_t priorFirst, size_t limit) const {
+        if (!limit || first >= size() || priorFirst >= other.size()) return 0;
+        limit = std::min(limit, std::min(size() - first, other.size() - priorFirst));
+        if (first == priorFirst && sharesStorage(other)) return limit;
+        if (!pages_ || !other.pages_) return 0;
+        const auto& a = pages_->selected;
+        const auto& b = other.pages_->selected;
+        if (!a.empty() || !b.empty()) {
+            if (a.empty() || b.empty()) return 0;
+            size_t matched = 0;
+            while (matched < limit && a[first + matched] == b[priorFirst + matched]) ++matched;
+            return matched;
         }
-        const size_t slot = offset / pageSize;
-        return slot < pages_->full.size() && slot < other.pages_->full.size() &&
-            pages_->full[slot] == other.pages_->full[slot] ? pageSize : 0;
+        const size_t offset = first % pageSize;
+        const size_t page = first / pageSize, oldPage = priorFirst / pageSize;
+        if (offset != priorFirst % pageSize || page >= pages_->full.size() || oldPage >= other.pages_->full.size() ||
+            pages_->full[page] != other.pages_->full[oldPage]) return 0;
+        return std::min(limit, pageSize - offset);
+    }
+    size_t sharedPageLength(const RenderCommandBuffer& other, size_t offset) const {
+        return offset % pageSize == 0 && sharedRunLength(other, offset, offset, pageSize) == pageSize ? pageSize : 0;
     }
     bool sharesStorage(const RenderCommandBuffer& other) const {
         return pages_ ? pages_ == other.pages_ : !other.pages_ && storage_ == other.storage_;
     }
     const FrameRenderCommand& publishedAt(size_t i) const {
         if (!pages_) return read()[i];
-        if (pages_->source) return *pages_->selected[i];
+        if (!pages_->selected.empty()) return *pages_->selected[i];
         const size_t page = i / pageSize;
-        return page < pages_->full.size() ? (*pages_->full[page])[i % pageSize] : pages_->tail[i % pageSize];
+        return page < pages_->full.size() ? (*pages_->full[page])[i % pageSize] : (*pages_->tail)[i % pageSize];
     }
     const FrameRenderCommand* data() const { return read().data(); }
     const FrameRenderCommand& operator[](size_t i) const { return read()[i]; }
@@ -296,12 +332,19 @@ struct RenderPlan {
     RenderPlanValidationResult validate() const;
     // Immutable publications cache validation and bounds; mutable copies fall back to scanning.
     RenderPlanValidationResult validationForPaint() const;
+    // Conservative command extent for a frozen raster-only layer. A missing
+    // index or a native attachment requires the normal viewport.
+    bool indexedPaintBounds(FrameRect& bounds) const;
     size_t visitVisibleCommands(const FrameRect& clip, const std::function<void(const FrameRenderCommand&)>& visitor) const;
     bool empty() const;
     size_t commandCount() const;
     RenderPlanGlyphSummary retainedGlyphSummary() const;
     RenderPlanViewportResult viewportResult(double viewportWidth, double tolerance = 0.5) const;
     FrameRect damageFrom(const RenderPlan& previous) const;
+    bool compatiblePaintInputs(const RenderPlan& previous) const;
+    // Exact immutable prefix between these two plans. The host must still
+    // verify platform resources, recording cuts, colors and viewport state.
+    size_t sharedCommandPrefix(const RenderPlan& previous) const;
     // Both plans must use the same platform resources and foreground.
     bool canReusePaint(const RenderPlan& previous) const;
     static constexpr size_t recordingLimit() { return RenderCommandBuffer::pageSize; }

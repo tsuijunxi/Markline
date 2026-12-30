@@ -15,6 +15,7 @@
 #include "TextPublicationOutcome.h"
 
 #include <algorithm>
+#include <utility>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -106,17 +107,38 @@ template<class T> struct SnapshotRunMetrics {
     void build(const std::vector<T>&) {}
 };
 
+template<> struct SnapshotRunMetrics<LayoutNodeRecord> {
+    int firstId = -1;
+    bool consecutive = false;
+    bool hasInteractions = false;
+
+    void build(const std::vector<LayoutNodeRecord>& items) {
+        firstId = items.empty() ? -1 : items.front().nodeId;
+        consecutive = firstId >= 0;
+        hasInteractions = false;
+        for (size_t i = 0; i < items.size(); ++i) {
+            consecutive &= items[i].nodeId >= 0 &&
+                static_cast<size_t>(items[i].nodeId) == static_cast<size_t>(firstId) + i;
+            hasInteractions |= items[i].interaction.active();
+        }
+    }
+};
+
 template<> struct SnapshotRunMetrics<FrameRenderItem> {
     double right = 0;
     double lastTop = std::numeric_limits<double>::lowest();
     double decorationBottom = std::numeric_limits<double>::lowest();
+    double bottom = std::numeric_limits<double>::lowest();
     bool attachments = false;
+    bool hasTargets = false;
 
     void build(const std::vector<FrameRenderItem>& items) {
         *this = {};
         for (const auto& item : items) {
             right = std::max(right, item.rect.x + item.rect.width);
             lastTop = std::max(lastTop, item.rect.y);
+            bottom = std::max(bottom, item.rect.y + item.rect.height);
+            hasTargets |= item.interactionTargetId >= 0;
             attachments |= item.type == FrameTypeCustomView && !item.isContainerChrome;
             if (item.semantic == RenderSemantic::ListMarker || item.semantic == RenderSemantic::QuoteRule ||
                 item.semantic == RenderSemantic::CodeLineNumber)
@@ -131,7 +153,84 @@ template<> struct SnapshotRunMetrics<FrameRenderItem> {
 template<class T>
 class SnapshotBlocks {
     using Buffer = std::vector<T>;
-    using Index = std::vector<const T*>;
+    // Runs own every referenced value. The directory can reuse complete
+    // index pages even when the builder shares a few runs at a time.
+    class Index {
+        static constexpr size_t capacity = 128;
+        using Page = std::vector<const T*>;
+        std::vector<std::shared_ptr<const Page>> pages_;
+        Page tail_;
+        std::shared_ptr<const Page> pending_;
+        size_t used_ = 0;
+
+    public:
+        size_t size() const { return pages_.size() * capacity + (pending_ ? used_ : tail_.size()); }
+        const T* operator[](size_t i) const {
+            const auto page = i / capacity;
+            return (page < pages_.size() ? *pages_[page] : pending_ ? *pending_ : tail_)[i % capacity];
+        }
+        void reserve(size_t count) {
+            pages_.reserve(count / capacity);
+            if (count < capacity) tail_.reserve(count);
+        }
+        // At a discontinuity or publication, discard all unowned slots.
+        void finishTail() {
+            if (!pending_) return;
+            tail_.assign(pending_->begin(), pending_->begin() + used_);
+            pending_.reset();
+            used_ = 0;
+        }
+        void push_back(const T* value) {
+            finishTail();
+            if (tail_.empty() && !pages_.empty()) tail_.reserve(capacity);
+            tail_.push_back(value);
+            if (tail_.size() == capacity) {
+                pages_.push_back(std::make_shared<const Page>(std::move(tail_)));
+                tail_.clear();
+            }
+        }
+        void appendShared(const Index& source, size_t first, size_t end) {
+            while (first < end) {
+                const size_t page = first / capacity;
+                const size_t slot = first % capacity;
+                const size_t count = std::min(end - first, capacity - slot);
+                if (page < source.pages_.size() && tail_.empty() && slot == used_ &&
+                    (!pending_ || pending_ == source.pages_[page])) {
+                    if (!pending_) pending_ = source.pages_[page];
+                    used_ += count;
+                    if (used_ == capacity) {
+                        pages_.push_back(std::move(pending_));
+                        used_ = 0;
+                    }
+                } else {
+                    for (size_t i = 0; i < count; ++i) push_back(source[first + i]);
+                }
+                first += count;
+            }
+        }
+        void redirect(size_t start, const Buffer& values) {
+            size_t done = 0;
+            while (done < values.size()) {
+                const size_t page = (start + done) / capacity;
+                const size_t slot = (start + done) % capacity;
+                const size_t count = std::min(values.size() - done, capacity - slot);
+                if (page < pages_.size()) {
+                    auto copy = std::make_shared<Page>(*pages_[page]);
+                    for (size_t j = 0; j < count; ++j) (*copy)[slot + j] = &values[done + j];
+                    pages_[page] = std::move(copy);
+                } else {
+                    finishTail();
+                    for (size_t j = 0; j < count; ++j) tail_[slot + j] = &values[done + j];
+                }
+                done += count;
+            }
+        }
+        bool shares(const Index& other, size_t first, size_t count) const {
+            const auto page = first / capacity;
+            return count && count <= capacity - first % capacity && page < pages_.size() &&
+                page < other.pages_.size() && pages_[page] == other.pages_[page];
+        }
+    };
     struct Run {
         size_t begin;
         std::shared_ptr<const Buffer> frozen;
@@ -149,7 +248,8 @@ class SnapshotBlocks {
 
 public:
     class const_iterator {
-        typename Index::const_iterator it_;
+        const Index* index_ = nullptr;
+        size_t position_ = 0;
     public:
         using iterator_category = std::forward_iterator_tag;
         using value_type = T;
@@ -157,12 +257,12 @@ public:
         using reference = const T&;
         using pointer = const T*;
         const_iterator() = default;
-        explicit const_iterator(typename Index::const_iterator it) : it_(it) {}
-        const_iterator& operator++() { ++it_; return *this; }
-        const_iterator operator++(int) { auto old = *this; ++it_; return old; }
-        reference operator*() const { return **it_; }
-        pointer operator->() const { return *it_; }
-        bool operator==(const const_iterator& rhs) const { return it_ == rhs.it_; }
+        const_iterator(const Index* index, size_t position) : index_(index), position_(position) {}
+        const_iterator& operator++() { ++position_; return *this; }
+        const_iterator operator++(int) { auto old = *this; ++position_; return old; }
+        reference operator*() const { return *(*index_)[position_]; }
+        pointer operator->() const { return (*index_)[position_]; }
+        bool operator==(const const_iterator& rhs) const { return index_ == rhs.index_ && position_ == rhs.position_; }
         bool operator!=(const const_iterator& rhs) const { return !(*this == rhs); }
     };
 
@@ -170,14 +270,44 @@ public:
     SnapshotBlocks(SnapshotBlocks&&) = default;
     SnapshotBlocks& operator=(SnapshotBlocks&&) = default;
     size_t size() const { return index_.size(); }
-    bool empty() const { return index_.empty(); }
+    bool empty() const { return size() == 0; }
     const T& operator[](size_t i) const { return *index_[i]; }
-    const T& front() const { return *index_.front(); }
-    const T& back() const { return *index_.back(); }
-    const_iterator begin() const { return const_iterator(index_.begin()); }
-    const_iterator end() const { return const_iterator(index_.end()); }
+    const T& front() const { return *index_[0]; }
+    const T& back() const { return *index_[size() - 1]; }
+    const_iterator begin() const { return const_iterator(&index_, 0); }
+    const_iterator end() const { return const_iterator(&index_, size()); }
 
     void reserve(size_t count) { index_.reserve(count); }
+    const_iterator iteratorAt(size_t offset) const { return const_iterator(&index_, std::min(offset, size())); }
+
+    bool sharesIndexPage(const SnapshotBlocks& previous, size_t first, size_t count) const {
+        return index_.shares(previous.index_, first, count);
+    }
+
+    // Full-run identity proves every element identical without comparing the
+    // pointer index slot by slot. Only the current and previous owners exist.
+    template<class Accept>
+    size_t sharedPrefix(const SnapshotBlocks& previous, Accept accept) const {
+        size_t count = 0;
+        const auto limit = std::min(runs_.size(), previous.runs_.size());
+        for (size_t i = 0; i < limit; ++i) {
+            const auto& run = runs_[i];
+            if (!run.frozen || run.frozen != previous.runs_[i].frozen || !accept(run.metrics)) break;
+            count += run.frozen->size();
+        }
+        return count;
+    }
+
+    // A different ancestor can change a target even for shared geometry.
+    // When there are no interactive nodes only stale target IDs need clearing.
+    template<class Visitor>
+    void visitPotentialTargets(Visitor visit) {
+        for (const auto& run : runs_) {
+            if (run.frozen && !run.metrics.hasTargets) continue;
+            const auto end = run.begin + (run.frozen ? run.frozen->size() : run.draft.size());
+            for (size_t i = run.begin; i < end; ++i) visit(i);
+        }
+    }
 
     template<class Visitor>
     void visitRuns(Visitor visitor) const {
@@ -185,8 +315,18 @@ public:
             visitor(run.metrics, run.begin, run.begin + (run.frozen ? run.frozen->size() : run.draft.size()));
     }
 
-    void appendFrozen(std::shared_ptr<const Buffer> values) {
+    void appendFrozen(std::shared_ptr<const Buffer> values, const SnapshotBlocks* previous = nullptr) {
         if (!values || values->empty()) return;
+        // A fresh root can precede many unchanged, separately frozen
+        // children. Same offset and storage prove both index and metrics.
+        if (previous && runs_.size() < previous->runs_.size()) {
+            const auto& old = previous->runs_[runs_.size()];
+            if (old.begin == size() && old.frozen == values) {
+                runs_.push_back({size(), std::move(values), {}, old.metrics});
+                index_.appendShared(previous->index_, old.begin, old.begin + old.frozen->size());
+                return;
+            }
+        }
         runs_.push_back({size(), std::move(values), {}, {}});
         runs_.back().metrics.build(*runs_.back().frozen);
         for (const auto& value : *runs_.back().frozen) index_.push_back(&value);
@@ -213,7 +353,7 @@ public:
             const Run& run = previous.runs_[i];
             runs_.push_back({size() + run.begin - first, run.frozen, {}, run.metrics});
         }
-        index_.insert(index_.end(), previous.index_.begin() + first, previous.index_.begin() + end);
+        index_.appendShared(previous.index_, first, end);
         return true;
     }
 
@@ -223,13 +363,14 @@ public:
         Run& run = runs_[runAt(i)];
         if (run.frozen) {
             run.draft = *run.frozen;
-            for (size_t j = 0; j < run.draft.size(); ++j) index_[run.begin + j] = &run.draft[j];
+            index_.redirect(run.begin, run.draft);
             run.frozen.reset();
         }
         return run.draft[i - run.begin];
     }
 
     void freeze() {
+        index_.finishTail();
         for (auto& run : runs_) {
             if (!run.frozen) {
                 run.metrics.build(run.draft);

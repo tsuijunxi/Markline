@@ -63,6 +63,53 @@ struct Host {
         assert(markline_custom_element_complete(event, MARKLINE_OK, &result) == MARKLINE_OK);
     }
 };
+static void testFormulaReuse(MarklineEngine* engine) {
+    Host host;
+    MarklineCustomElementHandler* handler = nullptr;
+    assert(markline_custom_element_handler_create(Host::dispatch, &host, &handler) == MARKLINE_OK);
+    MarklineCustomElementDefinition formula{MARKLINE_CUSTOM_ELEMENT_LATEX, MARKLINE_CUSTOM_ELEMENT_INLINE,
+                                             {}, MARKLINE_CUSTOM_ELEMENT_CACHE_LATEX, handler};
+    MarklineOptions options;
+    markline_options_init(&options);
+    options.width = 240;
+    options.enable_math = 1;
+    options.custom_elements = &formula;
+    options.custom_element_count = 1;
+    MarklineStream* stream = nullptr;
+    formula.flags |= MARKLINE_CUSTOM_ELEMENT_CONCURRENT;
+    assert(markline_stream_create(engine, &options, &stream) != MARKLINE_OK);
+    formula.flags = MARKLINE_CUSTOM_ELEMENT_CACHE_LATEX;
+    assert(markline_stream_create(engine, &options, &stream) == MARKLINE_OK);
+    markline_custom_element_handler_release(handler);
+    auto replace = [&](const std::string& source) {
+        MarklineStreamUpdate update{};
+        assert(markline_stream_replace(stream, reinterpret_cast<const uint8_t*>(source.data()),
+                                       source.size(), &update) == MARKLINE_OK);
+        assert(update.document);
+        return update.document;
+    };
+    auto token = [](MarklineDocument* doc, size_t i) {
+        MarklineCustomElementHostView element{};
+        assert(markline_document_custom_element_host(doc, i, &element) == MARKLINE_OK);
+        return element.product_token;
+    };
+    auto* first = replace("$x$ and $x$");
+    assert(host.prepared == 2 && token(first, 0) != token(first, 1));
+    auto* next = replace("$x$ and $y$");
+    assert(host.prepared == 3 && token(first, 0) == token(next, 0) && token(first, 1) != token(next, 1));
+    markline_document_release(first);
+    assert(token(next, 0) != 0);
+    MarklineDocument* narrow = nullptr;
+    assert(markline_document_relayout(next, 120, &narrow) == MARKLINE_OK && narrow);
+    assert(token(next, 0) != token(narrow, 0));
+    markline_document_release(narrow);
+    markline_document_release(next);
+    auto* plain = replace("no formula");
+    markline_document_release(plain);
+    markline_stream_release(stream);
+    assert(host.final == 1 && host.released == host.prepared);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     std::ifstream file(argv[1], std::ios::binary);
@@ -70,6 +117,7 @@ int main(int argc, char** argv) {
     MarklineFontSource font{"Roboto", bytes.data(), bytes.size(), 0, 0};
     MarklineEngine* engine = nullptr;
     assert(markline_engine_create(&font, 1, &engine) == MARKLINE_OK);
+    testFormulaReuse(engine);
     Host host;
     MarklineCustomElementHandler* handler = nullptr;
     assert(markline_custom_element_handler_create(Host::dispatch, &host, &handler) == MARKLINE_OK);

@@ -321,6 +321,11 @@ PlatformFontCoverageResult FontFallbackRuntime::resolveCoverage(const PlatformFo
 }
 
 FontFallbackRuntimeResult FontFallbackRuntime::shapeParagraph(const InlineItem& item, const FontFallbackRuntimeOptions& options) const {
+    return shapeWithPrevious(item, options, nullptr, nullptr);
+}
+
+FontFallbackRuntimeResult FontFallbackRuntime::shapeWithPrevious(const InlineItem& item,
+    const FontFallbackRuntimeOptions& options, const FontFallbackRuntimeResult* previous, size_t* copiedBytes) const {
     if (item.type != InlineItemType::TextRun || item.text.empty()) {
         FontFallbackRuntimeResult result;
         result.issues.push_back("font fallback runtime requires a non-empty text run");
@@ -328,7 +333,7 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeParagraph(const InlineItem& 
     }
     const int style = (item.style.bold ? Font::BOLD : 0) | (item.style.italic ? Font::ITALIC : 0);
     const double fontScale = item.style.fontScale();
-    if (style == 0 && fontScale == 1.0) return shapeResolvedParagraph(item, options);
+    if (style == 0 && fontScale == 1.0) return shapeResolvedParagraph(item, options, previous, copiedBytes);
 
     FontFallbackRuntimeOptions styledOptions = options;
     styledOptions.shaperOptions.fontStyle |= style;
@@ -344,10 +349,11 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeParagraph(const InlineItem& 
         styledOptions.fallbackOptions.fallbackFont.fontSize = scaledFontSize(styledOptions.fallbackOptions.fallbackFont.fontSize);
         styledOptions.fallbackOptions.emojiFont.fontSize = scaledFontSize(styledOptions.fallbackOptions.emojiFont.fontSize);
     }
-    return shapeResolvedParagraph(item, styledOptions);
+    return shapeResolvedParagraph(item, styledOptions, previous, copiedBytes);
 }
 
-FontFallbackRuntimeResult FontFallbackRuntime::shapeResolvedParagraph(const InlineItem& item, const FontFallbackRuntimeOptions& options) const {
+FontFallbackRuntimeResult FontFallbackRuntime::shapeResolvedParagraph(const InlineItem& item,
+    const FontFallbackRuntimeOptions& options, const FontFallbackRuntimeResult* previous, size_t* copiedBytes) const {
     FontFallbackRuntimeResult result;
     const DiagnosticTimer bidiTimer;
     FriBidiResolver bidiResolver;
@@ -429,10 +435,40 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeResolvedParagraph(const Inli
         };
     }
 
+    // shapeWithPrevious is exclusive to the validated plain LTR append
+    // path. Start fresh coverage at a Latin run after Han, never inside a
+    // Latin-space-Latin join, a Han punctuation group or a shaped run.
+    // Leave the last runs open to contextual changes. Opaque text runtime
+    // providers and nontrivial source maps never use this checkpoint.
+    size_t prefixRuns = 0;
+    if (previous && previous->ready && !previous->abortedShapingTransactionCount &&
+        !previous->usedFallbackShaping && previous->committedShapingTransactionCount == previous->runs.size() &&
+        item.textSourceRanges.empty() &&
+        result.bidiParagraph.logicalRuns.size() == 1 && previous->bidiParagraph.logicalRuns.size() == 1 &&
+        result.bidiParagraph.logicalRuns.front().level == 0 && result.bidiParagraph.logicalRuns.front().textStart == 0 &&
+        options.shaperOptions.language.empty() && options.shaperOptions.features.empty() &&
+        options.maxCoverageCacheEntries && options.maxCoverageCacheBytes) {
+        const auto& old = previous->runs;
+        for (size_t i = old.size(); i > 2; --i) {
+            const auto& first = old[i - 2];
+            const auto& left = old[i - 3];
+            // A space with a different font may occupy its own run.
+            const bool afterHan = left.script == UnicodeScript::Han ||
+                (left.script == UnicodeScript::Common && i >= 4 && old[i - 4].script == UnicodeScript::Han);
+            if (!afterHan || first.script != UnicodeScript::Latin ||
+                left.textEnd != first.textStart || first.textStart >= item.text.size()) continue;
+            const auto c = item.text[first.textStart];
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+                prefixRuns = i - 2;
+                break;
+            }
+        }
+    }
     size_t coveredBytes = 0;
     for (const BidiRun& bidiRun : result.bidiParagraph.logicalRuns) {
         if (bidiRun.textEnd <= bidiRun.textStart || bidiRun.textEnd > item.text.size()) continue;
-        const std::string bidiText = item.text.substr(bidiRun.textStart, bidiRun.textEnd - bidiRun.textStart);
+        const size_t start = prefixRuns ? previous->runs[prefixRuns].textStart : bidiRun.textStart;
+        const std::string bidiText = item.text.substr(start, bidiRun.textEnd - start);
         const DiagnosticTimer fallbackTimer;
         const auto fallback = resolveFallbackCached(
             bidiText, options.fallbackOptions, effectiveCoverage, options);
@@ -453,40 +489,71 @@ FontFallbackRuntimeResult FontFallbackRuntime::shapeResolvedParagraph(const Inli
 
         // The first resolved bidi span already tells us its font-run count.
         // Reserve once; later spans keep the vector's normal geometric growth.
-        if (result.runs.empty()) result.runs.reserve(fontRuns.size());
+        if (result.runs.empty()) result.runs.reserve(prefixRuns + fontRuns.size());
+        if (prefixRuns) {
+            result.runs.insert(result.runs.end(), previous->runs.begin(), previous->runs.begin() + prefixRuns);
+            // Only these runs are copied verbatim from the validated prior request.
+            if (copiedBytes) *copiedBytes = start;
+            coveredBytes = start;
+            result.usedRealShaping = std::any_of(result.runs.begin(), result.runs.end(),
+                [](const auto& run) { return run.shapingResult().usedRealShaper; });
+            result.committedShapingTransactionCount = prefixRuns;
+#if defined(DEBUG) && DEBUG
+            result.profile.reusedShapingRuns += prefixRuns;
+            result.profile.reusedCoverageBytes = start;
+#endif
+        }
         for (const FontFallbackRun& fontRun : fontRuns) {
             FontFallbackRuntimeRun runtimeRun;
-            runtimeRun.textStart = bidiRun.textStart + fontRun.textStart;
-            runtimeRun.textEnd = bidiRun.textStart + fontRun.textEnd;
-            const std::string runText = item.text.substr(runtimeRun.textStart, runtimeRun.textEnd - runtimeRun.textStart);
+            runtimeRun.textStart = start + fontRun.textStart;
+            runtimeRun.textEnd = start + fontRun.textEnd;
             runtimeRun.sourceRange = offsetRange(item.sourceRange, runtimeRun.textStart, runtimeRun.textEnd);
             runtimeRun.font = fontRun.font;
             runtimeRun.script = fontRun.script;
             runtimeRun.direction = bidiRun.direction;
             runtimeRun.embeddingLevel = static_cast<unsigned int>(bidiRun.level);
 
-            TextShaperOptions runOptions = options.shaperOptions;
-            runOptions.fontName = fontRun.font.familyName;
-            runOptions.fontStyle = fontRun.font.fontStyle;
-            runOptions.fontSize = fontRun.font.fontSize;
-            runOptions.direction = bidiRun.direction;
-            const PlatformFontBridgeRequest platformRequest = bridgeRequest(fontRun.font, options);
-            uint64_t blobNanoseconds = 0;
-            HarfBuzzFontProvider provider = [this, platformRequest, &options, &blobNanoseconds](const HarfBuzzFontRequest&) {
-                const DiagnosticTimer timer;
-                auto blob = resolveBlob(platformRequest, options);
-                blobNanoseconds += timer.elapsedNanoseconds();
-                return blob;
-            };
-            HarfBuzzAdapterOptions adapterOptions;
-            adapterOptions.script = UnicodeTextPreparer::scriptName(fontRun.script);
-            adapterOptions.sourceRange = runtimeRun.sourceRange;
-            adapterOptions.fontGeneration = options.fontGeneration;
-            adapterOptions.allowFallback = options.allowFallbackShaper;
+            // Decide only after fresh fallback and contextual punctuation
+            // joining. Never slice a cached run (e.g. "of" growing to "office").
             const DiagnosticTimer shapingTimer;
-            runtimeRun.shaping = shapeCached(runText, runOptions, PlatformFontBridge::harfBuzzRequest(platformRequest), provider, adapterOptions,
-                                              options);
-            runtimeRun.sourceRangeOffset = adapterOptions.sourceRange.isValid() ? adapterOptions.sourceRange.start : 0;
+            uint64_t blobNanoseconds = 0;
+            const size_t length = runtimeRun.textEnd - runtimeRun.textStart;
+            if (previous && result.runs.size() < previous->runs.size()) {
+                const auto& old = previous->runs[result.runs.size()];
+                if (old.textStart == runtimeRun.textStart && old.textEnd == runtimeRun.textEnd &&
+                    old.direction == runtimeRun.direction && old.embeddingLevel == runtimeRun.embeddingLevel &&
+                    old.script == runtimeRun.script && sameFallbackFont(old.font, runtimeRun.font) &&
+                    old.shaping && !old.sourceRanges && old.shaping->productionTransactionCommitted &&
+                    item.text.compare(runtimeRun.textStart, length, old.shaping->shapedRun.text) == 0) {
+                    runtimeRun.shaping = old.shaping;
+#if defined(DEBUG) && DEBUG
+                    ++result.profile.reusedShapingRuns;
+#endif
+                }
+            }
+            if (!runtimeRun.shaping) {
+                const std::string runText = item.text.substr(runtimeRun.textStart, length);
+                TextShaperOptions runOptions = options.shaperOptions;
+                runOptions.fontName = fontRun.font.familyName;
+                runOptions.fontStyle = fontRun.font.fontStyle;
+                runOptions.fontSize = fontRun.font.fontSize;
+                runOptions.direction = bidiRun.direction;
+                const PlatformFontBridgeRequest platformRequest = bridgeRequest(fontRun.font, options);
+                HarfBuzzFontProvider provider = [this, platformRequest, &options, &blobNanoseconds](const HarfBuzzFontRequest&) {
+                    const DiagnosticTimer timer;
+                    auto blob = resolveBlob(platformRequest, options);
+                    blobNanoseconds += timer.elapsedNanoseconds();
+                    return blob;
+                };
+                HarfBuzzAdapterOptions adapterOptions;
+                adapterOptions.script = UnicodeTextPreparer::scriptName(fontRun.script);
+                adapterOptions.sourceRange = runtimeRun.sourceRange;
+                adapterOptions.fontGeneration = options.fontGeneration;
+                adapterOptions.allowFallback = options.allowFallbackShaper;
+                runtimeRun.shaping = shapeCached(runText, runOptions, PlatformFontBridge::harfBuzzRequest(platformRequest), provider, adapterOptions,
+                                                  options);
+            }
+            runtimeRun.sourceRangeOffset = runtimeRun.sourceRange.isValid() ? runtimeRun.sourceRange.start : 0;
             const auto& shaped = runtimeRun.shapingResult().shapedRun;
             if (!item.textSourceRanges.empty()) {
                 runtimeRun.sourceRange = item.sourceRangeForTextRange(runtimeRun.textStart, runtimeRun.textEnd);

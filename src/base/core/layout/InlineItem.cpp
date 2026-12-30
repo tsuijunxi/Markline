@@ -124,7 +124,8 @@ std::vector<InlineItem> InlineItemBuilder::fromText(const std::string& text, int
     size_t segmentStart = 0;
     for (size_t offset = 0; offset < text.size(); ++offset) {
         const char byte = text[offset];
-        const bool unicodeSeparator = text.compare(offset, 3, "\xe2\x80\xa8") == 0 || text.compare(offset, 3, "\xe2\x80\xa9") == 0;
+        const bool unicodeSeparator = byte == '\xe2' && text.size() - offset >= 3 &&
+            text[offset + 1] == '\x80' && (text[offset + 2] == '\xa8' || text[offset + 2] == '\xa9');
         if (byte != '\n' && byte != '\t' && !unicodeSeparator) continue;
         appendText(segmentStart, offset);
         const size_t end = offset + (unicodeSeparator ? 3 : 1);

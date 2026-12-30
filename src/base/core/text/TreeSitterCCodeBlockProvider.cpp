@@ -175,9 +175,10 @@ const char kCppHighlightQuery[] =
     "(raw_string_literal) @string\n";
 }
 
-std::vector<CodeBlockSyntaxCapture> TreeSitterCCodeBlockProvider::captures(const std::string& language, const std::string& code) {
-    if (language == "c") return adapters::parseSyntax(adapters::SyntaxLanguage::C, code, kCHighlightQuery, adapters::QueryScope::IndependentDeclarations);
-    if (language == "cpp") return adapters::parseSyntax(adapters::SyntaxLanguage::Cpp, code, kCppHighlightQuery, adapters::QueryScope::IndependentDeclarations);
+std::vector<CodeBlockSyntaxCapture> TreeSitterCCodeBlockProvider::captures(const std::string& language, const std::string& code,
+                                                                            CodeHighlightWindow* window) {
+    if (language == "c") return adapters::parseSyntax(adapters::SyntaxLanguage::C, code, kCHighlightQuery, adapters::QueryScope::IndependentDeclarations, window);
+    if (language == "cpp") return adapters::parseSyntax(adapters::SyntaxLanguage::Cpp, code, kCppHighlightQuery, adapters::QueryScope::IndependentDeclarations, window);
     return {};
 }
 

@@ -587,6 +587,38 @@ static void verifyLayerLifetime(MarklineEngine* engine, const MarklineOptions& o
 }
 
 static void verifyIncrementalPaint(MarklineEngine* engine, MarklineEngine* other, const MarklineOptions& options) {
+    // Each fixed line number is one command. A single list never has
+    // children, so crossing a one-list boundary must materialize every page.
+    for (int lines : {16, 17, 31, 32, 33, 63, 64, 99}) {
+        std::string code = "~~~txt\n";
+        for (int i = 0; i < lines; ++i) code += "line\n";
+        auto* a = build(engine, options, code);
+        auto* b = build(engine, options, code + "tail\n");
+        auto* ca = markline_paint_cache_create();
+        auto* cb = markline_paint_cache_create();
+        MarklinePaintPages *first = nullptr, *second = nullptr;
+        MarklinePaintList *const *old = nullptr, *const *next = nullptr;
+        size_t n = 0, m = 0;
+        assert(markline_document_create_paint_pages(a, nullptr, 0, 1, 0xff123456, ca, nullptr, &first, &old, &n) == MARKLINE_OK);
+        assert(markline_document_create_paint_pages(b, a, 0, 1, 0xff123456, cb, ca, &second, &next, &m) == MARKLINE_OK);
+        assert(n && m);
+        if (lines == 31) assert(n == 4 && m == 1);
+        if (lines == 16 || lines == 32) assert(n == 1 && m == 2);
+        if (lines == 63) assert(n == 5 && m == 2);
+        if (lines == 64) assert(n == 2 && m == 3 && !next[1]);
+        if (n == 1 || m == 1 || lines == 99) {
+            for (size_t page = 0; page < m; ++page) assert(next[page]);
+        } else {
+            assert(!next[0]);
+        }
+        markline_paint_pages_release(first);
+        markline_paint_cache_release(ca);
+        markline_document_release(a);
+        assert(m && next[m - 1]);
+        markline_paint_pages_release(second);
+        markline_paint_cache_release(cb);
+        markline_document_release(b);
+    }
     {
         std::string code = "~~~txt\n";
         for (int i = 0; i < 160; ++i) code += "stable line\n";
@@ -623,6 +655,15 @@ static void verifyIncrementalPaint(MarklineEngine* engine, MarklineEngine* other
     markline_stream_release(stream);
     uint32_t mask = 0;
     assert(markline_document_reusable_block(next.document, first.document, 0, &mask) == MARKLINE_OK && (mask & 1));
+    {
+        MarklineBlockView view{};
+        uint32_t batch = 0;
+        assert(markline_document_block_batch(next.document, first.document, 1, &view, &batch) == MARKLINE_OK);
+        assert(batch == mask && view.identifier_length);
+        assert(markline_document_block_batch(next.document, first.document, 0, nullptr, nullptr) == MARKLINE_INVALID_ARGUMENT);
+        assert(markline_document_block_batch(next.document, first.document, 1, &view, nullptr) == MARKLINE_INVALID_ARGUMENT);
+        assert(markline_document_block_batch(next.document, nullptr, 1, &view, &batch) == MARKLINE_OK && !batch);
+    }
     auto edited = build(engine, options, "abc\n\n```txt\ncba\n```\n\nabc.");
     assert(markline_document_reusable_block(edited, first.document, 0, &mask) == MARKLINE_OK && !(mask & 1));
     markline_document_release(edited);

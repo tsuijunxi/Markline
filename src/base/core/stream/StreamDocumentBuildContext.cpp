@@ -48,17 +48,19 @@ bool containsCustomSyntax(const std::shared_ptr<SyntaxNode>& node) {
 // The UI must consume a ready index rather than perform a full first-use build.
 // Skip work already invalidated by newer input; the session still arbitrates
 // publication after preparation, including revisions arriving during this call.
-void StreamDocumentBuildContext::preparePlaybackIndex(StreamPreparedDocument& prepared, const StreamRenderSession& session, size_t stableBlocks) {
+void StreamDocumentBuildContext::preparePlaybackIndex(StreamPreparedDocument& prepared, const StreamRenderSession& session) {
     if (!prepared.document || !session.canPublishRevision(prepared.revision)) return;
 #if defined(DEBUG) && DEBUG
     const auto start = std::chrono::steady_clock::now();
 #endif
     if (renderObjectReuseEnabled_ && publishedDocument_ && publishedParserGeneration_ == builder_->parserGeneration() &&
-        publishedResourceGeneration_ == prepared.resourceGeneration && builder_->canReusePresentation(*publishedDocument_) &&
-        runtime_->fontGenerationIsCurrent()) prepared.document->preparePlaybackFrom(*publishedDocument_, stableBlocks, playbackScratch_);
+        !prepared.reuse.resourcesChanged && !prepared.reuse.layoutInvalidated && !prepared.reuse.paintInvalidated &&
+        builder_->canReusePresentation(*publishedDocument_) &&
+        runtime_->fontGenerationIsCurrent()) prepared.document->preparePlaybackFrom(*publishedDocument_, prepared.reuse.playbackBlockLimit(), playbackScratch_);
     // Warm the index even if the prefix could not be reused. No frame is consumed here.
-    prepared.document->playbackPlanFor(prepared.document->presentationSnapshot(), &playbackScratch_);
+    const auto plan = prepared.document->playbackPlanFor(prepared.document->presentationSnapshot(), &playbackScratch_);
 #if defined(DEBUG) && DEBUG
+    prepared.profile.reusedPlaybackRows = plan ? plan->reusedRows() : 0;
     prepared.profile.playbackPreparationNanoseconds += elapsedNanoseconds(start);
 #endif
 }
@@ -80,6 +82,10 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
         runtime_ = runtimeFactory_ ? runtimeFactory_() : std::shared_ptr<ParagraphLayoutRuntime>();
         if (!runtime_) return prepared;
     }
+    prepared.reuse.revision = revision;
+    prepared.reuse.baseRevision = publishedRevision_;
+    prepared.reuse.resourcesChanged = !publishedDocument_ || prepared.resourceGeneration != publishedResourceGeneration_;
+    prepared.reuse.baseGeneration = baselineGeneration_;
     if (parseErrorHandler_) {
         const ParseErrorHandler handler = parseErrorHandler_;
         builder_->callback = [handler, content](const std::string& message) { handler(content, message); };
@@ -110,6 +116,8 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
                 !containsCustomSyntax(prepared.parsedDocument.root)) {
                 prepared.document = publishedDocument_->withPendingSnapshot(builder_->parsedSourceSnapshot(), prepared.presentation.sourceEnd);
                 if (prepared.document) {
+                    prepared.reuse.pendingOnly = true;
+                    prepared.reuse.layoutInvalidated = prepared.reuse.paintInvalidated = false;
                     if (preparesPlayback_) preparePlaybackIndex(prepared, session);
                     prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
                     prepared.profile.prepareNanoseconds = prepared.profile.totalNanoseconds;
@@ -141,13 +149,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
         (publishedPresentationEnd_ >= 0 && previousPublication &&
             previousPublication->sourceContent.find("]:", static_cast<size_t>(publishedPresentationEnd_)) != std::string::npos))
         reusableSourceBlocks = 0;
-    for (size_t index = 0; index < reusableSourceBlocks; ++index) {
-        const auto& block = snapshot.blocks()[index];
-        if (!block.sourceRange.isValid()) {
-            reusableSourceBlocks = index;
-            break;
-        }
-    }
+    reusableSourceBlocks = std::min(reusableSourceBlocks, snapshot.mappedPrefix());
     if (reusableSourceBlocks) {
         const size_t end = static_cast<size_t>(snapshot.sourceEndForPrefix(reusableSourceBlocks));
         if (end > previousPublication->sourceContent.size() || end > content.size() ||
@@ -163,19 +165,23 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     if (inputs.previousRoot && previousPublication && publishedParserGeneration_ == prepared.parsedDocument.parserGeneration)
         inputs.previousTree = previousPublication->tree;
     if (inputs.previousTree) {
+        if (!prepared.presentation.pending() && publishedPresentationEnd_ < 0)
+            inputs.previousSyntax = document_.baselineRoot_;
         inputs.previousSplit = previousPublication->blockContainers;
         if (!inputs.previousSplit) inputs.previousPlan = previousPublication->plan;
     }
-    inputs.reusableBlockCount = renderObjectReuseEnabled_ ? reusableSourceBlocks : 0;
+    prepared.reuse.sourceStableBlocks = reusableSourceBlocks;
+    prepared.reuse.sourcePrefixEnd = snapshot.sourceEndForPrefix(reusableSourceBlocks);
+    inputs.delta = &prepared.reuse;
     size_t paragraphPrefix = reusableSourceBlocks;
     for (size_t index = 0; index < reusableSourceBlocks; ++index) {
-        if (!containsCustomSyntax(prepared.parsedDocument.root->mChildren[index])) continue;
+        if (!snapshot.blocks()[index].containsCustom) continue;
         paragraphPrefix = std::min(paragraphPrefix, index);
         if (!inputs.previousRoot) break;
         if (inputs.rebuildBlocks.empty()) inputs.rebuildBlocks.resize(reusableSourceBlocks);
         inputs.rebuildBlocks[index] = true;
     }
-    inputs.reusableSourcePrefixEnd = snapshot.sourceEndForPrefix(paragraphPrefix);
+    prepared.reuse.paragraphPrefixEnd = snapshot.sourceEndForPrefix(paragraphPrefix);
     inputs.paragraphRuntime = runtime_->forkForNextDocument();
     const DiagnosticTimer layoutTimer;
     prepared.document = builder_->buildParsed(std::move(inputs));
@@ -201,7 +207,7 @@ StreamPreparedDocument StreamDocumentBuildContext::prepare(const std::string& co
     // After layout, preparePlaybackFrom validates the actual block geometry,
     // attachment labels and text runs. Offer the whole source-stable prefix:
     // unchanged custom elements need not invalidate the rows following them.
-    if (preparesPlayback_) preparePlaybackIndex(prepared, session, renderObjectReuseEnabled_ ? reusableSourceBlocks : 0);
+    if (preparesPlayback_) preparePlaybackIndex(prepared, session);
     prepared.profile.totalNanoseconds = elapsedNanoseconds(totalStart);
     prepared.profile.prepareNanoseconds = prepared.profile.totalNanoseconds;
 #if defined(DEBUG) && DEBUG
@@ -214,6 +220,11 @@ bool StreamDocumentBuildContext::commit(StreamPreparedDocument& prepared) {
     const BuildAccessGuard access(activeOperation_, "StreamDocumentBuildContext");
     if (!prepared.document || !prepared.reusableBaseline) return false;
     prepared.reusableBaseline = false;
+    // An intervening commit/reset invalidates a prepared delta even when
+    // a host reused the same request revision for a resource update.
+    if (prepared.reuse.revision != prepared.revision || prepared.reuse.baseGeneration != baselineGeneration_ ||
+        prepared.reuse.baseRevision != publishedRevision_)
+        return false;
     // Baseline work contributes to the scheduling duration reported to StreamRenderSession.
     const auto start = std::chrono::steady_clock::now();
     bool committed = false;
@@ -224,6 +235,8 @@ bool StreamDocumentBuildContext::commit(StreamPreparedDocument& prepared) {
         if (committed) {
             publishedRenderRoot_ = renderObjectReuseEnabled_ && tree ? tree->layoutRoot() : nullptr;
             publishedDocument_ = prepared.document;
+            publishedRevision_ = prepared.revision;
+            ++baselineGeneration_;
             publishedResourceGeneration_ = prepared.resourceGeneration;
             publishedParserGeneration_ = prepared.parsedDocument.parserGeneration;
             publishedPresentationEnd_ = prepared.presentation.pending() ? static_cast<int>(prepared.presentation.sourceEnd) : -1;
@@ -252,6 +265,8 @@ void StreamDocumentBuildContext::resetBaseline() {
     document_.reset();
     publishedRenderRoot_.reset();
     publishedDocument_.reset();
+    publishedRevision_ = 0;
+    ++baselineGeneration_;
     publishedResourceGeneration_ = 0;
     publishedParserGeneration_ = 0;
     publishedPresentationEnd_ = -1;

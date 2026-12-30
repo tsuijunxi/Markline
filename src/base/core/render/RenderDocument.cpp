@@ -11,6 +11,8 @@
 #include "RenderTree.h"
 #include "RenderNode.h"
 #include "CodeBlockRenderNode.h"
+#include "ParagraphRenderNode.h"
+#include "ParagraphFragmentBuilder.h"
 #include "RenderPlan.h"
 #include "BlockContainerMountSpec.h"
 
@@ -47,21 +49,25 @@ bool samePlaybackRun(const std::shared_ptr<const GlyphRunPaintContract>& a, cons
 // Source stability alone cannot validate custom measurement or a reprojected
 // table. Compare the inputs actually consumed by playback, without allocating
 // text units. Parent/id checks preserve structural boundaries and dedup scopes.
-bool samePlaybackPrefix(const RenderSnapshot& a, const RenderSnapshot& b, double bottom) {
+bool samePlaybackPrefix(const RenderSnapshot& a, const RenderSnapshot& b, double bottom, double tolerance = 0.0) {
     const auto relevant = [bottom](const FrameRenderItem& item) {
         return item.rect.y < bottom && (textgeometry::isSelectable(item) || item.type == FrameTypeTableCell ||
             (item.type == FrameTypeCustomView && !item.isContainerChrome) ||
             item.semantic == RenderSemantic::HorizontalRule || item.semantic == RenderSemantic::CodeBlock ||
             item.semantic == RenderSemantic::ListMarker || item.semantic == RenderSemantic::QuoteRule || item.semantic == RenderSemantic::CodeLineNumber);
     };
-    auto left = a.fragments().begin(), right = b.fragments().begin();
+    // Never skip a run crossing the playback cut, even when its owner is
+    // identical. A crossing decoration or glyph still needs the exact test.
+    const size_t shared = a.fragments().sharedPrefix(b.fragments(),
+        [bottom](const auto& metrics) { return metrics.bottom <= bottom; });
+    auto left = a.fragments().iteratorAt(shared), right = b.fragments().iteratorAt(shared);
     for (;;) {
         while (left != a.fragments().end() && !relevant(*left)) ++left;
         while (right != b.fragments().end() && !relevant(*right)) ++right;
         if (left == a.fragments().end() || right == b.fragments().end())
             return left == a.fragments().end() && right == b.fragments().end();
         const auto& x = *left++; const auto& y = *right++;
-        if (x.rect.y + x.rect.height > bottom || y.rect.y + y.rect.height > bottom || !samePlaybackRect(x.rect, y.rect) ||
+        if (x.rect.y + x.rect.height > bottom + tolerance || y.rect.y + y.rect.height > bottom + tolerance || !samePlaybackRect(x.rect, y.rect) ||
             x.id != y.id || x.parentId != y.parentId || x.type != y.type || x.semantic != y.semantic ||
             x.isContainerChrome != y.isContainerChrome || x.sourceRange.start != y.sourceRange.start || x.sourceRange.end != y.sourceRange.end ||
             x.markdownRegion != y.markdownRegion || x.blockContainerId() != y.blockContainerId() || x.interactionData().accessibilityLabel != y.interactionData().accessibilityLabel ||
@@ -383,7 +389,11 @@ std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerRecordingPlan
     if (!source || layer == BlockPaintLayer::Complete) return source;
     // A recorder consumes the layer once. Keep validation in the painter but
     // skip the glyph summary and spatial index intended for repeated redraws.
-    return std::make_shared<const RenderPlan>(BlockContainerPlanner::playbackLayerImpl(*source, layer, true));
+    auto selection = BlockContainerPlanner::playbackLayerImpl(*source, layer, true);
+    // The frozen command storage owns the payloads. A deferred recorder must
+    // not keep the layout tree alive through the source snapshot.
+    selection.sourceRenderSnapshot.reset();
+    return std::make_shared<const RenderPlan>(std::move(selection));
 }
 std::shared_ptr<const RenderPlan> RenderDocument::getBlockContainerPlaybackPlan(size_t index, bool pinned, BlockPaintLayer layer) const {
     if (layer == BlockPaintLayer::Complete) return getBlockContainerRenderPlan(index, pinned);
@@ -580,6 +590,38 @@ void RenderDocument::preparePlaybackFrom(const RenderDocument& previous, size_t 
         publication->sourceContent.size() >= old->sourceContent.size() &&
         publication->sourceContent.compare(0, old->sourceContent.size(), old->sourceContent) == 0) {
         extendCodePrefix(*root, *oldRoot, stableBlocks, *snapshot, *oldSnapshot, bottom, sourceEnd);
+    }
+    // A growing final paragraph has no stable AST block of its own. Extend
+    // only through fully projected lines, with the same snapshot checks as
+    // stable blocks. PlaybackPlan also rejects rows crossing either boundary.
+    if (root->children().size() == stableBlocks + 1 && oldRoot->children().size() == stableBlocks + 1) {
+        const auto* tail = dynamic_cast<const ParagraphRenderNode*>(root->children()[stableBlocks]);
+        const auto* projection = tail ? tail->fragmentProjection().get() : nullptr;
+        if (projection && projection->reusedLines && tail->paragraphTransaction() &&
+            publication->sourceContent.size() >= old->sourceContent.size() &&
+            publication->sourceContent.compare(0, old->sourceContent.size(), old->sourceContent) == 0) {
+            const auto& lines = tail->paragraphTransaction()->paragraphFrame.lines;
+            const auto& end = lines[projection->reusedLines - 1];
+            // Frame positions use float, line accumulation uses double. Cut
+            // no later than the first mutable glyph in either projection.
+            double edge = tail->rect().y + lines[projection->reusedLines].y;
+            const auto clampToTail = [&](const ParagraphRenderNode& node) {
+                const auto& fragments = node.fragmentProjection()->fragments;
+                for (size_t i = fragments.size(); i > 0; --i) {
+                    const auto& item = fragments[i - 1];
+                    if (static_cast<size_t>(item.lineIndex) < projection->reusedLines) break;
+                    edge = std::min(edge, node.rect().y + item.rect.y);
+                }
+            };
+            clampToTail(*tail);
+            const auto* prior = dynamic_cast<const ParagraphRenderNode*>(oldRoot->children()[stableBlocks]);
+            if (prior && prior->fragmentProjection()) clampToTail(*prior);
+            if (edge > bottom && !end.children.empty() && end.children.back().item.sourceRange.isValid() &&
+                samePlaybackPrefix(*oldSnapshot, *snapshot, edge, PlaybackPlan::rowOverlapTolerance)) {
+                bottom = edge;
+                sourceEnd = std::max(sourceEnd, end.children.back().item.sourceRange.end);
+            }
+        }
     }
     // The table itself grows. Only its leading rows with retained cells
     // and unchanged column geometry are candidates for playback reuse.

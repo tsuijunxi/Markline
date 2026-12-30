@@ -41,7 +41,10 @@ struct SyntaxTree::Impl {
     TSTree* tree = nullptr;
     TSQuery* query = nullptr;
     std::string queryText;
+    // Tree edits need the preceding bytes. Use the block's immutable string
+    // when available, never the enclosing publication or a second text copy.
     std::string previousCode;
+    std::shared_ptr<const std::string> highlightedText;
     std::vector<CodeBlockSyntaxCapture> previousCaptures;
 #if defined(DEBUG) && DEBUG
     size_t count = 0;
@@ -188,6 +191,7 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::parse(const std::string& code, c
 #endif
     impl_->previousCode = code;
     impl_->previousCaptures.clear();
+    impl_->highlightedText.reset();
     impl_->reused = false;
     return collect(impl_->tree, compiledQuery(impl_->query, impl_->queryText, language, query));
 #else
@@ -227,7 +231,9 @@ void clearThreadSyntaxTrees() {
 }
 #endif
 
-std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const std::string& code, const std::string& query, QueryScope scope) {
+std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const std::string& code, const std::string& query, QueryScope scope,
+                                                    CodeHighlightWindow* window) {
+    if (window) window->prefixReused = false;
     const size_t index = static_cast<size_t>(language);
 #if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
     auto& state = threadHighlights();
@@ -239,21 +245,24 @@ std::vector<CodeBlockSyntaxCapture> parseSyntax(SyntaxLanguage language, const s
         state.tree = std::make_unique<SyntaxTree>(language);
         state.active = index;
     }
-    auto result = state.tree->update(code, query, scope);
+    auto result = state.tree->update(code, query, scope, window);
     // Bound retained data even for generated files or pathological captures.
     // Empty results can also mean a missing language or a failed query.
-    if (!result.empty() && code.size() <= 8192 && query.size() <= 8192 && result.size() <= 256) {
+    if ((!window || !window->prefixReused) && !result.empty() && code.size() <= 8192 &&
+        query.size() <= 8192 && result.size() <= 256) {
         saved = FrozenCaptures{code, query, result};
     }
     return result;
 #else
     thread_local std::array<std::unique_ptr<SyntaxTree>, languageCount> trees;
     if (!trees[index]) trees[index] = std::make_unique<SyntaxTree>(language);
-    return trees[index]->update(code, query, scope);
+    return trees[index]->update(code, query, scope, window);
 #endif
 }
 
-std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, const std::string& query, QueryScope scope) {
+std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, const std::string& query, QueryScope scope,
+                                                    CodeHighlightWindow* window) {
+    if (window) window->prefixReused = false;
 #if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
 #if defined(MARKLINE_LAZY_GRAMMARS) && MARKLINE_LAZY_GRAMMARS
     const auto* language = impl_->grammar.get();
@@ -263,21 +272,30 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, 
     if (!language) return {};
     if (!impl_->parser) impl_->parser = ts_parser_new();
     if (!impl_->parser || !ts_parser_set_language(impl_->parser, language)) return {};
+    const bool ownedText = window && window->currentText.get() == &code;
+    const bool fromPublishedLines = ownedText && window->previousText &&
+        window->byteOffset && window->lineOffset && window->byteOffset <= code.size() &&
+        code[window->byteOffset - 1] == '\n' && impl_->highlightedText == window->previousText;
+    const auto& before = impl_->highlightedText ? *impl_->highlightedText : impl_->previousCode;
     TSTree* oldTree = impl_->tree;
     // An empty document still owns a tree that must receive the insertion edit.
     impl_->reused = oldTree != nullptr;
     size_t prefix = 0;
     if (impl_->reused) {
-        while (prefix < impl_->previousCode.size() && prefix < code.size() && impl_->previousCode[prefix] == code[prefix]) ++prefix;
+        while (prefix < before.size() && prefix < code.size() && before[prefix] == code[prefix]) ++prefix;
         size_t suffix = 0;
-        while (suffix < impl_->previousCode.size() - prefix && suffix < code.size() - prefix &&
-               impl_->previousCode[impl_->previousCode.size() - suffix - 1] == code[code.size() - suffix - 1]) ++suffix;
+        while (suffix < before.size() - prefix && suffix < code.size() - prefix &&
+               before[before.size() - suffix - 1] == code[code.size() - suffix - 1]) ++suffix;
         TSInputEdit edit;
         edit.start_byte = static_cast<uint32_t>(prefix);
-        edit.old_end_byte = static_cast<uint32_t>(impl_->previousCode.size() - suffix);
+        edit.old_end_byte = static_cast<uint32_t>(before.size() - suffix);
         edit.new_end_byte = static_cast<uint32_t>(code.size() - suffix);
-        edit.start_point = pointAt(impl_->previousCode, prefix);
-        edit.old_end_point = pointAt(impl_->previousCode, edit.old_end_byte, prefix, edit.start_point);
+        // The caller supplied a complete page ending at a newline. Use its
+        // absolute row as a checkpoint only after checking the byte prefix.
+        edit.start_point = fromPublishedLines && prefix >= window->byteOffset && window->lineOffset <= UINT32_MAX
+            ? pointAt(before, prefix, window->byteOffset, TSPoint{static_cast<uint32_t>(window->lineOffset), 0})
+            : pointAt(before, prefix);
+        edit.old_end_point = pointAt(before, edit.old_end_byte, prefix, edit.start_point);
         edit.new_end_point = pointAt(code, edit.new_end_byte, prefix, edit.start_point);
         ts_tree_edit(oldTree, &edit);
     }
@@ -286,11 +304,11 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, 
     captures.swap(impl_->previousCaptures);
     uint32_t start = 0;
     // md4c may replace a synthetic final newline when a partial line grows.
-    const bool growing = prefix && code.size() >= impl_->previousCode.size() &&
-        (prefix == impl_->previousCode.size() ||
-         (prefix + 1 == impl_->previousCode.size() && impl_->previousCode.back() == '\n'));
-    if (growing && oldTree && impl_->tree && !captures.empty() && scope == QueryScope::IndependentDeclarations &&
-        query == impl_->queryText && prefix <= UINT32_MAX) {
+    const bool growing = prefix && code.size() >= before.size() &&
+        (prefix == before.size() ||
+         (prefix + 1 == before.size() && before.back() == '\n'));
+    if (growing && oldTree && impl_->tree && (fromPublishedLines || !captures.empty()) && scope == QueryScope::IndependentDeclarations &&
+        impl_->query && query == impl_->queryText && prefix <= UINT32_MAX) {
         // A trailing newline has no named child in the old tree. Locate the
         // last actual declaration and requery it too, including any construct
         // that changed earlier according to Tree-sitter.
@@ -301,12 +319,29 @@ std::vector<CodeBlockSyntaxCapture> SyntaxTree::update(const std::string& code, 
     }
     if (oldTree && oldTree != impl_->tree) ts_tree_delete(oldTree);
     if (!impl_->tree) return {};
-    impl_->previousCode = code;
+    if (ownedText) {
+        impl_->highlightedText = window->currentText;
+        if (!impl_->previousCode.empty()) std::string().swap(impl_->previousCode);
+    } else {
+        impl_->highlightedText.reset();
+        impl_->previousCode = code;
+    }
 #if defined(DEBUG) && DEBUG
     ++impl_->count;
 #endif
-    auto result = collect(impl_->tree, compiledQuery(impl_->query, impl_->queryText, language, query),
-                          std::move(captures), start);
+    auto* pattern = compiledQuery(impl_->query, impl_->queryText, language, query);
+    if (!pattern) return {};
+    const bool suffixOnly = fromPublishedLines && start >= window->byteOffset;
+    // Retained rows already hold the complete highlighting of the prefix.
+    // This remains valid even beyond the capture cache limit. Query from the
+    // page boundary so the mutable lines before the last edit are included.
+    const auto cachedStart = captures.empty() ? 0 : start;
+    auto result = suffixOnly
+        ? collect(impl_->tree, pattern, {}, static_cast<uint32_t>(window->byteOffset))
+        : collect(impl_->tree, pattern, std::move(captures), cachedStart);
+    if (ownedText) window->prefixReused = suffixOnly;
+    // Partial captures must never be returned to a later full-document caller.
+    if (suffixOnly) return result;
     // Limit extra storage per worker and language. Never pin a document.
     constexpr size_t maxCachedCaptures = 2048;
     if (scope == QueryScope::IndependentDeclarations && result.size() <= maxCachedCaptures)

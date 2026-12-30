@@ -89,6 +89,7 @@ public:
         const std::function<std::shared_ptr<SyntaxNode>(const std::string&)>& parseMarkdown) {}
     
     std::string& getName();
+    const std::string& getName() const { return mName; }
     void setName(const std::string& name);
     
     void setBorthOrder(int borthOrder);

@@ -112,7 +112,17 @@ bool ParagraphRenderNode::prepareFragmentProjection(double x, double y, bool all
     if (!transactionResult_) { fragmentProjection_.reset(); projectionStyle_.reset(); return false; }
     const bool coalesceText = textRuns().empty();
     if (allowReuse && coalesceText && fragmentProjection_ && fragmentProjection_->ready() && projectionX_ == x && projectionY_ == y && projectionStyle_ == resolvedEnvironment_.markdownStyle) return true;
-    fragmentProjection_ = std::make_shared<const ParagraphFragmentProjection>(ParagraphFragmentBuilder::build(*transactionResult_, resolvedEnvironment_, x, y, coalesceText));
+    const ParagraphFragmentProjection* prefix = nullptr;
+    if (transactionResult_->resumedLines && resolvedEnvironment_.paragraphLayoutRuntime) {
+        const auto batch = resolvedEnvironment_.paragraphLayoutRuntime->projectionBatch_.lock();
+        const auto* prior = batch && batch->target == this ? batch->previousNode : nullptr;
+        // The builder checked layout and paint values before creating the
+        // batch. Default styles can be equivalent but separately allocated.
+        if (prior && prior->projectionX_ == x && prior->projectionY_ == y && prior->textRuns().empty() == coalesceText)
+            prefix = prior->fragmentProjection_.get();
+    }
+    fragmentProjection_ = std::make_shared<const ParagraphFragmentProjection>(
+        ParagraphFragmentBuilder::buildWithPrefix(*transactionResult_, resolvedEnvironment_, x, y, coalesceText, prefix));
     projectionX_ = x;
     projectionY_ = y;
     projectionStyle_ = resolvedEnvironment_.markdownStyle;
@@ -183,7 +193,7 @@ IntrinsicSize ParagraphRenderNode::measure(const MeasureContext& context) {
             request.cacheResult = request.allowCacheReuse;
         }
         request.align = resolved.alignment;
-        transactionResult_ = resolved.paragraphLayoutRuntime->execute(std::move(request));
+        transactionResult_ = resolved.paragraphLayoutRuntime->executeForProjection(std::move(request), sourceRange_, this);
         if (transactionResult_ && transactionResult_->ready()) {
             const ParagraphFrame& frame = transactionResult_->paragraphFrame;
             intrinsicSize_.minContentWidth = frame.width;

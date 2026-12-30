@@ -124,7 +124,7 @@ if(MARKLINE_BUILD_PORTABLE_TESTS)
     endif()
     add_test(NAME portable_stream_fallback COMMAND markline_stream_fallback_test
         "${MARKLINE_ROOT}/sample/android/src/main/assets/fonts/Roboto-Regular.ttf")
-    find_file(MARKLINE_TEST_FALLBACK_FONT NAMES DejaVuSans.ttf Arial.ttf
+    find_file(MARKLINE_TEST_FALLBACK_FONT NAMES DejaVuSans.ttf "Arial Unicode.ttf" Arial.ttf
         PATHS /usr/share/fonts/truetype/dejavu /usr/share/fonts/truetype/msttcorefonts /System/Library/Fonts/Supplemental
         DOC "Local Unicode fallback font for list/decoration regression fixtures")
     if(NOT MARKLINE_TEST_FALLBACK_FONT)
@@ -165,6 +165,8 @@ if(MARKLINE_BUILD_PORTABLE_TESTS)
             PATHS /System/Library/Fonts /usr/share/fonts/truetype/noto
             DOC "Local bitmap-color font for portable emoji regressions")
         if(MARKLINE_TEST_COLOR_FONT)
+            target_compile_definitions(markline_stream_fallback_test PRIVATE
+                MARKLINE_STREAM_TEST_EMOJI_FONT="${MARKLINE_TEST_COLOR_FONT}")
             add_executable(markline_portable_color_test tests/PortableColorGlyphTest.cpp)
             target_link_libraries(markline_portable_color_test PRIVATE markline_portable)
             target_compile_options(markline_portable_color_test PRIVATE -UNDEBUG)

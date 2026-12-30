@@ -12,6 +12,8 @@
 
 #include "SyntaxNode.h"
 #include "FenceCodeSyntaxNode.h"
+#include "TableSyntaxNode.h"
+#include "TbodySyntaxNode.h"
 #include "RenderDocumentBuilder.h"
 
 #include <algorithm>
@@ -56,12 +58,6 @@ bool orderedTopLevelBlocks(const std::shared_ptr<const SyntaxNode>& root, size_t
     return true;
 }
 
-bool prefixMatches(const StreamDocumentSnapshot& current, const StreamDocumentSnapshot& previous, size_t count) {
-    if (current.blocks().size() < count || previous.blocks().size() < count) return false;
-    for (size_t index = 0; index < count; ++index) if (!(current.blocks()[index] == previous.blocks()[index])) return false;
-    return true;
-}
-
 size_t sourceLineStart(const std::string& content, size_t offset) {
     if (offset == 0 || content.empty()) return 0;
     const size_t bounded = std::min(offset, content.size());
@@ -79,13 +75,13 @@ size_t fencedBlockStart(const std::string& content, const std::shared_ptr<Syntax
 // Only resume literal, unindented top-level fences at a parser-confirmed LF.
 // Keep one complete nonempty line before the potentially incomplete line, so
 // md4c still sees the real context for synthetic line endings and closers.
-struct FenceTail {
+struct BlockTail {
     size_t headerEnd = 0;
     size_t resume = 0;
     size_t children = 0;
 };
 
-FenceTail fenceTail(const std::string& source, const std::shared_ptr<SyntaxNode>& block, size_t start) {
+BlockTail fenceTail(const std::string& source, const std::shared_ptr<SyntaxNode>& block, size_t start) {
     const auto* code = dynamic_cast<const FenceCodeSyntaxNode*>(block.get());
     if (!code || code->openingFenceStart() < 0 || start >= source.size() ||
         (source[start] != '~' && source[start] != '`') ||
@@ -106,6 +102,46 @@ FenceTail fenceTail(const std::string& source, const std::shared_ptr<SyntaxNode>
         return {header + 1, static_cast<size_t>(begin), i};
     }
     return {};
+}
+
+// Resume only a top-level pipe table. Feed the original header,
+// delimiter and two trailing rows back to md4c so it owns column alignment,
+// incomplete cells, table termination and any following Markdown.
+BlockTail tableTail(const std::string& source, const std::shared_ptr<SyntaxNode>& block, size_t start) {
+    if (!dynamic_cast<const TableSyntaxNode*>(block.get()) || block->mChildren.size() != 2 ||
+        !dynamic_cast<const TbodySyntaxNode*>(block->mChildren[1].get()) ||
+        start >= source.size() || source[start] != '|') return {};
+    const auto& rows = block->mChildren[1]->mChildren;
+    // md4c may suppress sparse tables above 32 columns using a whole-table
+    // density check. A suffix cannot reproduce that decision.
+    const auto columns = block->mAttributes.find("col_count");
+    if (rows.size() < 8 || !rows.front() || rows.front()->mChildren.empty() ||
+        rows.front()->mChildren.size() > 32 || columns == block->mAttributes.end() ||
+        columns->second != std::to_string(rows.front()->mChildren.size())) return {};
+    const auto first = source.find('\n', start);
+    if (first == std::string::npos || first + 1 >= source.size() || source[first + 1] != '|') return {};
+    const auto delimiter = source.find('\n', first + 1);
+    if (delimiter == std::string::npos) return {};
+    size_t pos = delimiter + 1;
+    const size_t count = rows.size() - 2;
+    for (size_t i = 0; i <= count; ++i) {
+        if (!rows[i] || pos >= source.size() || source[pos] != '|') return {};
+        const auto end = source.find('\n', pos);
+        const auto range = rows[i]->getSourceRange();
+        if (end == std::string::npos || !range.isValid() || range.start < static_cast<int>(pos) ||
+            range.end > static_cast<int>(end)) return {};
+        if (i < count) pos = end + 1;
+    }
+    // md4c resolves pipe cells a row at a time. Permit UTF-8, emphasis,
+    // code and links. Retain the full parser for HTML, images, TeX, escapes
+    // and controls that could create an opaque span across this splice.
+    for (size_t i = start; i < pos; ++i) {
+        const unsigned char c = source[i];
+        if (c == '<' || c == '>' || c == '!' || c == '$' || c == '\\' || c == 127 ||
+            (c < 32 && c != '\n' && c != '\t' && !(c == '\r' && i + 1 < pos && source[i + 1] == '\n')))
+            return {};
+    }
+    return {delimiter + 1, pos, count};
 }
 
 } // namespace
@@ -217,7 +253,12 @@ StreamParsedDocument StreamMarkdownDocument::parseIncrementally(const std::strin
         return document;
     }
     const auto& previousMutableBlock = baselineRoot_->mChildren.back();
-    const auto tail = fenceTail(*baselineContent_, previousMutableBlock, fragmentStart);
+    const auto table = tableTail(*baselineContent_, previousMutableBlock, fragmentStart);
+    const auto tail = table.children ? table : fenceTail(*baselineContent_, previousMutableBlock, fragmentStart);
+    if (!reusableBlockCount && !tail.children) {
+        document.profile.fallbackReason = "no-safe-resume-point";
+        return document;
+    }
     std::string fragment;
     if (tail.children) {
         fragment.reserve(tail.headerEnd - fragmentStart + content.size() - tail.resume);
@@ -248,7 +289,36 @@ StreamParsedDocument StreamMarkdownDocument::parseIncrementally(const std::strin
     }
     const size_t skipped = tail.resume - tail.headerEnd;
     suffixRoot->shiftSourceRanges(static_cast<int>(fragmentStart + skipped));
-    if (tail.children) {
+    if (table.children) {
+        const auto& next = suffixRoot->mChildren.front();
+        if (!dynamic_cast<TableSyntaxNode*>(next.get()) || next->mChildren.size() != 2 || !next->mChildren[0] ||
+            !dynamic_cast<TbodySyntaxNode*>(next->mChildren[1].get())) {
+            document.profile.fallbackReason = "table-resume-shape";
+            return document;
+        }
+        const auto& body = next->mChildren[1];
+        const auto& oldRows = previousMutableBlock->mChildren[1]->mChildren;
+        if (body->mChildren.empty() || !body->mChildren.front() ||
+            body->mChildren.front()->getSourceRange().start != oldRows[table.children]->getSourceRange().start ||
+            !next->mAttributes.count("col_count") || !previousMutableBlock->mAttributes.count("col_count") ||
+            next->mAttributes.at("col_count") != previousMutableBlock->mAttributes.at("col_count")) {
+            document.profile.fallbackReason = "table-resume-boundary";
+            return document;
+        }
+        next->mChildren.front()->shiftSourceRanges(-static_cast<int>(skipped));
+        std::vector<std::shared_ptr<SyntaxNode>> rows;
+        rows.reserve(table.children + body->mChildren.size());
+        for (size_t i = 0; i < table.children; ++i)
+            rows.push_back(oldRows[i]->cloneWithBuildParam(builder.buildParam()));
+        rows.insert(rows.end(), body->mChildren.begin(), body->mChildren.end());
+        next->mAttributes["body_row_count"] = std::to_string(rows.size());
+        body->replaceChildren(std::move(rows));
+        document.resumedTableRows_ = table.children;
+        const auto path = "0." + std::to_string(reusableBlockCount);
+        body->finalizeSubtreeIdentity(path + ".1", table.children);
+        next->mChildren.front()->finalizeSubtreeIdentity(path + ".0");
+        next->finalizeSubtreeIdentity(path, 2);
+    } else if (tail.children) {
         const auto code = std::dynamic_pointer_cast<FenceCodeSyntaxNode>(suffixRoot->mChildren.front());
         if (!code || code->mAttributes != previousMutableBlock->mAttributes || code->mChildren.empty() ||
             code->mChildren.front()->getSourceRange().start != static_cast<int>(tail.resume)) {
@@ -294,7 +364,7 @@ StreamParsedDocument StreamMarkdownDocument::parseIncrementally(const std::strin
         document.profile.fallbackReason = "incremental-node-budget-exceeded";
         return document;
     }
-    if (!prefixMatches(document.snapshot, baselineSnapshot_, reusableBlockCount)) {
+    if (!document.snapshot.matchesPrefix(baselineSnapshot_, reusableBlockCount)) {
         document.root.reset();
         document.profile.fallbackReason = "stable-prefix-validation-failed";
         return document;
@@ -325,7 +395,8 @@ bool StreamMarkdownDocument::canParseIncrementally(const std::string& content, c
         return false;
     }
     if (content != *baselineContent_ && baselineRoot_->mChildren.size() < 2 &&
-        (baselineRoot_->mChildren.empty() || !fenceTail(*baselineContent_, baselineRoot_->mChildren.front(), 0).children)) {
+        (baselineRoot_->mChildren.empty() || (!fenceTail(*baselineContent_, baselineRoot_->mChildren.front(), 0).children &&
+         !dynamic_cast<const TableSyntaxNode*>(baselineRoot_->mChildren.front().get())))) {
         reason = "no-stable-block-prefix";
         return false;
     }
@@ -363,14 +434,45 @@ bool StreamMarkdownDocument::commit(const StreamParsedDocument& document) {
         // A delayed commit after another publication must copy its own tree.
         const size_t count = document.stableCount_;
         const auto& blocks = document.root->mChildren;
-        const bool reuse = count && sameSource && baselineRoot_ && document.preparedFrom_.lock() == baselineRoot_ &&
+        const bool exactBase = sameSource && baselineRoot_ && document.preparedFrom_.lock() == baselineRoot_ &&
             document.parserGeneration == baselineParserGeneration_ && count <= blocks.size() &&
-            count <= baselineRoot_->mChildren.size() && prefixMatches(document.snapshot, baselineSnapshot_, count);
+            count <= baselineRoot_->mChildren.size() && document.snapshot.matchesPrefix(baselineSnapshot_, count);
+        const bool reuse = count && exactBase;
         baselineRoot = document.root->cloneShell(nullptr);
         // Private top-level blocks stay detached. Never reparent a shared node.
         // cloneWithBuildParam restores all links on the mutable builder copy.
         for (size_t i = 0; i < blocks.size(); ++i) {
-            baselineRoot->mChildren.push_back(reuse && i < count ? baselineRoot_->mChildren[i] : blocks[i]->clone());
+            if (reuse && i < count) {
+                baselineRoot->mChildren.push_back(baselineRoot_->mChildren[i]);
+                continue;
+            }
+            const auto& block = blocks[i];
+            // Baseline rows are detached just like top-level blocks. Never
+            // reparent shared rows. A mutable clone reconstructs parent links.
+            if (!dynamic_cast<TableSyntaxNode*>(block.get()) || block->mChildren.size() != 2 ||
+                !block->mChildren[0] || !dynamic_cast<TbodySyntaxNode*>(block->mChildren[1].get())) {
+                baselineRoot->mChildren.push_back(block->clone());
+                continue;
+            }
+            auto table = block->cloneShell(nullptr);
+            table->addChild(block->mChildren[0]->clone());
+            const auto& rows = block->mChildren[1]->mChildren;
+            auto body = block->mChildren[1]->cloneShell(nullptr);
+            const SyntaxNode* oldBody = nullptr;
+            if (exactBase && i == count && document.resumedTableRows_ && i < baselineRoot_->mChildren.size()) {
+                const auto& old = baselineRoot_->mChildren[i];
+                if (old && old->mChildren.size() == 2)
+                    oldBody = dynamic_cast<const TbodySyntaxNode*>(old->mChildren[1].get());
+            }
+            for (size_t j = 0; j < rows.size(); ++j) {
+                const auto& row = rows[j];
+                if (oldBody && j < document.resumedTableRows_ && j < oldBody->mChildren.size() &&
+                    row && oldBody->mChildren[j] && TableSyntaxNode::canShareRow(*row, *oldBody->mChildren[j]))
+                    body->mChildren.push_back(oldBody->mChildren[j]);
+                else body->mChildren.push_back(row ? row->clone() : nullptr);
+            }
+            table->addChild(body);
+            baselineRoot->mChildren.push_back(std::move(table));
         }
     } catch (const UnsupportedSyntaxNodeClone&) {
         reset();

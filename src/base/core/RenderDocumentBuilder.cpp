@@ -8,6 +8,7 @@
 
 #include "RenderDocumentBuilder.h"
 #include "StreamPresentation.h"
+#include "StreamDocumentSnapshot.h"
 #include "BuildAccessGuard.h"
 #include "DiagnosticTimer.h"
 #include "DiagnosticTrace.h"
@@ -25,6 +26,7 @@
 #include "CodeBlockSpecNode.h"
 #include "TableCellRenderNode.h"
 #include "TableRenderNode.h"
+#include "TableSyntaxNode.h"
 #include "ParagraphSyntaxNode.h"
 #include "ParagraphFragmentBuilder.h"
 
@@ -94,21 +96,18 @@ RenderReuseFailure environmentReuseFailure(const LayoutEnvironment& current, con
     return samePaintInputs(current, before) ? RenderReuseFailure::None : RenderReuseFailure::PaintChanged;
 }
 
-// Top-level table only. An edit, removal or unsupported cell invalidates the cached column maxima.
+// Top-level table only. Only consecutive, verified rows can contribute cached column maxima.
 // Custom content and interactive paragraphs stay on the full layout path.
 void retainTableCells(RenderNode& table, const RenderNode& previous) {
     if (previous.kind() != RenderNodeKind::Table || !table.sourceRange().isValid() ||
         table.sourceRange().start != previous.sourceRange().start) return;
     const auto& sections = table.children();
     const auto oldSections = previous.children();
-    bool prefix = sections.size() >= oldSections.size();
+    bool prefix = true;
     size_t matchedRows = 0;
     for (size_t i = 0; i < std::min(sections.size(), oldSections.size()); ++i) {
         const auto& rows = sections[i]->children();
         const auto priorRows = oldSections[i]->children();
-        if (rows.size() < priorRows.size() || (i + 1 < oldSections.size() && rows.size() != priorRows.size()))
-            prefix = false;
-        matchedRows += priorRows.size();
         for (size_t j = 0; j < std::min(rows.size(), priorRows.size()); ++j) {
             const auto& cells = rows[j]->children();
             const auto priorCells = priorRows[j]->children();
@@ -131,9 +130,11 @@ void retainTableCells(RenderNode& table, const RenderNode& previous) {
                     text->setRect(old->rect());
                 } else prefix = false;
             }
+            if (prefix) ++matchedRows;
         }
+        if (rows.size() != priorRows.size()) prefix = false;
     }
-    if (prefix && matchedRows) {
+    if (matchedRows) {
         auto* current = dynamic_cast<TableRenderNode*>(&table);
         const auto* prior = dynamic_cast<const TableRenderNode*>(&previous);
         if (current && prior) current->retainColumnWidths(*prior, matchedRows);
@@ -290,6 +291,10 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
     buildProfile_ = BuildProfile();
     reusedBlockRenderObjectCount_ = 0;
     if (inputs.paragraphRuntime) paragraphLayoutRuntime_ = std::move(inputs.paragraphRuntime);
+    if (inputs.delta) {
+        inputs.reusableBlockCount = inputs.delta->sourceStableBlocks;
+        inputs.reusableSourcePrefixEnd = inputs.delta->paragraphPrefixEnd;
+    }
     inputs.reusableBlockCount = inputs.previousRoot ? std::min(inputs.reusableBlockCount, inputs.previousRoot->children().size()) : 0;
     if (paragraphLayoutRuntime_ && !paragraphLayoutRuntime_->fontGenerationIsCurrent()) {
         reusedBlockRenderObjectCount_ = 0;
@@ -303,6 +308,11 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
 #if defined(DEBUG) && DEBUG
             buildProfile_.reuseFailure = failure;
 #endif
+            if (inputs.delta) {
+                inputs.delta->paintInvalidated = failure != RenderReuseFailure::None;
+                inputs.delta->layoutInvalidated = failure != RenderReuseFailure::None &&
+                    failure != RenderReuseFailure::PaintChanged;
+            }
             if (failure != RenderReuseFailure::None) {
                 inputs.previousRoot.reset();
                 inputs.reusableBlockCount = 0;
@@ -313,6 +323,10 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
 #if defined(DEBUG) && DEBUG
         buildProfile_.layoutSetupNanoseconds = setupTimer.elapsedNanoseconds();
 #endif
+        if (inputs.delta) {
+            inputs.delta->renderBlockLimit = inputs.reusableBlockCount;
+            inputs.delta->paragraphPrefixEnd = context.reusableSourcePrefixEnd;
+        }
         const DiagnosticTimer constructionTimer;
         std::unique_ptr<RenderNode> root = createRenderRoot(inputs);
         const auto* previous = inputs.previousRoot && inputs.previousTree && inputs.previousTree->layoutRoot() == inputs.previousRoot
@@ -322,7 +336,42 @@ std::shared_ptr<RenderDocument> RenderDocumentBuilder::buildParsedInternal(Rende
         buildProfile_.renderObjectBuildNanoseconds = constructionTimer.elapsedNanoseconds();
 #endif
         const DiagnosticTimer layoutTimer;
+        std::shared_ptr<ParagraphLayoutRuntime::ProjectionBatch> batch;
+        if (context.reusableSourcePrefixEnd >= 0 && context.paragraphLayoutRuntime && parser) {
+            batch = std::make_shared<ParagraphLayoutRuntime::ProjectionBatch>();
+            const auto& source = parser->sourceContent();
+            batch->sourceEnd = std::min(presentationSourceEnd_, source.size());
+            // The parser excludes a trailing space from the open paragraph.
+            // Keep its checkpoint until the next packet. Only the compaction
+            // boundary moves, never the source, presentation or break rules.
+            const auto end = batch->sourceEnd;
+            if (end > 1 && source[end - 1] == ' ' && source[end - 2] != ' ')
+                --batch->sourceEnd;
+            // Only the changed terminal paragraph can borrow a checkpoint.
+            // A different tree, environment, position or source start is a miss.
+            if (previous && root && inputs.previousSyntax && inputs.delta && !inputs.delta->resourcesChanged) {
+                const auto next = static_cast<const RenderNode&>(*root).children();
+                const auto old = inputs.previousRoot->children();
+                if (next.size() == old.size() && next.size() == inputs.reusableBlockCount + 1) {
+                    const auto* target = dynamic_cast<const ParagraphRenderNode*>(next.back());
+                    const auto* prior = dynamic_cast<const ParagraphRenderNode*>(old.back());
+                    if (target && prior && target->sourceRange().isValid() &&
+                        target->sourceRange().start == prior->sourceRange().start &&
+                        target->sourceRange().end > prior->sourceRange().end &&
+                        (prior->inlineItems().size() >= 3 || (prior->inlineItems().size() == 1 &&
+                         prior->inlineItems().front().text.size() >= 128))) {
+                        batch->target = target;
+                        batch->previous = prior->transactionResult();
+                        batch->previousNode = prior;
+                    }
+                }
+            }
+            context.paragraphLayoutRuntime = std::make_shared<ParagraphLayoutRuntime>(*context.paragraphLayoutRuntime);
+            context.paragraphLayoutRuntime->projectionBatch_ = batch;
+        }
         const auto tree = layout(std::move(root), context, previous);
+        if (batch && tree && tree->renderSnapshot()) batch->finish();
+        batch.reset();
 #if defined(DEBUG) && DEBUG
         buildProfile_.measureLayoutNanoseconds = layoutTimer.elapsedNanoseconds();
 #endif
@@ -488,10 +537,19 @@ std::unique_ptr<RenderNode> RenderDocumentBuilder::createRenderRoot(const Render
             children.push_back(std::make_shared<ReusedBlockSpecNode>(std::shared_ptr<const RenderNode>(previousRoot, prototype), buildProfile_));
             ++reusedBlockRenderObjectCount_;
         } else {
-            const std::shared_ptr<SpecNode> element = node->buildSpecNode();
-            if (previousRoot && inputs.previousTree && inputs.previousTree->layoutRoot() == previousRoot &&
+            const bool partial = previousRoot && inputs.previousTree && inputs.previousTree->layoutRoot() == previousRoot &&
                 index == reusableBlockCount && index + 1 == rootNode->mChildren.size() &&
-                index + 1 == previousRoot->children().size() && !rebuild) {
+                index + 1 == previousRoot->children().size() && !rebuild;
+            std::shared_ptr<SpecNode> element;
+            if (partial && inputs.previousSyntax && index < inputs.previousSyntax->mChildren.size()) {
+                auto* table = dynamic_cast<TableSyntaxNode*>(node.get());
+                const auto* prior = dynamic_cast<const TableSyntaxNode*>(inputs.previousSyntax->mChildren[index].get());
+                const auto* rendered = dynamic_cast<const TableRenderNode*>(previousRoot->children()[index]);
+                if (table && prior && rendered)
+                    element = table->buildWithPrevious(*prior, std::shared_ptr<const RenderNode>(previousRoot, rendered));
+            }
+            if (!element) element = node->buildSpecNode();
+            if (partial) {
                 auto* spec = dynamic_cast<CodeBlockSpecNode*>(element.get());
                 const auto* old = dynamic_cast<const CodeBlockRenderNode*>(previousRoot->children()[index]);
                 if (spec && old) spec->setPreviousBlock(std::shared_ptr<const CodeBlockRenderNode>(previousRoot, old));

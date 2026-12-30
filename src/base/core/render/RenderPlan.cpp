@@ -101,20 +101,31 @@ FrameRect FrameRenderCommand::paintBounds() const {
     return bounds;
 }
 
+bool RenderPlan::compatiblePaintInputs(const RenderPlan& previous) const {
+    return layoutWidth == previous.layoutWidth && fontName == previous.fontName && fontSize == previous.fontSize &&
+        publicationReceipt.providerRolloverGeneration == previous.publicationReceipt.providerRolloverGeneration &&
+        publicationReceipt.providerRolloverSequence == previous.publicationReceipt.providerRolloverSequence;
+}
+
+size_t RenderPlan::sharedCommandPrefix(const RenderPlan& previous) const {
+    if (!compatiblePaintInputs(previous)) return 0;
+    const auto size = std::min(commands.size(), previous.commands.size());
+    size_t first = 0;
+    while (first < size) {
+        const auto count = commands.sharedRunLength(previous.commands, first, first, size - first);
+        if (!count) break;
+        first += count;
+    }
+    return first;
+}
+
 bool RenderPlan::matchesRecording(size_t first, size_t count, const RenderPlan& prior, size_t priorFirst) const {
     if (!count || count > recordingLimit() || first > commands.size() || count > commands.size() - first ||
         priorFirst > prior.commands.size() || count > prior.commands.size() - priorFirst ||
-        prior.layoutWidth != layoutWidth || prior.fontName != fontName || prior.fontSize != fontSize ||
-        prior.publicationReceipt.providerRolloverGeneration != publicationReceipt.providerRolloverGeneration ||
-        prior.publicationReceipt.providerRolloverSequence != publicationReceipt.providerRolloverSequence) return false;
-    if (first == priorFirst && count == recordingLimit() &&
-        commands.sharedPageLength(prior.commands, first) == count) return true;
-    const auto page = first / recordingLimit(), oldPage = priorFirst / recordingLimit();
-    if (count == recordingLimit() && first % recordingLimit() == 0 && priorFirst % recordingLimit() == 0 &&
-        commands.pages_ && page < commands.pages_->full.size() && prior.commands.pages_ &&
-        oldPage < prior.commands.pages_->full.size() &&
-        commands.pages_->full[page] == prior.commands.pages_->full[oldPage]) return true;
+        !compatiblePaintInputs(prior)) return false;
     for (size_t i = 0; i < count; ++i) {
+        const auto shared = commands.sharedRunLength(prior.commands, first + i, priorFirst + i, count - i);
+        if (shared) { i += shared - 1; continue; }
         const auto& next = commands.publishedAt(first + i);
         const auto& old = prior.commands.publishedAt(priorFirst + i);
         if (samePaint(next, old)) continue;
@@ -143,6 +154,20 @@ std::shared_ptr<const RenderPlan> RenderPlan::recordingSlice(size_t first, size_
     if (full) {
         result->commands.startPages(count);
         result->commands.pages_->full.push_back(commands.pages_->full[page]);
+    } else if (commands.pages_ && !commands.pages_->selected.empty()) {
+        // Locate the page containing the first selected command, then keep
+        // exactly the pages intersecting this slice (also for nested slices).
+        auto selection = std::make_shared<RenderCommandBuffer::Pages>();
+        const auto& spans = commands.pages_->spans;
+        auto span = std::upper_bound(spans.begin(), spans.end(), first,
+            [](size_t offset, const auto& entry) { return offset < entry.first; });
+        --span;
+        selection->spans.push_back({0, span->owner});
+        while (++span != spans.end() && span->first < first + count)
+            selection->spans.push_back({span->first - first, span->owner});
+        const auto begin = commands.pages_->selected.begin() + first;
+        selection->selected.assign(begin, begin + count);
+        result->commands.pages_ = std::move(selection);
     } else {
         result->commands.reserve(count);
         for (size_t i = 0; i < count; ++i) result->commands.push_back(commands.publishedAt(first + i));
@@ -151,10 +176,7 @@ std::shared_ptr<const RenderPlan> RenderPlan::recordingSlice(size_t first, size_
 }
 
 bool RenderPlan::canReusePaint(const RenderPlan& previous) const {
-    if (commands.size() != previous.commands.size() || layoutWidth != previous.layoutWidth ||
-        fontName != previous.fontName || fontSize != previous.fontSize ||
-        publicationReceipt.providerRolloverGeneration != previous.publicationReceipt.providerRolloverGeneration ||
-        publicationReceipt.providerRolloverSequence != previous.publicationReceipt.providerRolloverSequence ||
+    if (commands.size() != previous.commands.size() || !compatiblePaintInputs(previous) ||
         !validationForPaint().ready() || !previous.validationForPaint().ready()) return false;
     for (size_t i = 0; i < commands.size(); ++i) {
         const auto& x = commands.publishedAt(i);
@@ -169,12 +191,12 @@ bool RenderPlan::canReusePaint(const RenderPlan& previous) const {
 
 FrameRect RenderPlan::damageFrom(const RenderPlan& previous) const {
     FrameRect damage;
-    const bool sameEnvironment = layoutWidth == previous.layoutWidth && fontName == previous.fontName && fontSize == previous.fontSize;
+    const bool sameEnvironment = compatiblePaintInputs(previous);
     if (sameEnvironment && commands.sharesStorage(previous.commands)) return {};
     const size_t count = std::max(commands.size(), previous.commands.size());
     for (size_t index = 0; index < count; ++index) {
         if (sameEnvironment) {
-            const size_t shared = commands.sharedPageLength(previous.commands, index);
+            const size_t shared = commands.sharedRunLength(previous.commands, index, index, count - index);
             if (shared) { index += shared - 1; continue; }
         }
         if (sameEnvironment && index < commands.size() && index < previous.commands.size() && samePaint(commands.publishedAt(index), previous.commands.publishedAt(index))) continue;
@@ -298,6 +320,13 @@ void RenderPlan::prepareForPainting(const RenderPlanValidationResult& validation
 
 RenderPlanValidationResult RenderPlan::validationForPaint() const {
     return paintCache_.index ? paintCache_.index->validation : validate();
+}
+
+bool RenderPlan::indexedPaintBounds(FrameRect& bounds) const {
+    const auto& index = paintCache_.index;
+    if (!index || index->nodes.empty() || index->nodes.front().native) return false;
+    bounds = index->nodes.front().bounds;
+    return bounds.width > 0 && bounds.height > 0;
 }
 
 size_t RenderPlan::visitVisibleCommands(const FrameRect& clip, const std::function<void(const FrameRenderCommand&)>& visitor) const {
@@ -501,17 +530,23 @@ RenderPlan RenderPlanBuilder::build(const RenderTree& tree, const RenderPlan* pr
     constexpr size_t page = RenderCommandBuffer::pageSize;
     const bool segmented = previous && previous->sourceRenderSnapshot && plan.blockContainerPlacements.empty() &&
         items.size() >= RenderCommandBuffer::pagingThreshold;
+    const size_t sharedItems = segmented && previous->commands.pages_
+        ? items.sharedPrefix(previous->sourceRenderSnapshot->fragments(), [](const auto&) { return true; }) : 0;
     if (segmented) plan.commands.startPages(items.size());
     else plan.commands.reserve(items.size());
     for (size_t i = 0; i < items.size(); ++i) {
         if (segmented && i % page == 0 && items.size() - i >= page && previous->commands.pages_ &&
             previous->sourceRenderSnapshot->fragments().size() >= i + page) {
             const auto& before = previous->sourceRenderSnapshot->fragments();
-            size_t count = 0;
+            size_t count = (i + page <= sharedItems || items.sharesIndexPage(before, i, page)) ? page : 0;
             while (count < page && &items[i + count] == &before[i + count]) ++count;
             if (count == page && plan.commands.sharePage(previous->commands, i)) {
-                for (size_t j = i; j < i + page; ++j)
-                    if (previous->commands.publishedAt(j).canRenderDirectly()) ++plan.directCommandCount;
+                for (size_t j = i; j < i + page; ++j) {
+                    const auto& command = previous->commands.publishedAt(j);
+                    const bool direct = command.canRenderDirectly();
+                    if (direct) ++plan.directCommandCount;
+                    if (needsFallback(command, direct)) plan.requiresFallback = true;
+                }
                 i += page - 1;
                 continue;
             }

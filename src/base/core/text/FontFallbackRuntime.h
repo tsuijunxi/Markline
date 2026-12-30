@@ -88,6 +88,8 @@ struct FontFallbackRuntimeProfile {
     uint64_t bidiNanoseconds = 0;
     uint64_t fontResolutionNanoseconds = 0;
     uint64_t shapingNanoseconds = 0;
+    size_t reusedShapingRuns = 0;
+    size_t reusedCoverageBytes = 0;
 };
 
 #endif
@@ -142,7 +144,13 @@ public:
     FontFallbackRuntimeStats stats() const;
 
 private:
-    FontFallbackRuntimeResult shapeResolvedParagraph(const InlineItem& item, const FontFallbackRuntimeOptions& options) const;
+    friend class ParagraphLayoutTransactionExecutor;
+    // Only the projection executor has verified the unchanged runtime,
+    // typography, generation, source start and input prefix.
+    FontFallbackRuntimeResult shapeWithPrevious(const InlineItem& item, const FontFallbackRuntimeOptions& options,
+                                                const FontFallbackRuntimeResult* previous, size_t* copiedBytes) const;
+    FontFallbackRuntimeResult shapeResolvedParagraph(const InlineItem& item, const FontFallbackRuntimeOptions& options,
+                                                     const FontFallbackRuntimeResult* previous, size_t* copiedBytes) const;
     HarfBuzzFontBlob resolveBlob(const PlatformFontBridgeRequest& request, const FontFallbackRuntimeOptions& options) const;
     PlatformFontCoverageResult resolveCoverage(const PlatformFontCoverageRequest& request, const std::string& key, const FontFallbackRuntimeOptions& options) const;
     std::shared_ptr<const HarfBuzzAdapterResult> shapeCached(const std::string& text, const TextShaperOptions& options, const HarfBuzzFontRequest& fontRequest, const HarfBuzzFontProvider& provider, const HarfBuzzAdapterOptions& adapterOptions, const FontFallbackRuntimeOptions& cacheOptions) const;

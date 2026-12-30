@@ -71,7 +71,7 @@ inline md::ParagraphLayoutTransactionResult transaction(bool separateRuntimes = 
         frame.depth = 4.0;
         frame.baseline = 20.0;
         frame.width = 10.0;
-        line.children.push_back(frame);
+        line.children.edit().push_back(frame);
         result.request.items.push_back(item);
     }
     line.width = 20.0;
@@ -83,7 +83,8 @@ inline md::ParagraphLayoutTransactionResult transaction(bool separateRuntimes = 
 
 inline bool exactFontAndOffsetProvenance(bool separateRuntimes) {
     auto input = transaction(separateRuntimes);
-    std::reverse(input.paragraphFrame.lines.front().children.begin(), input.paragraphFrame.lines.front().children.end());
+    auto& frames = input.paragraphFrame.lines.front().children.edit();
+    std::reverse(frames.begin(), frames.end());
     const auto projection = md::ParagraphFragmentBuilder::build(input);
     if (!projection.ready() || projection.fragments.size() != 2) return false;
     const auto& second = projection.fragments[0];
@@ -100,7 +101,7 @@ inline bool exactFontAndOffsetProvenance(bool separateRuntimes) {
 
 inline bool paintOffsetPreservesLocalGeometryAndSource() {
     auto input = transaction();
-    for (auto& frame : input.paragraphFrame.lines.front().children) {
+    for (auto& frame : input.paragraphFrame.lines.front().children.edit()) {
         auto metadata = std::make_shared<md::InlineFrameMetadata>(frame.item.semantics());
         metadata->style.underline = true;
         metadata->style.strikethrough = true;
@@ -136,7 +137,7 @@ inline bool paintOffsetPreservesLocalGeometryAndSource() {
 inline bool missingOrInvalidProvenanceIsRejected() {
     for (int invalid = 0; invalid < 3; ++invalid) {
         auto input = transaction();
-        auto& frame = input.paragraphFrame.lines.front().children.back();
+        auto& frame = input.paragraphFrame.lines.front().children.edit().back();
         if (invalid == 0) frame.runtimeIndex = std::numeric_limits<size_t>::max();
         if (invalid == 1) frame.runtimeIndex = input.textRuntimes().size();
         if (invalid == 2) frame.runIndex = input.textRuntimes().front().runs.size();
@@ -149,7 +150,7 @@ inline bool missingOrInvalidProvenanceIsRejected() {
 
 inline bool combinedDecorationsConsumeStyle() {
     auto input = transaction();
-    for (auto& frame : input.paragraphFrame.lines.front().children) {
+    for (auto& frame : input.paragraphFrame.lines.front().children.edit()) {
         auto metadata = std::make_shared<md::InlineFrameMetadata>(frame.item.semantics());
         metadata->style.underline = true;
         metadata->style.strikethrough = true;
@@ -193,7 +194,7 @@ inline bool combinedDecorationsConsumeStyle() {
 inline bool decorationDefaultsAndClampsMatchInlineRules() {
     for (int mode = 0; mode < 3; ++mode) {
         auto input = transaction();
-        for (auto& frame : input.paragraphFrame.lines.front().children) {
+        for (auto& frame : input.paragraphFrame.lines.front().children.edit()) {
             auto metadata = std::make_shared<md::InlineFrameMetadata>(frame.item.semantics());
             metadata->style.underline = true;
             metadata->style.strikethrough = true;

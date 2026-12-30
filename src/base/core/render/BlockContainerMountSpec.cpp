@@ -185,7 +185,7 @@ std::shared_ptr<const BlockContainerRenderPlanSplit> BlockContainerPlanner::buil
         const bool pinned = host && host->spec.pinnedLeadingWidth > 0;
         // A full page has an empty tail. Avoid re-indexing every command
         // in an already contiguous frozen page on the hot append path.
-        if (previous && buffer.pages_ && buffer.pages_->tail.empty() && items.size() - i >= page &&
+        if (previous && buffer.pages_ && !buffer.pages_->tail && items.size() - i >= page &&
             !(pinned && items[i].semantic == RenderSemantic::CodeLineNumber)) {
             const RenderPlan* old = host ? nullptr : &previous->mainPlan;
             if (host && routes[i] < previous->containers.size()) {

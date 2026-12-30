@@ -30,8 +30,8 @@ std::unique_ptr<RenderNode> CodeBlockSpecNode::buildRenderNode(const RenderNodeM
     code->setStyleToken("code.block");
 #endif
 
-    const std::vector<CodeTokenInput> tokens = CodeSyntaxHighlighter::tokens(language_, source_);
-    trace.highlighted();
+    CodeHighlightWindow window;
+    window.currentText = code->codeText_;
     size_t lineStart = 0;
     size_t lineIndex = 0;
     size_t tokenIndex = 0;
@@ -49,27 +49,37 @@ std::unique_ptr<RenderNode> CodeBlockSpecNode::buildRenderNode(const RenderNodeM
         }
     }
     bool borrowed = false;
+    bool sameGutter = true;
     const auto* prior = previous_.get();
     if (prior && prior->hasFrozenBlock() && !prior->pages_.empty() && prior->codeText_ &&
         prior->language() == language_ && code->sourceRange().isValid() &&
         code->sourceRange().start == prior->sourceRange().start &&
         prior->children().front()->sourceRange().start == sourceOffset_) {
-        const size_t count = std::count(source_.begin(), source_.end(), '\n') +
-            (source_.empty() || source_.back() != '\n');
-        const auto& style = RenderNodeLayoutSupport::style(prior->resolvedEnvironment());
-        const bool sameGutter = !style.showsCodeBlockLineNumbers ||
-            RenderNodeLayoutSupport::decimalDigitCount(count) ==
-            RenderNodeLayoutSupport::decimalDigitCount(prior->children().size());
         const auto prefix = prior->children().prefix();
         const auto end = prior->sealedEnd_;
         // The first unsealed line must still follow the same complete newline.
-        // A new closing delimiter may recolor arbitrary earlier text, so check
-        // the freshly highlighted runs before adopting any immutable lines.
-        if (sameGutter && count > prefix && end && end <= linear &&
-            source_[end - 1] == '\n' && source_.compare(0, end, *prior->codeText_, 0, end) == 0) {
-            size_t next = 0;
-            bool same = true;
-            for (size_t i = 0; same && i < prefix; ++i) {
+        if (end && end < source_.size() && end <= linear && source_[end - 1] == '\n' &&
+            source_.compare(0, end, *prior->codeText_, 0, end) == 0) {
+            const auto& style = RenderNodeLayoutSupport::style(prior->resolvedEnvironment());
+            const size_t count = prefix + std::count(source_.begin() + end, source_.end(), '\n') +
+                (source_.back() != '\n');
+            sameGutter = !style.showsCodeBlockLineNumbers ||
+                RenderNodeLayoutSupport::decimalDigitCount(count) ==
+                RenderNodeLayoutSupport::decimalDigitCount(prior->children().size());
+            window.previousText = prior->codeText_;
+            window.byteOffset = end;
+            window.lineOffset = prefix;
+        }
+    }
+    const auto tokens = CodeSyntaxHighlighter::tokens(language_, *window.currentText, &window);
+    trace.highlighted();
+    if (window.previousText) {
+        // A worker change or a syntax invalidation can require a full query.
+        // In that case compare the old runs before sharing any line pages.
+        size_t next = 0;
+        bool same = true;
+        if (!window.prefixReused) {
+            for (size_t i = 0; same && i < window.lineOffset; ++i) {
                 const auto* line = prior->children()[i];
                 for (const auto& run : line->textRuns()) {
                     if (next >= tokens.size()) { same = false; break; }
@@ -82,12 +92,12 @@ std::unique_ptr<RenderNode> CodeBlockSpecNode::buildRenderNode(const RenderNodeM
                 }
                 if (next < tokens.size() && tokens[next].line <= i) same = false;
             }
-            if (same) {
-                borrowed = true;
-                lineIndex = prefix;
-                tokenIndex = next;
-                lineStart = end;
-            }
+        }
+        if (same) {
+            borrowed = true;
+            lineIndex = window.lineOffset;
+            tokenIndex = next;
+            lineStart = window.byteOffset;
         }
     }
     do {
@@ -150,7 +160,16 @@ std::unique_ptr<RenderNode> CodeBlockSpecNode::buildRenderNode(const RenderNodeM
         lineStart = newline + 1;
         ++lineIndex;
     } while (lineStart < source_.size());
-    if (borrowed) code->pages_ = prior->pages_;
+    if (borrowed) {
+        code->pages_ = prior->pages_;
+        if (!sameGutter) {
+            // Syntax does not depend on gutter digits. Only detach geometry;
+            // measure() validates wrap width before reusing a transaction.
+            const auto end = code->sealedEnd_;
+            code->detachBlock();
+            code->sealedEnd_ = end;
+        }
+    }
     trace.finish(language_, source_.size(), tokens.size());
     return code;
 }

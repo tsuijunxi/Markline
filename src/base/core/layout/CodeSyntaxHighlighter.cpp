@@ -55,10 +55,9 @@ std::string canonicalLanguage(std::string language) {
     return language;
 }
 
-std::vector<LineRange> lineRanges(const std::string& code) {
+std::vector<LineRange> lineRanges(const std::string& code, size_t start) {
     std::vector<LineRange> result;
-    size_t start = 0;
-    for (size_t i = 0; i < code.size(); ++i) {
+    for (size_t i = start; i < code.size(); ++i) {
         if (code[i] == '\n') {
             result.push_back({start, i});
             start = i + 1;
@@ -70,9 +69,10 @@ std::vector<LineRange> lineRanges(const std::string& code) {
 
 }
 
-std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokensFromCaptures(const std::string& code, const std::vector<CodeBlockSyntaxCapture>& captures) {
+std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokensFromCaptures(const std::string& code, const std::vector<CodeBlockSyntaxCapture>& captures,
+                                                                    size_t byteOffset, size_t lineOffset) {
     std::vector<CodeTokenInput> result;
-    const std::vector<LineRange> lines = lineRanges(code);
+    const std::vector<LineRange> lines = lineRanges(code, byteOffset);
     result.reserve(captures.size());
     size_t firstLineIndex = 0;
     for (const auto& capture : captures) {
@@ -92,7 +92,7 @@ std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokensFromCaptures(const std:
             if (tokenEnd <= tokenStart) continue;
             CodeTokenInput token;
             token.kind = kind;
-            token.line = line;
+            token.line = lineOffset + line;
             token.startColumn = tokenStart - lineRange.start;
             token.endColumn = tokenEnd - lineRange.start;
             token.sourceRange.start = static_cast<int>(tokenStart);
@@ -109,12 +109,14 @@ std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokensFromCaptures(const std:
     return result;
 }
 
-std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokens(const std::string& language, const std::string& code) {
+std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokens(const std::string& language, const std::string& code,
+                                                         CodeHighlightWindow* window) {
+    if (window) window->prefixReused = false;
 #if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER
     const std::string canonical = canonicalLanguage(language);
     std::vector<CodeBlockSyntaxCapture> captures;
     if (canonical == "c" || canonical == "cpp") {
-        captures = TreeSitterCCodeBlockProvider::captures(canonical, code);
+        captures = TreeSitterCCodeBlockProvider::captures(canonical, code, window);
     } else if (canonical == "javascript" || canonical == "typescript") {
         captures = TreeSitterScriptCodeBlockProvider::captures(canonical, code);
     } else if (canonical == "python") {
@@ -122,7 +124,9 @@ std::vector<CodeTokenInput> CodeSyntaxHighlighter::tokens(const std::string& lan
     } else if (canonical == "json") {
         captures = TreeSitterJsonCodeBlockProvider::captures(code);
     }
-    return tokensFromCaptures(code, captures);
+    if (window && window->prefixReused)
+        return tokensFromCaptures(code, captures, window->byteOffset, window->lineOffset);
+    return tokensFromCaptures(code, captures, 0, 0);
 #else
     (void)language;
     (void)code;

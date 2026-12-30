@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <deque>
 #include <list>
+#include <map>
 #include <mutex>
 #include <set>
 #include <stdexcept>
@@ -241,7 +242,7 @@ private:
 
 // Owned by a single provider registration. Never cache a mounted View or a
 // layout callback. Previously published documents retain their own token lease.
-struct PreparedImage {
+struct PreparedHost {
     CustomElementRequest request;
     CustomElementLayoutContext layout;
     OwnedResult result;
@@ -252,6 +253,13 @@ struct PreparedImage {
                request.stableNodeId == input.stableNodeId && request.displayMath == input.displayMath &&
                request.body == input.body && request.attributes == input.attributes && layout.sameLayoutInputs(context);
     }
+};
+
+// A document owns the token. The index keeps no strong reference to its
+// factory, so an edit or document release can reclaim old formula drawings.
+struct LiveFormula {
+    PreparedHost host;
+    std::weak_ptr<const PortableCustomElementLease> lease;
 };
 
 class HostProvider final : public CustomElementProvider {
@@ -271,6 +279,9 @@ class HostProvider final : public CustomElementProvider {
                                      const CustomElementLayoutContext& context) const override {
         // CustomElementBinding serializes these calls. Concurrent providers
         // cannot opt in. Do not hold an iterator across a host callback.
+        if ((flags_ & MARKLINE_CUSTOM_ELEMENT_CACHE_LATEX) && request.key.kind == CustomElementKind::LaTeX &&
+            request.sourceRange.isValid() && !context.measureMarkdown)
+            return prepareFormula(request, context);
         const bool cache = (flags_ & MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE) &&
                            request.key.kind == CustomElementKind::Image &&
                            request.structure == CustomElementStructure::Inline && !context.measureMarkdown;
@@ -316,7 +327,43 @@ class HostProvider final : public CustomElementProvider {
         return {result.status, product};
     }
 
-    mutable std::list<PreparedImage> images_;
+    CustomElementPreparation prepareFormula(const CustomElementRequest& request,
+                                             const CustomElementLayoutContext& context) const {
+        const int offset = request.sourceRange.start;
+        {
+            const auto it = formulas_.find(offset);
+            if (it != formulas_.end() && it->second.host.matches(request, context)) {
+                if (auto lease = it->second.lease.lock()) {
+                    auto result = it->second.host.result;
+                    result.lease = std::move(lease);
+                    return materialize(request, std::move(result));
+                }
+            }
+        }
+        auto result = invoke(handler_, MARKLINE_CUSTOM_ELEMENT_PREPARE, request, context);
+        if (result.status != CustomElementStatus::Ready || result.presentation != 1 || !result.lease)
+            return materialize(request, std::move(result));
+        auto prepared = materialize(request, result);
+        const auto& rect = result.markdownRect;
+        if (prepared.ready() && rect.x == 0 && rect.y == 0 && rect.width == 0 && rect.height == 0) {
+            // Sweep stale keys amortized over insertions, never on the hit path.
+            if (++insertions_ >= formulas_.size() / 2 + 32) {
+                for (auto it = formulas_.begin(); it != formulas_.end();) {
+                    if (it->second.lease.expired()) it = formulas_.erase(it);
+                    else ++it;
+                }
+                insertions_ = 0;
+            }
+            std::weak_ptr<const PortableCustomElementLease> lease = result.lease;
+            result.lease.reset();
+            formulas_[offset] = {{request, context, std::move(result)}, std::move(lease)};
+        }
+        return prepared;
+    }
+
+    mutable size_t insertions_ = 0;
+    mutable std::map<int, LiveFormula> formulas_;
+    mutable std::list<PreparedHost> images_;
     const std::shared_ptr<MarklineCustomElementHandler> handler_;
     const uint32_t flags_;
 };
@@ -342,7 +389,10 @@ bool validPortableCustomElements(const MarklineCustomElementDefinition* definiti
         for (size_t i = 0; i < count; ++i) {
             const auto& value = definitions[i];
             constexpr uint32_t known = MARKLINE_CUSTOM_ELEMENT_HAS_DECLARATION | MARKLINE_CUSTOM_ELEMENT_CONCURRENT |
-                                       MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE;
+                                       MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE | MARKLINE_CUSTOM_ELEMENT_CACHE_LATEX;
+            if ((value.flags & MARKLINE_CUSTOM_ELEMENT_CACHE_LATEX) &&
+                (value.kind != MARKLINE_CUSTOM_ELEMENT_LATEX || (value.flags & MARKLINE_CUSTOM_ELEMENT_CONCURRENT)))
+                return false;
             if ((value.flags & MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE) &&
                 (value.kind != MARKLINE_CUSTOM_ELEMENT_IMAGE || (value.flags & MARKLINE_CUSTOM_ELEMENT_CONCURRENT)))
                 return false;
