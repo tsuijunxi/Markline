@@ -12,8 +12,8 @@
 namespace md {
 
 BlockContainerMountTarget_iOS::BlockContainerMountTarget_iOS(UIView *owner, NSMutableDictionary<NSString *, BlockContainerView *> *hosts, id<BlockContainerViewDelegate> delegate, UIColor *foreground,
-                                                            const BlockContainerRenderPlanSplit *previous)
-    : owner_(owner), hosts_(hosts), delegate_(delegate), activeIdentifiers_([NSMutableSet set]), foreground_(foreground), previous_(previous) {}
+                                                            const BlockContainerRenderPlanSplit *previous, BlockContainerView *playbackHost)
+    : owner_(owner), hosts_(hosts), delegate_(delegate), activeIdentifiers_([NSMutableSet set]), foreground_(foreground), previous_(previous), playbackHost_(playbackHost) {}
 
 void BlockContainerMountTarget_iOS::beginMount(size_t hostCount) {
     // Existing hosts must remain above other content in document order.
@@ -67,7 +67,12 @@ void BlockContainerMountTarget_iOS::mountContainer(size_t index, const BlockCont
             [host setPinnedContentView:pinnedView];
         }
         pinnedView.hidden = NO;
-        [pinnedView setRenderPlan:pinnedPlan];
+        // The pinned host is resized later by layoutSubviews. Recreate its
+        // mask on resize to avoid accumulating UIKit pixel-rounding offsets.
+        const BOOL preserve = host == playbackHost_ && old && old->identifier == spec.identifier &&
+            old->pinnedLeadingWidth == spec.pinnedLeadingWidth && old->headerHeight == spec.headerHeight &&
+            old->viewport.viewportRect.height == spec.viewport.viewportRect.height;
+        [pinnedView setRenderPlan:pinnedPlan preservingPlayback:preserve];
     } else {
         [pinnedView setRenderPlan:nullptr];
         pinnedView.hidden = YES;
@@ -105,8 +110,8 @@ void BlockContainerMountTarget_iOS::attachRenderPlan(BlockContainerView *host, c
         renderView = [[BlockContainerRenderView alloc] initWithFrame:CGRectZero];
         [host setHostedContentView:renderView];
     }
-    [renderView setRenderPlan:renderPlan];
     const BOOL clippingChanged = renderView.pinnedLeadingInset != host.pinnedLeadingWidth || renderView.headerInset != host.codeHeaderHeight;
+    [renderView setRenderPlan:renderPlan preservingPlayback:host == playbackHost_ && !clippingChanged];
     renderView.pinnedLeadingInset = host.pinnedLeadingWidth;
     renderView.headerInset = host.codeHeaderHeight;
     if (clippingChanged) [renderView setNeedsDisplay];

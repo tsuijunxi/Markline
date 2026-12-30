@@ -7,6 +7,7 @@
 //
 
 #import "MarklineView.h"
+#import "MarklinePlaybackView.h"
 #import "MarklineParam.h"
 #import <QuartzCore/QuartzCore.h>
 #include "BlockContainerMountSpec.h"
@@ -152,6 +153,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 @property (nonatomic, strong) NSHashTable<UIScrollView *> *viewportScrollViews;
 @property (nonatomic, assign) CGRect lastVisibleRect;
 - (void)mountBlockContainersAfter:(const md::BlockContainerRenderPlanSplit *)previous;
+- (void)mountBlockContainersAfter:(const md::BlockContainerRenderPlanSplit *)previous playbackHost:(BlockContainerView *)host;
 - (void)refreshAccessibilityElements;
 - (BOOL)activateAccessibilityTarget:(NSInteger)targetIdentifier;
 - (void)displaySearchMatches:(NSArray<MarklineSelectionSnapshot *> *)matches;
@@ -478,6 +480,16 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (BOOL)bindDocument:(MarklineDocument *)document {
+    return [self bindDocument:document preservingPlayback:NO];
+}
+
+// The playback owner supplies the next mask or clears playback in the same
+// presentation. Ordinary document binds must never inherit an old mask.
+- (BOOL)bindPlaybackDocument:(MarklineDocument *)document {
+    return [self bindDocument:document preservingPlayback:YES];
+}
+
+- (BOOL)bindDocument:(MarklineDocument *)document preservingPlayback:(BOOL)playback {
     if (!NSThread.isMainThread) return NO;
     // The document getter already returns an independent parameter snapshot.
     MarklineParam *nextParam = document.param;
@@ -498,11 +510,11 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     nextParam.presentationSourceEnd = _document->getPresentationSourceEnd();
     _param = nextParam;
     if (colorsChanged) [self setupConfig];
-    [self mountBlockContainersAfter:previousSplit.get()];
+    [self mountBlockContainersAfter:previousSplit.get() playbackHost:playback && !colorsChanged ? self.activePlaybackHost : nil];
     UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
     [self invalidateIntrinsicContentSize];
     [self setNeedsLayout];
-    if (!colorsChanged && previousPlan && nextPlan) {
+    if (!colorsChanged && previousPlan && nextPlan && nextPlan->compatiblePaintInputs(*previousPlan)) {
         const md::FrameRect damage = nextPlan->damageFrom(*previousPlan);
         if (damage.width > 0.0 && damage.height > 0.0) [self setNeedsDisplayInRect:CGRectMake(damage.x, damage.y, damage.width, damage.height)];
     } else {
@@ -670,11 +682,37 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
 }
 
+- (CGRect)marklineFormulaViewport {
+    return self.paintSurface.bounds;
+}
+
 - (void)updateVisiblePaintRect {
-    const CGRect visible = md::Graphics2D_iOS::paintViewportRect(self);
-    if (CGRectEqualToRect(visible, _lastVisibleRect)) return;
+    CGRect visible = md::Graphics2D_iOS::paintViewportRect(self);
+    // A bounded playback host may clip a full-height document even when
+    // there is no UIScrollView. Keep document and attachment geometry intact.
+    UIView *host = self.superview;
+    if ([host isKindOfClass:MarklinePlaybackView.class] && host.clipsToBounds && !CGRectIsEmpty(host.bounds)) {
+        visible = CGRectIntersection(visible, [self convertRect:host.bounds fromView:host]);
+        if (CGRectIsNull(visible)) visible = CGRectZero;
+    }
+    const BOOL viewportChanged = !CGRectEqualToRect(visible, _lastVisibleRect);
     _lastVisibleRect = visible;
     CGRect paintRect = visible;
+    // A hosted block may fill the viewport after the last main-canvas line
+    // has scrolled away. Keep the full viewport for the host and overlays.
+    // A pending native unmount still needs a normal paint transaction.
+    if (_blockContainers.count && _document && _graphics && !_graphics->hasMountedViews() &&
+        !CGRectIsEmpty(visible)) {
+        const auto plan = _document->getMainRenderPlan();
+        md::FrameRect ink;
+        if (plan && plan->commands.empty()) {
+            paintRect = CGRectZero;
+        } else if (plan && plan->indexedPaintBounds(ink)) {
+            const CGFloat top = floor(ink.y);
+            paintRect = CGRectIntersection(visible, CGRectMake(visible.origin.x, top,
+                visible.size.width, ceil(ink.y + ink.height) - top));
+        }
+    }
     const CGFloat scale = self.window.screen.scale ?: UIScreen.mainScreen.scale;
     if (!CGRectIsEmpty(paintRect) && !CGRectIsNull(paintRect)) {
         paintRect = CGRectIntersection(self.bounds, CGRectMake(floor(CGRectGetMinX(paintRect) * scale) / scale,
@@ -682,13 +720,18 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
             (ceil(CGRectGetMaxX(paintRect) * scale) - floor(CGRectGetMinX(paintRect) * scale)) / scale,
             (ceil(CGRectGetMaxY(paintRect) * scale) - floor(CGRectGetMinY(paintRect) * scale)) / scale));
     } else paintRect = CGRectZero;
-    [UIView performWithoutAnimation:^{
-        self.paintSurface.hidden = CGRectIsEmpty(paintRect);
-        self.paintSurface.frame = paintRect;
-        // Matching frame/bounds origins preserves document coordinates in the child context.
-        self.paintSurface.bounds = paintRect;
-    }];
-    if (!CGRectIsEmpty(visible)) [self setNeedsDisplayInRect:visible];
+    // Content can move even if the viewport did not. Conversely, scrolling
+    // within a long code block need not repaint a blank main surface.
+    if (!CGRectEqualToRect(paintRect, self.paintSurface.bounds)) {
+        [UIView performWithoutAnimation:^{
+            self.paintSurface.hidden = CGRectIsEmpty(paintRect);
+            if (self.paintSurface.hidden) self.paintSurface.layer.contents = nil;
+            self.paintSurface.frame = paintRect;
+            self.paintSurface.bounds = paintRect;
+        }];
+        if (!CGRectIsEmpty(paintRect)) [self.paintSurface setNeedsDisplay];
+    }
+    if (!viewportChanged) return;
     for (BlockContainerView *host in _blockContainers.allValues) {
         [host updateVisiblePaintRect];
     }
@@ -1053,11 +1096,15 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
 }
 
 - (void)mountBlockContainersAfter:(const md::BlockContainerRenderPlanSplit *)previous {
+    [self mountBlockContainersAfter:previous playbackHost:nil];
+}
+
+- (void)mountBlockContainersAfter:(const md::BlockContainerRenderPlanSplit *)previous playbackHost:(BlockContainerView *)host {
     if (!_document) {
         self.documentAccessibilityElements = @[];
         return;
     }
-    md::BlockContainerMountTarget_iOS target(self, self.blockContainers, self, self.param.foregroundColor, previous);
+    md::BlockContainerMountTarget_iOS target(self, self.blockContainers, self, self.param.foregroundColor, previous, host);
     _document->mountBlockContainers(target);
     [self refreshSummary];
     if (_selectView) [self bringSubviewToFront:_selectView];

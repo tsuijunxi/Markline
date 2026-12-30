@@ -28,6 +28,7 @@ class View_iOS : public View {
                           uint64_t revision);
     bool canReuse(const View_iOS& other) const;
     bool hasReuseIdentity() const;
+    bool deferFormulaMount(CGRect viewport) const;
     UIView* _Nullable mountedView() const;
     void adoptMountedView(const View_iOS& other);
     std::shared_ptr<View_iOS> copyForMount() const;

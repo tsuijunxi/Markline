@@ -3,6 +3,10 @@
 #include "CustomElement.h"
 #import "MarklineCustomElement.h"
 
+// Only the deterministic formula registration supports deferred first mount.
+@interface MLViewportFormulaProvider : MarklineCustomElementProvider
+@end
+
 @class MarklineParam;
 namespace md {
 class RenderDocumentBuilder;

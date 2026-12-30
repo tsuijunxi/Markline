@@ -32,5 +32,7 @@
 
 - (void)setRenderPlan:(std::shared_ptr<const md::RenderPlan>)renderPlan;
 
+- (void)setRenderPlan:(std::shared_ptr<const md::RenderPlan>)renderPlan preservingPlayback:(BOOL)preserve;
+
 @end
 #endif

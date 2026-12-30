@@ -1826,6 +1826,53 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertGreaterThan(result.culledCommands, static_cast<size_t>(0));
 }
 
+- (void)testClippedPlaybackDefersCachedFormulaViewsUntilViewportGrows {
+    __block NSUInteger mounts = 0;
+    auto *registration = [MarklineCustomElementRegistration cachedLatexWithPrepare:
+        ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+            return [[MarklinePreparedCustomElement alloc] initWithWidth:20 height:14 depth:2
+                markdownRect:CGRectZero accessibilityText:request.body factory:^UIView *(CGSize size, CGRect body) {
+                    ++mounts;
+                    return [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+                }];
+        }];
+    MarklineParam *param = [MarklineParam new];
+    NSMutableString *text = [NSMutableString string];
+    for (int i = 0; i < 48; ++i) [text appendFormat:@"Item %d $x$ end\n\n", i];
+    param.content = text;
+    param.fontSize = 17;
+    param.maxWidth = 300;
+    param.enableMath = YES;
+    param.customElements = @[registration];
+    MarklineDocument *document = [MarklineEngine buildDocumentWithParam:param];
+    XCTAssertGreaterThan(document.height, 390);
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 300, 480)];
+    window.rootViewController = [UIViewController new];
+    auto *host = [[MarklinePlaybackView alloc] initWithFrame:CGRectMake(0, 0, 300, 180)];
+    [window.rootViewController.view addSubview:host];
+    window.hidden = NO;
+    @try {
+        [host bindDocument:document];
+        [host showAll];
+        NSUInteger previous = 0;
+        for (CGFloat height : {CGFloat(180), CGFloat(390)}) {
+            host.frame = CGRectMake(0, 0, 300, height);
+            [host setNeedsLayout];
+            [host layoutIfNeeded];
+            [host.contentView layoutIfNeeded];
+            UIView *surface = host.contentView.paintSurface;
+            [surface.layer displayIfNeeded];
+            XCTAssertEqualWithAccuracy(CGRectGetHeight(surface.frame), height, 1);
+            XCTAssertGreaterThan(mounts, previous);
+            XCTAssertLessThan(mounts, 48u);
+            previous = mounts;
+        }
+    } @finally {
+        [host releaseContent];
+        window.hidden = YES;
+    }
+}
+
 - (void)testPaintViewportDoesNotRetainNavigationTransitionClipping {
     MarklineParam *param = [MarklineParam new];
     param.content = [@"Viewport return: **text** and `inline code`.\n\n" stringByPaddingToLength:6000 withString:@"More text after navigation.\n\n" startingAtIndex:0];
@@ -4566,6 +4613,46 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(factories, 3u);
     XCTAssertNotEqual(host.subviews.firstObject, original);
     graphics.setContext(nullptr); other.setContext(nullptr); UIGraphicsEndImageContext();
+}
+
+- (void)testCachedLatexSharesLiveProductsButNotViewWrappers {
+    __block NSUInteger calls = 0;
+    auto *registration = [MarklineCustomElementRegistration cachedLatexWithPrepare:
+        ^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request, MarklineCustomElementContext *context) {
+            if (++calls == 1) return nil;
+            auto *product = [[MarklinePreparedCustomElement alloc] initWithWidth:20 height:14 depth:2
+                markdownRect:CGRectZero accessibilityText:request.body factory:^UIView *(CGSize size, CGRect body) {
+                    return [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+                }];
+            return calls == 2 ? [product pending] : product;
+        }];
+    md::CustomElementRequest input;
+    input.key = md::CustomElementKey::latex();
+    input.sourceRange = {0, 3};
+    input.body = "x";
+    md::CustomElementLayoutContext layout;
+    layout.constraints.maxWidth = 240;
+    auto prepare = [&]() {
+        return registration.provider.prepare([[MarklineCustomElementRequest alloc] initWithCoreRequest:input],
+            [[MarklineCustomElementContext alloc] initWithCoreContext:layout]);
+    };
+    XCTAssertNil(prepare());
+    XCTAssertEqual(prepare().status, MarklineCustomElementStatusPending);
+    __weak MarklinePreparedCustomElement *weak = nil;
+    @autoreleasepool {
+        auto *ready = prepare();
+        weak = ready;
+        XCTAssertEqual(ready, prepare());
+        XCTAssertEqual(calls, 3u);
+        auto a = [ready coreElement], b = [prepare() coreElement];
+        XCTAssertNotEqual(a->hostedView.get(), b->hostedView.get());
+        input.displayMath = true;
+        XCTAssertNotEqual(ready, prepare());
+        input.displayMath = false;
+        layout.constraints.maxWidth = 120;
+        XCTAssertNotEqual(ready, prepare());
+    }
+    XCTAssertNil(weak);
 }
 
 - (void)testCachedImagePreparationReusesOnlyReadyProductsAndKeepsViewsLazy {
@@ -11293,7 +11380,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
 
     auto value = executor->execute(request, options);
     XCTAssertTrue(value.ready());
-    value.paragraphFrame.lines.front().children.front().width = 999;
+    value.paragraphFrame.lines.front().children.edit().front().width = 999;
     executor->clear();
     executor->rolloverProviderGeneration(2);
     XCTAssertTrue(first->ready() && reused->ready() && next->ready());
@@ -11725,7 +11812,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
 
     for (const md::SourceRange wrongRange : {md::SourceRange{41, 41}, md::SourceRange{40, 41}, md::SourceRange{-1, -1}}) {
         auto mismatched = *transaction;
-        auto& frame = mismatched.paragraphFrame.lines.front().children.front();
+        auto& frame = mismatched.paragraphFrame.lines.front().children.edit().front();
         auto shaped = std::make_shared<md::ShapedTextRun>(frame.shapedText());
         for (auto& glyph : shaped->glyphs) glyph.sourceRange = wrongRange;
         for (auto& cluster : shaped->clusters) cluster.sourceRange = wrongRange;
@@ -11751,7 +11838,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
     };
     auto first = make(20,0), second = make(21,10), skipped = make(99,5);
     skipped.runIndex = std::numeric_limits<size_t>::max();
-    transaction.paragraphFrame.lines.front().children = {first,skipped,second};
+    transaction.paragraphFrame.lines.front().children.edit() = {first,skipped,second};
     const auto projection = md::ParagraphFragmentBuilder::build(transaction, md::LayoutEnvironment(),0,0,true);
     XCTAssertFalse(projection.ready()); // Missing font remains an explicit issue.
     XCTAssertEqual(projection.issues.size(),size_t(1));

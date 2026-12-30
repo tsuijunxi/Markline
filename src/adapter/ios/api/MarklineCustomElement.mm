@@ -190,11 +190,12 @@ class ImageProduct final : public md::CustomElementDrawable {
         result->presentation = md::CustomElementPresentation::Drawable;
         result->drawable = _drawing;
     } else {
-        const auto factory = _factory;
+        // The publication pins the immutable factory product. The formula
+        // index is weak and never owns the product or the mounted UIView.
         const CGRect rect = _markdownRect;
         const CGSize preparedSize = CGSizeMake(_width, _height + _depth);
         ViewRenderBlock create = ^UIView *(NSDictionary *, double width, double height, double depth) {
-            UIView *view = factory(preparedSize, rect);
+            UIView *view = self->_factory(preparedSize, rect);
             if (CGRectIsEmpty(rect)) return view;
             MLPreparedElementChrome *host =
                 [[MLPreparedElementChrome alloc] initWithFrame:CGRectMake(0, 0, width, height + depth)];
@@ -207,6 +208,9 @@ class ImageProduct final : public md::CustomElementDrawable {
     }
     return result;
 }
+@end
+
+@implementation MLViewportFormulaProvider
 @end
 
 @implementation MarklineCustomElementProvider
@@ -274,6 +278,29 @@ class ImageProduct final : public md::CustomElementDrawable {
             return product;
         }];
     return [self image:provider];
+}
++ (instancetype)cachedLatexWithPrepare:(MarklineCustomElementPrepare)prepare {
+    if (!prepare) [NSException raise:NSInvalidArgumentException format:@"Cached formula requires prepare"];
+    NSMapTable<NSArray *, MarklinePreparedCustomElement *> *live = [NSMapTable strongToWeakObjectsMapTable];
+    // The default provider gate serializes access. Never retain the expiring context.
+    return [self latex:[[MLViewportFormulaProvider alloc]
+        initWithPrepare:^MarklinePreparedCustomElement *(MarklineCustomElementRequest *request,
+                                                         MarklineCustomElementContext *context) {
+            if (request.sourceRange.location == NSNotFound) return prepare(request, context);
+            NSArray *key = @[
+                request.identifier, [NSValue valueWithRange:request.sourceRange], request.attributes, request.body,
+                @(request.displayMath), [NSValue valueWithCGSize:context.minimumSize],
+                [NSValue valueWithCGSize:context.maximumSize], context.fontName, @(context.fontSize),
+                @(context.fontStyle), @(context.rasterScale), context.foregroundColor ?: NSNull.null,
+                context.backgroundColor ?: NSNull.null
+            ];
+            MarklinePreparedCustomElement *product = [live objectForKey:key];
+            if (product) return product;
+            product = prepare(request, context);
+            if (product && product.status == MarklineCustomElementStatusReady)
+                [live setObject:product forKey:key];
+            return product;
+        }]];
 }
 + (instancetype)latex:(MarklineCustomElementProvider *)provider {
     return [[self alloc] initWithKind:MarklineCustomElementKindLaTeX

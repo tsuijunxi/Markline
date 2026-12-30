@@ -160,6 +160,11 @@ typedef MarklinePreparedCustomElement *_Nullable (^MarklineCustomElementPrepare)
 /// external inputs (for example the host theme) change.
 + (instancetype)cachedImageWithPrepare:(MarklineCustomElementPrepare)prepare NS_SWIFT_NAME(cachedImage(prepare:));
 + (instancetype)latex:(MarklineCustomElementProvider *)provider;
+/// Per-stream reuse for deterministic hosted formulas. Only live, ready
+/// products are indexed. Factories must create a fresh view for each host.
+/// On the main canvas, mounting can be deferred until a formula nears the viewport.
+/// Replace the registration if preparation depends on changed external state.
++ (instancetype)cachedLatexWithPrepare:(MarklineCustomElementPrepare)prepare NS_SWIFT_NAME(cachedLatex(prepare:));
 
 - (instancetype)init NS_UNAVAILABLE;
 

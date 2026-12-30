@@ -25,6 +25,8 @@ static char MarklinePlaybackViewportContext;
 @end
 
 @interface MarklineView (PlaybackObservation)
+- (BOOL)bindPlaybackDocument:(MarklineDocument *)document;
+- (void)updateVisiblePaintRect;
 - (void)applyPlaybackFrame:(const md::PlaybackFrame *)frame;
 - (void)applyPlaybackTextFade:(const md::PlaybackTextFade&)fade;
 - (double)advancePlaybackProgress:(double)progress budget:(double)budget;
@@ -286,7 +288,7 @@ static char MarklinePlaybackViewportContext;
     self.currentDocument = document;
     const CGFloat width = document.param.maxWidth;
     self.documentWidth = std::isfinite(width) && width > 0 ? width : document.width;
-    if (self.contentView) [self.contentView bindDocument:document];
+    if (self.contentView) [self.contentView bindPlaybackDocument:document];
     else {
         self.contentView = [[MarklineView alloc] initWithDocument:document];
         [self addSubview:self.contentView];
@@ -592,6 +594,8 @@ static char MarklinePlaybackViewportContext;
     [super layoutSubviews];
     if (self.isPlaying && self.bounds.size.width > 0 && fabs(self.bounds.size.width - self.documentWidth) > 0.5) [self showAll];
     self.contentView.frame = CGRectMake(0, 0, self.bounds.size.width, MAX(self.currentDocument.height, self.displayHeight));
+    // Changing the clipping height need not resize the document itself.
+    [self.contentView updateVisiblePaintRect];
     [self updateClock];
 }
 

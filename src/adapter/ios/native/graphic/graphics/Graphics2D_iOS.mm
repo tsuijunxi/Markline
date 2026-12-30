@@ -7,6 +7,7 @@
 //
 
 #include "Graphics2D_iOS.h"
+#import "MarklineView.h"
 #include "View_iOS.h"
 #include "Font_iOS.h"
 #include "ImageView_iOS.h"
@@ -18,6 +19,10 @@
 #include <limits>
 #include <utility>
 
+
+@interface MarklineView (FormulaViewport)
+- (CGRect)marklineFormulaViewport;
+@end
 
 namespace md {
 #if MARKLINE_STREAM_PROFILING_ENABLED
@@ -436,6 +441,11 @@ bool Graphics2D_iOS::draw(const std::shared_ptr<View>& view) {
     std::shared_ptr<View> mounted=view;
     auto element=std::dynamic_pointer_cast<View_iOS>(view);
     if(element) {
+        // A dirty rectangle may cover only a few glyphs. Cull against the
+        // full paint surface, never the current CGContext damage clip.
+        UIView *host = parentView;
+        if ([host isKindOfClass:MarklineView.class] && host.window &&
+            element->deferFormulaMount([(MarklineView *)host marklineFormulaViewport])) return true;
         UIView* existing=element->mountedView();
         if(existing.superview && existing.superview!=parentView) {
             element=element->copyForMount();mounted=element;

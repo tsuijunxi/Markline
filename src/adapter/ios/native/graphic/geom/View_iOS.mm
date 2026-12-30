@@ -7,6 +7,7 @@
 //
 
 #include "View_iOS.h"
+#import "MarklineCustomElementInternal.h"
 #import <CoreFoundation/CoreFoundation.h>
 #include <stdexcept>
 #include "Color_iOS.h"
@@ -15,6 +16,7 @@ namespace md {
 
 struct View_iOS::ReuseIdentity {
     uint64_t revision = 0;
+    bool viewportFormula = false;
     __strong NSObject* provider;
     CustomElementRequest request;
     CustomElementLayoutContext context;
@@ -27,6 +29,8 @@ void View_iOS::setReuseIdentity(NSObject* provider, const CustomElementRequest& 
                                 uint64_t revision) {
     auto identity = std::make_shared<ReuseIdentity>();
     identity->revision = revision;
+    identity->viewportFormula = request.key.kind == CustomElementKind::LaTeX &&
+                                [provider isKindOfClass:MLViewportFormulaProvider.class];
     identity->provider = provider;
     identity->request = request;
     identity->context = context;
@@ -34,6 +38,11 @@ void View_iOS::setReuseIdentity(NSObject* provider, const CustomElementRequest& 
     identity->size = size;
     identity->body = body;
     reuseIdentity_ = std::move(identity);
+}
+
+bool View_iOS::deferFormulaMount(CGRect viewport) const {
+    if (!reuseIdentity_ || !reuseIdentity_->viewportFormula || CGRectIsEmpty(viewport)) return false;
+    return !CGRectIntersectsRect(CGRectInset(viewport, 0, -64), CGRectMake(mX, mY, mWidth, mHeight + mDepth));
 }
 
 bool View_iOS::hasReuseIdentity() const { return bool(reuseIdentity_); }
