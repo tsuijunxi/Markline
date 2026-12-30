@@ -30279,6 +30279,13 @@ static const TSLexMode ts_lex_modes[STATE_COUNT] = {
   [8636] = {.lex_state = 0},
 };
 
+// Keep the upstream layout for standalone grammars and other platforms.
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER && \
+    !defined(MARKLINE_DENSE_TABLES) && !defined(MARKLINE_DENSE_CPP_TABLE) && \
+    (defined(__ANDROID__) || defined(__OHOS__) || defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) || \
+     defined(MARKLINE_PACK_TABLES) || defined(MARKLINE_PACK_CPP_TABLE))
+#define MARKLINE_PACKED_TABLE 1
+#else
 static const uint16_t ts_parse_table[LARGE_STATE_COUNT][SYMBOL_COUNT] = {
   [0] = {
     [ts_builtin_sym_end] = ACTIONS(1),
@@ -286690,6 +286697,7 @@ static const uint16_t ts_parse_table[LARGE_STATE_COUNT][SYMBOL_COUNT] = {
     [sym_literal_suffix] = ACTIONS(5399),
   },
 };
+#endif
 
 static const uint16_t ts_small_parse_table[] = {
   [0] = 12,
@@ -523499,6 +523507,11 @@ static const uint32_t ts_small_parse_table_map[] = {
   [SMALL_STATE(8634)] = 286009,
   [SMALL_STATE(8635)] = 286016,
   [SMALL_STATE(8636)] = 286023,
+#ifdef MARKLINE_PACKED_TABLE
+  // Offset entries keep their original indices. The packed directory and
+  // payload follow the final small-state offset in the same uint32_t array.
+#include "markline_cpp_table.inc"
+#endif
 };
 
 static const TSParseActionEntry ts_parse_actions[] = {
@@ -530334,7 +530347,11 @@ TS_PUBLIC const TSLanguage *tree_sitter_cpp(void) {
     .production_id_count = PRODUCTION_ID_COUNT,
     .field_count = FIELD_COUNT,
     .max_alias_sequence_length = MAX_ALIAS_SEQUENCE_LENGTH,
+#ifdef MARKLINE_PACKED_TABLE
+    .parse_table = NULL,
+#else
     .parse_table = &ts_parse_table[0][0],
+#endif
     .small_parse_table = ts_small_parse_table,
     .small_parse_table_map = ts_small_parse_table_map,
     .parse_actions = ts_parse_actions,

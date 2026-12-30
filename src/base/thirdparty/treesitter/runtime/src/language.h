@@ -24,6 +24,8 @@ typedef struct {
   const uint16_t *data;
   const uint16_t *group_end;
   TSStateId state;
+  uint32_t remaining;
+  uint32_t value_index;
   uint16_t table_value;
   uint16_t section_index;
   uint16_t group_count;
@@ -63,11 +65,30 @@ static inline bool ts_language_has_reduce_action(
   return entry.action_count > 0 && entry.actions[0].type == TSParseActionTypeReduce;
 }
 
+// Markline's packed grammars use a null dense pointer. Their large
+// states are stored after the small-state offsets, with 32 symbols per block.
+static inline uint16_t ts_large_state_lookup(
+  const TSLanguage *self, TSStateId state, TSSymbol symbol
+) {
+  if (self->parse_table) return self->parse_table[state * self->symbol_count + symbol];
+  const uint32_t *blocks = self->small_parse_table_map + (self->state_count - self->large_state_count);
+  const uint32_t stride = (self->symbol_count + 31) >> 5;
+  const uint32_t block = state * stride + (symbol >> 5);
+  const uint32_t column = symbol & 31;
+  const uint32_t *entry = blocks + 2 * block;
+  const uint32_t mask = entry[0];
+  const uint32_t bit = UINT32_C(1) << column;
+  if (!(mask & bit)) return 0;
+  const uint32_t index = entry[1] + (uint32_t)__builtin_popcount(mask & (bit - 1));
+  const uint32_t *values = blocks + 2 * stride * self->large_state_count;
+  return (uint16_t)(values[index >> 1] >> (16 * (index & 1)));
+}
+
 // Lookup the table value for a given symbol and state.
 //
 // For non-terminal symbols, the table value represents a successor state.
 // For terminal symbols, it represents an index in the actions table.
-// For 'large' parse states, this is a direct lookup. For 'small' parse
+// Large states use a dense or packed lookup. For 'small' parse
 // states, this requires searching through the symbol groups to find
 // the given symbol.
 static inline uint16_t ts_language_lookup(
@@ -88,7 +109,7 @@ static inline uint16_t ts_language_lookup(
     }
     return 0;
   } else {
-    return self->parse_table[state * self->symbol_count + symbol];
+    return ts_large_state_lookup(self, state, symbol);
   }
 }
 
@@ -120,11 +141,12 @@ static inline LookaheadIterator ts_language_lookaheads(
     group_end = data + 1;
     group_count = *data;
   } else {
-    data = &self->parse_table[state * self->symbol_count] - 1;
+    data = self->parse_table ? &self->parse_table[state * self->symbol_count] : NULL;
   }
   return (LookaheadIterator) {
     .language = self,
     .data = data,
+    .state = state,
     .group_end = group_end,
     .group_count = group_count,
     .is_small_state = is_small_state,
@@ -152,15 +174,37 @@ static inline bool ts_lookahead_iterator__next(LookaheadIterator *self) {
     }
   }
 
-  // For large parse states, iterate through every symbol until one
-  // is found that has valid actions.
-  else {
+  // Standard grammars keep their dense storage.
+  else if (self->data) {
     do {
-      self->data++;
       self->symbol++;
       if (self->symbol >= self->language->symbol_count) return false;
-      self->table_value = *self->data;
+      self->table_value = self->data[self->symbol];
     } while (!self->table_value);
+  }
+  // Query compilation enumerates complete rows. Skip empty blocks and
+  // visit each occupied column exactly once, in increasing symbol order.
+  else {
+    const TSLanguage *lang = self->language;
+    const uint32_t *blocks = lang->small_parse_table_map + (lang->state_count - lang->large_state_count);
+    const uint32_t stride = (lang->symbol_count + 31) >> 5;
+    const uint32_t *values = blocks + 2 * stride * lang->large_state_count;
+    uint32_t group = self->symbol >> 5;
+    if (!self->remaining) {
+      group = self->symbol == UINT16_MAX ? 0 : group + 1;
+      for (;; group++) {
+        if (group >= stride) return false;
+        const uint32_t block = self->state * stride + group;
+        self->remaining = blocks[2 * block];
+        self->value_index = blocks[2 * block + 1];
+        if (self->remaining) break;
+      }
+    }
+    const uint32_t column = (uint32_t)__builtin_ctz(self->remaining);
+    self->remaining &= self->remaining - 1;
+    self->symbol = (TSSymbol)(group * 32 + column);
+    const uint32_t i = self->value_index++;
+    self->table_value = (uint16_t)(values[i >> 1] >> (16 * (i & 1)));
   }
 
   // Depending on if the symbols is terminal or non-terminal, the table value either

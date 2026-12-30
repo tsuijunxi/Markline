@@ -9010,6 +9010,13 @@ static const TSSymbol ts_reserved_words[14][MAX_RESERVED_WORD_SET_SIZE] = {
   },
 };
 
+// Keep the upstream layout for standalone grammars and other platforms.
+#if defined(MARKLINE_HAS_TREE_SITTER) && MARKLINE_HAS_TREE_SITTER && \
+    !defined(MARKLINE_DENSE_TABLES) && \
+    (defined(__ANDROID__) || defined(__OHOS__) || defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) || \
+     defined(MARKLINE_PACK_TABLES))
+#define MARKLINE_PACKED_TABLE 1
+#else
 static const uint16_t ts_parse_table[LARGE_STATE_COUNT][SYMBOL_COUNT] = {
   [STATE(0)] = {
     [ts_builtin_sym_end] = ACTIONS(1),
@@ -43684,6 +43691,7 @@ static const uint16_t ts_parse_table[LARGE_STATE_COUNT][SYMBOL_COUNT] = {
     [sym_html_comment] = ACTIONS(5),
   },
 };
+#endif
 
 static const uint16_t ts_small_parse_table[] = {
   [0] = 13,
@@ -92325,6 +92333,10 @@ static const uint32_t ts_small_parse_table_map[] = {
   [SMALL_STATE(1867)] = 58026,
   [SMALL_STATE(1868)] = 58034,
   [SMALL_STATE(1869)] = 58042,
+#ifdef MARKLINE_PACKED_TABLE
+  // Private large-state data follows the unchanged small-state offsets.
+#include "markline_javascript_table.inc"
+#endif
 };
 
 static const TSParseActionEntry ts_parse_actions[] = {
@@ -94223,7 +94235,11 @@ TS_PUBLIC const TSLanguage *tree_sitter_javascript(void) {
     .supertype_count = SUPERTYPE_COUNT,
     .field_count = FIELD_COUNT,
     .max_alias_sequence_length = MAX_ALIAS_SEQUENCE_LENGTH,
+#ifdef MARKLINE_PACKED_TABLE
+    .parse_table = NULL,
+#else
     .parse_table = &ts_parse_table[0][0],
+#endif
     .small_parse_table = ts_small_parse_table,
     .small_parse_table_map = ts_small_parse_table_map,
     .parse_actions = ts_parse_actions,
