@@ -101,6 +101,9 @@ RenderPlanPaintResult HarmonyGraphics::prepare() {
         if (item.payload.platformView || item.payload.resourceSizing ||
             item.type == FrameRenderCommandType::DrawCustomView) return preparedResult_;
     }
+    // Store only the vertical span already used to size the recorder.
+    // External commands return above and keep an unknown band.
+    recordedBand_.include(extent);
     publication_.plan.reset();
     return preparedResult_;
 }
@@ -114,47 +117,99 @@ bool externalCommand(const FrameRenderCommand& item) {
 // The caller keeps the preceding batch alive during comparison. A segment
 // owns its native drawing, never a comparison plan or an older graphics root.
 size_t HarmonyGraphics::prepareStream(const HarmonyGraphics* previous, const RenderPlan* previousPlan,
-                                       uint32_t foreground, HarmonyRecordingLayer layer) {
+                                       uint32_t foreground, RecordingLayer layer) {
     const auto& source = *publication_.plan;
     if (source.commands.size() <= recordingThreshold(layer)) {
         prepare();
         return 0;
     }
     if (!source.validationForPaint().ready()) throw std::runtime_error("Invalid stream drawing");
-    if (previous && previous->publication_.fonts != publication_.fonts) previous = nullptr;
+    if (previous && (previous->publication_.fonts != publication_.fonts || previous->foreground_ != foreground))
+        previous = nullptr;
+    const auto shared = previous && previousPlan ? source.sharedCommandPrefix(*previousPlan) : 0;
+    // A viewport is a retention hint, never a visibility decision for a new
+    // frame. Only evict previously validated, identical hosted pages.
+    const double cutoff = previous && layer != RecordingLayer::Main
+        ? previous->keepFrom_.load(std::memory_order_relaxed) : 0;
+    const double revisitTop = cutoff > 0 ? previous->revisitTop_.load(std::memory_order_relaxed) : -1;
+    const double revisitBottom = cutoff > 0 ? previous->revisitBottom_.load(std::memory_order_relaxed) : -1;
+    bool deferred = false;
+    foreground_ = foreground;
     size_t reused = 0;
     for (size_t first = 0; first < source.commands.size();) {
-        // Never replay stale platform views, images or mutable resource state.
-        const bool external = externalCommand(source.commands.publishedAt(first));
         const size_t end = first + recordingSpan(layer, source.commands.size() - first);
-        size_t next = first + 1;
-        while (next < end && externalCommand(source.commands.publishedAt(next)) == external) ++next;
         const size_t index = segments_.size();
-        const auto* old = !external && previous && index < previous->segments_.size()
-            ? &previous->segments_[index] : nullptr;
+        const auto* old = previous && index < previous->segments_.size() ? &previous->segments_[index] : nullptr;
+        // Nonzero count certifies the previous segment contained no external
+        // commands. Transfer that fact only for the exact same immutable span.
+        const bool sharedSegment = end <= shared && old && old->first == first && old->count == end - first;
+        const bool external = !sharedSegment && externalCommand(source.commands.publishedAt(first));
+        size_t next = sharedSegment ? end : first + 1;
+        while (next < end && externalCommand(source.commands.publishedAt(next)) == external) ++next;
         const auto count = next - first;
-        if (old && previousPlan && old->count == count &&
-            source.matchesRecording(first, count, *previousPlan, old->first)) {
-            segments_.push_back({first, count, old->drawing});
+        std::shared_ptr<HarmonyGraphics> retained;
+        if (sharedSegment || (!external && old && previousPlan && old->count == count &&
+            source.matchesRecording(first, count, *previousPlan, old->first))) {
+            const bool cold = old->deferred.valid();
+            const auto& band = cold ? old->deferred : old->drawing->recordedBand_;
+            const bool revisited = revisitTop >= 0 && band.bottom + 1 >= revisitTop && band.top - 1 <= revisitBottom;
+            if (!revisited && cutoff > 0 && band.valid() && band.bottom + 1 < cutoff) {
+                segments_.push_back({first, count, nullptr, band});
+                deferred = true;
+                first = next;
+                continue;
+            }
+            retained = cold ? std::atomic_load(&old->drawing) : old->drawing;
+        }
+        if (retained) {
+            segments_.push_back({first, count, std::move(retained), {}});
             reused += count;
         } else {
             auto part = source.recordingSlice(first, count, {});
             auto drawing = std::make_shared<HarmonyGraphics>(
                 PortableRenderPublication{std::move(part), publication_.fonts}, foreground);
             drawing->prepare();
-            segments_.push_back({first, external ? 0 : count, std::move(drawing)});
+            segments_.push_back({first, external ? 0 : count, std::move(drawing), {}});
         }
         first = next;
     }
-    publication_.plan.reset();
+    if (!deferred) publication_.plan.reset();
     return reused;
 }
 
 bool HarmonyGraphics::drawTo(OH_Drawing_Canvas* canvas, const FrameRect& clip) {
     if (!canvas) return false;
     if (recording_) return OH_Drawing_CanvasDrawRecordCmdNesting(canvas, recording_) == OH_DRAWING_SUCCESS;
-    for (const auto& segment : segments_) {
-        if (!segment.drawing->drawTo(canvas, clip)) return false;
+    // Prefetch a third of a viewport above the last draw. A jump into a cold
+    // page needs only its immutable command range, never another layout.
+    const double margin = std::max(160.0, clip.height / 3.0);
+    const bool known = clip.height > 0 && std::isfinite(clip.height) && std::isfinite(clip.y);
+    const double top = known ? std::max(0.0, static_cast<double>(clip.y)) : -1.0;
+    const double last = lastTop_.exchange(top, std::memory_order_relaxed);
+    // If two distant regions were drawn from the same publication, retain
+    // one more viewport for its successor. Do not propagate older hints.
+    if (last >= 0 && top > last + clip.height) {
+        revisitTop_.store(last, std::memory_order_relaxed);
+        revisitBottom_.store(last + clip.height, std::memory_order_relaxed);
+    }
+    keepFrom_.store(std::max(0.0, top - margin), std::memory_order_relaxed);
+    for (auto& segment : segments_) {
+        if (!segment.deferred.valid()) {
+            if (segment.count && segment.drawing->recordedBand_.outside(clip)) continue;
+            if (!segment.drawing->drawTo(canvas, clip)) return false;
+            continue;
+        }
+        if (segment.deferred.outside(clip)) continue;
+        auto drawing = std::atomic_load(&segment.drawing);
+        if (!drawing) {
+            auto part = publication_.plan->recordingSlice(segment.first, segment.count, {});
+            auto ready = std::make_shared<HarmonyGraphics>(
+                PortableRenderPublication{std::move(part), publication_.fonts}, foreground_);
+            ready->prepare();
+            if (std::atomic_compare_exchange_strong(&segment.drawing, &drawing, ready))
+                drawing = std::move(ready);
+        }
+        if (!drawing->drawTo(canvas, clip)) return false;
     }
     return !segments_.empty();
 }

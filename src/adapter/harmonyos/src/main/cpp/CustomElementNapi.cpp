@@ -1,6 +1,7 @@
 #include "CustomElementNapi.h"
 
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -265,7 +266,11 @@ std::vector<CustomElementInput> readCustomElements(napi_env env, napi_value valu
         input.structure = structure;
         input.tag = string(env, get(env, v, "tag"), 128);
         const auto flags = token(env, get(env, v, "flags"));
-        require(flags <= 3 || (kind == MARKLINE_CUSTOM_ELEMENT_IMAGE && structure == MARKLINE_CUSTOM_ELEMENT_INLINE &&
+        require(flags <= 3 ||
+                    (kind == MARKLINE_CUSTOM_ELEMENT_LATEX && structure == MARKLINE_CUSTOM_ELEMENT_INLINE &&
+                     (flags == MARKLINE_CUSTOM_ELEMENT_CACHE_LATEX ||
+                      flags == (MARKLINE_CUSTOM_ELEMENT_CACHE_LATEX | MARKLINE_CUSTOM_ELEMENT_HAS_DECLARATION))) ||
+                    (kind == MARKLINE_CUSTOM_ELEMENT_IMAGE && structure == MARKLINE_CUSTOM_ELEMENT_INLINE &&
                                (flags == MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE ||
                                 flags == (MARKLINE_CUSTOM_ELEMENT_CACHE_IMAGE | MARKLINE_CUSTOM_ELEMENT_HAS_DECLARATION))),
                 "Invalid CustomElement flags");
@@ -369,15 +374,57 @@ napi_value measureCustomElement(napi_env env, napi_callback_info info) {
         return undefined(env);
     });
 }
-napi_value customElementHosts(napi_env env, const MarklineDocument* document) {
+namespace {
+bool sameText(MarklineCustomElementUtf8 a, MarklineCustomElementUtf8 b) {
+    return a.length == b.length && (!a.length || a.data == b.data || std::memcmp(a.data, b.data, a.length) == 0);
+}
+bool sameRect(MarklineCustomElementRect a, MarklineCustomElementRect b) {
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+// Only share immutable formula projections within the view. A reused product
+// can move or acquire a different source range when the stream is edited.
+bool sameFormula(const MarklineCustomElementHostView& a, const MarklineCustomElementHostView& b) {
+    const auto& x = a.input;
+    const auto& y = b.input;
+    return a.product_token && a.product_token == b.product_token && a.revision == b.revision &&
+           !a.block_identifier.length && !b.block_identifier.length && sameRect(a.rect, b.rect) &&
+           a.baseline == b.baseline && sameRect(a.markdown_rect, b.markdown_rect) &&
+           a.prepared_size.width == b.prepared_size.width && a.prepared_size.height == b.prepared_size.height &&
+           a.prepared_size.depth == b.prepared_size.depth && x.kind == MARKLINE_CUSTOM_ELEMENT_LATEX &&
+           x.kind == y.kind && x.structure == y.structure && x.display_math == y.display_math &&
+           !x.attribute_count && !y.attribute_count && x.source_start == y.source_start && x.source_end == y.source_end &&
+           sameText(x.identifier, y.identifier) && sameText(x.tag, y.tag) && sameText(x.body, y.body);
+}
+}  // namespace
+
+napi_value customElementHosts(napi_env env, const MarklineDocument* document,
+                              const MarklineDocument* previous, napi_value mainHosts) {
     size_t count = 0;
     require(markline_document_custom_element_host_count(document, &count) == MARKLINE_OK, "Missing document");
     napi_value result;
+    // A previous array containing only main hosts is index-aligned only
+    // when there were no block hosts. Never retain JS references in C++.
+    size_t reusable = 0;
+    if (previous) {
+        uint32_t length = 0;
+        check(napi_get_array_length(env, mainHosts, &length));
+        if (markline_document_custom_element_host_count(previous, &reusable) != MARKLINE_OK || length != reusable)
+            reusable = 0;
+    }
     check(napi_create_array_with_length(env, count, &result));
     for (size_t i = 0; i < count; ++i) {
         MarklineCustomElementHostView host{};
         require(markline_document_custom_element_host(document, i, &host) == MARKLINE_OK,
                 "Invalid CustomElement placement");
+        if (i < reusable && host.input.kind == MARKLINE_CUSTOM_ELEMENT_LATEX) {
+            MarklineCustomElementHostView prior{};
+            if (markline_document_custom_element_host(previous, i, &prior) == MARKLINE_OK && sameFormula(host, prior)) {
+                napi_value cached;
+                check(napi_get_element(env, mainHosts, i, &cached));
+                check(napi_set_element(env, result, i, cached));
+                continue;
+            }
+        }
         auto value = object(env);
         set(env, value, "request", request(env, host.input));
         set(env, value, "rect", rect(env, host.rect));

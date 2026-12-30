@@ -350,7 +350,7 @@ export class MarklineDocument {
     const source = new MarklineDocument(batch.document);
     try {
       return MarklineDocument.project(source, batch.document, batch, previous, previous?.cache ?? null,
-        previous?.readingNodes ?? null, playback, 0xff1f2937);
+        previous?.readingNodes ?? null, playback, 0xff1f2937, true);
     } catch (error) {
       discardBatch(batch); source.dispose(); throw error as Error;
     }
@@ -358,7 +358,7 @@ export class MarklineDocument {
 
   private static project(retained: MarklineDocument, handle: NativeHandle, batch: NativePaintBatch,
     previous: MarklinePaintSnapshot | null, prior: NativeHandle | null, priorNodes: ReadingNode[] | null,
-    playback: boolean, foreground: number): MarklinePaintSnapshot {
+    playback: boolean, foreground: number, viewOnly: boolean = false): MarklinePaintSnapshot {
     const info = native.documentInfo(handle, false);
     const blocks = native.blocks(handle);
     const main = MarklineNativePaint.adopt(batch.layers[0]);
@@ -367,7 +367,9 @@ export class MarklineDocument {
     for (let i = 0; i < blocks.length; i++) paints.push(adoptBlock(blocks[i], batch, i));
     const nodes = native.paintAccessibility(batch.cache, priorNodes);
     const snapshot = new MarklinePaintSnapshot(info, main, paints, nodes, native.images(handle),
-      retained, playback, native.customElementHosts(handle));
+      retained, playback, viewOnly && previous !== null && prior !== null && previous.mainCustomElements.length > 0
+        ? native.customElementHosts(handle, previous.source.requireOpen(), previous.mainCustomElements)
+        : native.customElementHosts(handle));
     snapshot.cache = batch.cache;
     snapshot.reusedLayers = batch.reused;
     snapshot.reusedCommands = batch.reusedCommands;

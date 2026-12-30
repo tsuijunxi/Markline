@@ -237,7 +237,7 @@ interface NativeApi {
   images(document: NativeHandle): DocumentImage[];
   completeCustomElement(event:NativeHandle,status:number,result?:CustomElementResult):void;
   measureCustomElement(event:NativeHandle,id:number,width:number):void;
-  customElementHosts(document:NativeHandle):CustomElementHost[];
+  customElementHosts(document:NativeHandle, previous?:NativeHandle, mainHosts?:CustomElementHost[]):CustomElementHost[];
   summarize(document: NativeHandle, lineLimit: number): Promise<DocumentSummary>;
   headings(document: NativeHandle): Promise<DocumentHeading[]>;
   findText(document: NativeHandle, query: string, caseSensitive: boolean, limit: number): Promise<SearchMatch[]>;

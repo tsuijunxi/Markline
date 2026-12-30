@@ -257,7 +257,7 @@ Owner prepareLayer(MarklineDocument* document, int32_t block, bool pinned, uint3
     auto publication = md::portableRenderPublication(document, block, pinned, layer);
     // Only the pinned foreground carries line numbers. The gutter background
     // and scrolling body retain the normal hosted-layer policy.
-    using Layer = md::HarmonyRecordingLayer;
+    using Layer = md::RecordingLayer;
     const auto role = block < 0 ? Layer::Main : (pinned && layer == 2 ? Layer::LineNumbers : Layer::Hosted);
     const bool longLayer = publication.plan->commands.size() > md::recordingThreshold(role);
     std::unique_ptr<md::HarmonyGraphics> graphics(new md::HarmonyGraphics(std::move(publication), foreground));
@@ -1080,9 +1080,14 @@ napi_value blocks(napi_env env, napi_callback_info info) { return guarded(env, [
     return out;
 }); }
 napi_value customElementHosts(napi_env env,napi_callback_info info) {return guarded(env,[&] {
-    size_t argc=1;napi_value args[1];check(napi_get_cb_info(env,info,&argc,args,nullptr,nullptr));require(argc==1,"Missing document");
-    const auto owner=get(env,args[0],Kind::Document);
-    return markline_harmony::customElementHosts(env,static_cast<const MarklineDocument*>(owner->pointer));
+    size_t argc = 3;
+    napi_value args[3]{};
+    check(napi_get_cb_info(env, info, &argc, args, nullptr, nullptr));
+    require(argc == 1 || argc == 3, "Expected a document and optional previous projection");
+    const auto owner = get(env, args[0], Kind::Document);
+    const auto previous = argc == 3 ? get(env, args[1], Kind::Document) : nullptr;
+    return markline_harmony::customElementHosts(env, static_cast<const MarklineDocument*>(owner->pointer),
+        previous ? static_cast<const MarklineDocument*>(previous->pointer) : nullptr, args[2]);
 });}
 napi_value completeCustomElement(napi_env env,napi_callback_info info) {return markline_harmony::completeCustomElement(env,info);}
 napi_value measureCustomElement(napi_env env,napi_callback_info info) {return markline_harmony::measureCustomElement(env,info);}

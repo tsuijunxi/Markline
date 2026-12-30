@@ -1,9 +1,10 @@
 #pragma once
 
 #include "Graphics2D.h"
-#include "HarmonyRecording.h"
+#include "RecordingPolicy.h"
 #include "PortableRenderAccess.h"
 #include <native_drawing/drawing_types.h>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <vector>
@@ -19,7 +20,7 @@ public:
     RenderPlanPaintResult prepare();
     bool segmented() const { return !segments_.empty(); }
     size_t prepareStream(const HarmonyGraphics* previous, const RenderPlan* previousPlan,
-                         uint32_t foreground, HarmonyRecordingLayer layer);
+                         uint32_t foreground, RecordingLayer layer);
     bool drawTo(OH_Drawing_Canvas* canvas, const FrameRect& clip);
     RenderPlanPaintResult paint(const std::shared_ptr<const RenderPlan>& plan, double x, double y,
         const FrameRect* clip, PaintMode mode) override;
@@ -41,8 +42,16 @@ private:
         size_t first;
         size_t count;
         std::shared_ptr<HarmonyGraphics> drawing;
+        // A valid band marks a deferred page. Only those slots can be filled
+        // after publication, using atomic shared_ptr operations.
+        RecordingBand deferred;
     };
+    // Retention hints only. Reuse always requires an exact command match.
+    std::atomic<double> keepFrom_{0};
+    std::atomic<double> lastTop_{-1}, revisitTop_{-1}, revisitBottom_{-1};
+    uint32_t foreground_ = 0;
     std::vector<Segment> segments_;
+    RecordingBand recordedBand_;
     struct Face;
     struct BlobDeleter {
         void operator()(OH_Drawing_TextBlob* blob) const noexcept;

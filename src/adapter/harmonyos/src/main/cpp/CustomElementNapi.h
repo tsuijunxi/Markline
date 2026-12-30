@@ -21,5 +21,6 @@ std::vector<CustomElementInput> readCustomElements(napi_env env, napi_value valu
 std::vector<MarklineCustomElementDefinition> elementDefinitions(const std::vector<CustomElementInput>& elements);
 napi_value completeCustomElement(napi_env env, napi_callback_info info);
 napi_value measureCustomElement(napi_env env, napi_callback_info info);
-napi_value customElementHosts(napi_env env, const MarklineDocument* document);
+napi_value customElementHosts(napi_env env, const MarklineDocument* document,
+                              const MarklineDocument* previous, napi_value mainHosts);
 }  // namespace markline_harmony

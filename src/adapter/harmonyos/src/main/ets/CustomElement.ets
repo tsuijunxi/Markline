@@ -75,14 +75,20 @@ export class CustomElementRegistration {
   readonly structure:CustomElementStructure;
   readonly provider:CustomElementProvider;
   readonly cacheImage:boolean;
-  private constructor(kind:CustomElementKind,tag:string,structure:CustomElementStructure,provider:CustomElementProvider,cacheImage:boolean=false) {
-    this.kind=kind;this.tag=tag;this.structure=structure;this.provider=provider;this.cacheImage=cacheImage;
+  readonly cacheLatex:boolean;
+  private constructor(kind:CustomElementKind,tag:string,structure:CustomElementStructure,provider:CustomElementProvider,cacheImage:boolean=false,cacheLatex:boolean=false) {
+    this.kind=kind;this.tag=tag;this.structure=structure;this.provider=provider;this.cacheImage=cacheImage;this.cacheLatex=cacheLatex;
   }
   static tag(tag:string,provider:CustomElementProvider,structure:CustomElementStructure=CustomElementStructure.Inline):CustomElementRegistration {return new CustomElementRegistration(CustomElementKind.Tag,tag,structure,provider);}
   static image(provider:CustomElementProvider):CustomElementRegistration {return new CustomElementRegistration(CustomElementKind.Image,'',CustomElementStructure.Inline,provider);}
   /** Opt in only for deterministic hosted images. Replace the registration when external inputs change. */
   static cachedImage(provider:CustomElementProvider):CustomElementRegistration {
     return new CustomElementRegistration(CustomElementKind.Image,'',CustomElementStructure.Inline,provider,true);
+  }
+  /** Only deterministic hosted formulas. Their views may be disposed offscreen and
+   * recreated on return. Change registrations when external inputs change. */
+  static cachedLatex(provider:CustomElementProvider):CustomElementRegistration {
+    return new CustomElementRegistration(CustomElementKind.LaTeX,'',CustomElementStructure.Inline,provider,false,true);
   }
   static latex(provider:CustomElementProvider):CustomElementRegistration {return new CustomElementRegistration(CustomElementKind.LaTeX,'',CustomElementStructure.Inline,provider);}
 }
@@ -101,8 +107,9 @@ export class CustomElementMountInfo {
   readonly provider:CustomElementProvider;
   readonly layout:CustomElementLayout;
   readonly factory:CustomElementViewFactory;
-  constructor(provider:CustomElementProvider,layout:CustomElementLayout,factory:CustomElementViewFactory) {
-    this.provider=provider;this.layout=layout;this.factory=factory;
+  readonly viewportFormula:boolean;
+  constructor(provider:CustomElementProvider,layout:CustomElementLayout,factory:CustomElementViewFactory,viewportFormula:boolean=false) {
+    this.provider=provider;this.layout=layout;this.factory=factory;this.viewportFormula=viewportFormula;
   }
 }
 const factories=new Map<number,CustomElementMountInfo>();
@@ -110,7 +117,15 @@ let nextToken:number=1;
 export function customElementMountInfo(token:number):CustomElementMountInfo {
   const info=factories.get(token);if(info===undefined)throw new Error('CustomElement product has expired');return info;
 }
+// Composite elements can own arbitrary nested content. Only opt-in,
+// leaf formula views may be reconstructed as the viewport moves.
+export function isViewportFormula(host: CustomElementHost): boolean {
+  return host.request.kind === CustomElementKind.LaTeX &&
+    (host.markdownRect.width <= 0 || host.markdownRect.height <= 0) &&
+    factories.get(host.productToken)?.viewportFormula === true;
+}
 export function canReuseCustomElementHost(left:CustomElementHost,right:CustomElementHost,a:CustomElementMountInfo,b:CustomElementMountInfo):boolean {
+  if(left===right&&a===b)return true;
   if(a.provider!==b.provider||left.revision!==right.revision)return false;
   const x=left.request,y=right.request;
   if(x.kind!==y.kind||x.tag!==y.tag||x.structure!==y.structure||x.identifier!==y.identifier||x.body!==y.body)return false;
@@ -154,13 +169,13 @@ function definition(registration:CustomElementRegistration):NativeCustomElementD
           result.size=product.size;result.markdownRect=product.markdownRect;result.accessibilityText=product.accessibilityText;result.revision=product.revision;
           const png=product.copyPng();
           if(png!==null) {result.presentation=0;result.png=png;}
-          else {const token=nextToken++;factories.set(token,new CustomElementMountInfo(provider,event.context,product.viewFactory!));result.presentation=1;result.productToken=token;}
+          else {const token=nextToken++;factories.set(token,new CustomElementMountInfo(provider,event.context,product.viewFactory!,registration.cacheLatex));result.presentation=1;result.productToken=token;}
         }
         native.completeCustomElement(handle,0,result);
       }
     } catch(error) {try {native.completeCustomElement(handle,7);} catch(_) {}}
   };
-  return {kind:registration.kind,structure:registration.structure,tag:registration.tag,flags:(provider.declare===null?0:1)|(registration.cacheImage?4:0),
+  return {kind:registration.kind,structure:registration.structure,tag:registration.tag,flags:(provider.declare===null?0:1)|(registration.cacheImage?4:0)|(registration.cacheLatex?8:0),
     dispatch:(handle:NativeHandle|undefined,event:CustomElementEvent):void=> {dispatch(handle,event);}};
 }
 export function customElementDefinitions(registrations:CustomElementRegistration[]):NativeCustomElementDefinition[] {

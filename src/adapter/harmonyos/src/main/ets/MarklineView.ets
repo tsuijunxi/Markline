@@ -18,6 +18,7 @@ import { AttributeUpdater, NodeContent } from '@kit.ArkUI';
 import { MarklineNativePaint, MarklineNativeSurface, NativePaintFrame } from './NativeDrawing';
 import native, { NativeHandle, PlaybackRegion, PlaybackTick, PlaybackChange } from 'libmarkline.so';
 import { AttachmentContainer, BuiltChild, ChildContainer, ImageEvents } from './RenderChildren';
+import { CustomElementHost, isViewportFormula } from './CustomElement';
 import { MarklineSearchHighlights, hasSearchHighlights } from './MarklineSearchHighlights';
 import { searchRevealOffset, searchVisibleFrame } from './SearchViewport';
 import { SelectionState, selectionContentPoint, selectionCaretFrame } from './SelectionState';
@@ -209,6 +210,13 @@ export struct MarklineView {
   private readonly attachmentStack: PlaybackStack = new PlaybackStack(StackRole.Attachments);
   @Local private revealText: string = '';
   private readonly attachments: AttachmentContainer = new AttachmentContainer();
+  private mountedElements: CustomElementHost[] = [];
+  private hasViewportFormulas: boolean = false;
+  private formulaAreaKnown: boolean = false;
+  private readonly formulaWindowChanged = (): void => this.refreshFormulaWindow();
+  private formulaTop: number = -Infinity;
+  private formulaBottom: number = Infinity;
+  private formulaY: number = NaN;
   private readonly blockContainer: ChildContainer = new ChildContainer();
   private blockNodes: Map<string, BuiltChild<BlockInput>> = new Map<string, BuiltChild<BlockInput>>();
   private regionCount: number = 0;
@@ -239,6 +247,7 @@ export struct MarklineView {
     if (!this.visible || !this.accessibilityListening) return;
     this.accessibilityEnabled = enabled;
     if (enabled) this.syncReading();
+    this.refreshFormulaWindow();
     this.syncPlayback();
     this.syncRevealText();
   };
@@ -322,6 +331,7 @@ export struct MarklineView {
   }
   aboutToDisappear(): void {
     this.visible = false;
+    this.formulaAreaKnown = false; this.formulaY = NaN;
     if (this.boundController !== null) detachViewController(this.boundController, this.receiveInput);
     this.boundController = null;
     this.inputDocument = null;
@@ -346,7 +356,9 @@ export struct MarklineView {
       window.getLastWindow(context).then((host: window.Window): void => {
         if (!this.visible || !this.environmentListening || generation !== this.environmentGeneration) return;
         this.hostWindow = host; this.windowActive = host.isWindowShowing();
-        host.on('windowEvent', this.windowChanged); this.syncPlayback();
+        host.on('windowEvent', this.windowChanged);
+        host.on('windowSizeChange', this.formulaWindowChanged);
+        this.refreshFormulaWindow(); this.syncPlayback();
       }).catch((error: Error): void => {
         if (this.visible && generation === this.environmentGeneration) this.onError(error);
       });
@@ -361,6 +373,7 @@ export struct MarklineView {
     }
     const host = this.hostWindow; this.hostWindow = null;
     if (host !== null) {
+      try { host.off('windowSizeChange', this.formulaWindowChanged); } catch (_) { /* Window destroyed. */ }
       try { host.off('windowEvent', this.windowChanged); } catch (_) { /* The host window may already be destroyed. */ }
     }
     this.windowActive = true;
@@ -408,6 +421,8 @@ export struct MarklineView {
     this.cancelReading();
     this.clearBlocks();
     this.mainReading.update([]); this.attachments.clear();
+    this.mountedElements = []; this.hasViewportFormulas = false;
+    this.formulaTop = -Infinity; this.formulaBottom = Infinity;
     if (this.renderSession !== null) native.dispose(this.renderSession);
     this.renderSession = null; this.regionCount = 0;
     this.body.clear(); this.snapshot?.dispose(); this.snapshot = null; this.snapshotDocument = null;
@@ -589,11 +604,84 @@ export struct MarklineView {
     }
   }
 
+  // Keep the document and reading tree complete. Only the main attachment
+  // list is windowed; hosted blocks use independent coordinate systems.
+  private visibleElements(snapshot: MarklinePaintSnapshot): CustomElementHost[] {
+    if (!this.hasViewportFormulas || this.accessibilityEnabled || this.formulaBottom === Infinity) {
+      return snapshot.mainCustomElements;
+    }
+    return snapshot.mainCustomElements.filter((element: CustomElementHost): boolean => {
+      const r = element.rect;
+      return (r.y < this.formulaBottom && r.y + r.height > this.formulaTop) || !isViewportFormula(element);
+    });
+  }
+
+  private measureFormulaWindow(): void {
+    this.formulaTop = -Infinity; this.formulaBottom = Infinity;
+    // A full document can arrive before the first area callback. Its height
+    // comes from the document, so defer only the leaf views until layout.
+    if (!this.formulaAreaKnown) {
+      this.formulaTop = Infinity; this.formulaBottom = -Infinity;
+      return;
+    }
+    if (this.hostWindow === null || !Number.isFinite(this.formulaY)) return;
+    const ui = this.getUIContext();
+    let top = 0;
+    let bottom: number;
+    try {
+      bottom = ui.px2vp(this.hostWindow.getWindowProperties().windowRect.height);
+    } catch (_) { return; } // Window teardown: keep the eager fallback.
+    if (bottom <= 0) return;
+    let ancestor = ui.getFrameNodeByUniqueId(this.getUniqueId())?.getParent();
+    while (ancestor) {
+      if (ancestor.isClipToFrame()) {
+        const y = ancestor.getPositionToWindowWithTransform().y as number;
+        const height = ui.px2vp(ancestor.getMeasuredSize().height);
+        if (height > 0 && Number.isFinite(y)) {
+          top = Math.max(top, y);
+          bottom = Math.min(bottom, y + height);
+        }
+      }
+      ancestor = ancestor.getParent();
+    }
+    // Document coordinates are vp. Overscan an extra line on either side.
+    this.formulaTop = top - this.formulaY - 64;
+    this.formulaBottom = bottom - this.formulaY + 64;
+  }
+
+  private refreshFormulaWindow(): void {
+    const snapshot = this.snapshot;
+    if (!this.visible || !this.hasViewportFormulas || snapshot === null) return;
+    try {
+      this.measureFormulaWindow();
+      const elements = this.visibleElements(snapshot);
+      if (elements.length === this.mountedElements.length &&
+          elements.every((item: CustomElementHost, i: number): boolean => item === this.mountedElements[i])) return;
+      this.reconcileMain(snapshot, elements);
+      this.registerRegions(snapshot);
+    } catch (error) { this.onError(error as Error); }
+  }
+
+  private reconcileMain(snapshot: MarklinePaintSnapshot, elements: CustomElementHost[]): void {
+    const events: ImageEvents = { source: this.imageSource, error: this.onError, size: this.hostedImageSized,
+      activate: this.hostedActivated };
+    this.attachments.reconcile(this.getUIContext(), elements, snapshot.mainImages, snapshot.readingNodes, events);
+    this.mountedElements = elements;
+  }
+
   private syncChildren(snapshot: MarklinePaintSnapshot): void {
     const ui = this.getUIContext();
     const events: ImageEvents = { source: this.imageSource, error: this.onError, size: this.hostedImageSized,
       activate: this.hostedActivated };
-    this.attachments.reconcile(ui, snapshot.mainCustomElements, snapshot.mainImages, snapshot.readingNodes, events);
+    const windowed = snapshot.mainCustomElements.some(isViewportFormula);
+    if (windowed !== this.hasViewportFormulas) {
+      this.hasViewportFormulas = windowed;
+      if (windowed) {
+        this.startEnvironment();
+        this.measureFormulaWindow();
+      } else if (!this.playbackEnabled && !this.selectionEnabled) this.stopEnvironment();
+    }
+    this.reconcileMain(snapshot, this.visibleElements(snapshot));
     const ordered: BuiltChild<BlockInput>[] = [];
     this.blockTargets = [];
     const active = new Set<string>();
@@ -621,7 +709,8 @@ export struct MarklineView {
 
   private registerRegions(snapshot: MarklinePaintSnapshot): void {
     const regions: PlaybackRegion[] = [];
-    for (const element of snapshot.mainCustomElements) {
+    // Region indices must match the mounted targets, including following images and blocks.
+    for (const element of this.mountedElements) {
       const r = element.rect;
       regions.push({ block: '', plain: false, x: r.x, y: r.y, width: r.width, height: r.height });
     }
@@ -634,6 +723,9 @@ export struct MarklineView {
       regions.push({ block: block.info.id, plain: block.images.length === 0 && block.customElements.length === 0,
         x: r[0], y: r[1], width: Math.max(r[2], block.info.contentWidth), height: r[3] });
     }
+    // Scrolling can unmount the last target without replacing the cursor.
+    // Clear its old indices before the next playback tick.
+    if (regions.length === 0 && this.regionCount > 0 && this.playbackEnabled) this.playback.changes(regions);
     this.regionCount = regions.length;
     if (!this.playbackEnabled) this.resetMasks();
     else this.publishMasks(regions);
@@ -837,7 +929,7 @@ export struct MarklineView {
 
   private async prepare(): Promise<void> {
     if (!this.visible) return;
-    if (this.playbackEnabled || this.selectionEnabled) this.startEnvironment(); else this.stopEnvironment();
+    if (this.playbackEnabled || this.selectionEnabled || this.hasViewportFormulas) this.startEnvironment(); else this.stopEnvironment();
     if (!this.playbackEnabled) { this.clearPlayback(); }
     this.clearSelection(); this.selection.bind(null);
     if (!this.inputFinal || !this.playbackEnabled) this.completionNotified = false;
@@ -873,7 +965,7 @@ export struct MarklineView {
 
   private selectionSettingChanged(): void {
     if (!this.selectionEnabled) this.clearSelection();
-    if (this.visible && (this.selectionEnabled || this.playbackEnabled)) this.startEnvironment();
+    if (this.visible && (this.selectionEnabled || this.playbackEnabled || this.hasViewportFormulas)) this.startEnvironment();
     else this.stopEnvironment();
   }
 
@@ -1079,6 +1171,11 @@ export struct MarklineView {
       }
       }.width(this.body.width).clip(false)
         .attributeModifier(this.hostStack)
+        .onAreaChange((_old: Area, area: Area): void => {
+          this.formulaAreaKnown = true;
+          this.formulaY = Number(area.globalPosition.y);
+          this.refreshFormulaWindow();
+        })
         .focusOnTouch(true)
         .onKeyEvent((event: KeyEvent): void => this.selectionKey(event))
         .gesture(GestureGroup(GestureMode.Sequence,
@@ -1099,6 +1196,7 @@ export struct MarklineView {
         .onVisibleAreaChange([0, 1], (_increasing: boolean, ratio: number): void => {
           this.inViewport = ratio > 0 || (this.playbackEnabled && this.visibleHeight() === 0);
           if (!this.inViewport) this.selectionMenuVisible = false;
+          this.refreshFormulaWindow();
           this.syncPlayback();
         })
         .onClick((event: ClickEvent): void => {

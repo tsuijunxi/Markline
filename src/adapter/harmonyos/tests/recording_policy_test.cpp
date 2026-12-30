@@ -1,9 +1,9 @@
-#include "HarmonyRecording.h"
+#include "RecordingPolicy.h"
 
 #include <cassert>
 #include <vector>
 
-using Layer = md::HarmonyRecordingLayer;
+using Layer = md::RecordingLayer;
 
 static std::vector<size_t> split(Layer layer, size_t count) {
     if (!count) return {};
@@ -19,6 +19,16 @@ static std::vector<size_t> split(Layer layer, size_t count) {
 }
 
 int main() {
+    md::RecordingBand band;
+    assert(!band.outside({0, 300, 10, 1}));
+    band.include({0, 10.25, 12, 20});
+    band.include({-1, 1.25, 30, 2});
+    assert(band.top == 1.25 && band.bottom == 30.25);
+    assert(!band.outside({0, 31, 100, 5}));
+    assert(!band.outside({0, 0, 100, 1}));
+    assert(!band.outside({0, 500, 100, 0}));
+    assert(band.outside({0, 32, 100, 5}));
+    assert(band.outside({0, -10, 100, 9}));
     using Sizes = std::vector<size_t>;
     assert(split(Layer::Main, 33) == Sizes({32, 1}));
     assert(split(Layer::Hosted, 64) == Sizes({64}));
@@ -31,6 +41,8 @@ int main() {
     assert(split(Layer::LineNumbers, 32) == Sizes({32}));
     assert(split(Layer::LineNumbers, 33) == Sizes({32, 1}));
     assert(split(Layer::LineNumbers, 63) == Sizes({32, 16, 8, 4, 3}));
+    assert(split(Layer::LineNumbers, 64) == Sizes({32, 32}));
+    assert(split(Layer::LineNumbers, 65) == Sizes({32, 32, 1}));
 
     // Appending one line may merge the tail, but all earlier segments keep
     // their boundaries. Even long streams have at most four partial segments.
