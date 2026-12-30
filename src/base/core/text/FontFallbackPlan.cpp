@@ -50,7 +50,10 @@ std::vector<ContextualFontAssignment> contextualAssignments(const std::vector<Un
         ContextualFontAssignment value;
         value.role = roleForCodePoint(codePoint.value);
         value.script = UnicodeTextPreparer::detectScript(codePoint.value);
-        value.defaultIgnorable = isEmojiJoiner(codePoint.value) || isVariationSelector15(codePoint.value) || isVariationSelector16(codePoint.value);
+        value.defaultIgnorable = (codePoint.value >= 0x2066 && codePoint.value <= 0x2069) ||
+            (codePoint.value >= 0x202a && codePoint.value <= 0x202e) || codePoint.value == 0x061c ||
+            codePoint.value == 0x200e || codePoint.value == 0x200f || isEmojiJoiner(codePoint.value) ||
+            isVariationSelector15(codePoint.value) || isVariationSelector16(codePoint.value);
         if (value.role == FontFallbackRole::Emoji || isRegionalIndicator(codePoint.value)) {
             value.role = FontFallbackRole::Emoji;
             value.script = UnicodeScript::Emoji;
@@ -60,6 +63,18 @@ std::vector<ContextualFontAssignment> contextualAssignments(const std::vector<Un
 
     for (size_t i = 0; i < codePoints.size(); ++i) {
         const int32_t codePoint = codePoints[i].value;
+        // VS16 only requests emoji presentation for an emoji-capable base.
+        // On ordinary text (including Han), keep it with that base's font;
+        // an isolated selector must not create an empty emoji shaping run.
+        if (isVariationSelector16(codePoint) && (i == 0 ||
+            (roleForCodePoint(codePoints[i - 1].value) != FontFallbackRole::Emoji &&
+             codePoints[i - 1].value != '#' && codePoints[i - 1].value != '*' &&
+             !(codePoints[i - 1].value >= '0' && codePoints[i - 1].value <= '9')))) {
+            if (i > 0) values[i] = values[i - 1];
+            else { values[i].role = FontFallbackRole::Primary; values[i].script = UnicodeScript::Common; }
+            values[i].defaultIgnorable = true;
+            continue;
+        }
         if (isVariationSelector16(codePoint) || isEmojiModifier(codePoint) || isKeycapCombiner(codePoint)) {
             values[i].role = FontFallbackRole::Emoji;
             values[i].script = UnicodeScript::Emoji;
