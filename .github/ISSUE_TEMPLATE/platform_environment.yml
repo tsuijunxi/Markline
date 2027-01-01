@@ -12,6 +12,9 @@ body:
         - iOS Xcode build
         - Android Gradle
         - Android NDK or CMake
+        - Flutter FFI or native packaging
+        - HarmonyOS Hvigor, N-API or HAR
+        - Portable CMake / C ABI
         - Release validation scripts
         - Package publishing dry-run
     validations:
@@ -36,4 +39,4 @@ body:
     id: versions
     attributes:
       label: Tool Versions
-      description: Include Xcode, CocoaPods, Ruby, Java, Gradle, Android SDK, NDK, Kotlin, and host OS versions when relevant.
+      description: Include Xcode, CocoaPods, Ruby, Java, Gradle, Android SDK, NDK, Kotlin, Flutter/Dart, DevEco/Hvigor, OpenHarmony SDK, and host OS versions when relevant.

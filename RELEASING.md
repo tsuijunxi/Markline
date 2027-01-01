@@ -41,7 +41,24 @@ The package script also runs Debug/Release unit tests and checks diagnostic
 isolation in the unshrunk AAR and sample APK. Android logs and test reports
 are saved locally under `artifacts/android/` even on failure.
 
-## 4. Review
+## 4. Validate portable adapters
+
+Flutter and HarmonyOS use source integration today. Validate each adapter included
+in a release; do not treat the iOS/Android CI workflow as portable-platform coverage.
+
+- Build the C ABI and run the host tests in [common](src/adapter/common/README.md).
+- Run Flutter native-backed tests and build the Android/iOS examples using the
+  [Flutter instructions](src/adapter/flutter/README.md). Supply the matching native
+  library and test fonts; report skipped tests explicitly.
+- Run HarmonyOS host N-API tests, the SDK semantic check and the packaged-library
+  check from the [HarmonyOS instructions](src/adapter/harmonyos/README.md). Validate
+  a target HAR/HAP and emulator/device behavior separately from host tests.
+- Rebuild each language binding and native library together after ABI changes.
+  Record checked toolchain versions, targets and any unverified capabilities.
+- Package licenses with every distributed native library, Flutter plugin or HAR.
+  Publishing to pub.dev or a HarmonyOS package registry is a separate release step.
+
+## 5. Review
 
 - Exercise the syntax gallery, mixed-script text, selection, overflow, images,
   events, accessibility, and long streaming documents on both platforms.
@@ -59,7 +76,7 @@ are saved locally under `artifacts/android/` even on failure.
 - Confirm the CocoaPods archive contains all licenses and no local paths.
 - Review FriBidi LGPL obligations for every distributed binary format.
 
-## 5. Tag
+## 6. Tag
 
 Create an annotated `v<version>` tag only after the release commit is on the
 default branch. The tag must match `VERSION` exactly. Push the tag to trigger

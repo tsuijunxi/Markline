@@ -4,7 +4,7 @@ Thanks for helping Markline move toward a mature cross-platform Markdown engine.
 
 ## Scope
 
-Good first contributions usually improve documentation, release checks, parser fixtures, sample gallery coverage, or small platform adapter fixes. Larger text-layout changes should follow the boundaries in the [architecture overview](README.md#architecture) and include a focused regression test.
+Good first contributions usually improve documentation, release checks, parser fixtures, sample gallery coverage, or small platform adapter fixes. Larger text-layout changes should follow the boundaries in the [platform overview](README.md#platform-status) and include a focused regression test.
 
 ## Source Manifests
 
@@ -14,6 +14,11 @@ support sources. Add new C++ source and header files to the relevant manifest;
 placing a file in the source directory alone does not include it in a build.
 
 ## Platform Adapter Naming
+
+The repository contains native iOS/Android adapters and source-integrated Flutter
+and HarmonyOS adapters. Keep parser/layout/interaction geometry in the shared
+core; platform tests must distinguish host checks from target runtime evidence.
+See the adapter READMEs for FFI/N-API ownership and toolchain requirements.
 
 Implementations of shared C++ platform interfaces use the interface name followed
 by `_iOS` or `_Android`, for example `RenderTarget_iOS` and `RenderTarget_Android`.

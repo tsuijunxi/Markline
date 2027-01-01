@@ -2,9 +2,28 @@
 
 Markline is an embeddable, cross-platform Markdown rendering engine for rich text and streaming responses. Its shared C++ core handles parsing, text layout, streaming updates, search, hit testing, and text selection, while platform adapters provide fonts, drawing, native views, and interaction.
 
-Markline currently supports iOS and Android. Support for Flutter, Windows, and Linux is planned.
+Markline has iOS, Android, Flutter, and HarmonyOS adapters. Flutter connects directly
+to the C++ engine through Dart FFI; HarmonyOS uses N-API and Native Drawing.
+Flutter and HarmonyOS currently use source integration; published pub.dev/HAR
+packages and complete feature parity are not claimed. Windows and Linux UI
+adapters are not currently provided.
 
-[iOS](#ios-quick-start) | [Android](#android-quick-start)
+[iOS](#ios-quick-start) | [Android](#android-quick-start) | [Flutter](#flutter-quick-start) | [HarmonyOS](#harmonyos-quick-start)
+
+## Platform Status
+
+| Adapter | Integration | Current scope |
+| --- | --- | --- |
+| iOS | CocoaPods / source | UIKit views, streaming playback, native attachments and interaction |
+| Android | Gradle source module | Android views, streaming playback, native attachments and interaction |
+| Flutter | Local Flutter FFI plugin | Android and iOS examples; Flutter Canvas/Picture and hosted widgets. macOS is declared but target integration needs verification |
+| HarmonyOS | Source module / locally built HAR | ArkUI and Native Drawing; target packaging and emulator coverage are documented in the adapter and sample |
+
+See the [Flutter adapter](src/adapter/flutter/README.md) and
+[HarmonyOS adapter](src/adapter/harmonyos/README.md) for platform-specific limits.
+Host tests, target compilation and device/emulator rendering are separate checks.
+The standard GitHub CI currently covers iOS and Android; portable-platform
+validation is described in the [release checklist](RELEASING.md).
 
 ## Features
 
@@ -15,7 +34,7 @@ Markline currently supports iOS and Android. Support for Flutter, Windows, and L
 | Streaming | Incremental parsing with stable-block reuse; optional paced reveal through `MarklinePlaybackView` |
 | Code and tables | Horizontal scrolling; pinned code line numbers, syntax highlighting, copy controls, and optional code wrapping |
 | Interaction | Links, text selection and copying, rendered-text search, and heading navigation |
-| Native content | Asynchronous images and host-defined inline views |
+| Custom elements | Images, injected LaTeX providers and custom tags; inline/block content and Markdown containers with prepared drawables or hosted views |
 | Presentation | Per-document styles, asynchronous appearance updates, and expandable summaries |
 | Accessibility | Paragraph reading, links, headings, task state, code copying, and image retry actions |
 
@@ -24,9 +43,10 @@ Markline currently supports iOS and Android. Support for Flutter, Windows, and L
 - Embedded HTML supports a limited set of tags and registered custom tags.
   Browser HTML/CSS layout and JavaScript execution are outside the engine's scope.
 - Formula delimiters are disabled by default to preserve Markdown escapes.
-  Set `param.enableMath = YES` on iOS or `enableMath = true` in Android build
-  parameters to recognize them. Formula bodies use text fallback, not mathematical
-  typesetting. Footnotes do not currently have dedicated layout.
+  Enable math in the platform build configuration and register a LaTeX
+  `CustomElement` provider for typesetting. No LaTeX engine is bundled; without
+  a provider, formula bodies use readable text fallback. Footnotes do not
+  currently have dedicated layout.
 - Streaming can reparse an unfinished tail or fall back to a full parse when
   later input changes earlier semantics, such as reference-link definitions.
   Each accepted update contains a complete document.
@@ -45,7 +65,9 @@ Markline currently supports iOS and Android. Support for Flutter, Windows, and L
 | --- | --- |
 | iOS SDK | iOS 12.0+ |
 | Android SDK | API 21+ |
-| Shared core | C++14 |
+| Flutter source package | Dart >=3.10.0 <4.0.0; Flutter >=3.38.0 as declared in the package. See the adapter README for verified targets |
+| HarmonyOS source module | Matching DevEco/Hvigor and OpenHarmony SDK; see the adapter build instructions for checked configurations |
+| Shared core | C++14; rebuild native libraries and bindings together after ABI changes |
 | Bundled Android build | JDK 11, Gradle 6.1.1, Android Gradle Plugin 3.5.3, Kotlin 1.4.32 |
 
 ## Articles
@@ -265,6 +287,77 @@ stream?.finish(publish)            // Call once when input ends.
 
 `finish()` ends input; keep the `close()` and `release()` calls in the Activity's
 cleanup path above. For paced reveal, use `MarklinePlaybackView`.
+
+## Flutter Quick Start
+
+Use the source package from a local checkout in your application's `pubspec.yaml`:
+
+```yaml
+dependencies:
+  markline:
+    path: ../Markline/src/adapter/flutter
+```
+
+Adjust the path relative to your application's `pubspec.yaml`, then run
+`flutter pub get`. Native builds require the toolchains described in the
+[adapter README](src/adapter/flutter/README.md). Flutter uses the portable C++
+engine, not the UIKit/Android Markline view adapters.
+
+```dart
+import 'package:markline/markline.dart';
+
+final engine = await MarklineEngine.createSystemFonts();
+final document = await engine.build(
+  '# Markline\n\nA **native** document.',
+  config: const MarklineConfig(width: 320),
+);
+// Place this widget in your layout; keep document alive while it is mounted.
+final view = MarklineView(document: document);
+```
+
+System-font creation is implemented for supported Apple/Android hosts; explicit
+font assets are also available. Dispose the document after its view is unmounted,
+and dispose the engine when no longer needed. Use `MarklinePlaybackView` for paced
+streaming. See the [example](src/adapter/flutter/example) for complete lifecycle,
+selection and streaming wiring.
+
+## HarmonyOS Quick Start
+
+Use the source module at `src/adapter/harmonyos`, or build a local HAR with the
+matching HarmonyOS toolchain. The repository does not currently publish a HAR
+package. A source-linked consumer is included in [sample/harmonyos](sample/harmonyos).
+
+The sample entry module declares this dependency in its `oh-package.json5`:
+
+```json
+{
+  "dependencies": {
+    "markline": "file:../../../src/adapter/harmonyos"
+  }
+}
+```
+
+This path is relative to `sample/harmonyos/entry`; adjust it for an external host.
+Follow the [adapter build instructions](src/adapter/harmonyos/README.md#build-the-har)
+for native library packaging and SDK configuration.
+
+```typescript
+import { MarklineEngine, MarklineViewController } from 'markline';
+
+// bodyFontBytes is a Uint8Array supplied by the application.
+const engine = await MarklineEngine.create([{ family: 'Body', data: bodyFontBytes }]);
+const document = await engine.build('# Markline\n\nA **native** document.',
+  { width: 320, fontFamily: 'Body', fontSize: 16 });
+const controller = new MarklineViewController();
+controller.updateDocument(document);
+// Pass controller to MarklineView in an ArkUI builder.
+```
+
+Provide fonts covering your content, or use the supported system-font setup in
+the adapter README. Keep the borrowed document alive while the controller/view
+uses it; clear/unmount before disposing the document, then dispose the engine.
+The [sample README](sample/harmonyos/README.md) records target/emulator scope;
+host N-API tests alone do not establish ArkUI/device parity.
 
 ## Contributing
 

@@ -39,7 +39,11 @@ body:
         - iOS
         - Android
         - C++ core
-        - Both iOS and Android
+        - Flutter Android
+        - Flutter iOS
+        - Flutter macOS (target verification pending)
+        - HarmonyOS
+        - Multiple platforms
         - Documentation or packaging
     validations:
       required: true

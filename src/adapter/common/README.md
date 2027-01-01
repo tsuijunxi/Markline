@@ -75,8 +75,10 @@ background-safe document construction, serialized streaming, owned document
 references, dimensions, UTF-8 text access, cached reading/image nodes, resource-size relayout, hosted-block metadata and immutable
 glyph paint resources. `PortablePaintList` records the existing `RenderPlanPainter`;
 it does not introduce another layout tree. Repeated glyphs share path/PNG
-resources within a list, and published lists can outlive their source document. It is not a finished Flutter plugin
-or a production-ready HarmonyOS SDK. The C API has independent real Markdown/stream/concurrency tests.
+resources within a list, and published lists can outlive their source document. Flutter and HarmonyOS source adapters consume this support layer; their integration
+and target-validation boundaries are documented in [Flutter](../flutter/README.md)
+and [HarmonyOS](../harmonyos/README.md). Neither source adapter is currently a
+published package. The C API has independent real Markdown/stream/concurrency tests.
 
 Host verification (CMake 3.10 or newer). Tests discover a local DejaVuSans/Arial
 fallback face; use `-DMARKLINE_TEST_FALLBACK_FONT=/path/to/font.ttf` if necessary.

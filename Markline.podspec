@@ -45,11 +45,12 @@ private_core_headers = (ios_production_files + ios_core_files)
 Pod::Spec.new do |s|
   s.name             = 'Markline'
   s.version          = markline_version
-  s.summary          = 'A cross-platform native Markdown layout and rendering engine for iOS and Android.'
+  s.summary          = 'The iOS adapter for the Markline cross-platform Markdown rendering engine.'
 
   s.description      = <<-DESC
 Markline parses Markdown and embedded HTML into a reusable layout model, then
-renders it through platform adapters for iOS and Android applications.
+renders it through platform adapters. This CocoaPod provides the iOS adapter;
+Flutter and HarmonyOS have separate source integrations.
                        DESC
 
   s.license          = { :type => 'MIT', :file => 'LICENSE' }

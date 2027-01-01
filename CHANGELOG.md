@@ -4,6 +4,16 @@ All notable Markline changes are documented here.
 
 ## 0.2.0 - Unreleased
 
+### Added
+
+- Flutter source adapter using Dart FFI, Flutter Canvas/Picture, hosted widgets,
+  streaming playback, selection and document queries. Android/iOS examples are
+  included; the package is not yet published to pub.dev.
+- HarmonyOS source adapter using N-API, Native Drawing and ArkUI, with source/HAR
+  build instructions, a stage-model sample and separate host/target validation.
+- Unified CustomElement providers for custom tags, images and injected LaTeX
+  engines, including cached preparation and per-host component mounting.
+
 ### Changed
 
 - Full-parser streaming fallbacks can retain a semantically unchanged source
@@ -29,7 +39,8 @@ All notable Markline changes are documented here.
 - Formula delimiters are now opt-in through `MarklineParam.enableMath` on both
   platforms. Default parsing preserves Markdown punctuation escapes; parameter
   copies and streaming sessions retain the explicit choice. Formula layout
-  remains text fallback.
+  uses an injected CustomElement provider for typesetting, with readable text
+  fallback when none is registered.
 - Corrected strikethrough flanking next to Latin/CJK words and inner whitespace,
   with explicit escape, code and paragraph-boundary regressions.
 

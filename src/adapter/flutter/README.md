@@ -1,4 +1,4 @@
-# Markline Flutter adapter (in progress)
+# Markline Flutter adapter
 
 The integration uses direct Dart FFI. It does not embed the
 iOS/Android Markline view. The shared C++ pipeline performs parsing and layout;
@@ -9,7 +9,7 @@ Published reading nodes also supply Canvas text semantics, including headings an
 Implemented source: owned engine/document/stream wrappers, background construction,
 UTF-8 byte spans, ordered streaming updates, native paint snapshots and explicit
 disposal with runtime-safe finalization. Paint resources are prepared off the UI isolate;
-decoded Canvas images stay alive until their drawing is replaced. Dart analysis and 56 real native-library/widget tests pass on the host.
+decoded Canvas images stay alive until their drawing is replaced. Native-backed host tests cover document queries, painting, playback, selection and disposal.
 The included iOS simulator runner also builds and displays the sample document.
 The native ABI has separate host regression tests under `../common/tests`.
 
@@ -19,7 +19,8 @@ pass that library's absolute path as `libraryPath`. The Android arm64 example AP
 and runs; macOS target integration still needs verification. Progressive glyph playback, selection, activation, search and summary widgets are implemented; target screen-reader coverage remains incomplete.
 `MarklineView(document: document)` paints at the document's existing layout width;
 the host can call `document.relayoutToWidth(width)` when that width changes. It does not perform automatic relayout.
-This package is not ready to publish or to claim iOS/Android feature parity.
+This is a source-integrated package (`publish_to: none`), not a pub.dev release.
+Complete parity with the native iOS/Android adapters is not claimed.
 
 ```dart
 final engine = await MarklineEngine.create(

@@ -1,4 +1,4 @@
-# Markline HarmonyOS adapter (in progress)
+# Markline HarmonyOS adapter
 
 This adapter reuses the shared C++ font, parsing, layout, streaming and render-plan
 pipeline. It does not embed Android/iOS views. No global numeric handle registry

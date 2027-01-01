@@ -18,7 +18,9 @@ body:
       options:
         - RenderTree vs RenderSnapshot
         - RenderPlan vs platform rendering
-        - iOS vs Android
+        - Native iOS vs native Android
+        - Flutter vs native adapter
+        - HarmonyOS vs another adapter
         - Markline vs browser or native text baseline
         - Full render vs streaming render
         - Selection or hit-test geometry
