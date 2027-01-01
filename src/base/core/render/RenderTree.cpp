@@ -122,8 +122,8 @@ void assignNodeIdentities(RenderNode& object, int parentNodeId, const std::strin
             object.detachBlock();
         }
     }
-    for (size_t childIndex = 0; childIndex < object.children().size(); ++childIndex) {
-        const auto& child = object.children()[childIndex];
+    for (size_t childIndex = 0; childIndex < object.editChildren().size(); ++childIndex) {
+        const auto& child = object.editChildren()[childIndex];
         if (child) assignNodeIdentities(*child, nodeId, stableId, childIndex, usedStableIds, nextNodeId);
     }
 }
@@ -152,7 +152,7 @@ void prepareParagraphProjections(RenderNode& node, double x, double y, bool reta
 #endif
         (void)reused;
     }
-    for (const auto& child : node.children()) if (child) prepareParagraphProjections(*child, x, y, retained, metrics);
+    for (const auto& child : node.editChildren()) if (child) prepareParagraphProjections(*child, x, y, retained, metrics);
 }
 
 } // namespace
@@ -190,7 +190,7 @@ std::shared_ptr<const RenderTree> RenderTree::build(std::unique_ptr<RenderNode> 
     prepareParagraphProjections(*root, 0, 0, false, projectionMetrics);
     if (root->kind() == RenderNodeKind::Document && root->hasResolvedEnvironment() &&
         root->resolvedEnvironment().reusableSourcePrefixEnd >= 0) {
-        for (const auto& child : root->children()) if (child) child->freezeBlock();
+        for (const auto& child : root->editChildren()) if (child) child->freezeBlock();
     }
     const auto preparationNanoseconds = projectionTimer.elapsedNanoseconds();
     std::shared_ptr<const RenderNode> sharedRoot(std::move(root));

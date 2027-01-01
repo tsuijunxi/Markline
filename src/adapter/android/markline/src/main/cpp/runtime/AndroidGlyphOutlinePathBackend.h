@@ -89,7 +89,6 @@ struct AndroidGlyphPathPaintResult {
     // Diagnostic counts remain zero in Release; drawing status is always available.
     size_t glyphCount = 0;
     size_t cacheHits = 0;
-    bool usedLegacyText = false;
 
     bool drawn() const;
 };

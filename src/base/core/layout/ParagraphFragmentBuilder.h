@@ -12,7 +12,7 @@
 #include "LayoutEnvironment.h"
 #include "ParagraphLayoutTransaction.h"
 #include "RenderTypes.h"
-#include "TextPublicationOutcome.h"
+#include "PublicationReceipt.h"
 
 #include <cstddef>
 #include <string>

@@ -12,7 +12,7 @@
 #include "EventTarget.h"
 #include "InteractionSpec.h"
 #include "RenderTypes.h"
-#include "TextPublicationOutcome.h"
+#include "PublicationReceipt.h"
 
 #include <algorithm>
 #include <utility>

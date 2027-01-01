@@ -41,7 +41,7 @@ void TextDecorationRenderNode::applyDecorationStyle(RenderNode& object, TextDeco
     const std::string suffix = decoration == TextDecoration::Underline ? ".underline" : ".strikethrough";
     std::string style = object.styleToken();
     if (style.find(suffix) == std::string::npos) object.setStyleToken(style.empty() ? "text" + suffix : style + suffix);
-    for (const auto& child : object.children()) {
+    for (const auto& child : object.editChildren()) {
         if (child) applyDecorationStyle(*child, decoration);
     }
 #else

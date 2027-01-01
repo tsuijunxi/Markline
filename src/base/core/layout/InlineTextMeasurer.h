@@ -11,7 +11,7 @@
 
 #include "InlineItem.h"
 #include "LayoutEnvironment.h"
-#include "TextPublicationOutcome.h"
+#include "PublicationReceipt.h"
 
 #include <memory>
 #include <string>

@@ -130,7 +130,8 @@ public:
 
     RenderNodeKind kind() const { return kind_; }
 
-    const std::vector<std::unique_ptr<RenderNode>>& children() {
+    // Explicit mutable traversal: may detach and clone frozen children.
+    const std::vector<std::unique_ptr<RenderNode>>& editChildren() {
         detachBlock();
         return children_;
     }

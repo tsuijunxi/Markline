@@ -70,7 +70,7 @@ size_t AndroidGlyphOutlineCache::size() const {
 }
 
 bool AndroidGlyphPathPaintResult::drawn() const {
-    return status == AndroidGlyphPathPaintStatus::Drawn && !usedLegacyText;
+    return status == AndroidGlyphPathPaintStatus::Drawn;
 }
 
 AndroidGlyphPathPaintResult AndroidGlyphPathBackend::paint(const GlyphRunPaintRequest& paintRequest, AndroidGlyphOutlineCache& cache,

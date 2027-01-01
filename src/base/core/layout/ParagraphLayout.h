@@ -178,7 +178,6 @@ public:
     }
     void reset() { storage_.reset(); }
     const InlineFrame& operator[](size_t i) const { return read()[i]; }
-    InlineFrame& operator[](size_t i) { return edit()[i]; }
     const InlineFrame& front() const { return read().front(); }
     const InlineFrame& back() const { return read().back(); }
     Buffer::const_iterator begin() const { return read().begin(); }

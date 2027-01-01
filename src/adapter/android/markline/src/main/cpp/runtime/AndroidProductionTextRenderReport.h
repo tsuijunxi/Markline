@@ -8,7 +8,7 @@
 
 #pragma once
 
-#include "TextPublicationOutcome.h"
+#include "PublicationReceipt.h"
 
 #include <cstddef>
 #include <string>

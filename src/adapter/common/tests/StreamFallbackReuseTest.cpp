@@ -281,7 +281,7 @@ void sharedFragmentContracts(const std::shared_ptr<const PortableFontCollection>
         check(before[i]->children().front() == after[i]->children().front(), "copied immutable descendants");
         check(&prior->nodes()[before[i]->nodeId()] == &current->nodes()[after[i]->nodeId()], "copied node records");
         auto mutableCopy = after[i]->clone();
-        check(!mutableCopy->hasFrozenBlock() && mutableCopy->children().front().get() != before[i]->children().front(),
+        check(!mutableCopy->hasFrozenBlock() && mutableCopy->children().front() != before[i]->children().front(),
               "ordinary clone exposed frozen nodes");
     }
     std::weak_ptr<const RenderNode> oldRoot = first.document->getRenderTree()->layoutRoot();
@@ -855,6 +855,11 @@ void segmentedPlanContracts(const std::shared_ptr<const PortableFontCollection>&
             check(source && layer && source->commands.size() >= 128 && layer->commands.size() > 96,
                   "expected a paged code foreground");
             check(source->commands.capacity() == source->commands.size(), "oversized last command page");
+            const auto& commands = source->commands;
+            check(&commands[0] == &commands.publishedAt(0) &&
+                  &commands.front() == &commands.publishedAt(0) &&
+                  &commands.back() == &commands.publishedAt(commands.size() - 1),
+                  "indexed reads flattened the frozen command pages");
             for (size_t i = 96; i < layer->commands.size() && distant.expired(); ++i)
                 distant = layer->commands.publishedAt(i).payload.retainedGlyphRun;
             check(!distant.expired(), "missing distant glyphs");
@@ -1172,9 +1177,10 @@ void frozenFencePages(const std::shared_ptr<const PortableFontCollection>& fonts
     check(before.front() == after.front() && before[before.size() - 1] != after[before.size() - 1],
           "stable page was copied or mutable tail was retained");
     auto detached = block(second)->cloneForReuse();
-    check(detached->children().size() == after.size() && detached->children().front().get() != after.front(),
+    check(detached->children().front() == after.front(), "read-only traversal detached a frozen block");
+    check(detached->editChildren().size() == after.size() && detached->editChildren().front().get() != after.front(),
           "mutable access did not detach all pages");
-    detached->children().front()->setText("mutated");
+    detached->editChildren().front()->setText("mutated");
     check(after.front()->text() == "int value = 1;" && before.front()->text() == after.front()->text(),
           "mutation leaked into a published page");
     check(f.context->commit(second), "second fence commit failed");
@@ -1648,7 +1654,7 @@ void stableLineContracts(const std::shared_ptr<const PortableFontCollection>& fo
               "validated Han/Latin prefix repeated font coverage");
 #endif
         auto detached = shared;
-        detached.children[0].x += 1;
+        detached.children.edit()[0].x += 1;
         check(line.children.front().x != detached.children.front().x, "line write leaked to a reader");
         check(&a->fragmentProjection()->fragments.front() == &b->fragmentProjection()->fragments.front(),
               "stable fragment page copied");

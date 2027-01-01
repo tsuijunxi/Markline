@@ -101,26 +101,26 @@ RenderReuseFailure environmentReuseFailure(const LayoutEnvironment& current, con
 void retainTableCells(RenderNode& table, const RenderNode& previous) {
     if (previous.kind() != RenderNodeKind::Table || !table.sourceRange().isValid() ||
         table.sourceRange().start != previous.sourceRange().start) return;
-    const auto& sections = table.children();
+    const auto& sections = table.editChildren();
     const auto oldSections = previous.children();
     bool prefix = true;
     size_t matchedRows = 0;
     for (size_t i = 0; i < std::min(sections.size(), oldSections.size()); ++i) {
-        const auto& rows = sections[i]->children();
+        const auto& rows = sections[i]->editChildren();
         const auto priorRows = oldSections[i]->children();
         for (size_t j = 0; j < std::min(rows.size(), priorRows.size()); ++j) {
-            const auto& cells = rows[j]->children();
+            const auto& cells = rows[j]->editChildren();
             const auto priorCells = priorRows[j]->children();
             if (cells.size() != priorCells.size()) prefix = false;
             for (size_t k = 0; k < std::min(cells.size(), priorCells.size()); ++k) {
                 auto* cell = dynamic_cast<TableCellRenderNode*>(cells[k].get());
                 const auto* prior = dynamic_cast<const TableCellRenderNode*>(priorCells[k]);
                 if (!cell || !prior || cell->alignment() != prior->alignment() || cell->semantic() != prior->semantic() ||
-                    cell->children().size() != 1 || prior->children().size() != 1) {
+                    cell->editChildren().size() != 1 || prior->children().size() != 1) {
                     prefix = false;
                     continue;
                 }
-                auto* text = dynamic_cast<ParagraphRenderNode*>(cell->children().front().get());
+                auto* text = dynamic_cast<ParagraphRenderNode*>(cell->editChildren().front().get());
                 const auto* old = dynamic_cast<const ParagraphRenderNode*>(prior->children().front());
                 if (text && old && text->retainTableMeasurement(*old)) {
                     cell->retainIntrinsicSize(*prior);
@@ -143,7 +143,7 @@ void retainTableCells(RenderNode& table, const RenderNode& previous) {
 
 void retainPartialBlocks(RenderNode& root, const RenderNode& previous, size_t stableBlocks) {
     const auto before = previous.children();
-    const auto& after = root.children();
+    const auto& after = root.editChildren();
     for (size_t i = stableBlocks; i < std::min(before.size(), after.size()); ++i) {
         if (after[i]->kind() == RenderNodeKind::Table && !after[i]->reusesCommittedLayout()) {
             retainTableCells(*after[i], *before[i]);

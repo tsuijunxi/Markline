@@ -50,7 +50,7 @@ void TableRenderNode::layout(const LayoutContext& context) {
     // On append the previous tail is measured once as it becomes stable.
     size_t rowCount = 0;
     for (const auto& section : children_) {
-        if (section) rowCount += section->children().size();
+        if (section) rowCount += section->editChildren().size();
     }
     prefixRows_ = rowCount ? rowCount - 1 : 0;
     size_t skip = retainedRows_ <= prefixRows_ ? retainedRows_ : 0;
@@ -60,7 +60,7 @@ void TableRenderNode::layout(const LayoutContext& context) {
     std::vector<double> columnWidths;
     for (const auto& section : children_) {
         if (!section) continue;
-        const auto& rows = section->children();
+        const auto& rows = section->editChildren();
         const size_t first = std::min(skip, rows.size());
         skip -= first;
         for (size_t i = first; i < rows.size(); ++i) {
@@ -69,7 +69,7 @@ void TableRenderNode::layout(const LayoutContext& context) {
             auto& widths = last ? columnWidths : prefixWidths_;
             const auto& row = rows[i];
             if (!row) continue;
-            const auto& cells = row->children();
+            const auto& cells = row->editChildren();
             widths.resize(std::max(widths.size(), cells.size()), minimumColumnWidth);
             for (size_t column = 0; column < cells.size(); ++column) {
                 const auto& cell = cells[column];
@@ -100,9 +100,9 @@ void TableRenderNode::layout(const LayoutContext& context) {
     for (const auto& section : children_) {
         if (!section) continue;
         double sectionHeight = 0.0;
-        for (const auto& row : section->children()) {
+        for (const auto& row : section->editChildren()) {
             if (!row) continue;
-            const auto& cells = row->children();
+            const auto& cells = row->editChildren();
             for (const auto& cell : cells) {
                 if (!cell) continue;
                 cell->setBorder(style.tableBorderWidth, style.tableBorderColor);
@@ -122,15 +122,15 @@ void TableRenderNode::layout(const LayoutContext& context) {
                 continue;
             }
             double rowHeight = 0.0;
-            for (size_t column = 0; column < row->children().size(); ++column) {
-                const auto& cell = row->children()[column];
+            for (size_t column = 0; column < row->editChildren().size(); ++column) {
+                const auto& cell = row->editChildren()[column];
                 if (!cell) continue;
                 const double cellWidth = columnWidths[column];
                 const double contentWidth = std::max(0.0, cellWidth - horizontalPadding);
                 double contentY = cellInsets.top;
                 const auto* tableCell = dynamic_cast<const TableCellRenderNode*>(cell.get());
                 const Align alignment = tableCell ? tableCell->alignment() : Align::Left;
-                for (const auto& content : cell->children()) {
+                for (const auto& content : cell->editChildren()) {
                     if (!content) continue;
                     const double measured = cell->reusesCommittedLayout() ? cell->intrinsicSize().maxContentWidth
                                                                           : content->intrinsicSize().maxContentWidth;
@@ -156,8 +156,8 @@ void TableRenderNode::layout(const LayoutContext& context) {
                 rowHeight = std::max(rowHeight, contentY + cellInsets.bottom);
             }
             rowHeight = std::max(rowHeight, verticalPadding + std::max(1.0, style.tableBorderWidth));
-            for (size_t column = 0; column < row->children().size(); ++column) {
-                const auto& cell = row->children()[column];
+            for (size_t column = 0; column < row->editChildren().size(); ++column) {
+                const auto& cell = row->editChildren()[column];
                 if (!cell) continue;
                 cell->setRect({columnOrigins[column], 0.0, columnWidths[column], rowHeight});
             }

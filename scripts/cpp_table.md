@@ -32,7 +32,6 @@ From the Markline root run
     sh scripts/verify_table.sh
     SANITIZE=1 sh scripts/verify_table.sh
 
-Use --language typescript to select a single grammar. The old
-scripts/pack_cpp_table.py entry point defaults to C++ alone. The verifier
-compiles a dense and a packed copy of each grammar against the same runtime,
+Use --language typescript to select a single grammar, or --language cpp
+for C++ alone. The verifier compiles a dense and a packed copy of each grammar against the same runtime,
 then compares every state/symbol lookup and lookahead enumeration.

@@ -2785,7 +2785,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(clone->kind(), md::RenderNodeKind::Document);
     XCTAssertTrue(clone->reusesCommittedLayout());
     XCTAssertEqual(clone->children().size(), size_t(1));
-    const auto* clonedCell = dynamic_cast<const md::TableCellRenderNode*>(clone->children().front().get());
+    const auto* clonedCell = dynamic_cast<const md::TableCellRenderNode*>(clone->children().front());
     XCTAssertTrue(clonedCell != nullptr);
     if (!clonedCell) return;
     XCTAssertEqual(clonedCell->alignment(), md::Align::Right);
@@ -2818,7 +2818,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
     XCTAssertEqual(copied->sourceRange().end, 12);
     XCTAssertEqual(copied->interaction().ownerId(), std::string("link-owner"));
     XCTAssertEqual(copied->localRenderItems().front().textData().text, std::string("local"));
-    clone->children().front()->children().front()->setText("changed");
+    clone->editChildren().front()->editChildren().front()->setText("changed");
     XCTAssertEqual(original->text(), std::string("original"));
     XCTAssertEqual(root.children().front()->children().front()->nodeId(), 3);
 }
@@ -3271,7 +3271,7 @@ std::vector<std::string> runPublicBuildScenario(size_t workers, size_t iteration
         return [MarklineEngine buildDocumentWithParam:param];
     };
     auto commands = [](MarklineDocument *document) {
-        return document && document.document && document.document->renderPlan() ? document.document->renderPlan()->commands : std::vector<md::FrameRenderCommand>();
+        return document && document.document && document.document->renderPlan() ? document.document->renderPlan()->commands.contiguous() : std::vector<md::FrameRenderCommand>();
     };
 
     MarklineDocument *rtlQuote = build(@"> هذه فقرة عربية خالصة لاختبار موضع خط الاقتباس واتجاه التفاف السطور داخل كتلة من اليمين إلى اليسار.\n");
@@ -10930,7 +10930,7 @@ static auto cacheProvider(double advance, bool committed, int& calls) {
         XCTAssertEqual(combined[index].sourceRange.end, original[index].sourceRange.end);
     }
     auto corrupted = *transaction;
-    auto& middle = corrupted.paragraphFrame.lines.front().children[1];
+    auto& middle = corrupted.paragraphFrame.lines.front().children.edit()[1];
     auto badRun = std::make_shared<ShapedTextRun>(middle.shapedText());
     for (auto& glyph : badRun->glyphs) glyph.sourceRange = {100, 101};
     for (auto& cluster : badRun->clusters) cluster.sourceRange = {100, 101};
@@ -12053,7 +12053,7 @@ const std::string& publicApiMatrixMarkdown(size_t index) {
             input.textRuntimeResults = mutableRuntimes;
             const auto bytes = std::make_shared<const std::vector<uint8_t>>(std::initializer_list<uint8_t>{1, 2, 3});
             for (size_t index = 0; index < 2; ++index) {
-                auto& frame = input.paragraphFrame.lines.front().children[index];
+                auto& frame = input.paragraphFrame.lines.front().children.edit()[index];
                 auto& run = (*mutableRuntimes)[frame.runtimeIndex].runs[frame.runIndex];
                 frame.item.sourceRange = {20 + static_cast<int>(index), 21 + static_cast<int>(index)};
                 frame.decodedTextOffset = index;
@@ -12821,7 +12821,7 @@ ML_LONG_PROFILE(ManyBlocks, 11)
         root->setReusesCommittedLayout(true);
         if (mode == 1) {
             auto rect = root->children().front()->rect(); rect.x += 11; rect.y += 27;
-            root->children().front()->setRect(rect);
+            root->editChildren().front()->setRect(rect);
         } else if (mode == 2) {
             auto rect = root->rect(); rect.x += 7; rect.y += 13; root->setRect(rect);
         }
@@ -12866,7 +12866,7 @@ ML_LONG_PROFILE(ManyBlocks, 11)
         XCTAssertEqual(originalGlyph->retainedGlyphRun->baselineY, originalY);
     }
     auto reset = original->layoutRoot()->clone();
-    auto* paragraph = dynamic_cast<md::ParagraphRenderNode*>(reset->children().front().get());
+    auto* paragraph = dynamic_cast<md::ParagraphRenderNode*>(reset->editChildren().front().get());
     XCTAssertTrue(paragraph != nullptr);
     if (paragraph) {
         paragraph->setInlineItems(paragraph->inlineItems());

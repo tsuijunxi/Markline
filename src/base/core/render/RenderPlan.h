@@ -12,7 +12,7 @@
 #include "RenderTypes.h"
 #include "GlyphRunPaint.h"
 #include "ResourceSizing.h"
-#include "TextPublicationOutcome.h"
+#include "PublicationReceipt.h"
 
 #include <algorithm>
 #include <functional>
@@ -262,7 +262,8 @@ public:
         if (this != &other) *this = RenderCommandBuffer(other);
         return *this;
     }
-    operator const Storage&() const { return read(); }
+    // Explicit compatibility/export boundary: may flatten all frozen pages.
+    const Storage& contiguous() const { return read(); }
     size_t size() const {
         return pages_ ? pages_->full.size() * pageSize + (pages_->tail ? pages_->tail->size() : 0) + pages_->selected.size() : read().size();
     }
@@ -290,9 +291,6 @@ public:
             pages_->full[page] != other.pages_->full[oldPage]) return 0;
         return std::min(limit, pageSize - offset);
     }
-    size_t sharedPageLength(const RenderCommandBuffer& other, size_t offset) const {
-        return offset % pageSize == 0 && sharedRunLength(other, offset, offset, pageSize) == pageSize ? pageSize : 0;
-    }
     bool sharesStorage(const RenderCommandBuffer& other) const {
         return pages_ ? pages_ == other.pages_ : !other.pages_ && storage_ == other.storage_;
     }
@@ -302,13 +300,15 @@ public:
         const size_t page = i / pageSize;
         return page < pages_->full.size() ? (*pages_->full[page])[i % pageSize] : (*pages_->tail)[i % pageSize];
     }
+    // Contiguous compatibility access may allocate; hot readers use publishedAt().
     const FrameRenderCommand* data() const { return read().data(); }
-    const FrameRenderCommand& operator[](size_t i) const { return read()[i]; }
+    const FrameRenderCommand& operator[](size_t i) const { return publishedAt(i); }
     FrameRenderCommand& operator[](size_t i) { return write()[i]; }
-    const FrameRenderCommand& front() const { return read().front(); }
-    const FrameRenderCommand& back() const { return read().back(); }
+    const FrameRenderCommand& front() const { return publishedAt(0); }
+    const FrameRenderCommand& back() const { return publishedAt(size() - 1); }
     FrameRenderCommand& front() { return write().front(); }
     FrameRenderCommand& back() { return write().back(); }
+    // Legacy iterators expose contiguous storage; indexed publication reads do not.
     auto begin() const { return read().begin(); }
     auto end() const { return read().end(); }
     auto begin() { return write().begin(); }

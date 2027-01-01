@@ -138,7 +138,8 @@ bool RenderDocument::directPlanGeometry(const std::shared_ptr<const RenderPlan>&
     if (!plan || !plan->validate().ready()) return false;
     width = 0.0;
     height = 0.0;
-    for (const FrameRenderCommand& command : plan->commands) {
+    for (size_t i = 0; i < plan->commands.size(); ++i) {
+        const auto& command = plan->commands.publishedAt(i);
         const FrameRect& rect = command.payload.visibleRect;
         if (rect.width <= 0.0 || rect.height <= 0.0) continue;
         width = std::max(width, rect.x + rect.width);

@@ -261,7 +261,8 @@ BlockContainerRenderPlanSplit BlockContainerPlanner::split(const RenderPlan& pla
     BlockContainerRenderPlanSplit split;
     split.mainPlan = emptyPlanLike(plan);
     std::unordered_map<std::string, std::vector<const FrameRenderCommand*>> commandsByHost;
-    for (const auto& command : plan.commands) {
+    for (size_t i = 0; i < plan.commands.size(); ++i) {
+        const auto& command = plan.commands.publishedAt(i);
         if (!command.blockContainerId.empty()) commandsByHost[command.blockContainerId].push_back(&command);
     }
     std::unordered_set<std::string> mountedHostIds;
@@ -304,7 +305,8 @@ BlockContainerRenderPlanSplit BlockContainerPlanner::split(const RenderPlan& pla
         split.containers.push_back(std::move(host));
     }
     split.mainPlan.commands.reserve(plan.commands.size() - hostedCommandCount);
-    for (const FrameRenderCommand& command : plan.commands) {
+    for (size_t i = 0; i < plan.commands.size(); ++i) {
+        const auto& command = plan.commands.publishedAt(i);
         if (!command.blockContainerId.empty() && mountedHostIds.count(command.blockContainerId) != 0) continue;
         appendCommand(split.mainPlan, command);
     }

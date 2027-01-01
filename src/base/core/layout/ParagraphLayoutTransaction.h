@@ -11,7 +11,7 @@
 #include "ParagraphLayout.h"
 #include "FontFallbackRuntime.h"
 #include "GenerationObserverRegistry.h"
-#include "TextPublicationOutcome.h"
+#include "PublicationReceipt.h"
 #include "Constants.h"
 
 #include <cstddef>
