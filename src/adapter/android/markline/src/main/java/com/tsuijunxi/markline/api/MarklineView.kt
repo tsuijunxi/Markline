@@ -582,6 +582,11 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         rebuild(param, true, logicalWidth, completion)
     }
 
+    // A handler may return a borrowed/current document, including on a stale request.
+    private fun closeUnadopted(candidate: MarklineDocument?, source: MarklineDocument) {
+        if (candidate !== document && candidate !== source) candidate?.close()
+    }
+
     private fun rebuild(requestedParam: MarklineParam, appearance: Boolean, requestedWidth: Double, completion: ((Boolean) -> Unit)? = null) {
         willRebuildHandler?.invoke()
         val source = document ?: run { completion?.invoke(false); return }
@@ -601,7 +606,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
         val adopt: (MarklineDocument?) -> Unit = { rebuilt ->
             mainHandler.post {
                 if (completed) {
-                    if (rebuilt !== document && rebuilt !== source) rebuilt?.close()
+                    closeUnadopted(rebuilt, source)
                 } else {
                     completed = true
                     val contextCurrent = document === source && interactionGeneration == interaction &&
@@ -610,7 +615,7 @@ class MarklineView @JvmOverloads constructor(context: Context, attrs: AttributeS
                     val accepted = state == MarklineRelayoutState.ADOPTED && rebuilt != null
                     if (accepted) mountDocument(requireNotNull(rebuilt), true)
                     else {
-                        if (rebuilt !== source) rebuilt?.close()
+                        closeUnadopted(rebuilt, source)
                         if (relayoutCoordinator.isCurrent(request)) pendingAppearance = null
                     }
                     completion?.invoke(accepted)

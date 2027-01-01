@@ -485,6 +485,21 @@ final class _MarklineViewState extends widgets.State<MarklineView>
     );
   }
 
+  bool _acceptsPrepared(int generation, {_CanvasDocument? expected}) =>
+      mounted && generation == _generation &&
+      (expected == null || identical(_drawing, expected));
+
+  // Takes ownership of the candidate on both acceptance and rejection.
+  bool _acceptDrawing(_CanvasDocument next, int generation,
+      {_CanvasDocument? expected, bool resourceRebuild = false}) {
+    if (!_acceptsPrepared(generation, expected: expected)) {
+      next.dispose();
+      return false;
+    }
+    _replaceDrawing(next, resourceRebuild: resourceRebuild);
+    return true;
+  }
+
   Future<void> _prepare() async {
     final generation = ++_generation;
     _preparing++;
@@ -497,11 +512,7 @@ final class _MarklineViewState extends widgets.State<MarklineView>
         previous: _drawing,
         playback: widget.playbackEnabled,
       );
-      if (!mounted || generation != _generation) {
-        next.dispose();
-        return;
-      }
-      _replaceDrawing(next);
+      if (!_acceptDrawing(next, generation)) return;
       _buildBudget.observeMount(mount.elapsedMicroseconds / 1000000);
     } catch (error, stack) {
       if (mounted && generation == _generation) _reportError(error, stack);
@@ -554,23 +565,14 @@ final class _MarklineViewState extends widgets.State<MarklineView>
       }
       if (!changed) return;
       rebuilt = await drawing.source.rebuildResources();
-      if (!mounted ||
-          generation != _generation ||
-          !identical(_drawing, drawing))
-        return;
+      if (!_acceptsPrepared(generation, expected: drawing)) return;
       final next = await _CanvasDocument.create(
         rebuilt,
         widget.foreground.toARGB32(),
         input: drawing.input,
         playback: widget.playbackEnabled,
       );
-      if (!mounted ||
-          generation != _generation ||
-          !identical(_drawing, drawing)) {
-        next.dispose();
-        return;
-      }
-      _replaceDrawing(next, resourceRebuild: true);
+      _acceptDrawing(next, generation, expected: drawing, resourceRebuild: true);
     } catch (error, stack) {
       if (mounted && generation == _generation) _reportError(error, stack);
     } finally {

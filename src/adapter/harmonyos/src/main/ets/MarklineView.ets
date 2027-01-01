@@ -830,6 +830,18 @@ export struct MarklineView {
     return this.renderSession;
   }
 
+  private acceptsPreparation(generation: number, expected: MarklinePaintSnapshot | null = null): boolean {
+    return this.visible && generation === this.generation && (expected === null || expected === this.snapshot);
+  }
+
+  // The batch is either transferred to stageBatch or disposed here, exactly once.
+  private acceptBatch(batch: NativeHandle, input: MarklineDocument, generation: number,
+    immediate: boolean, expected: MarklinePaintSnapshot | null = null): boolean {
+    if (!this.acceptsPreparation(generation, expected)) { native.dispose(batch); return false; }
+    this.stageBatch(batch, input, immediate);
+    return true;
+  }
+
   private stageBatch(batch: NativeHandle, input: MarklineDocument, immediate: boolean): void {
     let hold: boolean;
     try {
@@ -897,10 +909,11 @@ export struct MarklineView {
     let rebuilt: MarklineDocument | null = null;
     try {
       rebuilt = await current.source.rebuildResources();
-      if (!this.visible || generation !== this.generation || current !== this.snapshot) return;
+      if (!this.acceptsPreparation(generation, current)) return;
       const next = await rebuilt.prepareViewBatch(this.session(), this.playbackEnabled, this.deferredBlocks());
-      if (!this.visible || generation !== this.generation || current !== this.snapshot || this.snapshotDocument === null) { native.dispose(next); return; }
-      this.stageBatch(next, this.snapshotDocument, true);
+      const input = this.snapshotDocument;
+      if (input === null) { native.dispose(next); return; }
+      this.acceptBatch(next, input, generation, true, current);
     } catch (error) {
       if (this.visible && generation === this.generation) this.onError(error as Error);
     } finally {
@@ -945,10 +958,9 @@ export struct MarklineView {
     const mountStarted = Date.now();
     try {
       const batch = await document.prepareViewBatch(this.session(), this.playbackEnabled, this.deferredBlocks());
-      if (this.visible && generation === this.generation) {
-        this.stageBatch(batch, document, false);
+      if (this.acceptBatch(batch, document, generation, false)) {
         this.buildBudget.observeMount((Date.now() - mountStarted) / 1000);
-      } else { native.dispose(batch); }
+      }
     } catch (error) {
       if (this.visible && generation === this.generation) this.onError(error as Error);
     } finally {

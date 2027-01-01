@@ -275,6 +275,34 @@ class MarklineAppearanceTest {
         assertEquals(handles, DocumentBuildSession.activeNativeDocumentHandlesForTesting())
     }
 
+    @Test fun rejectedHandlerCannotCloseTheCurrentlyAdoptedDocument() {
+        val context = application()
+        requireNotNull(MarklineEngine.buildDocument(param())).use { original ->
+            requireNotNull(MarklineEngine.buildDocument(param(24f))).use { replacement ->
+                lateinit var view: MarklineView
+                lateinit var result: (MarklineDocument?) -> Unit
+                val done = CountDownLatch(1)
+                main {
+                    view = MarklineView(context)
+                    view.mountDocument(original)
+                    view.setRelayoutHandler(object : MarklineRelayoutHandler {
+                        override fun rebuild(document: MarklineDocument, logicalWidth: Double, completion: (MarklineDocument?) -> Unit) { completion(null) }
+                        override fun rebuild(document: MarklineDocument, param: MarklineParam, completion: (MarklineDocument?) -> Unit) { result = completion }
+                    })
+                    view.updateAppearance(param(30f)) { accepted ->
+                        assertFalse(accepted)
+                        assertSame(replacement, bound(view))
+                        assertTrue(replacement.getHeight() > 0)
+                        done.countDown()
+                    }
+                    assertTrue(view.adoptDocument(replacement))
+                    result(replacement)
+                }
+                try { await(done) } finally { main { view.release() } }
+            }
+        }
+    }
+
     @Test fun streamReplacementRejectsOutstandingAppearanceResult() {
         val context = application()
         requireNotNull(MarklineEngine.buildDocument(param())).use { original ->

@@ -559,6 +559,14 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
     [self rebuildWithParam:nextParam completion:completion];
 }
 
+// Main-thread gate shared by width and appearance rebuild completion.
+- (BOOL)acceptsRelayoutFrom:(const std::shared_ptr<md::RenderDocument>&)source
+               generation:(NSUInteger)generation width:(CGFloat)width {
+    const CGFloat currentWidth = CGRectGetWidth(self.bounds);
+    return self.relayoutGeneration == generation && self.document == source &&
+        (currentWidth <= 0.0 || ABS(currentWidth - width) <= 0.5);
+}
+
 - (void)updateAppearanceWithParam:(MarklineParam *)param completion:(void (^)(BOOL))completion {
     MarklineParam *snapshot = [param copy];
     if (!NSThread.isMainThread) {
@@ -596,9 +604,7 @@ static void cancelUnusedImageLoads(UIView *root, const md::RenderDocument& docum
             if (completed) { return; }
 
             completed = YES;
-            CGFloat currentWidth = strongSelf ? CGRectGetWidth(strongSelf.bounds) : 0.0;
-            BOOL widthCurrent = currentWidth <= 0.0 || ABS(currentWidth - width) <= 0.5;
-            BOOL current = strongSelf && strongSelf.relayoutGeneration == generation && strongSelf.document == sourceDocument && widthCurrent;
+            BOOL current = strongSelf && [strongSelf acceptsRelayoutFrom:sourceDocument generation:generation width:width];
             if (!current || !nextDocument || !nextDocument.document || nextDocument.document == sourceDocument) {
                 if (strongSelf && strongSelf.relayoutGeneration == generation) {
                     strongSelf.requestedRelayoutWidth = NAN;
